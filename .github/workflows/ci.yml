@@ -2,10 +2,10 @@ name: CI
 
 on:
   push:
-    branches: ["main", "master"]
+    branches: ["main", "UpMaster"]
 
   pull_request:
-    branches: ["main", "master"]
+    branches: ["main", "UpMaster"]
 
 jobs:
   build:

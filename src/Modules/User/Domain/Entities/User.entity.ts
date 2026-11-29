@@ -36,6 +36,14 @@ import { UserNotDeletedException } from "../Exceptions/UserNotDelete.exception.j
 import { UserRestoredEvent } from "../Events/UserRestore.event.js";
 import { UserRegisteredEvent } from "../Events/UserRegistered.event.js";
 import { AssignCredentialsException } from "../Exceptions/AssignCredentials.exception.js";
+import { CustomerLevel } from "../Enums/CustomerLevel.enum.js";
+import { SellerLevel } from "../Enums/SellerLevel.enum.js";
+import { AdminLevel } from "../Enums/AdminLevel.enum.js";
+import { DeveloperLevel } from "../Enums/DeveloperLevel.enum.js";
+import { InvalidSubRoleException, SubRoleErrorReason } from "../Exceptions/InvalidSubLevelRole.exception.js";
+import { CustomerRoleLevelChangedEvent } from "../Events/CustomerRoleLevelChange.event.js";
+import { SellerRoleLevelChangedEvent } from "../Events/SellerRoleLevelChange.event.js";
+import { AdminRoleLevelChangedEvent } from "../Events/AdminRoleLevelChange.event.js";
 
 
 
@@ -50,6 +58,10 @@ class UserTemp extends AggregateRoot {
         private phoneNumber: Phonenumber,
         private role: RoleVO,
         private status: StatusVO,
+        private customerLevel: CustomerLevel | null,
+        private sellerLevel: SellerLevel | null,
+        private adminLevel: AdminLevel | null,
+        private developerLevel: DeveloperLevel | null,
         private createdAt: Date,
         private updatedAt: Date
 
@@ -57,6 +69,16 @@ class UserTemp extends AggregateRoot {
         super()
     }
     static async create(props: CreateUserProps): Promise<UserTemp> {
+        const role = props.role ?? UserRole.CUSTOMER;
+        let customerLevel: CustomerLevel | null = null;
+        let sellerLevel: SellerLevel | null = null;
+        let adminLevel: AdminLevel | null = null;
+        let developerLevel: DeveloperLevel | null = null;
+
+        if (role === UserRole.CUSTOMER) customerLevel = CustomerLevel.NEW;
+        if (role === UserRole.SELLER) sellerLevel = SellerLevel.NEW;
+        if (role === UserRole.ADMIN) adminLevel = AdminLevel.TRAINEE;
+        if (role === UserRole.DEVELOPER) developerLevel = DeveloperLevel.DEBUGGER;
         const user = new UserTemp(
             UserId.generate(),
             props.username ? Username.create(props.username) : null,
@@ -66,6 +88,10 @@ class UserTemp extends AggregateRoot {
             Phonenumber.create(props.phonenumber),
             RoleVO.create(props.role ?? UserRole.USER),
             StatusVO.create(props.status ?? UserStatus.PENDING),
+            props.customerLevel ?? customerLevel,
+            props.sellerLevel ?? sellerLevel,
+            props.adminLevel ?? adminLevel,
+            props.developerLevel ?? developerLevel,
             new Date(),
             new Date()
         );
@@ -102,12 +128,11 @@ class UserTemp extends AggregateRoot {
         }
     }
     //username
-    // در User.entity.ts
 
     changeUsername(newUsername: string): void {
         this.ensureCanBeModified();
         this.ensureCanBeModifiedUPE();
-        
+
         const usernameVO = Username.create(newUsername);
         const oldUsername = this.username?.getValue() ?? null;
         if (this.username && this.username.equals(usernameVO)) {
@@ -115,7 +140,7 @@ class UserTemp extends AggregateRoot {
         }
         this.username = usernameVO;
         this.touch();
-        
+
         this.addEvent(new UsernameChangedEvent(this.id.toString(), oldUsername, newUsername));
     }
     private isSelf(other: UserTemp): boolean {
@@ -243,6 +268,44 @@ class UserTemp extends AggregateRoot {
 
         this.addEvent(new UserSuspendedEvent(this.id.getValue(), reason));
     }
+    upgradeCustomerLevel(newLevel: CustomerLevel): void {
+        this.ensureCanBeModified();
+        if (!this.role.isCustomer()) throw new InvalidSubRoleException(SubRoleErrorReason.NOT_CUSTOMER);
+
+        const levels = Object.values(CustomerLevel);
+        const currentIndex = levels.indexOf(this.customerLevel as CustomerLevel);
+        const newIndex = levels.indexOf(newLevel);
+        const oldLevel = this.role.getValue();
+        if (newIndex > currentIndex) {
+            this.customerLevel = newLevel;
+            this.touch();
+            this.addEvent(new CustomerRoleLevelChangedEvent(this.id.getValue(), oldLevel, newLevel))
+        }
+    }
+
+    // upgrade seller level
+    upgradeSellerLevel(newLevel: SellerLevel, upgradedBy: UserTemp): void {
+        this.ensureCanBeModified();
+        if (!upgradedBy.role.canManageUsers()) throw new InsufficientPermissionsException();
+        if (!this.role.isSeller()) throw new InvalidSubRoleException(SubRoleErrorReason.NOT_SELLER);
+
+        this.sellerLevel = newLevel;
+        this.touch();
+        const oldLevel = this.role.getValue();
+        this.addEvent(new SellerRoleLevelChangedEvent(this.id.getValue(), oldLevel, newLevel))
+    }
+
+    // change admin level
+    changeAdminLevel(newLevel: AdminLevel, changedBy: UserTemp): void {
+        this.ensureCanBeModified();
+        if (!changedBy.role.isAdmin()) throw new InsufficientPermissionsException();
+        if (!this.role.isAdmin()) throw new InvalidSubRoleException(SubRoleErrorReason.NOT_ADMIN);
+
+        this.adminLevel = newLevel;
+        this.touch();
+        const oldLevel = this.role.getValue();
+        this.addEvent(new AdminRoleLevelChangedEvent(this.id.getValue(), oldLevel, newLevel))
+    }
     //del
     softDelete(deletedBy?: UserTemp): void {
         if (deletedBy && !this.isSelf(deletedBy)) {
@@ -276,13 +339,17 @@ class UserTemp extends AggregateRoot {
     static restore(props: RestoreUserProps): UserTemp {
         return new UserTemp(
             UserId.createFromPlain(props.id),
-            props.username ? Username.create(props.username) : null, 
+            props.username ? Username.create(props.username) : null,
             Fullname.create(props.fullname),
             props.email ? Email.create(props.email) : null,
             props.password ? Password.createFromHash(props.password) : null,
             Phonenumber.create(props.phoneNumber),
             RoleVO.create(props.role),
             StatusVO.create(props.status),
+            props.customerLevel,
+            props.sellerLevel,
+            props.adminLevel,
+            props.developerLevel,
             props.createdAt,
             props.updatedAt
         );
@@ -337,6 +404,18 @@ class UserTemp extends AggregateRoot {
     }
     getUpdatedAt(): Date {
         return this.updatedAt
+    }
+    getCustomerLevel(): CustomerLevel | null {
+        return this.customerLevel
+    }
+    getAdminLevel(): AdminLevel | null {
+        return this.adminLevel
+    }
+    getSellerLevel(): SellerLevel | null {
+        return this.sellerLevel
+    }
+    getDeveloperLevel(): DeveloperLevel | null {
+        return this.developerLevel
     }
     canLogin(): boolean {
         return this.status.canLogin();

@@ -14,6 +14,7 @@ class UserResponseMapper {
         dto.phoneNumber = user.getPhonenumber().getValue();
         dto.role = user.getRole().getValue();
         dto.status = user.getStatus().getValue();
+        
         dto.createdAt = user.getCreatedAt();
         dto.updatedAt = user.getUpdatedAt();
         return dto;
@@ -38,6 +39,10 @@ class UserInfrastructureMapper {
             phoneNumber: doc.phoneNumber,
             role: doc.role,
             status: doc.status,
+            customerLevel: doc.customerLevel ?? null,
+            sellerLevel: doc.sellerLevel ?? null,
+            adminLevel: doc.adminLevel ?? null,
+            developerLevel: doc.developerLevel ?? null,
             createdAt: doc.createdAt || new Date(),
             updatedAt: doc.updatedAt
         });
@@ -45,7 +50,7 @@ class UserInfrastructureMapper {
 
     // persistence
     static toPersistence(user: UserTemp): any {
-        const data:any= {
+        const data: any = {
             _id: user.getId().getValue(),
             fullName: user.getFullname().getValue(),
             username: user.getUsername()?.getValue() ?? null,
@@ -54,6 +59,9 @@ class UserInfrastructureMapper {
             phoneNumber: user.getPhonenumber().getValue(),
             role: user.getRole().getValue(),
             status: user.getStatus().getValue(),
+            customerLevel: user.getCustomerLevel(),
+            sellerLevel: user.getSellerLevel(),   
+            adminLevel: user.getAdminLevel(), 
             createdAt: user.getCreatedAt(),
             updatedAt: user.getUpdatedAt(),
         };

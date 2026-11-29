@@ -152,7 +152,6 @@ class UserService {
                 throw new UnauthorizedException('You must verify your OTP before logging in with a password.');
             }
             
-            // 👈 بعد از لاگین موفق، فلگ را پاک میکنیم تا یکبارمصرف باشد
             await this.redis.del(`otp_verified:${user.getId().toString()}`);
         }
         if (!user.canLogin()) {

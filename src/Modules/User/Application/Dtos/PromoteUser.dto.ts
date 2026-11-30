@@ -1,19 +1,20 @@
-import { IsEmail, IsEnum, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 import { UserRole } from '../../Domain/Enums/Role.enum.js';
 
-const AllowedRolesForPromote: Exclude<UserRole, UserRole.USER>[] = [
+const AllowedRolesForPromote: UserRole[] = [
   UserRole.SELLER,
   UserRole.ADMIN,
+  UserRole.SUPPORT,
 ];
 export class PromoteUserDto {
     // prop
     @ApiProperty({ 
         description: 'New role for user', 
-        enum: UserRole, 
+        enum: AllowedRolesForPromote, 
         example: UserRole.SELLER 
     })
-    @IsEnum(AllowedRolesForPromote, { message: `Role error. Only ${AllowedRolesForPromote}` })
+    @IsIn(AllowedRolesForPromote, { message: `newRole must be one of: ${AllowedRolesForPromote.join(', ')}.` })
     newRole!: string;
 
     // prop

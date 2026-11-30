@@ -44,6 +44,7 @@ import { InvalidSubRoleException, SubRoleErrorReason } from "../Exceptions/Inval
 import { CustomerRoleLevelChangedEvent } from "../Events/CustomerRoleLevelChange.event.js";
 import { SellerRoleLevelChangedEvent } from "../Events/SellerRoleLevelChange.event.js";
 import { AdminRoleLevelChangedEvent } from "../Events/AdminRoleLevelChange.event.js";
+import { InvalidRoleTransitionException } from "../Exceptions/InvalidRoleTransition.exception.js";
 
 
 
@@ -114,6 +115,12 @@ class UserTemp extends AggregateRoot {
         this.username = Username.create(username);
         this.password = await Password.create(password);
 
+        this.touch();
+    }
+
+    clearCredentials(): void {
+        this.username = null;
+        this.password = null;
         this.touch();
     }
     private touch() {
@@ -471,8 +478,20 @@ class UserTemp extends AggregateRoot {
         );
     }
     //role
-    changeRole(newRole: string, changedBy: UserTemp): void {
-        this.ensureCanBeModified()
+    promoteRole(newRole: string, changedBy: UserTemp): void {
+        const currentRole = this.role.getValue();
+        const nextRole = RoleVO.create(newRole).getValue();
+        if (![UserRole.USER, UserRole.CUSTOMER].includes(currentRole)
+            || ![UserRole.SELLER, UserRole.ADMIN, UserRole.SUPPORT].includes(nextRole)) {
+            throw new InvalidRoleTransitionException(
+                'Only USER or CUSTOMER accounts can use the promotion flow to become SELLER, ADMIN, or SUPPORT.',
+            );
+        }
+        this.changeRole(newRole, changedBy, true);
+    }
+
+    changeRole(newRole: string, changedBy: UserTemp, allowCustomerPromotion = false): void {
+        this.ensureCanBeModified();
         const roleVO = RoleVO.create(newRole);
         if (this.role.equals(roleVO)) {
             throw new RoleSameAsOldException();
@@ -482,26 +501,40 @@ class UserTemp extends AggregateRoot {
             throw new CannotChangeOwnRoleException();
         }
 
-        // Admin accounts are protected by the existing AdminLevel hierarchy.
-        // Only a developer or an OWNER admin may promote/demote admin accounts
-        // or assign the ADMIN base role.
         const actorRole = changedBy.role.getValue();
         const targetRole = this.role.getValue();
+        const nextRole = roleVO.getValue();
+
+        if (nextRole === UserRole.USER) {
+            throw new InvalidRoleTransitionException('No account can be changed to USER.');
+        }
+        if (targetRole === UserRole.USER && !allowCustomerPromotion) {
+            throw new InvalidRoleTransitionException('USER accounts must complete customer registration or use the promotion flow.');
+        }
+        if (targetRole === UserRole.CUSTOMER && nextRole !== UserRole.CUSTOMER && !allowCustomerPromotion) {
+            throw new InvalidRoleTransitionException('CUSTOMER accounts must use /promote to become SELLER, ADMIN, or SUPPORT.');
+        }
+
+        const protectedRoles = [UserRole.ADMIN, UserRole.SUPPORT];
         if (actorRole !== UserRole.DEVELOPER
-            && (targetRole === UserRole.ADMIN || roleVO.getValue() === UserRole.ADMIN)) {
-            if (actorRole !== UserRole.ADMIN
-                || changedBy.getAdminLevel() !== AdminLevel.OWNER) {
+            && (protectedRoles.includes(targetRole) || protectedRoles.includes(nextRole))) {
+            if (actorRole !== UserRole.ADMIN || changedBy.getAdminLevel() !== AdminLevel.OWNER) {
                 throw new InsufficientPermissionsException();
             }
-            if (this.adminLevel === AdminLevel.OWNER) {
+            if (targetRole === UserRole.ADMIN && this.adminLevel === AdminLevel.OWNER) {
                 throw new InsufficientPermissionsException();
             }
         }
 
-        const oldRole = this.role.getValue();
-        const nextRole = roleVO.getValue();
-        // Keep historical role levels. Initialize only the level introduced by
-        // the new role; never reset customer/seller levels on later promotions.
+        const requiresCredentials = [UserRole.SELLER, UserRole.ADMIN, UserRole.SUPPORT].includes(nextRole);
+        if ((this.username === null) !== (this.password === null)) {
+            throw new InvalidRoleTransitionException('The target account has incomplete login credentials and must be reviewed.');
+        }
+        if (requiresCredentials && (!this.username || !this.password)) {
+            throw new InvalidRoleTransitionException('A username and password are required for SELLER, ADMIN, and SUPPORT accounts.');
+        }
+
+        const oldRole = targetRole;
         if ((nextRole === UserRole.CUSTOMER || nextRole === UserRole.SELLER || nextRole === UserRole.SUPPORT)
             && this.customerLevel === null) this.customerLevel = CustomerLevel.NEW;
         if (nextRole === UserRole.SELLER && this.sellerLevel === null) this.sellerLevel = SellerLevel.NEW;
@@ -511,10 +544,14 @@ class UserTemp extends AggregateRoot {
             if (this.adminLevel === null) this.adminLevel = AdminLevel.TRAINEE;
         }
         if (nextRole === UserRole.DEVELOPER && this.developerLevel === null) this.developerLevel = DeveloperLevel.DEBUGGER;
-        this.role = roleVO;
-        this.updatedAt = new Date();
 
-        this.addEvent(new RoleChangedEvent(this.id.getValue(), oldRole, newRole));
+        this.role = roleVO;
+        if (nextRole === UserRole.CUSTOMER) {
+            this.username = null;
+            this.password = null;
+        }
+        this.touch();
+        this.addEvent(new RoleChangedEvent(this.id.getValue(), oldRole, nextRole));
     }
     //output
     getId(): UserId {

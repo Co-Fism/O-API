@@ -1,23 +1,26 @@
-import { IsEnum, IsNotEmpty } from 'class-validator';
+import { IsIn, IsNotEmpty } from 'class-validator';
 import { UserRole } from '../../Domain/Enums/Role.enum.js';
 import { ApiProperty } from '@nestjs/swagger';
 
-// Seller/Admin/Developer promotions use the dedicated /promote endpoint.
+// CUSTOMER -> privileged role promotions use /promote. USER and DEVELOPER
+// are intentionally excluded: USER registration and DEVELOPER management
+// have dedicated security rules.
 const AllowedRolesForChange: UserRole[] = [
-    UserRole.USER,
     UserRole.CUSTOMER,
+    UserRole.SELLER,
+    UserRole.ADMIN,
     UserRole.SUPPORT,
     UserRole.BOT,
 ];
 
 class ChangeRoleDto {
     @ApiProperty({
-        description: 'New basic role. SELLER/ADMIN promotions must use /promote.',
+        description: 'New role. CUSTOMER promotions to SELLER/ADMIN/SUPPORT must use /promote.',
         example: UserRole.CUSTOMER,
         enum: AllowedRolesForChange,
     })
     @IsNotEmpty()
-    @IsEnum(AllowedRolesForChange)
+    @IsIn(AllowedRolesForChange, { message: `newRole must be one of: ${AllowedRolesForChange.join(', ')}.` })
     newRole!: UserRole;
 }
 export { ChangeRoleDto };

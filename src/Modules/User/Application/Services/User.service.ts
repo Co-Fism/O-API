@@ -220,13 +220,13 @@ class UserService {
         if (!admin.getRole().canManageUsers()) throw new ForbiddenException();
 
         const targetRole = targetUser.getRole().getValue();
-        if (![UserRole.USER, UserRole.CUSTOMER, UserRole.SELLER].includes(targetRole)) {
-            throw new BadRequestException('Only USER, CUSTOMER, or SELLER accounts can be promoted.');
+        if (![UserRole.USER, UserRole.CUSTOMER].includes(targetRole)) {
+            throw new BadRequestException('Only USER or CUSTOMER accounts can use the promotion endpoint. Existing SELLER, ADMIN, and SUPPORT accounts must use change-role.');
         }
 
-        // Only a developer or an OWNER admin may create another admin account.
-        if (dto.newRole === UserRole.ADMIN && !isDeveloper && !isAdminOwner) {
-            throw new ForbiddenException();
+        // ADMIN and SUPPORT are high-rank roles: only a developer or OWNER admin may assign them.
+        if ([UserRole.ADMIN, UserRole.SUPPORT].includes(dto.newRole as UserRole) && !isDeveloper && !isAdminOwner) {
+            throw new ForbiddenException('Only a developer or OWNER admin may promote an account to ADMIN or SUPPORT.');
         }
 
         const hasUsername = targetUser.getUsername() !== null;
@@ -251,7 +251,7 @@ class UserService {
             }
             await targetUser.assignCredentials(username.getValue(), dto.password);
         }
-        targetUser.changeRole(dto.newRole, admin);
+        targetUser.promoteRole(dto.newRole, admin);
 
         await this.userRepository.save(targetUser);
         this.publishEvents(targetUser);
@@ -331,6 +331,13 @@ class UserService {
         const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
         if (!admin || !targetUser) throw new UserNotFoundException();
 
+        const currentRole = targetUser.getRole().getValue();
+        if (currentRole === UserRole.USER) {
+            throw new BadRequestException('USER accounts must complete register-customer before an administrator can change their role.');
+        }
+        if (currentRole === UserRole.CUSTOMER && dto.newRole !== UserRole.CUSTOMER) {
+            throw new BadRequestException('Promotion from CUSTOMER must use the /promote endpoint.');
+        }
         targetUser.changeRole(dto.newRole, admin);
         await this.userRepository.save(targetUser);
         this.publishEvents(targetUser);

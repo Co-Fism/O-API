@@ -1,14 +1,23 @@
-import { Body, Controller, Post, Inject } from '@nestjs/common';
+import { Body, Controller, Post, Inject, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { AuthService } from '../Services/Auth.service.js';
 import { RequestOtpDto } from '../Dtos/RequestOtp.dto.js';
 import { VerifyOtpDto } from '../Dtos/VerifyOtp.dto.js';
+import { JwtAuthGuard } from '../../../../Shared/Guards/JwtAuth.guard.js';
+import { GetUser } from '../../../../Shared/Decorators/GetUser.decorator.js';
+import { RevocableJwtPayload } from '../../../../Shared/Security/TokenRevocation.service.js';
 
 @ApiTags('Auth')
 @Controller('auth')
 export class AuthController {
     constructor(@Inject(AuthService) private readonly authService: AuthService) {}
+
+    @UseGuards(JwtAuthGuard)
+    @Post('logout')
+    async logout(@GetUser() payload: RevocableJwtPayload) {
+        return this.authService.logout(payload);
+    }
 
     // otp
     @ApiOperation({ summary: 'Request OTP for login/register' })

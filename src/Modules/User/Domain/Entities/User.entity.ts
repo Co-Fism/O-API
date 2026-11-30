@@ -75,10 +75,10 @@ class UserTemp extends AggregateRoot {
         let adminLevel: AdminLevel | null = null;
         let developerLevel: DeveloperLevel | null = null;
 
-        if (role === UserRole.CUSTOMER || role === UserRole.SELLER || role === UserRole.SUPPORT) {
+        if ([UserRole.CUSTOMER, UserRole.SELLER, UserRole.ADMIN, UserRole.SUPPORT].includes(role)) {
             customerLevel = CustomerLevel.NEW;
         }
-        if (role === UserRole.SELLER) sellerLevel = SellerLevel.NEW;
+        if ([UserRole.SELLER, UserRole.ADMIN].includes(role)) sellerLevel = SellerLevel.NEW;
         if (role === UserRole.ADMIN) adminLevel = AdminLevel.TRAINEE;
         if (role === UserRole.DEVELOPER) developerLevel = DeveloperLevel.DEBUGGER;
         const user = new UserTemp(
@@ -487,7 +487,11 @@ class UserTemp extends AggregateRoot {
         if ((nextRole === UserRole.CUSTOMER || nextRole === UserRole.SELLER || nextRole === UserRole.SUPPORT)
             && this.customerLevel === null) this.customerLevel = CustomerLevel.NEW;
         if (nextRole === UserRole.SELLER && this.sellerLevel === null) this.sellerLevel = SellerLevel.NEW;
-        if (nextRole === UserRole.ADMIN && this.adminLevel === null) this.adminLevel = AdminLevel.TRAINEE;
+        if (nextRole === UserRole.ADMIN) {
+            if (this.customerLevel === null) this.customerLevel = CustomerLevel.NEW;
+            if (this.sellerLevel === null) this.sellerLevel = SellerLevel.NEW;
+            if (this.adminLevel === null) this.adminLevel = AdminLevel.TRAINEE;
+        }
         if (nextRole === UserRole.DEVELOPER && this.developerLevel === null) this.developerLevel = DeveloperLevel.DEBUGGER;
         this.role = roleVO;
         this.updatedAt = new Date();

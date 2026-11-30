@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { createHash, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
@@ -298,7 +298,10 @@ class UserService {
                 // Revoke first: if Redis is unavailable, do not persist a status change
                 // while leaving old credentials usable.
                 await this.revokeUserSessions(targetUserId, 'Account status changed to ' + dto.status, actorId);
-                await this.userRepository.save(targetUser);
+                const persisted = await this.userRepository.saveStatusChange(targetUser, previousStatus);
+                if (!persisted) {
+                    throw new ConflictException('Account status changed concurrently. Reload the account and retry.');
+                }
                 this.publishEvents(targetUser);
 
                 this.securityLogger.statusChanged({

@@ -48,7 +48,7 @@ import { InvalidRoleTransitionException } from "../Exceptions/InvalidRoleTransit
 
 
 
-class UserTemp extends AggregateRoot {
+export class UserTemp extends AggregateRoot {
 
     private constructor(
         private id: UserId,
@@ -516,15 +516,45 @@ class UserTemp extends AggregateRoot {
         }
 
         const protectedRoles = [UserRole.ADMIN, UserRole.SUPPORT];
-        if (actorRole !== UserRole.DEVELOPER
-            && (protectedRoles.includes(targetRole) || protectedRoles.includes(nextRole))) {
-            if (actorRole !== UserRole.ADMIN || changedBy.getAdminLevel() !== AdminLevel.OWNER) {
-                throw new InsufficientPermissionsException();
-            }
-            if (targetRole === UserRole.ADMIN && this.adminLevel === AdminLevel.OWNER) {
-                throw new InsufficientPermissionsException();
-            }
+
+if (actorRole !== UserRole.DEVELOPER) {
+    if (protectedRoles.includes(targetRole) || protectedRoles.includes(nextRole)) {
+        if (actorRole !== UserRole.ADMIN) {
+            throw new InsufficientPermissionsException();
         }
+    }
+}
+
+// Admin hierarchy applies only to ADMIN accounts.
+if (actorRole === UserRole.ADMIN) {
+    const actorLevel = changedBy.getAdminLevel();
+
+    if (!actorLevel) {
+        throw new InsufficientPermissionsException();
+    }
+
+    const levels = Object.values(AdminLevel);
+    const actorIndex = levels.indexOf(actorLevel);
+
+    if (targetRole === UserRole.ADMIN) {
+        const targetIndex = this.adminLevel
+            ? levels.indexOf(this.adminLevel)
+            : -1;
+
+        if (targetIndex === -1 || actorIndex <= targetIndex) {
+            throw new InsufficientPermissionsException();
+        }
+    }
+
+    if (nextRole === UserRole.ADMIN) {
+        const assignedLevel = this.adminLevel ?? AdminLevel.TRAINEE;
+        const assignedIndex = levels.indexOf(assignedLevel);
+
+        if (assignedIndex === -1 || actorIndex <= assignedIndex) {
+            throw new InsufficientPermissionsException();
+        }
+    }
+}
 
         const requiresCredentials = [UserRole.SELLER, UserRole.ADMIN, UserRole.SUPPORT].includes(nextRole);
         if ((this.username === null) !== (this.password === null)) {
@@ -601,4 +631,3 @@ class UserTemp extends AggregateRoot {
     }
 
 }
-export { UserTemp }

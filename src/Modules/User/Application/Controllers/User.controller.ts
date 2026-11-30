@@ -32,7 +32,7 @@ class UserController {
 
     // profile
     @UseGuards(JwtAuthGuard)
-
+    @Throttle({ short: { limit: 20, ttl: 60000 } })
     @Get('me')
     async getProfile(@GetUser('sub') userId: string) {
         return this.userService.getProfile(userId);
@@ -153,6 +153,7 @@ class UserController {
         return this.userService.blockUser(adminId, targetUserId, reason);
     }
     // admin
+    @Throttle({ short: { limit: 5, ttl: 60000 } })
     @ApiOperation({ summary: 'Change user level (Customer/Seller/Admin)' })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT)

@@ -12,7 +12,11 @@ export class IdempotencyService {
             throw new ConflictException('A valid Idempotency-Key header (8-128 characters) is required.');
         }
 
-        const digest = createHash('sha256').update(JSON.stringify(fingerprint)).digest('hex');
+        const serializedFingerprint = JSON.stringify(fingerprint);
+        if (serializedFingerprint === undefined) {
+            throw new ConflictException('Request fingerprint cannot be serialized.');
+        }
+        const digest = createHash('sha256').update(serializedFingerprint).digest('hex');
         const cacheKey = `idempotency:result:${scope}:${key}`;
         const lockKey = `idempotency:lock:${scope}:${key}`;
 

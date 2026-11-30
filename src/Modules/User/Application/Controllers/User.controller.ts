@@ -83,7 +83,7 @@ class UserController {
     // admin
     @Throttle({ short: { limit: 5, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
-    @Roles(UserRole.ADMIN)
+    @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
     @Patch('admin/:id/promote')
     async promoteUser(
         @GetUser('sub') adminId: string,

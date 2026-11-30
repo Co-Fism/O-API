@@ -217,8 +217,8 @@ class UserService {
         if (!admin.getRole().canManageUsers()) throw new ForbiddenException();
 
         const targetRole = targetUser.getRole().getValue();
-        if (targetRole !== UserRole.USER && targetRole !== UserRole.CUSTOMER) {
-            throw new BadRequestException('Only normal users and customers can be promoted.');
+        if (![UserRole.USER, UserRole.CUSTOMER, UserRole.SELLER].includes(targetRole)) {
+            throw new BadRequestException('Only USER, CUSTOMER, or SELLER accounts can be promoted.');
         }
 
         // Only a developer or an OWNER admin may create another admin account.
@@ -283,7 +283,6 @@ class UserService {
             dto.customerLevel !== undefined,
             dto.sellerLevel !== undefined,
             dto.adminLevel !== undefined,
-            dto.developerLevel !== undefined,
         ].filter(Boolean).length;
         if (supplied !== 1) {
             throw new BadRequestException('Provide exactly one level field.');
@@ -304,8 +303,6 @@ class UserService {
                 throw new BadRequestException('adminLevel can only be changed by an admin/developer for an ADMIN account.');
             }
             targetUser.changeAdminLevel(dto.adminLevel, admin);
-        } else {
-            throw new BadRequestException('developerLevel cannot be changed through this endpoint.');
         }
 
         await this.userRepository.save(targetUser);

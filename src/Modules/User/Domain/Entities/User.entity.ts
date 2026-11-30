@@ -314,7 +314,7 @@ export class UserTemp extends AggregateRoot {
             if (currentStatus !== UserStatus.ACTIVE || nextStatus !== UserStatus.SUSPENDED) {
                 throw new InsufficientPermissionsException();
             }
-            if ([UserRole.ADMIN, UserRole.DEVELOPER, UserRole.SUPPORT].includes(this.role.getValue())) {
+            if ([UserRole.ADMIN, UserRole.DEVELOPER, UserRole.SUPPORT, UserRole.BOT].includes(this.role.getValue())) {
                 throw new InsufficientPermissionsException();
             }
         } else if (actorRole === UserRole.ADMIN || actorRole === UserRole.DEVELOPER) {

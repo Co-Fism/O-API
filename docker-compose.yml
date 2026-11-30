@@ -24,15 +24,16 @@ services:
     ports:
       - "3000:3000"
     environment:
-      # env
-      - NODE_ENV=production
+      # Local development settings
+      - NODE_ENV=development
+      - OTP_MOCK_ENABLED=true
       - PORT=3000
       # database
       - MONGO_URI=mongodb://mongodb:27017/shop_db
       - REDIS_HOST=redis
       - REDIS_PORT=6379
-      # jwt
-      - JWT_SECRET=my_super_secret_key_1234567890_abcdefghijklmnop
+      # jwt (provide JWT_SECRET in the local .env file)
+      - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET in .env}
       - JWT_EXPIRES_IN=1d
     depends_on:
       - mongodb

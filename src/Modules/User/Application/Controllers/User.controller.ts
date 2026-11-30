@@ -9,6 +9,7 @@ import { RegisterCustomerDto } from '../Dtos/RegisterCustomer.dto.js';
 import { CheckLoginIdentifierDto } from '../Dtos/CheckLoginIdentifier.dto.js';
 import { PromoteUserDto } from '../Dtos/PromoteUser.dto.js';
 import { UpdateUserDto } from '../Dtos/UpdateUser.dto.js';
+import { ChangeEmailDto } from '../Dtos/ChangeEmail.dto.js';
 import { ChangePasswordDto } from '../Dtos/ChangePassword.dto.js';
 import { ChangeRoleDto } from '../Dtos/ChangeRole.dto.js';
 import { JwtAuthGuard } from '../../../../Shared/Guards/JwtAuth.guard.js';
@@ -95,13 +96,34 @@ class UserController {
     // profile
     @Throttle({ short: { limit: 10, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
-    @Roles(UserRole.ADMIN, UserRole.SELLER)
+    @Roles(UserRole.ADMIN, UserRole.SELLER, UserRole.CUSTOMER, UserRole.USER)
     @Patch('me')
     async updateProfile(
         @GetUser('sub') userId: string,
         @Body() dto: UpdateUserDto
     ) {
         return this.userService.updateProfile(userId, dto);
+    }
+
+    // Request phone OTP for passwordless email changes
+    @Throttle({ short: { limit: 3, ttl: 60000 } })
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles(UserRole.ADMIN, UserRole.SELLER, UserRole.CUSTOMER, UserRole.USER)
+    @Post('me/email/otp')
+    async requestEmailChangeOtp(@GetUser('sub') userId: string) {
+        return this.userService.requestEmailChangeOtp(userId);
+    }
+
+    // profile
+    @Throttle({ short: { limit: 5, ttl: 60000 } })
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles(UserRole.ADMIN, UserRole.SELLER, UserRole.CUSTOMER, UserRole.USER)
+    @Patch('me/email')
+    async changeEmail(
+        @GetUser('sub') userId: string,
+        @Body() dto: ChangeEmailDto
+    ) {
+        return this.userService.changeEmail(userId, dto);
     }
 
     // profile

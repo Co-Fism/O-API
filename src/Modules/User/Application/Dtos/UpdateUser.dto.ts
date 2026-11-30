@@ -14,5 +14,6 @@ class UpdateUserDto {
     @MinLength(3)
     @MaxLength(100)
     fullname?: string
+
 }
 export { UpdateUserDto }

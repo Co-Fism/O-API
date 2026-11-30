@@ -133,6 +133,16 @@ This opens the interactive **Swagger UI**, where you can explore and test the av
 - **Support**: Support ticket creation, ticket management, and real-time communication.
 - **WebSocket**: Real-time communication infrastructure for supported application modules.
 
+### Local OTP Mock for Email Changes
+
+Passwordless accounts can test email changes without an SMS provider in local development:
+
+1. Set `NODE_ENV=development` and `OTP_MOCK_ENABLED=true` in your local `.env` file.
+2. Sign in as a passwordless user and call `POST /users/me/email/otp` with the JWT bearer token.
+3. Copy the returned `mockCode` and submit it with `newEmail` and `otpCode` to `PATCH /users/me/email`.
+
+The mock code expires after 5 minutes, requests are limited by a 2-minute cooldown, and at most 5 verification attempts are allowed. The code is returned only by the explicit local mock; production requests are rejected until a real SMS provider is configured. Do not enable this flag in production.
+
 ### Real-Time Communication
 
 O-API includes a WebSocket system powered by Socket.IO.

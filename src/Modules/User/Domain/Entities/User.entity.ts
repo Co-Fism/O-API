@@ -26,10 +26,6 @@ import { InsufficientPermissionsException } from "../Exceptions/InsufficientPerm
 import { CannotChangeOwnRoleException } from "../Exceptions/CannotChangeOwnRole.exception.js";
 import { RoleChangedEvent } from "../Events/RoleChange.event.js";
 import { CannotBlockYourselfException } from "../Exceptions/CannotBlockYourself.exception.js";
-import { UserActivatedEvent } from "../Events/UserActivate.event.js";
-import { UserBlockedEvent } from "../Events/UserBlock.event.js";
-import { UserUnblockedEvent } from "../Events/UserUnblock.event.js";
-import { UserSuspendedEvent } from "../Events/UserSuspend.event.js";
 import { UserSoftDeletedEvent } from "../Events/UserSoftDelete.event.js";
 import { UserCannotBeModifiedException } from "../Exceptions/UserCannotBeModified.exception.js";
 import { UserNotDeletedException } from "../Exceptions/UserNotDelete.exception.js";
@@ -45,6 +41,7 @@ import { CustomerRoleLevelChangedEvent } from "../Events/CustomerRoleLevelChange
 import { SellerRoleLevelChangedEvent } from "../Events/SellerRoleLevelChange.event.js";
 import { AdminRoleLevelChangedEvent } from "../Events/AdminRoleLevelChange.event.js";
 import { InvalidRoleTransitionException } from "../Exceptions/InvalidRoleTransition.exception.js";
+import { UserStatusChangedEvent } from "../Events/UserStatusChanged.event.js";
 
 
 
@@ -286,54 +283,75 @@ export class UserTemp extends AggregateRoot {
         this.updatedAt = new Date();
         this.addEvent(new PhoneNumberChangedEvent(this.id.getValue(), oldPhone, newPhone));
     }
-    //status
-    //active
-    activate(activatedBy?: UserTemp): void {
+    // Account status changes are centrally authorized and always produce one domain event.
+    changeStatus(nextStatus: UserStatus, reason: string | undefined, actor: UserTemp): void {
+        const actorRole = actor.role.getValue();
+        const currentStatus = this.status.getValue();
 
-        if (activatedBy && !activatedBy.role.canManageUsers()) {
+        if (!actor.role.canManageAccountStatus()) {
             throw new InsufficientPermissionsException();
         }
-        this.status = this.status.transitionTo(UserStatus.ACTIVE);
-        this.updatedAt = new Date();
+        if (this.isSelf(actor)) {
+            throw new CannotBlockYourselfException();
+        }
 
-        this.addEvent(new UserActivatedEvent(this.id.getValue()));
+        if (nextStatus === UserStatus.BLOCKED || nextStatus === UserStatus.SUSPENDED) {
+            if (!reason || !reason.trim()) {
+                throw new InvalidRoleTransitionException('STATUS_REASON_REQUIRED');
+            }
+            if (reason.trim().length > 500) {
+                throw new InvalidRoleTransitionException('STATUS_REASON_TOO_LONG');
+            }
+        }
+
+        if (actorRole === UserRole.BOT) {
+            if (currentStatus !== UserStatus.PENDING || nextStatus !== UserStatus.ACTIVE
+                || ![UserRole.USER, UserRole.CUSTOMER].includes(this.role.getValue())) {
+                throw new InsufficientPermissionsException();
+            }
+        } else if (actorRole === UserRole.SUPPORT) {
+            if (currentStatus !== UserStatus.ACTIVE || nextStatus !== UserStatus.SUSPENDED) {
+                throw new InsufficientPermissionsException();
+            }
+            if ([UserRole.ADMIN, UserRole.DEVELOPER, UserRole.SUPPORT, UserRole.BOT].includes(this.role.getValue())) {
+                throw new InsufficientPermissionsException();
+            }
+        } else if (actorRole === UserRole.ADMIN || actorRole === UserRole.DEVELOPER) {
+            this.ensureActorCanManageThis(actor);
+        } else {
+            throw new InsufficientPermissionsException();
+        }
+
+        const previousStatus = currentStatus;
+        this.status = this.status.transitionTo(nextStatus);
+        this.touch();
+        this.addEvent(new UserStatusChangedEvent(
+            this.id.toString(),
+            actor.id.toString(),
+            actorRole,
+            previousStatus,
+            nextStatus,
+            reason?.trim() || null,
+        ));
     }
-    //block
+
+    //status
+    activate(activatedBy: UserTemp): void {
+        this.changeStatus(UserStatus.ACTIVE, undefined, activatedBy);
+    }
+
     block(reason: string, blockedBy: UserTemp): void {
-
-        this.ensureActorCanManageThis(blockedBy);
-
-        if (this.id.equals(blockedBy.id)) {
-            throw new CannotBlockYourselfException();
-        }
-        this.status = this.status.transitionTo(UserStatus.BLOCKED);
-        this.updatedAt = new Date();
-        this.addEvent(new UserBlockedEvent(this.id.getValue(), reason));
+        this.changeStatus(UserStatus.BLOCKED, reason, blockedBy);
     }
-    //unblock
+
     unblock(unblockedBy: UserTemp): void {
-
-        this.ensureActorCanManageThis(unblockedBy);
-        if (this.id.equals(unblockedBy.id)) {
-            throw new CannotBlockYourselfException();
-        }
-        this.status = this.status.transitionTo(UserStatus.ACTIVE);
-        this.updatedAt = new Date();
-        this.addEvent(new UserUnblockedEvent(this.id.getValue()));
+        this.changeStatus(UserStatus.ACTIVE, undefined, unblockedBy);
     }
-    //sus
+
     suspend(reason: string, suspendedBy: UserTemp): void {
-
-        this.ensureActorCanManageThis(suspendedBy);
-        if (this.id.equals(suspendedBy.id)) {
-            throw new CannotBlockYourselfException();
-        }
-
-        this.status = this.status.transitionTo(UserStatus.SUSPENDED);
-        this.updatedAt = new Date();
-
-        this.addEvent(new UserSuspendedEvent(this.id.getValue(), reason));
+        this.changeStatus(UserStatus.SUSPENDED, reason, suspendedBy);
     }
+
     upgradeCustomerLevel(newLevel: CustomerLevel, changedBy: UserTemp): void {
         this.ensureCanBeModified();
         if (this.isSelf(changedBy)) {

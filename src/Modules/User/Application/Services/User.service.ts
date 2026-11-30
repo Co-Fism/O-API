@@ -1,5 +1,5 @@
-import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
-import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { createHash, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
 import { IUserRepository } from '../../Domain/Repositories/User.repository.interface.js';
@@ -14,7 +14,6 @@ import { PromoteUserDto } from '../Dtos/PromoteUser.dto.js';
 import { LoginWithEmailPassword } from '../Dtos/LoginUserWithEmailPassword.dto.js';
 import { LoginWithPhonePasswordDto } from '../Dtos/LoginUserWithPhonenumberPassword.dto.js';
 import { LoginWithUsernamePasswordDto } from '../Dtos/LoginUserWithUsernamePassword.dto.js';
-import { ActivateUserDto } from '../Dtos/ActivateUser.dto.js';
 import { UpdateUserDto } from '../Dtos/UpdateUser.dto.js';
 import { ChangeEmailDto } from '../Dtos/ChangeEmail.dto.js';
 import { ChangePasswordDto } from '../Dtos/ChangePassword.dto.js';
@@ -33,12 +32,16 @@ import { UserId } from '../../Domain/ValueObjects/UserId.vo.js';
 import { EmailErrorReason, InvalidEmailException } from '../../Domain/Exceptions/Email.exception.js';
 import { InvalidUsernameException, UsernameErrorReason } from '../../Domain/Exceptions/Username.exception.js';
 import { InvalidPhonenumberException, PhonenumberErrorReason } from '../../Domain/Exceptions/Phonenumber.exception.js';
-import { UserNotFoundExceptionEP } from '../../Domain/Exceptions/UserNotFoundExceptionEP.exception.js';
 import { UserNotFoundException } from '../../Domain/Exceptions/UserNotFound.exception.js';
 
 import { Redis } from 'ioredis';
 import { InsufficientPermissionsException } from '../../Domain/Exceptions/InsufficientPermissions.exception.js';
 import { ChangeUserLevelDto } from '../Dtos/ChangeUserLevel.dto.js';
+import { ChangeUserStatusDto } from '../Dtos/ChangeUserStatus.dto.js';
+import { UserStatus } from '../../Domain/Enums/Status.enum.js';
+import { IdempotencyService } from '../../../../Shared/Security/Idempotency.service.js';
+import { TokenRevocationService } from '../../../../Shared/Security/TokenRevocation.service.js';
+import { AccountSecurityLogger } from '../../../../Shared/Security/AccountSecurityLogger.service.js';
 
 @Injectable()
 class UserService {
@@ -49,6 +52,9 @@ class UserService {
         private readonly redis: Redis,
         private readonly eventEmitter: EventEmitter2,
         private readonly jwtService: JwtService,
+        private readonly idempotency: IdempotencyService,
+        private readonly tokenRevocation: TokenRevocationService,
+        private readonly securityLogger: AccountSecurityLogger,
     ) { }
 
     // helper
@@ -58,6 +64,16 @@ class UserService {
             this.eventEmitter.emit(event.constructor.name, event);
         }
         user.clearEvents();
+    }
+
+    private async revokeUserSessions(userId: string, reason: string, actorId?: string): Promise<void> {
+        await this.tokenRevocation.revokeAllUserTokens(userId);
+        this.securityLogger.tokensRevoked({
+            userId,
+            scope: 'all',
+            ...(actorId ? { actorId } : {}),
+            reason,
+        });
     }
 
     // register
@@ -112,9 +128,12 @@ class UserService {
         user.completeCustomerRegistration(dto.fullName, dto.email);
         await this.userRepository.save(user);
         this.publishEvents(user);
+        const userIdValue = user.getId().toString();
         const accessToken = await this.jwtService.signAsync({
-            sub: user.getId().toString(),
+            sub: userIdValue,
             role: UserRole.CUSTOMER,
+            jti: randomUUID(),
+            ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
         });
         return { accessToken, user: UserResponseMapper.toResponse(user) };
     }
@@ -157,7 +176,7 @@ class UserService {
             throw new UnauthorizedException('Invalid credentials');
         }
         const userRole = user.getRole().getValue();
-        if (userRole === UserRole.ADMIN || userRole === UserRole.SELLER) {
+        if (userRole === UserRole.ADMIN || userRole === UserRole.SELLER || userRole === UserRole.SUPPORT || userRole === UserRole.DEVELOPER) {
             const isOtpVerified = await this.redis.get(`otp_verified:${user.getId().toString()}`);
 
             if (!isOtpVerified) {
@@ -170,9 +189,12 @@ class UserService {
             throw new UnauthorizedException('Your account is not active. Please contact support.');
         }
 
+        const userIdValue = user.getId().toString();
         const payload = {
-            sub: user.getId().toString(),
-            role: user.getRole().getValue()
+            sub: userIdValue,
+            role: user.getRole().getValue(),
+            jti: randomUUID(),
+            ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
         };
         const accessToken = await this.jwtService.signAsync(payload);
         return {
@@ -253,33 +275,64 @@ class UserService {
         }
         targetUser.promoteRole(dto.newRole, admin);
 
+        await this.revokeUserSessions(targetUserId, 'Account promoted to ' + dto.newRole, adminId);
         await this.userRepository.save(targetUser);
         this.publishEvents(targetUser);
         return UserResponseMapper.toResponse(targetUser);
     }
 
-    // admin
-    async blockUser(adminId: string, targetUserId: string, reason: string): Promise<UserResponseDto> {
-        const admin = await this.userRepository.findById(UserId.createFromPlain(adminId));
-        const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
-        if (!admin || !targetUser) throw new UserNotFoundException();
+    // Account status changes are idempotent and revoke all previously issued sessions.
+    async changeAccountStatus(actorId: string, targetUserId: string, dto: ChangeUserStatusDto, idempotencyKey: string): Promise<UserResponseDto> {
+        return this.idempotency.execute(
+            'account-status:' + actorId,
+            idempotencyKey,
+            { actorId, targetUserId, status: dto.status, reason: dto.reason?.trim() || null },
+            async () => {
+                const actor = await this.userRepository.findById(UserId.createFromPlain(actorId));
+                const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
+                if (!actor || !targetUser) throw new UserNotFoundException();
 
-        targetUser.block(reason, admin);
-        await this.userRepository.save(targetUser);
-        this.publishEvents(targetUser);
-        return UserResponseMapper.toResponse(targetUser);
+                const previousStatus = targetUser.getStatus().getValue();
+                try {
+                    targetUser.changeStatus(dto.status, dto.reason, actor);
+                } catch (error) {
+                    this.securityLogger.securityFailure('account.status.rejected', {
+                        actorId,
+                        targetUserId,
+                        requestedStatus: dto.status,
+                        actorRole: actor.getRole().getValue(),
+                    });
+                    throw error;
+                }
+                // Revoke first: if Redis is unavailable, do not persist a status change
+                // while leaving old credentials usable.
+                await this.revokeUserSessions(targetUserId, 'Account status changed to ' + dto.status, actorId);
+                const persisted = await this.userRepository.saveStatusChange(targetUser, previousStatus);
+                if (!persisted) {
+                    throw new ConflictException('Account status changed concurrently. Reload the account and retry.');
+                }
+                this.publishEvents(targetUser);
+
+                this.securityLogger.statusChanged({
+                    actorId,
+                    actorRole: actor.getRole().getValue(),
+                    targetUserId,
+                    previousStatus,
+                    newStatus: dto.status,
+                    reason: dto.reason?.trim() || '',
+                });
+                return UserResponseMapper.toResponse(targetUser);
+            },
+        );
     }
 
-    // admin
-    async unblockUser(adminId: string, targetUserId: string): Promise<UserResponseDto> {
-        const admin = await this.userRepository.findById(UserId.createFromPlain(adminId));
-        const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
-        if (!admin || !targetUser) throw new UserNotFoundException();
+    // Backward-compatible wrappers use the same policy and revocation path.
+    async blockUser(adminId: string, targetUserId: string, reason: string, idempotencyKey: string): Promise<UserResponseDto> {
+        return this.changeAccountStatus(adminId, targetUserId, { status: UserStatus.BLOCKED, reason }, idempotencyKey);
+    }
 
-        targetUser.unblock(admin);
-        await this.userRepository.save(targetUser);
-        this.publishEvents(targetUser);
-        return UserResponseMapper.toResponse(targetUser);
+    async unblockUser(adminId: string, targetUserId: string, idempotencyKey: string): Promise<UserResponseDto> {
+        return this.changeAccountStatus(adminId, targetUserId, { status: UserStatus.ACTIVE }, idempotencyKey);
     }
     //
     async changeUserLevel(adminId: string, targetUserId: string, dto: ChangeUserLevelDto): Promise<UserResponseDto> {
@@ -339,23 +392,10 @@ class UserService {
             throw new BadRequestException('Promotion from CUSTOMER must use the /promote endpoint.');
         }
         targetUser.changeRole(dto.newRole, admin);
+        await this.revokeUserSessions(targetUserId, 'Account role changed to ' + dto.newRole, adminId);
         await this.userRepository.save(targetUser);
         this.publishEvents(targetUser);
         return UserResponseMapper.toResponse(targetUser);
-    }
-
-    // profile
-    async activateUser(dto: ActivateUserDto): Promise<UserResponseDto> {
-        const emailVO = Email.create(dto.email);
-        const user = await this.userRepository.findByEmail(emailVO);
-
-        if (!user) {
-            throw new UserNotFoundExceptionEP(dto.email);
-        }
-        user.activate();
-        await this.userRepository.save(user);
-        this.publishEvents(user);
-        return UserResponseMapper.toResponse(user);
     }
 
     // profile
@@ -462,6 +502,7 @@ class UserService {
         }
 
         user.changeEmail(emailVO.getValue());
+        await this.revokeUserSessions(userId, 'Account email changed', userId);
         await this.userRepository.save(user);
         if (!currentPassword) {
             await this.redis.del(`email_change_otp:${userId}`, `email_change_otp:${userId}:attempts`);
@@ -478,6 +519,7 @@ class UserService {
         }
 
         await user.changePassword(dto.currentPassword, dto.newPassword);
+        await this.revokeUserSessions(userId, 'Account password changed', userId);
         await this.userRepository.save(user);
         this.publishEvents(user);
         return { message: 'Password changed successfully. Please log in again' };

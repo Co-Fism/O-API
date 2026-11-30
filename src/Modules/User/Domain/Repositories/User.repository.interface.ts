@@ -22,6 +22,8 @@ interface IUserRepository {
 
     save(user: UserTemp): Promise<void>;
 
+    saveStatusChange(user: UserTemp, expectedStatus: string): Promise<boolean>;
+
     delete(id: UserId): Promise<void>;
 
     softDelete(id: UserId): Promise<void>;

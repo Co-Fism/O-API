@@ -9,9 +9,9 @@ class StatusVO {
             UserStatus.DELETED,
         ],
         [UserStatus.ACTIVE]: [
-            UserStatus.PENDING,
             UserStatus.BLOCKED,
             UserStatus.SUSPENDED,
+            UserStatus.INACTIVE,
             UserStatus.DELETED,
         ],
         [UserStatus.BLOCKED]: [
@@ -20,13 +20,16 @@ class StatusVO {
         ],
         [UserStatus.SUSPENDED]: [
             UserStatus.ACTIVE,
+            UserStatus.BLOCKED,
             UserStatus.DELETED,
         ],
         [UserStatus.DELETED]: [
-            //never trans
+            // Restoration is handled only by the dedicated privileged restore operation.
+            UserStatus.ACTIVE,
         ],
         [UserStatus.INACTIVE]: [
-            UserStatus.ACTIVE
+            UserStatus.ACTIVE,
+            UserStatus.DELETED,
         ]
     };
     private constructor(private readonly value: UserStatus) { }

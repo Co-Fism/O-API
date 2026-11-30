@@ -51,15 +51,15 @@ class UserResponseDto {
     })
     status!: UserStatus;
 
-    @ApiProperty({ enum: CustomerLevel, example: CustomerLevel.NEW, nullable: true }) // add
+    @ApiProperty({ enum: CustomerLevel, example: CustomerLevel.NEW, required: false }) // add
     customerLevel?: CustomerLevel;
 
     // prop
-    @ApiProperty({ enum: SellerLevel, example: null, nullable: true }) // add
+    @ApiProperty({ enum: SellerLevel, required: false }) // add
     sellerLevel?: SellerLevel;
 
     // prop
-    @ApiProperty({ enum: AdminLevel, example: null, nullable: true }) // add
+    @ApiProperty({ enum: AdminLevel, required: false }) // add
     adminLevel?: AdminLevel;
 
     @ApiProperty({ enum: DeveloperLevel, required: false })

@@ -301,12 +301,13 @@ export class UserTemp extends AggregateRoot {
                 throw new InvalidRoleTransitionException('STATUS_REASON_REQUIRED');
             }
             if (reason.trim().length > 500) {
-                throw new InvalidRoleTransitionException('STATUS_REASON_REQUIRED');
+                throw new InvalidRoleTransitionException('STATUS_REASON_TOO_LONG');
             }
         }
 
         if (actorRole === UserRole.BOT) {
-            if (currentStatus !== UserStatus.PENDING || nextStatus !== UserStatus.ACTIVE) {
+            if (currentStatus !== UserStatus.PENDING || nextStatus !== UserStatus.ACTIVE
+                || ![UserRole.USER, UserRole.CUSTOMER].includes(this.role.getValue())) {
                 throw new InsufficientPermissionsException();
             }
         } else if (actorRole === UserRole.SUPPORT) {

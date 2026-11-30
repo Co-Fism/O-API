@@ -27,7 +27,8 @@ class RoleVO {
     }
 
     isCustomer(): boolean {
-        return this.value === UserRole.CUSTOMER;
+        // USER is retained as a legacy customer role for existing accounts.
+        return this.value === UserRole.CUSTOMER || this.value === UserRole.USER;
     }
 
     isSupport(): boolean {

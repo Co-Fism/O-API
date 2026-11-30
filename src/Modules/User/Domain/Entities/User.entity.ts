@@ -195,16 +195,10 @@ class UserTemp extends AggregateRoot {
             }
             const oldEmail = this.email.getValue();
             this.email = emailVO;
-            if (this.status.isActive()) {
-                this.status = this.status.transitionTo(UserStatus.PENDING);
-            }
             this.updatedAt = new Date();
             this.addEvent(new EmailChangedEvent(this.id.getValue(), oldEmail, emailVO.getValue()));
         } else {
             this.email = emailVO;
-            if (this.status.isActive()) {
-                this.status = this.status.transitionTo(UserStatus.PENDING);
-            }
             this.updatedAt = new Date();
             this.addEvent(new EmailChangedEvent(this.id.getValue(), null, emailVO.getValue()));
         }

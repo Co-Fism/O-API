@@ -15,6 +15,7 @@ import { LoginWithPhonePasswordDto } from '../Dtos/LoginUserWithPhonenumberPassw
 import { LoginWithUsernamePasswordDto } from '../Dtos/LoginUserWithUsernamePassword.dto.js';
 import { ActivateUserDto } from '../Dtos/ActivateUser.dto.js';
 import { UpdateUserDto } from '../Dtos/UpdateUser.dto.js';
+import { ChangeEmailDto } from '../Dtos/ChangeEmail.dto.js';
 import { ChangePasswordDto } from '../Dtos/ChangePassword.dto.js';
 import { ChangeRoleDto } from '../Dtos/ChangeRole.dto.js';
 import { UserResponseDto } from '../Dtos/UserResponse.dto.js';
@@ -320,10 +321,30 @@ class UserService {
         if (dto.fullname) {
             user.changeFullName(dto.fullname);
         }
-        if (dto.email !== undefined && dto.email !== null) {
-            const emailVO = Email.create(dto.email);
-            const currentEmail = user.getEmail();
-            if (!currentEmail?.equals(emailVO) && await this.userRepository.existsByEmail(emailVO)) {
+
+        await this.userRepository.save(user);
+        this.publishEvents(user);
+        return UserResponseMapper.toResponse(user);
+    }
+
+    // profile
+    async changeEmail(userId: string, dto: ChangeEmailDto): Promise<UserResponseDto> {
+        const user = await this.userRepository.findById(UserId.createFromPlain(userId));
+        if (!user) {
+            throw new UserNotFoundException(userId);
+        }
+
+        const currentPassword = user.getPassword();
+        if (!currentPassword || !(await currentPassword.compare(dto.password))) {
+            throw new UnauthorizedException('Invalid credentials.');
+        }
+
+        const emailVO = Email.create(dto.newEmail);
+        const currentEmail = user.getEmail();
+        if (currentEmail?.equals(emailVO)) {
+            user.changeEmail(emailVO.getValue());
+        } else {
+            if (await this.userRepository.existsByEmail(emailVO)) {
                 throw InvalidEmailException.ex(EmailErrorReason.EXISTS, emailVO.getValue());
             }
             user.changeEmail(emailVO.getValue());

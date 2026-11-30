@@ -38,6 +38,15 @@ class UserRepositoryImpl implements IUserRepository {
             { upsert: true }
         );
     }
+    async saveStatusChange(user: UserTemp, expectedStatus: string): Promise<boolean> {
+        const data = UserInfrastructureMapper.toPersistence(user);
+        const result = await this.userModel.updateOne(
+            { _id: user.getId().getValue(), status: expectedStatus },
+            { $set: data },
+        );
+        return result.modifiedCount === 1;
+    }
+
     async findById(id: UserId): Promise<UserTemp | null> {
         const doc = await this.userModel.findById(id.getValue());
         if (!doc) return null;

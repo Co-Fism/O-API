@@ -49,6 +49,12 @@ class RoleVO {
         return this.isAdmin() || this.isDeveloper() || this.isBot();
     }
 
+    canManageAccountStatus(): boolean {
+        return this.isAdmin() || this.isDeveloper()
+            || this.value === UserRole.BOT
+            || this.value === UserRole.SUPPORT;
+    }
+
     canCreateProduct(): boolean {
         return this.isAdmin() || this.isSeller();
     }

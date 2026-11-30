@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Injectable, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Inject, Injectable, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { UserService } from '../Services/User.service.js';
 // import { CreateUserDto } from '../Dtos/CreateUser.dto.js';
 // import { UserResponseDto } from '../Dtos/UserResponse.dto.js';
@@ -18,8 +18,9 @@ import { GetUser } from '../../../../Shared/Decorators/GetUser.decorator.js';
 import { Roles } from '../../../../Shared/Decorators/Roles.decorator.js';
 import { UserRole } from '../../Domain/Enums/Role.enum.js';
 import { Throttle } from '@nestjs/throttler';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ChangeUserLevelDto } from '../Dtos/ChangeUserLevel.dto.js';
+import { ChangeUserStatusDto } from '../Dtos/ChangeUserStatus.dto.js';
 @ApiTags('User')
 @ApiBearerAuth()
 @Controller('users')
@@ -140,17 +141,34 @@ class UserController {
         return this.userService.changePassword(userId, dto);
     }
 
+    // Account status management (all status changes require an idempotency key).
+    @Throttle({ short: { limit: 10, ttl: 60000 } })
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles(UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT, UserRole.SUPPORT)
+    @ApiOperation({ summary: 'Change account status with idempotent request handling' })
+    @ApiHeader({ name: 'Idempotency-Key', required: true, description: 'Unique key for this status-change operation (8-128 characters).' })
+    @Patch(':id/status')
+    async changeAccountStatus(
+        @GetUser('sub') actorId: string,
+        @Param('id') targetUserId: string,
+        @Body() dto: ChangeUserStatusDto,
+        @Headers('idempotency-key') idempotencyKey: string,
+    ) {
+        return this.userService.changeAccountStatus(actorId, targetUserId, dto, idempotencyKey);
+    }
     // admin
     @Throttle({ short: { limit: 10, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN)
     @Patch('admin/:id/block')
+    @ApiHeader({ name: 'Idempotency-Key', required: true, description: 'Unique key for this status-change operation (8-128 characters).' })
     async blockUser(
         @GetUser('sub') adminId: string,
         @Param('id') targetUserId: string,
         @Body('reason') reason: string,
+        @Headers('idempotency-key') idempotencyKey: string,
     ) {
-        return this.userService.blockUser(adminId, targetUserId, reason);
+        return this.userService.blockUser(adminId, targetUserId, reason, idempotencyKey);
     }
     // admin
     @Throttle({ short: { limit: 5, ttl: 60000 } })
@@ -170,11 +188,13 @@ class UserController {
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN)
     @Patch('admin/:id/unblock')
+    @ApiHeader({ name: 'Idempotency-Key', required: true, description: 'Unique key for this status-change operation (8-128 characters).' })
     async unblockUser(
         @GetUser('sub') adminId: string,
         @Param('id') targetUserId: string,
+        @Headers('idempotency-key') idempotencyKey: string,
     ) {
-        return this.userService.unblockUser(adminId, targetUserId);
+        return this.userService.unblockUser(adminId, targetUserId, idempotencyKey);
     }
 
     // admin

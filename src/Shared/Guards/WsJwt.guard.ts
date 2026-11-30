@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 
 import { JwtService } from '@nestjs/jwt';
+import { TokenRevocationService } from '../Security/TokenRevocation.service.js';
 import { Socket } from 'socket.io';
 
 interface JwtPayload {
@@ -15,13 +16,18 @@ interface JwtPayload {
   role: string;
   iat?: number;
   exp?: number;
+  jti?: string;
+  ver?: number;
 }
 
 @Injectable()
 export class WsJwtGuard implements CanActivate {
   private readonly logger = new Logger(WsJwtGuard.name);
 
-  constructor(private readonly jwtService: JwtService) {}
+  constructor(
+    private readonly jwtService: JwtService,
+    private readonly tokenRevocation: TokenRevocationService,
+  ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const client: Socket = context.switchToWs().getClient<Socket>();
@@ -54,6 +60,10 @@ export class WsJwtGuard implements CanActivate {
       const payload =
         await this.jwtService.verifyAsync<JwtPayload>(token);
 
+      if (await this.tokenRevocation.isRevoked(payload)) {
+        throw new UnauthorizedException('Revoked websocket token');
+      }
+
       if (
         typeof payload.sub !== 'string' ||
         payload.sub.length === 0 ||
@@ -67,7 +77,7 @@ export class WsJwtGuard implements CanActivate {
       this.logger.log(`WebSocket authenticated: ${payload.sub}`);
 
       return true;
-    } catch (error) {
+    } catch {
       this.logger.warn('WebSocket connection rejected: Invalid token');
 
       throw new UnauthorizedException('Invalid websocket token');

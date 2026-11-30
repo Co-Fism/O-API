@@ -275,7 +275,7 @@ class UserTemp extends AggregateRoot {
         const levels = Object.values(CustomerLevel);
         const currentIndex = levels.indexOf(this.customerLevel as CustomerLevel);
         const newIndex = levels.indexOf(newLevel);
-        const oldLevel = this.role.getValue();
+        const oldLevel = this.customerLevel;
         if (newIndex > currentIndex) {
             this.customerLevel = newLevel;
             this.touch();
@@ -289,9 +289,9 @@ class UserTemp extends AggregateRoot {
         if (!upgradedBy.role.canManageUsers()) throw new InsufficientPermissionsException();
         if (!this.role.isSeller()) throw new InvalidSubRoleException(SubRoleErrorReason.NOT_SELLER);
 
+        const oldLevel = this.sellerLevel;
         this.sellerLevel = newLevel;
         this.touch();
-        const oldLevel = this.role.getValue();
         this.addEvent(new SellerRoleLevelChangedEvent(this.id.getValue(), oldLevel, newLevel))
     }
 
@@ -300,11 +300,46 @@ class UserTemp extends AggregateRoot {
         this.ensureCanBeModified();
         if (!changedBy.role.isAdmin()) throw new InsufficientPermissionsException();
         if (!this.role.isAdmin()) throw new InvalidSubRoleException(SubRoleErrorReason.NOT_ADMIN);
+        if (this.id.equals(changedBy.id)) throw new InvalidSubRoleException(SubRoleErrorReason.SELF);
+        const targetBaseRole = this.role.getValue();
+        const changerBaseRole = changedBy.role.getValue();
+        
+        if (targetBaseRole === UserRole.DEVELOPER && changerBaseRole !== UserRole.DEVELOPER) {
+            throw new InsufficientPermissionsException();
+        }
+        const oldLevel = this.adminLevel;
+        if (changerBaseRole === UserRole.DEVELOPER) {
+            this.adminLevel = newLevel;
+            this.touch();
+            this.addEvent(new AdminRoleLevelChangedEvent(this.id.getValue(), oldLevel, newLevel));
+            return;
+        }
 
+        const changerLevel = changedBy.getAdminLevel();
+        if (!changerLevel) throw new InsufficientPermissionsException();
+
+        const levelValues = Object.values(AdminLevel);
+        if (changerLevel === AdminLevel.OWNER) {
+            if (this.adminLevel === AdminLevel.OWNER) {
+                throw new InvalidSubRoleException(SubRoleErrorReason.ADMIN_ACCESS_DEFINED);
+            }
+            this.adminLevel = newLevel;
+            this.touch();
+            this.addEvent(new AdminRoleLevelChangedEvent(this.id.getValue(), oldLevel, newLevel));
+            return;
+        }
+        const changerIndex = levelValues.indexOf(changerLevel);
+        const targetCurrentIndex = this.adminLevel ? levelValues.indexOf(this.adminLevel) : -1;
+        const targetNewIndex = levelValues.indexOf(newLevel);
+        if (targetCurrentIndex === -1 || changerIndex <= targetCurrentIndex) {
+            throw new InsufficientPermissionsException();
+        }
+        if (targetNewIndex >= changerIndex) {
+            throw new InvalidSubRoleException(SubRoleErrorReason.ADMIN_ACCESS_DEFINED);
+        }
         this.adminLevel = newLevel;
         this.touch();
-        const oldLevel = this.role.getValue();
-        this.addEvent(new AdminRoleLevelChangedEvent(this.id.getValue(), oldLevel, newLevel))
+        this.addEvent(new AdminRoleLevelChangedEvent(this.id.getValue(), oldLevel, newLevel));
     }
     //del
     softDelete(deletedBy?: UserTemp): void {

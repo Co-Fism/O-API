@@ -16,7 +16,7 @@ class RoleVO {
     static fromEnum(value: UserRole): RoleVO {
         return new RoleVO(value);
     }
-    
+
 
     isAdmin(): boolean {
         return this.value === UserRole.ADMIN || this.value === UserRole.DEVELOPER;
@@ -37,9 +37,12 @@ class RoleVO {
     isBot(): boolean {
         return this.value === UserRole.BOT;
     }
-
+    isDeveloper(): boolean {
+        return this.value === UserRole.DEVELOPER;
+    }
+    
     canManageUsers(): boolean {
-        return this.isAdmin();
+        return this.isAdmin() || this.isDeveloper();
     }
 
     canCreateProduct(): boolean {
@@ -78,4 +81,4 @@ class RoleVO {
         return this.value;
     }
 }
-export{RoleVO}
+export { RoleVO }

@@ -34,7 +34,9 @@ import { InvalidPhonenumberException, PhonenumberErrorReason } from '../../Domai
 import { UserNotFoundExceptionEP } from '../../Domain/Exceptions/UserNotFoundExceptionEP.exception.js';
 import { UserNotFoundException } from '../../Domain/Exceptions/UserNotFound.exception.js';
 import { ForbiddenException } from '../../../Product/Domain/Exceptions/Forbidden.exception.js';
-import {Redis} from 'ioredis';
+import { Redis } from 'ioredis';
+import { InsufficientPermissionsException } from '../../Domain/Exceptions/InsufficientPermissions.exception.js';
+import { ChangeUserLevelDto } from '../Dtos/ChangeUserLevel.dto.js';
 
 @Injectable()
 class UserService {
@@ -85,7 +87,7 @@ class UserService {
         });
 
         await this.userRepository.save(user);
-        this.publishEvents(user); 
+        this.publishEvents(user);
         return UserResponseMapper.toResponse(user);
     }
 
@@ -144,20 +146,20 @@ class UserService {
         if (!isPasswordValid) {
             throw new UnauthorizedException('Invalid credentials');
         }
-         const userRole = user.getRole().getValue();
-         if (userRole === UserRole.ADMIN || userRole === UserRole.SELLER) {
+        const userRole = user.getRole().getValue();
+        if (userRole === UserRole.ADMIN || userRole === UserRole.SELLER) {
             const isOtpVerified = await this.redis.get(`otp_verified:${user.getId().toString()}`);
-            
+
             if (!isOtpVerified) {
                 throw new UnauthorizedException('You must verify your OTP before logging in with a password.');
             }
-            
+
             await this.redis.del(`otp_verified:${user.getId().toString()}`);
         }
         if (!user.canLogin()) {
             throw new UnauthorizedException('Your account is not active. Please contact support.');
         }
-        
+
         const payload = {
             sub: user.getId().toString(),
             role: user.getRole().getValue()
@@ -205,11 +207,11 @@ class UserService {
             throw new BadRequestException('Only normal users can be promoted.');
         }
 
-        await targetUser.assignCredentials(dto.username, dto.password); 
+        await targetUser.assignCredentials(dto.username, dto.password);
         targetUser.changeRole(dto.newRole, admin);
 
         await this.userRepository.save(targetUser);
-        this.publishEvents(targetUser); 
+        this.publishEvents(targetUser);
         return UserResponseMapper.toResponse(targetUser);
     }
 
@@ -218,10 +220,10 @@ class UserService {
         const admin = await this.userRepository.findById(UserId.createFromPlain(adminId));
         const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
         if (!admin || !targetUser) throw new UserNotFoundException();
-        
+
         targetUser.block(reason, admin);
         await this.userRepository.save(targetUser);
-        this.publishEvents(targetUser); 
+        this.publishEvents(targetUser);
         return UserResponseMapper.toResponse(targetUser);
     }
 
@@ -230,22 +232,47 @@ class UserService {
         const admin = await this.userRepository.findById(UserId.createFromPlain(adminId));
         const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
         if (!admin || !targetUser) throw new UserNotFoundException();
-        
+
         targetUser.unblock(admin);
         await this.userRepository.save(targetUser);
-        this.publishEvents(targetUser); 
+        this.publishEvents(targetUser);
         return UserResponseMapper.toResponse(targetUser);
     }
+    //
+    async changeUserLevel(adminId: string, targetUserId: string, dto: ChangeUserLevelDto): Promise<UserResponseDto> {
+        const admin = await this.userRepository.findById(UserId.createFromPlain(adminId));
+        const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
 
+        if (!admin || !targetUser) throw new UserNotFoundException();
+        if (!admin.getRole().canManageUsers()) throw new InsufficientPermissionsException();
+
+        const role = targetUser.getRole();
+
+        // apply changes
+        if (role.isCustomer() && dto.customerLevel) {
+            targetUser.upgradeCustomerLevel(dto.customerLevel);
+        } else if (role.isSeller() && dto.sellerLevel) {
+            targetUser.upgradeSellerLevel(dto.sellerLevel, admin);
+        } else if (role.isAdmin() && dto.adminLevel) {
+            targetUser.changeAdminLevel(dto.adminLevel, admin);
+        } else {
+            throw new BadRequestException('Invalid level type for this user role.');
+        }
+
+        await this.userRepository.save(targetUser);
+        this.publishEvents(targetUser);
+
+        return UserResponseMapper.toResponse(targetUser);
+    }
     // admin
     async changeUserRole(adminId: string, targetUserId: string, dto: ChangeRoleDto): Promise<UserResponseDto> {
         const admin = await this.userRepository.findById(UserId.createFromPlain(adminId));
         const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
         if (!admin || !targetUser) throw new UserNotFoundException();
-        
+
         targetUser.changeRole(dto.newRole, admin);
         await this.userRepository.save(targetUser);
-        this.publishEvents(targetUser); 
+        this.publishEvents(targetUser);
         return UserResponseMapper.toResponse(targetUser);
     }
 
@@ -259,7 +286,7 @@ class UserService {
         }
         user.activate();
         await this.userRepository.save(user);
-        this.publishEvents(user); 
+        this.publishEvents(user);
         return UserResponseMapper.toResponse(user);
     }
 
@@ -278,16 +305,16 @@ class UserService {
         if (!user) {
             throw new UserNotFoundException(userId);
         }
-        
+
         if (dto.username) {
             user.changeUsername(dto.username);
         }
         if (dto.fullname) {
             user.changeFullName(dto.fullname);
         }
-        
+
         await this.userRepository.save(user);
-        this.publishEvents(user); 
+        this.publishEvents(user);
         return UserResponseMapper.toResponse(user);
     }
 
@@ -297,10 +324,10 @@ class UserService {
         if (!user) {
             throw new UserNotFoundException(userId);
         }
-        
+
         await user.changePassword(dto.currentPassword, dto.newPassword);
         await this.userRepository.save(user);
-        this.publishEvents(user); 
+        this.publishEvents(user);
         return { message: 'Password changed successfully. Please log in again' };
     }
 }

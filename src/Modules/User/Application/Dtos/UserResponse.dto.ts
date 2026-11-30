@@ -1,6 +1,9 @@
-import { ApiProperty } from '@nestjs/swagger'; 
+import { ApiProperty } from '@nestjs/swagger';
 import { UserRole } from "../../Domain/Enums/Role.enum.js";
 import { UserStatus } from "../../Domain/Enums/Status.enum.js";
+import { AdminLevel } from '../../Domain/Enums/AdminLevel.enum.js';
+import { SellerLevel } from '../../Domain/Enums/SellerLevel.enum.js';
+import { CustomerLevel } from '../../Domain/Enums/CustomerLevel.enum.js';
 
 class UserResponseDto {
     // prop
@@ -8,10 +11,10 @@ class UserResponseDto {
     id!: string;
 
     // prop
-    @ApiProperty({ 
-        description: 'Username', 
-        example: 'ali_ahmadi', 
-        nullable: true 
+    @ApiProperty({
+        description: 'Username',
+        example: 'ali_ahmadi',
+        nullable: true
     })
     username!: string | null;
 
@@ -20,10 +23,10 @@ class UserResponseDto {
     fullName!: string;
 
     // prop
-    @ApiProperty({ 
-        description: 'Email address', 
-        example: 'ali@test.com', 
-        nullable: true 
+    @ApiProperty({
+        description: 'Email address',
+        example: 'ali@test.com',
+        nullable: true
     })
     email!: string | null;
 
@@ -32,31 +35,41 @@ class UserResponseDto {
     phoneNumber!: string;
 
     // prop
-    @ApiProperty({ 
-        description: 'User role', 
-        enum: UserRole, 
-        example: UserRole.USER 
+    @ApiProperty({
+        description: 'User role',
+        enum: UserRole,
+        example: UserRole.USER
     })
     role!: UserRole;
 
     // prop
-    @ApiProperty({ 
-        description: 'User status', 
-        enum: UserStatus, 
-        example: UserStatus.ACTIVE 
+    @ApiProperty({
+        description: 'User status',
+        enum: UserStatus,
+        example: UserStatus.ACTIVE
     })
     status!: UserStatus;
 
+    @ApiProperty({ enum: CustomerLevel, example: CustomerLevel.NEW, nullable: true }) // add
+    customerLevel!: CustomerLevel | null;
+
+    // prop
+    @ApiProperty({ enum: SellerLevel, example: null, nullable: true }) // add
+    sellerLevel!: SellerLevel | null;
+
+    // prop
+    @ApiProperty({ enum: AdminLevel, example: null, nullable: true }) // add
+    adminLevel!: AdminLevel | null;
     // prop
     @ApiProperty({ description: 'Created at', example: '2026-11-11T20:37:46.578Z' })
     createdAt!: Date;
 
     // prop
-    @ApiProperty({ 
-        description: 'Updated at', 
-        example: '2026-11-12T10:00:00.000Z', 
-        required: false, 
-        nullable: true 
+    @ApiProperty({
+        description: 'Updated at',
+        example: '2026-11-12T10:00:00.000Z',
+        required: false,
+        nullable: true
     })
     updatedAt?: Date;
 }

@@ -179,7 +179,7 @@ class UserController {
     // admin
     @Throttle({ short: { limit: 10, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
-    @Roles(UserRole.ADMIN)
+    @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
     @Patch('admin/:id/role')
     async changeRole(
         @GetUser('sub') adminId: string,

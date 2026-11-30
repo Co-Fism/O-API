@@ -327,12 +327,12 @@ class UserService {
     }
 
     // Backward-compatible wrappers use the same policy and revocation path.
-    async blockUser(adminId: string, targetUserId: string, reason: string): Promise<UserResponseDto> {
-        return this.changeAccountStatus(adminId, targetUserId, { status: UserStatus.BLOCKED, reason }, randomUUID());
+    async blockUser(adminId: string, targetUserId: string, reason: string, idempotencyKey: string): Promise<UserResponseDto> {
+        return this.changeAccountStatus(adminId, targetUserId, { status: UserStatus.BLOCKED, reason }, idempotencyKey);
     }
 
-    async unblockUser(adminId: string, targetUserId: string): Promise<UserResponseDto> {
-        return this.changeAccountStatus(adminId, targetUserId, { status: UserStatus.ACTIVE }, randomUUID());
+    async unblockUser(adminId: string, targetUserId: string, idempotencyKey: string): Promise<UserResponseDto> {
+        return this.changeAccountStatus(adminId, targetUserId, { status: UserStatus.ACTIVE }, idempotencyKey);
     }
     //
     async changeUserLevel(adminId: string, targetUserId: string, dto: ChangeUserLevelDto): Promise<UserResponseDto> {

@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
-import { createHash, randomInt } from 'node:crypto';
+import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
 import { IUserRepository } from '../../Domain/Repositories/User.repository.interface.js';
@@ -347,7 +347,8 @@ class UserService {
 
         const key = `email_change_otp:${userId}`;
         const cooldownKey = `email_change_otp_cooldown:${userId}`;
-        if (await this.redis.exists(cooldownKey)) {
+        const cooldownClaimed = await this.redis.set(cooldownKey, '1', 'EX', 120, 'NX');
+        if (cooldownClaimed !== 'OK') {
             throw new BadRequestException('Please wait before requesting another verification code.');
         }
 
@@ -356,7 +357,6 @@ class UserService {
         await this.redis
             .multi()
             .set(key, codeHash, 'EX', 300)
-            .set(cooldownKey, '1', 'EX', 120)
             .del(`${key}:attempts`)
             .exec();
 
@@ -388,7 +388,9 @@ class UserService {
             }
             const storedHash = await this.redis.get(key);
             const submittedHash = createHash('sha256').update(dto.otpCode).digest('hex');
-            if (!storedHash || storedHash !== submittedHash) {
+            const storedBuffer = storedHash ? Buffer.from(storedHash, 'hex') : Buffer.alloc(0);
+            const submittedBuffer = Buffer.from(submittedHash, 'hex');
+            if (storedBuffer.length !== submittedBuffer.length || !timingSafeEqual(storedBuffer, submittedBuffer)) {
                 throw new UnauthorizedException('Invalid or expired verification code.');
             }
         }

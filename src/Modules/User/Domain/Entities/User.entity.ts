@@ -127,6 +127,48 @@ class UserTemp extends AggregateRoot {
             throw new UserCannotBeModifiedException(this.role.getValue());
         }
     }
+
+    // Enforce the administrator hierarchy for every operation that targets another account.
+    private ensureActorCanManageThis(actor: UserTemp): void {
+        if (!actor.role.canManageUsers()) {
+            throw new InsufficientPermissionsException();
+        }
+
+        const actorRole = actor.role.getValue();
+        const targetRole = this.role.getValue();
+
+        if (targetRole === UserRole.DEVELOPER && actorRole !== UserRole.DEVELOPER) {
+            throw new InsufficientPermissionsException();
+        }
+
+        if (targetRole !== UserRole.ADMIN || actorRole === UserRole.DEVELOPER) {
+            return;
+        }
+
+        if (actorRole !== UserRole.ADMIN) {
+            throw new InsufficientPermissionsException();
+        }
+
+        const actorLevel = actor.adminLevel;
+        const targetLevel = this.adminLevel;
+        if (!actorLevel || !targetLevel) {
+            throw new InsufficientPermissionsException();
+        }
+
+        if (actorLevel === AdminLevel.OWNER) {
+            if (targetLevel === AdminLevel.OWNER) {
+                throw new InsufficientPermissionsException();
+            }
+            return;
+        }
+
+        const levels = Object.values(AdminLevel);
+        const actorIndex = levels.indexOf(actorLevel);
+        const targetIndex = levels.indexOf(targetLevel);
+        if (actorIndex <= targetIndex) {
+            throw new InsufficientPermissionsException();
+        }
+    }
     //username
 
     changeUsername(newUsername: string): void {
@@ -232,9 +274,7 @@ class UserTemp extends AggregateRoot {
     //block
     block(reason: string, blockedBy: UserTemp): void {
 
-        if (!blockedBy.role.canManageUsers()) {
-            throw new InsufficientPermissionsException();
-        }
+        this.ensureActorCanManageThis(blockedBy);
 
         if (this.id.equals(blockedBy.id)) {
             throw new CannotBlockYourselfException();
@@ -246,8 +286,9 @@ class UserTemp extends AggregateRoot {
     //unblock
     unblock(unblockedBy: UserTemp): void {
 
-        if (!unblockedBy.role.canManageUsers()) {
-            throw new InsufficientPermissionsException();
+        this.ensureActorCanManageThis(unblockedBy);
+        if (this.id.equals(unblockedBy.id)) {
+            throw new CannotBlockYourselfException();
         }
         this.status = this.status.transitionTo(UserStatus.ACTIVE);
         this.updatedAt = new Date();
@@ -256,8 +297,9 @@ class UserTemp extends AggregateRoot {
     //sus
     suspend(reason: string, suspendedBy: UserTemp): void {
 
-        if (!suspendedBy.role.canManageUsers()) {
-            throw new InsufficientPermissionsException();
+        this.ensureActorCanManageThis(suspendedBy);
+        if (this.id.equals(suspendedBy.id)) {
+            throw new CannotBlockYourselfException();
         }
 
         this.status = this.status.transitionTo(UserStatus.SUSPENDED);
@@ -355,8 +397,9 @@ class UserTemp extends AggregateRoot {
     }
     //restore
     restore(restoredBy: UserTemp) {
-        if (!restoredBy.role.canManageUsers()) {
-            throw new InsufficientPermissionsException();
+        this.ensureActorCanManageThis(restoredBy);
+        if (this.id.equals(restoredBy.id)) {
+            throw new CannotBlockYourselfException();
         }
 
         if (!this.status.isDeleted()) {
@@ -393,9 +436,7 @@ class UserTemp extends AggregateRoot {
         if (this.role.equals(roleVO)) {
             throw new RoleSameAsOldException();
         }
-        if (!changedBy.role.canManageUsers()) {
-            throw new InsufficientPermissionsException();
-        }
+        this.ensureActorCanManageThis(changedBy);
         if (this.id.equals(changedBy.id)) {
             throw new CannotChangeOwnRoleException();
         }

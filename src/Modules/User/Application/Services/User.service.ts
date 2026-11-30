@@ -210,8 +210,9 @@ class UserService {
         if (!admin || !targetUser) throw new NotFoundException('User not found.');
 
         if (!admin.getRole().canManageUsers()) throw new ForbiddenException();
-        if (targetUser.getRole().getValue() !== UserRole.USER) {
-            throw new BadRequestException('Only normal users can be promoted.');
+        const targetRole = targetUser.getRole().getValue();
+        if (targetRole !== UserRole.USER && targetRole !== UserRole.CUSTOMER) {
+            throw new BadRequestException('Only normal users and customers can be promoted.');
         }
 
         await targetUser.assignCredentials(dto.username, dto.password);

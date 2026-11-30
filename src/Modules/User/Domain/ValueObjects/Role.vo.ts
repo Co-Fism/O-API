@@ -65,7 +65,8 @@ class RoleVO {
         return this.value === UserRole.CUSTOMER
             || this.value === UserRole.SELLER
             || this.value === UserRole.ADMIN
-            || this.value === UserRole.DEVELOPER;
+            || this.value === UserRole.DEVELOPER
+            || this.value === UserRole.SUPPORT;
     }
 
     canAccessAdminPanel(): boolean {

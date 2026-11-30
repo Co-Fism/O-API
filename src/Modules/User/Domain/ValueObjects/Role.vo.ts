@@ -27,8 +27,7 @@ class RoleVO {
     }
 
     isCustomer(): boolean {
-        // USER is retained as a legacy customer role for existing accounts.
-        return this.value === UserRole.CUSTOMER || this.value === UserRole.USER;
+        return this.value === UserRole.CUSTOMER;
     }
 
     isSupport(): boolean {
@@ -46,6 +45,10 @@ class RoleVO {
         return this.isAdmin() || this.isDeveloper();
     }
 
+    canManageCustomerSellerLevels(): boolean {
+        return this.isAdmin() || this.isDeveloper() || this.isBot();
+    }
+
     canCreateProduct(): boolean {
         return this.isAdmin() || this.isSeller();
     }
@@ -59,7 +62,10 @@ class RoleVO {
     }
 
     canPurchase(): boolean {
-        return true;
+        return this.value === UserRole.CUSTOMER
+            || this.value === UserRole.SELLER
+            || this.value === UserRole.ADMIN
+            || this.value === UserRole.DEVELOPER;
     }
 
     canAccessAdminPanel(): boolean {

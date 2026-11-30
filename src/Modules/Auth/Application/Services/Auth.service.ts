@@ -94,7 +94,7 @@ export class AuthService {
             };
         }
         const userRole = user.getRole().getValue();
-        if (userRole === UserRole.ADMIN || userRole === UserRole.SELLER) {
+        if (userRole === UserRole.ADMIN || userRole === UserRole.SELLER || userRole === UserRole.DEVELOPER) {
             await this.redis.setex(`otp_verified:${user.getId().toString()}`, 300, 'true');
             return {
                 accessToken: null,

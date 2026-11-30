@@ -43,6 +43,10 @@ class OrderService {
 
     // checkout
     async checkout(userId: string, dto: CheckoutDto): Promise<Order> {
+        const user = await this.userRepository.findById(UserId.createFromPlain(userId));
+        if (!user || !user.getRole().canPurchase()) {
+            throw new ForbiddenException('Only registered customers and authorized purchasing roles can place orders.');
+        }
 
         const address = await this.addressRepository.findById(dto.addressId);
         if (!address) {

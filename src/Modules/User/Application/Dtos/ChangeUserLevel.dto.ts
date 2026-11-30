@@ -22,4 +22,5 @@ export class ChangeUserLevelDto {
     @IsOptional()
     @IsEnum(AdminLevel)
     adminLevel?: AdminLevel;
+
 }

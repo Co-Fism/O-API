@@ -32,7 +32,7 @@ class UserController {
 
     // profile
     @UseGuards(JwtAuthGuard)
-
+    @Throttle({ short: { limit: 20, ttl: 60000 } })
     @Get('me')
     async getProfile(@GetUser('sub') userId: string) {
         return this.userService.getProfile(userId);
@@ -47,9 +47,11 @@ class UserController {
 
     // register
     @Throttle({ short: { limit: 5, ttl: 60000 } })
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles(UserRole.USER)
     @Post('register-customer')
-    async registerCustomer(@Body() dto: RegisterCustomerDto) {
-        return this.userService.registerCustomer(dto);
+    async registerCustomer(@GetUser('sub') userId: string, @Body() dto: RegisterCustomerDto) {
+        return this.userService.registerCustomer(userId, dto);
     }
 
     // login
@@ -83,7 +85,7 @@ class UserController {
     // admin
     @Throttle({ short: { limit: 5, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
-    @Roles(UserRole.ADMIN)
+    @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
     @Patch('admin/:id/promote')
     async promoteUser(
         @GetUser('sub') adminId: string,
@@ -151,9 +153,10 @@ class UserController {
         return this.userService.blockUser(adminId, targetUserId, reason);
     }
     // admin
+    @Throttle({ short: { limit: 5, ttl: 60000 } })
     @ApiOperation({ summary: 'Change user level (Customer/Seller/Admin)' })
     @UseGuards(JwtAuthGuard, RolesGuard)
-    @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+    @Roles(UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT)
     @Patch('admin/:id/level')
     async changeUserLevel(
         @GetUser('sub') adminId: string,
@@ -177,7 +180,7 @@ class UserController {
     // admin
     @Throttle({ short: { limit: 10, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
-    @Roles(UserRole.ADMIN)
+    @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
     @Patch('admin/:id/role')
     async changeRole(
         @GetUser('sub') adminId: string,

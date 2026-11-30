@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
@@ -23,7 +23,7 @@ import { UserResponseDto } from '../Dtos/UserResponse.dto.js';
 
 // Enums & VOs
 import { UserRole } from '../../Domain/Enums/Role.enum.js';
-import { UserStatus } from '../../Domain/Enums/Status.enum.js';
+import { AdminLevel } from '../../Domain/Enums/AdminLevel.enum.js';
 import { Email } from '../../Domain/ValueObjects/Email.vo.js';
 import { Username } from '../../Domain/ValueObjects/Username.vo.js';
 import { Phonenumber } from '../../Domain/ValueObjects/Phonenumber.vo.js';
@@ -35,7 +35,7 @@ import { InvalidUsernameException, UsernameErrorReason } from '../../Domain/Exce
 import { InvalidPhonenumberException, PhonenumberErrorReason } from '../../Domain/Exceptions/Phonenumber.exception.js';
 import { UserNotFoundExceptionEP } from '../../Domain/Exceptions/UserNotFoundExceptionEP.exception.js';
 import { UserNotFoundException } from '../../Domain/Exceptions/UserNotFound.exception.js';
-import { ForbiddenException } from '../../../Product/Domain/Exceptions/Forbidden.exception.js';
+
 import { Redis } from 'ioredis';
 import { InsufficientPermissionsException } from '../../Domain/Exceptions/InsufficientPermissions.exception.js';
 import { ChangeUserLevelDto } from '../Dtos/ChangeUserLevel.dto.js';
@@ -94,30 +94,29 @@ class UserService {
     }
 
     // register
-    async registerCustomer(dto: RegisterCustomerDto): Promise<UserResponseDto> {
-        const phoneVO = Phonenumber.create(dto.phoneNumber);
-        if (await this.userRepository.existsByPhone(phoneVO)) {
-            throw new ConflictException('This phone number is already registered.');
+    async registerCustomer(userId: string, dto: RegisterCustomerDto): Promise<{ accessToken: string; user: UserResponseDto }> {
+        const user = await this.userRepository.findById(UserId.createFromPlain(userId));
+        if (!user) throw new UserNotFoundException(userId);
+        if (user.getRole().getValue() !== UserRole.USER) {
+            throw new ForbiddenException('Only a USER account can register as CUSTOMER. CUSTOMER and privileged accounts cannot use this endpoint.');
         }
 
         if (dto.email) {
             const emailVO = Email.create(dto.email);
-            if (await this.userRepository.existsByEmail(emailVO)) {
+            if (await this.userRepository.existsByEmail(emailVO)
+                && user.getEmail()?.getValue() !== emailVO.getValue()) {
                 throw InvalidEmailException.ex(EmailErrorReason.EXISTS, emailVO.getValue());
             }
         }
 
-        const user = await UserTemp.create({
-            fullname: dto.fullName,
-            phonenumber: dto.phoneNumber,
-            email: dto.email,
-            role: UserRole.CUSTOMER,
-            status: UserStatus.ACTIVE,
-        });
-
+        user.completeCustomerRegistration(dto.fullName, dto.email);
         await this.userRepository.save(user);
         this.publishEvents(user);
-        return UserResponseMapper.toResponse(user);
+        const accessToken = await this.jwtService.signAsync({
+            sub: user.getId().toString(),
+            role: UserRole.CUSTOMER,
+        });
+        return { accessToken, user: UserResponseMapper.toResponse(user) };
     }
 
     // login
@@ -141,8 +140,10 @@ class UserService {
 
         const role = user.getRole().getValue();
         return {
-            role: role,
-            requiresPassword: role === UserRole.ADMIN || role === UserRole.SELLER
+            role,
+            // Authentication method follows the account's actual credentials,
+            // not its role. Passwordless customers remain OTP-first.
+            requiresPassword: user.getPassword() !== null
         };
     }
 
@@ -211,14 +212,46 @@ class UserService {
 
         if (!admin || !targetUser) throw new NotFoundException('User not found.');
 
+        const actorRole = admin.getRole().getValue();
+        const isDeveloper = actorRole === UserRole.DEVELOPER;
+        const isAdminOwner = actorRole === UserRole.ADMIN
+            && admin.getAdminLevel() === AdminLevel.OWNER;
+
         if (!admin.getRole().canManageUsers()) throw new ForbiddenException();
+
         const targetRole = targetUser.getRole().getValue();
-        if (targetRole !== UserRole.USER && targetRole !== UserRole.CUSTOMER) {
-            throw new BadRequestException('Only normal users and customers can be promoted.');
+        if (![UserRole.USER, UserRole.CUSTOMER].includes(targetRole)) {
+            throw new BadRequestException('Only USER or CUSTOMER accounts can use the promotion endpoint. Existing SELLER, ADMIN, and SUPPORT accounts must use change-role.');
         }
 
-        await targetUser.assignCredentials(dto.username, dto.password);
-        targetUser.changeRole(dto.newRole, admin);
+        // ADMIN and SUPPORT are high-rank roles: only a developer or OWNER admin may assign them.
+        if ([UserRole.ADMIN, UserRole.SUPPORT].includes(dto.newRole as UserRole) && !isDeveloper && !isAdminOwner) {
+            throw new ForbiddenException('Only a developer or OWNER admin may promote an account to ADMIN or SUPPORT.');
+        }
+
+        const hasUsername = targetUser.getUsername() !== null;
+        const hasPassword = targetUser.getPassword() !== null;
+        if (hasUsername !== hasPassword) {
+            throw new BadRequestException('Target account has incomplete credentials and must be reviewed.');
+        }
+        if (hasUsername && hasPassword) {
+            if (dto.username || dto.password) {
+                throw new BadRequestException('Target account already has credentials; do not send new credentials.');
+            }
+        } else {
+            if (!dto.username || !dto.password) {
+                throw new BadRequestException('Username and password are required when promoting an account without credentials.');
+            }
+            const username = Username.create(dto.username);
+            if (!username) {
+                throw new BadRequestException('Invalid username.');
+            }
+            if (await this.userRepository.existsByUsername(username)) {
+                throw InvalidUsernameException.ex(UsernameErrorReason.EXISTS, dto.username);
+            }
+            await targetUser.assignCredentials(username.getValue(), dto.password);
+        }
+        targetUser.promoteRole(dto.newRole, admin);
 
         await this.userRepository.save(targetUser);
         this.publishEvents(targetUser);
@@ -254,19 +287,37 @@ class UserService {
         const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
 
         if (!admin || !targetUser) throw new UserNotFoundException();
-        if (!admin.getRole().canManageUsers()) throw new InsufficientPermissionsException();
+        const actorRole = admin.getRole().getValue();
+        const isBot = actorRole === UserRole.BOT;
+        if (!admin.getRole().canManageCustomerSellerLevels()) {
+            throw new InsufficientPermissionsException();
+        }
 
-        const role = targetUser.getRole();
+        const role = targetUser.getRole().getValue();
+        const supplied = [
+            dto.customerLevel !== undefined,
+            dto.sellerLevel !== undefined,
+            dto.adminLevel !== undefined,
+        ].filter(Boolean).length;
+        if (supplied !== 1) {
+            throw new BadRequestException('Provide exactly one level field.');
+        }
 
-        // apply changes
-        if (role.isCustomer() && dto.customerLevel) {
-            targetUser.upgradeCustomerLevel(dto.customerLevel);
-        } else if (role.isSeller() && dto.sellerLevel) {
+        if (dto.customerLevel !== undefined) {
+            if (![UserRole.CUSTOMER, UserRole.SELLER, UserRole.ADMIN, UserRole.SUPPORT].includes(role)) {
+                throw new BadRequestException('customerLevel is not allowed for this role.');
+            }
+            targetUser.upgradeCustomerLevel(dto.customerLevel, admin);
+        } else if (dto.sellerLevel !== undefined) {
+            if (![UserRole.SELLER, UserRole.ADMIN].includes(role)) {
+                throw new BadRequestException('sellerLevel is not allowed for this role.');
+            }
             targetUser.upgradeSellerLevel(dto.sellerLevel, admin);
-        } else if (role.isAdmin() && dto.adminLevel) {
+        } else if (dto.adminLevel !== undefined) {
+            if (isBot || ![UserRole.ADMIN].includes(role) || !admin.getRole().canManageUsers()) {
+                throw new BadRequestException('adminLevel can only be changed by an admin/developer for an ADMIN account.');
+            }
             targetUser.changeAdminLevel(dto.adminLevel, admin);
-        } else {
-            throw new BadRequestException('Invalid level type for this user role.');
         }
 
         await this.userRepository.save(targetUser);
@@ -280,6 +331,13 @@ class UserService {
         const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
         if (!admin || !targetUser) throw new UserNotFoundException();
 
+        const currentRole = targetUser.getRole().getValue();
+        if (currentRole === UserRole.USER) {
+            throw new BadRequestException('USER accounts must complete register-customer before an administrator can change their role.');
+        }
+        if (currentRole === UserRole.CUSTOMER && dto.newRole !== UserRole.CUSTOMER) {
+            throw new BadRequestException('Promotion from CUSTOMER must use the /promote endpoint.');
+        }
         targetUser.changeRole(dto.newRole, admin);
         await this.userRepository.save(targetUser);
         this.publishEvents(targetUser);

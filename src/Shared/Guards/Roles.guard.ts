@@ -4,7 +4,7 @@ import { ROLES_KEY } from '../Decorators/Roles.decorator.js';
 
 @Injectable()
 class RolesGuard implements CanActivate {
-    constructor(private reflector: Reflector) {}
+    constructor(private reflector: Reflector) { }
     canActivate(context: ExecutionContext): boolean {
         const requiredRoles = this.reflector.getAllAndOverride<string[]>(ROLES_KEY, [
             context.getHandler(),
@@ -18,10 +18,12 @@ class RolesGuard implements CanActivate {
         const hasRole = requiredRoles.includes(user.role);
 
         if (!hasRole) {
-            throw new ForbiddenException('You do not have the necessary access for this operation (admin only)');
+            throw new ForbiddenException(
+                `Your account role (${user.role}) is not permitted for this operation. Required role(s): ${requiredRoles.join(', ')}.`,
+            );
         }
 
         return true;
     }
 }
-export{RolesGuard}
+export { RolesGuard }

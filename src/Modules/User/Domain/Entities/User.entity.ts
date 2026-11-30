@@ -298,10 +298,10 @@ export class UserTemp extends AggregateRoot {
 
         if (nextStatus === UserStatus.BLOCKED || nextStatus === UserStatus.SUSPENDED) {
             if (!reason || !reason.trim()) {
-                throw new InvalidRoleTransitionException();
+                throw new InvalidRoleTransitionException('STATUS_REASON_REQUIRED');
             }
             if (reason.trim().length > 500) {
-                throw new InvalidRoleTransitionException();
+                throw new InvalidRoleTransitionException('STATUS_REASON_REQUIRED');
             }
         }
 

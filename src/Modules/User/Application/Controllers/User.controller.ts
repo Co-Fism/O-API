@@ -17,7 +17,8 @@ import { GetUser } from '../../../../Shared/Decorators/GetUser.decorator.js';
 import { Roles } from '../../../../Shared/Decorators/Roles.decorator.js';
 import { UserRole } from '../../Domain/Enums/Role.enum.js';
 import { Throttle } from '@nestjs/throttler';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ChangeUserLevelDto } from '../Dtos/ChangeUserLevel.dto.js';
 @ApiTags('User')
 @ApiBearerAuth()
 @Controller('users')
@@ -127,7 +128,18 @@ class UserController {
     ) {
         return this.userService.blockUser(adminId, targetUserId, reason);
     }
-
+    // admin
+    @ApiOperation({ summary: 'Change user level (Customer/Seller/Admin)' })
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+    @Patch('admin/:id/level')
+    async changeUserLevel(
+        @GetUser('sub') adminId: string,
+        @Param('id') targetUserId: string,
+        @Body() dto: ChangeUserLevelDto,
+    ) {
+        return this.userService.changeUserLevel(adminId, targetUserId, dto);
+    }
     // admin
     @Throttle({ short: { limit: 10, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)

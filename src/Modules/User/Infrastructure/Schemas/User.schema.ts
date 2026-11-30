@@ -2,6 +2,10 @@ import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
 import { UserRole } from '../../Domain/Enums/Role.enum.js';
 import { UserStatus } from '../../Domain/Enums/Status.enum.js';
+import { CustomerLevel } from '../../Domain/Enums/CustomerLevel.enum.js';
+import { SellerLevel } from '../../Domain/Enums/SellerLevel.enum.js';
+import { AdminLevel } from '../../Domain/Enums/AdminLevel.enum.js';
+import { DeveloperLevel } from '../../Domain/Enums/DeveloperLevel.enum.js';
 
 // type
 type UserDocument = HydratedDocument<UserSchema>;
@@ -37,6 +41,16 @@ class UserSchema {
     @Prop({ type: String, enum: UserStatus, default: UserStatus.PENDING })
     status!: UserStatus;
 
+    @Prop({ type: String, enum: CustomerLevel, default: null })
+    customerLevel?: CustomerLevel;
+
+    @Prop({ type: String, enum: SellerLevel, default: null })
+    sellerLevel?: SellerLevel;
+
+    @Prop({ type: String, enum: AdminLevel, default: null })
+    adminLevel?: AdminLevel;
+    @Prop({ type: String, enum: DeveloperLevel, default: null })
+    developerLevel?: DeveloperLevel;
     // prop
     createdAt!: Date;
 

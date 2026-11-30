@@ -16,37 +16,59 @@ class RoleVO {
     static fromEnum(value: UserRole): RoleVO {
         return new RoleVO(value);
     }
+
+
     isAdmin(): boolean {
-        return this.value === UserRole.ADMIN;
+        return this.value === UserRole.ADMIN || this.value === UserRole.DEVELOPER;
     }
+
     isSeller(): boolean {
         return this.value === UserRole.SELLER;
     }
-    isUser(): boolean {
-        return this.value === UserRole.USER;
+
+    isCustomer(): boolean {
+        return this.value === UserRole.CUSTOMER;
     }
+
+    isSupport(): boolean {
+        return this.value === UserRole.SUPPORT;
+    }
+
+    isBot(): boolean {
+        return this.value === UserRole.BOT;
+    }
+    isDeveloper(): boolean {
+        return this.value === UserRole.DEVELOPER;
+    }
+    
     canManageUsers(): boolean {
-        return this.value === UserRole.ADMIN;
+        return this.isAdmin() || this.isDeveloper();
     }
+
     canCreateProduct(): boolean {
-        return this.value === UserRole.ADMIN || this.value === UserRole.SELLER;
+        return this.isAdmin() || this.isSeller();
     }
-    canEditProduct(): boolean {
-        return this.value === UserRole.ADMIN || this.value === UserRole.SELLER;
-    }
-    canBeModifiedUPE(): boolean {
-        return this.value !== UserRole.USER;
-    }
+
     canDeleteProduct(): boolean {
-        return this.value === UserRole.ADMIN;
+        return this.isAdmin();
     }
-    canPurchase(): boolean {return true}
+
     canManageOrders(): boolean {
-        return this.value === UserRole.ADMIN 
+        return this.isAdmin() || this.isSeller() || this.isSupport();
     }
-    canAccessPanel(): boolean {
-        return this.value !== UserRole.USER;
+
+    canPurchase(): boolean {
+        return true;
     }
+
+    canAccessAdminPanel(): boolean {
+        return this.isAdmin() || this.isSupport();
+    }
+
+    canBeModifiedUPE(): boolean {
+        return !this.isCustomer() && !this.isBot();
+    }
+
     getValue(): UserRole {
         return this.value;
     }
@@ -59,4 +81,4 @@ class RoleVO {
         return this.value;
     }
 }
-export{RoleVO}
+export { RoleVO }

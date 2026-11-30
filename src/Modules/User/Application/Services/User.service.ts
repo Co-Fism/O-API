@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { createHash, randomInt } from 'node:crypto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
@@ -338,6 +338,12 @@ class UserService {
         }
         const phone = user.getPhonenumber().getValue();
         if (!phone) throw new BadRequestException('No registered phone number is available for verification.');
+        if (process.env.NODE_ENV === 'production') {
+            throw new ServiceUnavailableException('SMS delivery is not configured. Email changes for passwordless accounts are unavailable until an SMS provider is configured.');
+        }
+        if (process.env.OTP_MOCK_ENABLED !== 'true') {
+            throw new ServiceUnavailableException('Local OTP mock is disabled. Set OTP_MOCK_ENABLED=true in development to test this flow.');
+        }
 
         const key = `email_change_otp:${userId}`;
         const cooldownKey = `email_change_otp_cooldown:${userId}`;

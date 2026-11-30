@@ -126,7 +126,6 @@ class UserService {
         }
 
         user.completeCustomerRegistration(dto.fullName, dto.email);
-        await this.revokeUserSessions(userId, 'Account role changed from USER to CUSTOMER', userId);
         await this.userRepository.save(user);
         this.publishEvents(user);
         const userIdValue = user.getId().toString();

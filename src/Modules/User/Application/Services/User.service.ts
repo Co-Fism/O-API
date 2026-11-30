@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, NotFoundException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
@@ -24,7 +24,6 @@ import { UserResponseDto } from '../Dtos/UserResponse.dto.js';
 // Enums & VOs
 import { UserRole } from '../../Domain/Enums/Role.enum.js';
 import { AdminLevel } from '../../Domain/Enums/AdminLevel.enum.js';
-import { UserStatus } from '../../Domain/Enums/Status.enum.js';
 import { Email } from '../../Domain/ValueObjects/Email.vo.js';
 import { Username } from '../../Domain/ValueObjects/Username.vo.js';
 import { Phonenumber } from '../../Domain/ValueObjects/Phonenumber.vo.js';

@@ -1,9 +1,13 @@
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { TokenRevocationService } from '../Security/TokenRevocation.service.js';
 
 @Injectable()
 class JwtAuthGuard implements CanActivate {
-    constructor(private readonly jwtService: JwtService) {}
+    constructor(
+        private readonly jwtService: JwtService,
+        private readonly tokenRevocation: TokenRevocationService,
+    ) {}
 
     async canActivate(context: ExecutionContext): Promise<boolean> {
         const request = context.switchToHttp().getRequest();
@@ -11,15 +15,17 @@ class JwtAuthGuard implements CanActivate {
         if (!authHeader || !authHeader.startsWith('Bearer ')) {
             throw new UnauthorizedException('token has not been sent');
         }
-        const token = authHeader.split(' ')[1];
-
+        const token = authHeader.slice(7);
         try {
             const payload = await this.jwtService.verifyAsync(token);
-            request.user = payload;        
+            if (await this.tokenRevocation.isRevoked(payload)) {
+                throw new UnauthorizedException('token has been revoked');
+            }
+            request.user = payload;
             return true;
-        } catch (error) {
-            throw new UnauthorizedException('token is invalid or has expired');
+        } catch {
+            throw new UnauthorizedException('token is invalid, revoked or has expired');
         }
     }
 }
-export{JwtAuthGuard}
+export { JwtAuthGuard };

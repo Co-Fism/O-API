@@ -18,7 +18,7 @@ import { GetUser } from '../../../../Shared/Decorators/GetUser.decorator.js';
 import { Roles } from '../../../../Shared/Decorators/Roles.decorator.js';
 import { UserRole } from '../../Domain/Enums/Role.enum.js';
 import { Throttle } from '@nestjs/throttler';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ChangeUserLevelDto } from '../Dtos/ChangeUserLevel.dto.js';
 import { ChangeUserStatusDto } from '../Dtos/ChangeUserStatus.dto.js';
 @ApiTags('User')
@@ -145,6 +145,8 @@ class UserController {
     @Throttle({ short: { limit: 10, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT, UserRole.SUPPORT)
+    @ApiOperation({ summary: 'Change account status with idempotent request handling' })
+    @ApiHeader({ name: 'Idempotency-Key', required: true, description: 'Unique key for this status-change operation (8-128 characters).' })
     @Patch('admin/:id/status')
     async changeAccountStatus(
         @GetUser('sub') actorId: string,

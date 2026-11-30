@@ -7,6 +7,7 @@ import { AccountSecurityLogger } from './Security/AccountSecurityLogger.service.
 import { JwtAuthGuard } from './Guards/JwtAuth.guard.js';
 import { OptionalJwtAuthGuard } from './Guards/OptionalJwtAuth.guard.js';
 import { WsJwtGuard } from './Guards/WsJwt.guard.js';
+import { RolesGuard } from './Guards/Roles.guard.js';
 
 @Module({
     imports: [
@@ -21,7 +22,7 @@ import { WsJwtGuard } from './Guards/WsJwt.guard.js';
             }),
         }),
     ],
-    providers: [IdempotencyService, TokenRevocationService, AccountSecurityLogger, JwtAuthGuard, OptionalJwtAuthGuard, WsJwtGuard],
-    exports: [JwtModule, IdempotencyService, TokenRevocationService, AccountSecurityLogger, JwtAuthGuard, OptionalJwtAuthGuard, WsJwtGuard],
+    providers: [IdempotencyService, TokenRevocationService, AccountSecurityLogger, JwtAuthGuard, OptionalJwtAuthGuard, WsJwtGuard, RolesGuard],
+    exports: [JwtModule, IdempotencyService, TokenRevocationService, AccountSecurityLogger, JwtAuthGuard, OptionalJwtAuthGuard, WsJwtGuard, RolesGuard],
 })
 export class AuthSharedModule {}

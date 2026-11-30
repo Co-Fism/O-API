@@ -19,6 +19,12 @@ export class AuthController {
         return this.authService.logout(payload);
     }
 
+    @UseGuards(JwtAuthGuard)
+    @Post('logout-all')
+    async logoutAll(@GetUser('sub') userId: string) {
+        return this.authService.logoutAll(userId);
+    }
+
     // otp
     @ApiOperation({ summary: 'Request OTP for login/register' })
     @Throttle({ short: { limit: 3, ttl: 60000 } })

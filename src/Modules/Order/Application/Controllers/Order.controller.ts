@@ -16,6 +16,8 @@ class OrderController {
     constructor(
         @Inject(OrderService) private readonly orderService: OrderService
     ) { }
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles(UserRole.CUSTOMER, UserRole.SELLER, UserRole.ADMIN, UserRole.DEVELOPER)
     @Post('checkout')
     async checkout(@GetUser('sub') userId: string, @Body() dto: CheckoutDto) {
         return this.orderService.checkout(userId, dto);

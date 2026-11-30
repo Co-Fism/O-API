@@ -294,7 +294,17 @@ class UserService {
                 if (!actor || !targetUser) throw new UserNotFoundException();
 
                 const previousStatus = targetUser.getStatus().getValue();
-                targetUser.changeStatus(dto.status, dto.reason, actor);
+                try {
+                    targetUser.changeStatus(dto.status, dto.reason, actor);
+                } catch (error) {
+                    this.securityLogger.securityFailure('account.status.rejected', {
+                        actorId,
+                        targetUserId,
+                        requestedStatus: dto.status,
+                        actorRole: actor.getRole().getValue(),
+                    });
+                    throw error;
+                }
                 // Revoke first: if Redis is unavailable, do not persist a status change
                 // while leaving old credentials usable.
                 await this.revokeUserSessions(targetUserId, 'Account status changed to ' + dto.status, actorId);

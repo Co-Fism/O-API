@@ -21,21 +21,20 @@ export class TokenRevocationService {
     }
 
     async revokeAllUserTokens(userId: string): Promise<void> {
-        const now = Math.floor(Date.now() / 1000);
-        const configuredTtl = Number(process.env.JWT_REVOCATION_TTL_SECONDS || 2592000);
-        if (!Number.isInteger(configuredTtl) || configuredTtl < 60) {
-            throw new ServiceUnavailableException('JWT_REVOCATION_TTL_SECONDS must be at least 60 seconds.');
-        }
-        await this.redis.set(`auth:revoked-before:${userId}`, String(now), 'EX', configuredTtl);
+        await this.redis.incr(`auth:token-version:${userId}`);
     }
 
-    async isRevoked(payload: RevocableJwtPayload): Promise<boolean> {
-        if (!payload.sub || !payload.jti || !payload.iat) return true;
-        const [tokenRevoked, revokedBefore] = await this.redis.mget(
+    async getCurrentVersion(userId: string): Promise<number> {
+        return Number((await this.redis.get(`auth:token-version:${userId}`)) || 0);
+    }
+
+    async isRevoked(payload: RevocableJwtPayload & { ver?: number }): Promise<boolean> {
+        if (!payload.sub || !payload.jti || typeof payload.ver !== 'number') return true;
+        const [tokenRevoked, currentVersion] = await this.redis.mget(
             `auth:revoked:jti:${payload.jti}`,
-            `auth:revoked-before:${payload.sub}`,
+            `auth:token-version:${payload.sub}`,
         );
         if (tokenRevoked) return true;
-        return Boolean(revokedBefore && payload.iat <= Number(revokedBefore));
+        return payload.ver !== Number(currentVersion || 0);
     }
 }

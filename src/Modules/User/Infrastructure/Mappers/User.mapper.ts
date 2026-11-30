@@ -24,7 +24,7 @@ class UserResponseMapper {
         if (role === 'ADMIN' && user.getAdminLevel()) {
             dto.adminLevel = user.getAdminLevel()!;
         }
-        if (role === 'ADMIN' && user.getDeveloperLevel()) {
+        if ((role === 'ADMIN' || role === 'DEVELOPER') && user.getDeveloperLevel()) {
             dto.developerLevel = user.getDeveloperLevel()!;
         }
 

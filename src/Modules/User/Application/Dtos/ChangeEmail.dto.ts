@@ -1,23 +1,21 @@
-import { ApiProperty } from "@nestjs/swagger";
-import { IsEmail, IsNotEmpty, IsString } from "class-validator";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { IsEmail, IsNotEmpty, IsOptional, IsString, Matches } from "class-validator";
 
 class ChangeEmailDto {
-    // prop
-    @ApiProperty({ 
-        description: 'New email address', 
-        example: 'new_ali@test.com' 
-    }) 
+    @ApiProperty({ description: 'New email address', example: 'new_ali@test.com' })
     @IsEmail()
     @IsNotEmpty()
     newEmail!: string;
 
-    // prop
-    @ApiProperty({ 
-        description: 'Current password for verification', 
-        example: 'MyP@ssw0rd' 
-    }) 
+    @ApiPropertyOptional({ description: 'Current password (required for password-protected accounts)' })
+    @IsOptional()
     @IsString()
-    @IsNotEmpty()
-    password!: string;
+    password?: string;
+
+    @ApiPropertyOptional({ description: 'Six-digit phone OTP (required for passwordless accounts)', example: '123456' })
+    @IsOptional()
+    @IsString()
+    @Matches(/^\\d{6}$/)
+    otpCode?: string;
 }
 export { ChangeEmailDto }

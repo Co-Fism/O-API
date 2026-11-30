@@ -14,7 +14,6 @@ import { PromoteUserDto } from '../Dtos/PromoteUser.dto.js';
 import { LoginWithEmailPassword } from '../Dtos/LoginUserWithEmailPassword.dto.js';
 import { LoginWithPhonePasswordDto } from '../Dtos/LoginUserWithPhonenumberPassword.dto.js';
 import { LoginWithUsernamePasswordDto } from '../Dtos/LoginUserWithUsernamePassword.dto.js';
-import { ActivateUserDto } from '../Dtos/ActivateUser.dto.js';
 import { UpdateUserDto } from '../Dtos/UpdateUser.dto.js';
 import { ChangeEmailDto } from '../Dtos/ChangeEmail.dto.js';
 import { ChangePasswordDto } from '../Dtos/ChangePassword.dto.js';
@@ -33,7 +32,6 @@ import { UserId } from '../../Domain/ValueObjects/UserId.vo.js';
 import { EmailErrorReason, InvalidEmailException } from '../../Domain/Exceptions/Email.exception.js';
 import { InvalidUsernameException, UsernameErrorReason } from '../../Domain/Exceptions/Username.exception.js';
 import { InvalidPhonenumberException, PhonenumberErrorReason } from '../../Domain/Exceptions/Phonenumber.exception.js';
-import { UserNotFoundExceptionEP } from '../../Domain/Exceptions/UserNotFoundExceptionEP.exception.js';
 import { UserNotFoundException } from '../../Domain/Exceptions/UserNotFound.exception.js';
 
 import { Redis } from 'ioredis';
@@ -379,20 +377,6 @@ class UserService {
         await this.userRepository.save(targetUser);
         this.publishEvents(targetUser);
         return UserResponseMapper.toResponse(targetUser);
-    }
-
-    // profile
-    async activateUser(dto: ActivateUserDto): Promise<UserResponseDto> {
-        const emailVO = Email.create(dto.email);
-        const user = await this.userRepository.findByEmail(emailVO);
-
-        if (!user) {
-            throw new UserNotFoundExceptionEP(dto.email);
-        }
-        user.activate();
-        await this.userRepository.save(user);
-        this.publishEvents(user);
-        return UserResponseMapper.toResponse(user);
     }
 
     // profile

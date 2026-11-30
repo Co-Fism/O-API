@@ -147,7 +147,7 @@ class UserController {
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT, UserRole.SUPPORT)
     @ApiOperation({ summary: 'Change account status with idempotent request handling' })
     @ApiHeader({ name: 'Idempotency-Key', required: true, description: 'Unique key for this status-change operation (8-128 characters).' })
-    @Patch('admin/:id/status')
+    @Patch(':id/status')
     async changeAccountStatus(
         @GetUser('sub') actorId: string,
         @Param('id') targetUserId: string,

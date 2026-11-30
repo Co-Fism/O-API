@@ -11,7 +11,8 @@
     "dev": "tsx watch src/main.ts",
     "build": "tsc",
     "start": "node dist/main.js",
-    "BS": "tsc \nnode dist/main.js"
+    "BS": "tsc \nnode dist/main.js",
+    "test:throttle": "node scripts/throttle-smoke.mjs"
   },
   "dependencies": {
     "@mirad-work/sms-core": "^0.5.1",

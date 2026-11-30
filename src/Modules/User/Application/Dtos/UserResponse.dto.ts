@@ -4,6 +4,7 @@ import { UserStatus } from "../../Domain/Enums/Status.enum.js";
 import { AdminLevel } from '../../Domain/Enums/AdminLevel.enum.js';
 import { SellerLevel } from '../../Domain/Enums/SellerLevel.enum.js';
 import { CustomerLevel } from '../../Domain/Enums/CustomerLevel.enum.js';
+import { DeveloperLevel } from '../../Domain/Enums/DeveloperLevel.enum.js';
 
 class UserResponseDto {
     // prop
@@ -50,16 +51,19 @@ class UserResponseDto {
     })
     status!: UserStatus;
 
-    @ApiProperty({ enum: CustomerLevel, example: CustomerLevel.NEW, nullable: true }) // add
-    customerLevel!: CustomerLevel | null;
+    @ApiProperty({ enum: CustomerLevel, example: CustomerLevel.NEW, required: false }) // add
+    customerLevel?: CustomerLevel;
 
     // prop
-    @ApiProperty({ enum: SellerLevel, example: null, nullable: true }) // add
-    sellerLevel!: SellerLevel | null;
+    @ApiProperty({ enum: SellerLevel, required: false }) // add
+    sellerLevel?: SellerLevel;
 
     // prop
-    @ApiProperty({ enum: AdminLevel, example: null, nullable: true }) // add
-    adminLevel!: AdminLevel | null;
+    @ApiProperty({ enum: AdminLevel, required: false }) // add
+    adminLevel?: AdminLevel;
+
+    @ApiProperty({ enum: DeveloperLevel, required: false })
+    developerLevel?: DeveloperLevel;
     // prop
     @ApiProperty({ description: 'Created at', example: '2026-11-11T20:37:46.578Z' })
     createdAt!: Date;

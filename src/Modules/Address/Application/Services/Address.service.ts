@@ -3,16 +3,25 @@ import { IAddressRepository } from '../../Domain/Repositories/Address.repository
 import { Address } from '../../Domain/Entities/Address.entity.js';
 import { CreateAddressDto } from '../Dtos/CreateAddress.dto.js';
 import { AddressResponseDto } from '../Dtos/AddressResponse.dto.js';
+import { IUserRepository } from '../../../User/Domain/Repositories/User.repository.interface.js';
+import { UserId } from '../../../User/Domain/ValueObjects/UserId.vo.js';
+import { ForbiddenException } from '@nestjs/common';
 
 @Injectable()
 export class AddressService {
     constructor(
         @Inject('IAddressRepository')
         private readonly addressRepository: IAddressRepository,
+        @Inject('IUserRepository')
+        private readonly userRepository: IUserRepository,
     ) {}
 
     // create
     async createAddress(userId: string, dto: CreateAddressDto): Promise<AddressResponseDto> {
+        const user = await this.userRepository.findById(UserId.createFromPlain(userId));
+        if (!user || !user.getRole().canPurchase()) {
+            throw new ForbiddenException('Only accounts with a customer profile can create addresses.');
+        }
         if (dto.isDefault) {
             await this.addressRepository.unsetDefaultsForUser(userId);
         }

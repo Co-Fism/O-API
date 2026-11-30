@@ -44,10 +44,11 @@ import { InvalidSubRoleException, SubRoleErrorReason } from "../Exceptions/Inval
 import { CustomerRoleLevelChangedEvent } from "../Events/CustomerRoleLevelChange.event.js";
 import { SellerRoleLevelChangedEvent } from "../Events/SellerRoleLevelChange.event.js";
 import { AdminRoleLevelChangedEvent } from "../Events/AdminRoleLevelChange.event.js";
+import { InvalidRoleTransitionException } from "../Exceptions/InvalidRoleTransition.exception.js";
 
 
 
-class UserTemp extends AggregateRoot {
+export class UserTemp extends AggregateRoot {
 
     private constructor(
         private id: UserId,
@@ -75,8 +76,10 @@ class UserTemp extends AggregateRoot {
         let adminLevel: AdminLevel | null = null;
         let developerLevel: DeveloperLevel | null = null;
 
-        if (role === UserRole.CUSTOMER) customerLevel = CustomerLevel.NEW;
-        if (role === UserRole.SELLER) sellerLevel = SellerLevel.NEW;
+        if ([UserRole.CUSTOMER, UserRole.SELLER, UserRole.ADMIN, UserRole.SUPPORT].includes(role)) {
+            customerLevel = CustomerLevel.NEW;
+        }
+        if ([UserRole.SELLER, UserRole.ADMIN].includes(role)) sellerLevel = SellerLevel.NEW;
         if (role === UserRole.ADMIN) adminLevel = AdminLevel.TRAINEE;
         if (role === UserRole.DEVELOPER) developerLevel = DeveloperLevel.DEBUGGER;
         const user = new UserTemp(
@@ -114,6 +117,12 @@ class UserTemp extends AggregateRoot {
 
         this.touch();
     }
+
+    clearCredentials(): void {
+        this.username = null;
+        this.password = null;
+        this.touch();
+    }
     private touch() {
         this.updatedAt = new Date()
     }
@@ -125,6 +134,48 @@ class UserTemp extends AggregateRoot {
     private ensureCanBeModifiedUPE(): void {
         if (!this.role.canBeModifiedUPE()) {
             throw new UserCannotBeModifiedException(this.role.getValue());
+        }
+    }
+
+    // Enforce the administrator hierarchy for every operation that targets another account.
+    private ensureActorCanManageThis(actor: UserTemp): void {
+        if (!actor.role.canManageUsers()) {
+            throw new InsufficientPermissionsException();
+        }
+
+        const actorRole = actor.role.getValue();
+        const targetRole = this.role.getValue();
+
+        if (targetRole === UserRole.DEVELOPER && actorRole !== UserRole.DEVELOPER) {
+            throw new InsufficientPermissionsException();
+        }
+
+        if (targetRole !== UserRole.ADMIN || actorRole === UserRole.DEVELOPER) {
+            return;
+        }
+
+        if (actorRole !== UserRole.ADMIN) {
+            throw new InsufficientPermissionsException();
+        }
+
+        const actorLevel = actor.adminLevel;
+        const targetLevel = this.adminLevel;
+        if (!actorLevel || !targetLevel) {
+            throw new InsufficientPermissionsException();
+        }
+
+        if (actorLevel === AdminLevel.OWNER) {
+            if (targetLevel === AdminLevel.OWNER) {
+                throw new InsufficientPermissionsException();
+            }
+            return;
+        }
+
+        const levels = Object.values(AdminLevel);
+        const actorIndex = levels.indexOf(actorLevel);
+        const targetIndex = levels.indexOf(targetLevel);
+        if (actorIndex <= targetIndex) {
+            throw new InsufficientPermissionsException();
         }
     }
     //username
@@ -203,6 +254,24 @@ class UserTemp extends AggregateRoot {
             this.addEvent(new EmailChangedEvent(this.id.getValue(), null, emailVO.getValue()));
         }
     }
+    // Complete OTP-authenticated USER registration as a CUSTOMER.
+    completeCustomerRegistration(fullName: string, email?: string | null): void {
+        this.ensureCanBeModified();
+        if (this.role.getValue() !== UserRole.USER) {
+            throw new InvalidSubRoleException(SubRoleErrorReason.NOT_CUSTOMER);
+        }
+        if (!this.phoneNumber.getValue()) {
+            throw new InvalidSubRoleException(SubRoleErrorReason.NOT_CUSTOMER);
+        }
+        const oldRole = this.role.getValue();
+        this.changeFullName(fullName);
+        if (email && this.email?.getValue() !== email) this.changeEmail(email);
+        this.role = RoleVO.create(UserRole.CUSTOMER);
+        this.customerLevel = CustomerLevel.NEW;
+        this.touch();
+        this.addEvent(new RoleChangedEvent(this.id.getValue(), oldRole, UserRole.CUSTOMER));
+    }
+
     //Phone number
     changePhoneNumber(newPhone: string): void {
         this.ensureCanBeModified()
@@ -232,9 +301,7 @@ class UserTemp extends AggregateRoot {
     //block
     block(reason: string, blockedBy: UserTemp): void {
 
-        if (!blockedBy.role.canManageUsers()) {
-            throw new InsufficientPermissionsException();
-        }
+        this.ensureActorCanManageThis(blockedBy);
 
         if (this.id.equals(blockedBy.id)) {
             throw new CannotBlockYourselfException();
@@ -246,8 +313,9 @@ class UserTemp extends AggregateRoot {
     //unblock
     unblock(unblockedBy: UserTemp): void {
 
-        if (!unblockedBy.role.canManageUsers()) {
-            throw new InsufficientPermissionsException();
+        this.ensureActorCanManageThis(unblockedBy);
+        if (this.id.equals(unblockedBy.id)) {
+            throw new CannotBlockYourselfException();
         }
         this.status = this.status.transitionTo(UserStatus.ACTIVE);
         this.updatedAt = new Date();
@@ -256,8 +324,9 @@ class UserTemp extends AggregateRoot {
     //sus
     suspend(reason: string, suspendedBy: UserTemp): void {
 
-        if (!suspendedBy.role.canManageUsers()) {
-            throw new InsufficientPermissionsException();
+        this.ensureActorCanManageThis(suspendedBy);
+        if (this.id.equals(suspendedBy.id)) {
+            throw new CannotBlockYourselfException();
         }
 
         this.status = this.status.transitionTo(UserStatus.SUSPENDED);
@@ -265,28 +334,37 @@ class UserTemp extends AggregateRoot {
 
         this.addEvent(new UserSuspendedEvent(this.id.getValue(), reason));
     }
-    upgradeCustomerLevel(newLevel: CustomerLevel): void {
+    upgradeCustomerLevel(newLevel: CustomerLevel, changedBy: UserTemp): void {
         this.ensureCanBeModified();
-        if (!this.role.isCustomer()) throw new InvalidSubRoleException(SubRoleErrorReason.NOT_CUSTOMER);
-
-        const levels = Object.values(CustomerLevel);
-        const currentIndex = levels.indexOf(this.customerLevel as CustomerLevel);
-        const newIndex = levels.indexOf(newLevel);
-        const oldLevel = this.customerLevel;
-        if (newIndex > currentIndex) {
-            this.customerLevel = newLevel;
-            this.touch();
-            this.addEvent(new CustomerRoleLevelChangedEvent(this.id.getValue(), oldLevel, newLevel))
+        if (this.isSelf(changedBy)) {
+            throw new InvalidSubRoleException(SubRoleErrorReason.SELF);
         }
+        if (!changedBy.role.canManageCustomerSellerLevels()) {
+            throw new InsufficientPermissionsException();
+        }
+        if (this.customerLevel === null) {
+            throw new InvalidSubRoleException(SubRoleErrorReason.NOT_CUSTOMER);
+        }
+        const oldLevel = this.customerLevel;
+        if (oldLevel === newLevel) {
+            throw new InvalidSubRoleException(SubRoleErrorReason.NOT_CUSTOMER);
+        }
+        this.customerLevel = newLevel;
+        this.touch();
+        this.addEvent(new CustomerRoleLevelChangedEvent(this.id.getValue(), oldLevel, newLevel));
     }
 
     // upgrade seller level
     upgradeSellerLevel(newLevel: SellerLevel, upgradedBy: UserTemp): void {
         this.ensureCanBeModified();
-        if (!upgradedBy.role.canManageUsers()) throw new InsufficientPermissionsException();
-        if (!this.role.isSeller()) throw new InvalidSubRoleException(SubRoleErrorReason.NOT_SELLER);
+        if (this.isSelf(upgradedBy)) {
+            throw new InvalidSubRoleException(SubRoleErrorReason.SELF);
+        }
+        if (!upgradedBy.role.canManageCustomerSellerLevels()) throw new InsufficientPermissionsException();
+        if (this.sellerLevel === null) throw new InvalidSubRoleException(SubRoleErrorReason.NOT_SELLER);
 
         const oldLevel = this.sellerLevel;
+        if (oldLevel === newLevel) throw new InvalidSubRoleException(SubRoleErrorReason.NOT_SELLER);
         this.sellerLevel = newLevel;
         this.touch();
         this.addEvent(new SellerRoleLevelChangedEvent(this.id.getValue(), oldLevel, newLevel))
@@ -300,7 +378,7 @@ class UserTemp extends AggregateRoot {
         if (this.id.equals(changedBy.id)) throw new InvalidSubRoleException(SubRoleErrorReason.SELF);
         const targetBaseRole = this.role.getValue();
         const changerBaseRole = changedBy.role.getValue();
-        
+
         if (targetBaseRole === UserRole.DEVELOPER && changerBaseRole !== UserRole.DEVELOPER) {
             throw new InsufficientPermissionsException();
         }
@@ -355,8 +433,9 @@ class UserTemp extends AggregateRoot {
     }
     //restore
     restore(restoredBy: UserTemp) {
-        if (!restoredBy.role.canManageUsers()) {
-            throw new InsufficientPermissionsException();
+        this.ensureActorCanManageThis(restoredBy);
+        if (this.id.equals(restoredBy.id)) {
+            throw new CannotBlockYourselfException();
         }
 
         if (!this.status.isDeleted()) {
@@ -369,6 +448,18 @@ class UserTemp extends AggregateRoot {
         this.addEvent(new UserRestoredEvent(this.id.getValue()));
     }
     static restore(props: RestoreUserProps): UserTemp {
+        const role = RoleVO.create(props.role);
+        const baseRole = role.getValue();
+        const customerLevel = props.customerLevel
+            ?? ([UserRole.CUSTOMER, UserRole.SELLER, UserRole.ADMIN, UserRole.SUPPORT].includes(baseRole)
+                ? CustomerLevel.NEW : null);
+        const sellerLevel = props.sellerLevel
+            ?? ([UserRole.SELLER, UserRole.ADMIN].includes(baseRole) ? SellerLevel.NEW : null);
+        const adminLevel = props.adminLevel
+            ?? (baseRole === UserRole.ADMIN ? AdminLevel.TRAINEE : null);
+        const developerLevel = props.developerLevel
+            ?? (baseRole === UserRole.DEVELOPER ? DeveloperLevel.DEBUGGER : null);
+
         return new UserTemp(
             UserId.createFromPlain(props.id),
             props.username ? Username.create(props.username) : null,
@@ -376,35 +467,121 @@ class UserTemp extends AggregateRoot {
             props.email ? Email.create(props.email) : null,
             props.password ? Password.createFromHash(props.password) : null,
             Phonenumber.create(props.phoneNumber),
-            RoleVO.create(props.role),
+            role,
             StatusVO.create(props.status),
-            props.customerLevel,
-            props.sellerLevel,
-            props.adminLevel,
-            props.developerLevel,
+            customerLevel,
+            sellerLevel,
+            adminLevel,
+            developerLevel,
             props.createdAt,
             props.updatedAt
         );
     }
     //role
-    changeRole(newRole: string, changedBy: UserTemp): void {
-        this.ensureCanBeModified()
+    promoteRole(newRole: string, changedBy: UserTemp): void {
+        const currentRole = this.role.getValue();
+        const nextRole = RoleVO.create(newRole).getValue();
+        if (![UserRole.USER, UserRole.CUSTOMER].includes(currentRole)
+            || ![UserRole.SELLER, UserRole.ADMIN, UserRole.SUPPORT].includes(nextRole)) {
+            throw new InvalidRoleTransitionException(
+                'Only USER or CUSTOMER accounts can use the promotion flow to become SELLER, ADMIN, or SUPPORT.',
+            );
+        }
+        this.changeRole(newRole, changedBy, true);
+    }
+
+    changeRole(newRole: string, changedBy: UserTemp, allowCustomerPromotion = false): void {
+        this.ensureCanBeModified();
         const roleVO = RoleVO.create(newRole);
         if (this.role.equals(roleVO)) {
             throw new RoleSameAsOldException();
         }
-        if (!changedBy.role.canManageUsers()) {
-            throw new InsufficientPermissionsException();
-        }
+        this.ensureActorCanManageThis(changedBy);
         if (this.id.equals(changedBy.id)) {
             throw new CannotChangeOwnRoleException();
         }
 
-        const oldRole = this.role.getValue();
-        this.role = roleVO;
-        this.updatedAt = new Date();
+        const actorRole = changedBy.role.getValue();
+        const targetRole = this.role.getValue();
+        const nextRole = roleVO.getValue();
 
-        this.addEvent(new RoleChangedEvent(this.id.getValue(), oldRole, newRole,));
+        if (nextRole === UserRole.USER) {
+            throw new InvalidRoleTransitionException('No account can be changed to USER.');
+        }
+        if (targetRole === UserRole.USER && !allowCustomerPromotion) {
+            throw new InvalidRoleTransitionException('USER accounts must complete customer registration or use the promotion flow.');
+        }
+        if (targetRole === UserRole.CUSTOMER && nextRole !== UserRole.CUSTOMER && !allowCustomerPromotion) {
+            throw new InvalidRoleTransitionException('CUSTOMER accounts must use /promote to become SELLER, ADMIN, or SUPPORT.');
+        }
+
+        const protectedRoles = [UserRole.ADMIN, UserRole.SUPPORT];
+
+if (actorRole !== UserRole.DEVELOPER) {
+    if (protectedRoles.includes(targetRole) || protectedRoles.includes(nextRole)) {
+        if (actorRole !== UserRole.ADMIN) {
+            throw new InsufficientPermissionsException();
+        }
+    }
+}
+
+// Admin hierarchy applies only to ADMIN accounts.
+if (actorRole === UserRole.ADMIN) {
+    const actorLevel = changedBy.getAdminLevel();
+
+    if (!actorLevel) {
+        throw new InsufficientPermissionsException();
+    }
+
+    const levels = Object.values(AdminLevel);
+    const actorIndex = levels.indexOf(actorLevel);
+
+    if (targetRole === UserRole.ADMIN) {
+        const targetIndex = this.adminLevel
+            ? levels.indexOf(this.adminLevel)
+            : -1;
+
+        if (targetIndex === -1 || actorIndex <= targetIndex) {
+            throw new InsufficientPermissionsException();
+        }
+    }
+
+    if (nextRole === UserRole.ADMIN) {
+        const assignedLevel = this.adminLevel ?? AdminLevel.TRAINEE;
+        const assignedIndex = levels.indexOf(assignedLevel);
+
+        if (assignedIndex === -1 || actorIndex <= assignedIndex) {
+            throw new InsufficientPermissionsException();
+        }
+    }
+}
+
+        const requiresCredentials = [UserRole.SELLER, UserRole.ADMIN, UserRole.SUPPORT].includes(nextRole);
+        if ((this.username === null) !== (this.password === null)) {
+            throw new InvalidRoleTransitionException('The target account has incomplete login credentials and must be reviewed.');
+        }
+        if (requiresCredentials && (!this.username || !this.password)) {
+            throw new InvalidRoleTransitionException('A username and password are required for SELLER, ADMIN, and SUPPORT accounts.');
+        }
+
+        const oldRole = targetRole;
+        if ((nextRole === UserRole.CUSTOMER || nextRole === UserRole.SELLER || nextRole === UserRole.SUPPORT)
+            && this.customerLevel === null) this.customerLevel = CustomerLevel.NEW;
+        if (nextRole === UserRole.SELLER && this.sellerLevel === null) this.sellerLevel = SellerLevel.NEW;
+        if (nextRole === UserRole.ADMIN) {
+            if (this.customerLevel === null) this.customerLevel = CustomerLevel.NEW;
+            if (this.sellerLevel === null) this.sellerLevel = SellerLevel.NEW;
+            if (this.adminLevel === null) this.adminLevel = AdminLevel.TRAINEE;
+        }
+        if (nextRole === UserRole.DEVELOPER && this.developerLevel === null) this.developerLevel = DeveloperLevel.DEBUGGER;
+
+        this.role = roleVO;
+        if (nextRole === UserRole.CUSTOMER) {
+            this.username = null;
+            this.password = null;
+        }
+        this.touch();
+        this.addEvent(new RoleChangedEvent(this.id.getValue(), oldRole, nextRole));
     }
     //output
     getId(): UserId {
@@ -454,4 +631,3 @@ class UserTemp extends AggregateRoot {
     }
 
 }
-export { UserTemp }

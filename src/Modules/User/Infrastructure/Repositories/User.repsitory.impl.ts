@@ -39,10 +39,14 @@ class UserRepositoryImpl implements IUserRepository {
         );
     }
     async saveStatusChange(user: UserTemp, expectedStatus: string): Promise<boolean> {
-        const data = UserInfrastructureMapper.toPersistence(user);
         const result = await this.userModel.updateOne(
             { _id: user.getId().getValue(), status: expectedStatus },
-            { $set: data },
+            {
+                $set: {
+                    status: user.getStatus().getValue(),
+                    updatedAt: user.getUpdatedAt(),
+                },
+            },
         );
         return result.modifiedCount === 1;
     }

@@ -1,4 +1,4 @@
-import { IsEmail, IsEnum, IsNotEmpty, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsEnum, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 import { UserRole } from '../../Domain/Enums/Role.enum.js';
 
@@ -21,22 +21,22 @@ export class PromoteUserDto {
         description: 'Username to assign', 
         example: 'ali_ahmadi' 
     })
+    @IsOptional()
     @IsString()
-    @IsNotEmpty()
     @MinLength(5)
     @MaxLength(30)
-    username!: string;
+    username?: string;
 
     // prop
     @ApiProperty({ 
         description: 'Password to assign', 
         example: 'MyP@ssw0rd' 
     })
+    @IsOptional()
     @IsString()
-    @IsNotEmpty()
     @MinLength(8)
     @MaxLength(64)
-    password!: string;
+    password?: string;
 
     // prop
     @ApiProperty({ 

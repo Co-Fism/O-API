@@ -16,37 +16,32 @@ export class IdempotencyService {
         const cacheKey = `idempotency:result:${scope}:${key}`;
         const lockKey = `idempotency:lock:${scope}:${key}`;
 
+        const cached = await this.redis.get(cacheKey);
+        if (cached) {
+            const entry = JSON.parse(cached) as { fingerprint: string; result: T };
+            if (entry.fingerprint !== digest) {
+                throw new ConflictException('Idempotency-Key was already used with a different request.');
+            }
+            return entry.result;
+        }
+
+        const lockToken = randomUUID();
+        const claimed = await this.redis.set(lockKey, lockToken, 'EX', 30, 'NX');
+        if (claimed !== 'OK') {
+            throw new ConflictException('An identical request is already being processed. Retry shortly with the same Idempotency-Key.');
+        }
+
         try {
-            const cached = await this.redis.get(cacheKey);
-            if (cached) {
-                const entry = JSON.parse(cached) as { fingerprint: string; result: T };
-                if (entry.fingerprint !== digest) {
-                    throw new ConflictException('Idempotency-Key was already used with a different request.');
-                }
-                return entry.result;
-            }
-
-            const lockToken = randomUUID();
-            const claimed = await this.redis.set(lockKey, lockToken, 'EX', 30, 'NX');
-            if (claimed !== 'OK') {
-                throw new ConflictException('An identical request is already being processed. Retry shortly with the same Idempotency-Key.');
-            }
-
-            try {
-                const result = await operation();
-                await this.redis.set(cacheKey, JSON.stringify({ fingerprint: digest, result }), 'EX', 86400);
-                return result;
-            } finally {
-                await this.redis.eval(
-                    "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
-                    1,
-                    lockKey,
-                    lockToken,
-                );
-            }
-        } catch (error) {
-            if (error instanceof ConflictException) throw error;
-            throw new ServiceUnavailableException('Idempotency protection is temporarily unavailable.');
+            const result = await operation();
+            await this.redis.set(cacheKey, JSON.stringify({ fingerprint: digest, result }), 'EX', 86400);
+            return result;
+        } finally {
+            await this.redis.eval(
+                "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+                1,
+                lockKey,
+                lockToken,
+            );
         }
     }
 }

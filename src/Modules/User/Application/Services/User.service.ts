@@ -98,11 +98,18 @@ class UserService {
             throw new ConflictException('This phone number is already registered.');
         }
 
+        if (dto.email) {
+            const emailVO = Email.create(dto.email);
+            if (await this.userRepository.existsByEmail(emailVO)) {
+                throw InvalidEmailException.ex(EmailErrorReason.EXISTS, emailVO.getValue());
+            }
+        }
+
         const user = await UserTemp.create({
             fullname: dto.fullName,
             phonenumber: dto.phoneNumber,
             email: dto.email,
-            role: UserRole.USER,
+            role: UserRole.CUSTOMER,
             status: UserStatus.ACTIVE,
         });
 
@@ -311,6 +318,14 @@ class UserService {
         }
         if (dto.fullname) {
             user.changeFullName(dto.fullname);
+        }
+        if (dto.email !== undefined && dto.email !== null) {
+            const emailVO = Email.create(dto.email);
+            const currentEmail = user.getEmail();
+            if (!currentEmail?.equals(emailVO) && await this.userRepository.existsByEmail(emailVO)) {
+                throw InvalidEmailException.ex(EmailErrorReason.EXISTS, emailVO.getValue());
+            }
+            user.changeEmail(emailVO.getValue());
         }
 
         await this.userRepository.save(user);

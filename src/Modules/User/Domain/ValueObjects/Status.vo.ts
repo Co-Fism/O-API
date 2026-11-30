@@ -9,6 +9,7 @@ class StatusVO {
             UserStatus.DELETED,
         ],
         [UserStatus.ACTIVE]: [
+            UserStatus.PENDING,
             UserStatus.BLOCKED,
             UserStatus.SUSPENDED,
             UserStatus.DELETED,

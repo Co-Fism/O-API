@@ -95,7 +95,7 @@ class UserController {
     // profile
     @Throttle({ short: { limit: 10, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
-    @Roles(UserRole.ADMIN, UserRole.SELLER)
+    @Roles(UserRole.ADMIN, UserRole.SELLER, UserRole.CUSTOMER, UserRole.USER)
     @Patch('me')
     async updateProfile(
         @GetUser('sub') userId: string,

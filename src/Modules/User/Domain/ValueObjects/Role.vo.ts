@@ -66,7 +66,7 @@ class RoleVO {
     }
 
     canBeModifiedUPE(): boolean {
-        return !this.isCustomer() && !this.isBot();
+        return !this.isBot();
     }
 
     getValue(): UserRole {

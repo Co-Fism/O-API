@@ -86,7 +86,7 @@ class UserTemp extends AggregateRoot {
             props.email ? Email.create(props.email) : null,
             props.password ? await Password.create(props.password) : null,
             Phonenumber.create(props.phonenumber),
-            RoleVO.create(props.role ?? UserRole.USER),
+            RoleVO.create(role),
             StatusVO.create(props.status ?? UserStatus.PENDING),
             props.customerLevel ?? customerLevel,
             props.sellerLevel ?? sellerLevel,
@@ -199,11 +199,14 @@ class UserTemp extends AggregateRoot {
                 this.status = this.status.transitionTo(UserStatus.PENDING);
             }
             this.updatedAt = new Date();
-            this.addEvent(new EmailChangedEvent(this.id.getValue(), oldEmail, newEmail,));
+            this.addEvent(new EmailChangedEvent(this.id.getValue(), oldEmail, emailVO.getValue()));
         } else {
             this.email = emailVO;
+            if (this.status.isActive()) {
+                this.status = this.status.transitionTo(UserStatus.PENDING);
+            }
             this.updatedAt = new Date();
-            this.addEvent(new EmailChangedEvent(this.id.getValue(), null, newEmail,));
+            this.addEvent(new EmailChangedEvent(this.id.getValue(), null, emailVO.getValue()));
         }
     }
     //Phone number

@@ -40,6 +40,17 @@ export class AuthService {
         return { message: 'Session revoked successfully.' };
     }
 
+    async logoutAll(userId: string): Promise<{ message: string }> {
+        await this.tokenRevocation.revokeAllUserTokens(userId);
+        this.securityLogger.tokensRevoked({
+            userId,
+            scope: 'all',
+            actorId: userId,
+            reason: 'User requested logout from all sessions',
+        });
+        return { message: 'All sessions have been revoked. Please sign in again.' };
+    }
+
     // request
     async requestOtp(identifier: string): Promise<{ message: string }> {
         const cooldownKey = `otp_cooldown:${identifier}`;

@@ -258,7 +258,7 @@ class UserTemp extends AggregateRoot {
         }
         const oldRole = this.role.getValue();
         this.changeFullName(fullName);
-        if (email) this.changeEmail(email);
+        if (email && this.email?.getValue() !== email) this.changeEmail(email);
         this.role = RoleVO.create(UserRole.CUSTOMER);
         this.customerLevel = CustomerLevel.NEW;
         this.touch();

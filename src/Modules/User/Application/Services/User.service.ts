@@ -230,9 +230,18 @@ class UserService {
             throw new ForbiddenException('Only a developer or OWNER admin can promote a user to ADMIN.');
         }
 
-        if (dto.username || dto.password) {
+        const hasUsername = targetUser.getUsername() !== null;
+        const hasPassword = targetUser.getPassword() !== null;
+        if (hasUsername !== hasPassword) {
+            throw new BadRequestException('Target account has incomplete credentials and must be reviewed.');
+        }
+        if (hasUsername && hasPassword) {
+            if (dto.username || dto.password) {
+                throw new BadRequestException('Target account already has credentials; do not send new credentials.');
+            }
+        } else {
             if (!dto.username || !dto.password) {
-                throw new BadRequestException('Username and password must be provided together.');
+                throw new BadRequestException('Username and password are required when promoting an account without credentials.');
             }
             const username = Username.create(dto.username);
             if (await this.userRepository.existsByUsername(username)) {

@@ -66,6 +66,16 @@ class UserService {
         user.clearEvents();
     }
 
+    private async revokeUserSessions(userId: string, reason: string, actorId?: string): Promise<void> {
+        await this.tokenRevocation.revokeAllUserTokens(userId);
+        this.securityLogger.tokensRevoked({
+            userId,
+            scope: 'all',
+            actorId,
+            reason,
+        });
+    }
+
     // register
     async register(dto: CreateUserDto): Promise<UserResponseDto> {
         const emailVO = Email.create(dto.email);
@@ -116,6 +126,7 @@ class UserService {
         }
 
         user.completeCustomerRegistration(dto.fullName, dto.email);
+        await this.revokeUserSessions(userId, 'Account role changed from USER to CUSTOMER', userId);
         await this.userRepository.save(user);
         this.publishEvents(user);
         const userIdValue = user.getId().toString();
@@ -166,7 +177,7 @@ class UserService {
             throw new UnauthorizedException('Invalid credentials');
         }
         const userRole = user.getRole().getValue();
-        if (userRole === UserRole.ADMIN || userRole === UserRole.SELLER) {
+        if (userRole === UserRole.ADMIN || userRole === UserRole.SELLER || userRole === UserRole.SUPPORT || userRole === UserRole.DEVELOPER) {
             const isOtpVerified = await this.redis.get(`otp_verified:${user.getId().toString()}`);
 
             if (!isOtpVerified) {
@@ -265,6 +276,7 @@ class UserService {
         }
         targetUser.promoteRole(dto.newRole, admin);
 
+        await this.revokeUserSessions(targetUserId, 'Account promoted to ' + dto.newRole, adminId);
         await this.userRepository.save(targetUser);
         this.publishEvents(targetUser);
         return UserResponseMapper.toResponse(targetUser);
@@ -285,7 +297,7 @@ class UserService {
                 targetUser.changeStatus(dto.status, dto.reason, actor);
                 // Revoke first: if Redis is unavailable, do not persist a status change
                 // while leaving old credentials usable.
-                await this.tokenRevocation.revokeAllUserTokens(targetUserId);
+                await this.revokeUserSessions(targetUserId, 'Account status changed to ' + dto.status, actorId);
                 await this.userRepository.save(targetUser);
                 this.publishEvents(targetUser);
 
@@ -296,12 +308,6 @@ class UserService {
                     previousStatus,
                     newStatus: dto.status,
                     reason: dto.reason?.trim() || '',
-                });
-                this.securityLogger.tokensRevoked({
-                    userId: targetUserId,
-                    scope: 'all',
-                    actorId,
-                    reason: 'Account status changed to ' + dto.status,
                 });
                 return UserResponseMapper.toResponse(targetUser);
             },
@@ -374,6 +380,7 @@ class UserService {
             throw new BadRequestException('Promotion from CUSTOMER must use the /promote endpoint.');
         }
         targetUser.changeRole(dto.newRole, admin);
+        await this.revokeUserSessions(targetUserId, 'Account role changed to ' + dto.newRole, adminId);
         await this.userRepository.save(targetUser);
         this.publishEvents(targetUser);
         return UserResponseMapper.toResponse(targetUser);
@@ -483,6 +490,7 @@ class UserService {
         }
 
         user.changeEmail(emailVO.getValue());
+        await this.revokeUserSessions(userId, 'Account email changed', userId);
         await this.userRepository.save(user);
         if (!currentPassword) {
             await this.redis.del(`email_change_otp:${userId}`, `email_change_otp:${userId}:attempts`);
@@ -499,6 +507,7 @@ class UserService {
         }
 
         await user.changePassword(dto.currentPassword, dto.newPassword);
+        await this.revokeUserSessions(userId, 'Account password changed', userId);
         await this.userRepository.save(user);
         this.publishEvents(user);
         return { message: 'Password changed successfully. Please log in again' };

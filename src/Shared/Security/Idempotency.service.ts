@@ -8,7 +8,7 @@ export class IdempotencyService {
     constructor(@Inject('REDIS_CLIENT') private readonly redis: Redis) {}
 
     async execute<T>(scope: string, key: string, fingerprint: unknown, operation: () => Promise<T>): Promise<T> {
-        if (!key || key.length < 8 || key.length > 128) {
+        if (!key || key.length < 8 || key.length > 128 || !/^[A-Za-z0-9._:-]+$/.test(key)) {
             throw new ConflictException('A valid Idempotency-Key header (8-128 characters) is required.');
         }
 

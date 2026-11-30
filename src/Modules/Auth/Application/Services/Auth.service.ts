@@ -1,6 +1,6 @@
 import {  HttpException, HttpStatus, Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { TokenRevocationService } from '../../../../Shared/Security/TokenRevocation.service.js';
+import { RevocableJwtPayload, TokenRevocationService } from '../../../../Shared/Security/TokenRevocation.service.js';
 import { JwtService } from '@nestjs/jwt';
 import { IOtpRepository } from '../../Domain/Repositories/Otp.repository.interface.js';
 import { Otp } from '../../Domain/Entities/Otp.entity.js';
@@ -27,6 +27,11 @@ export class AuthService {
         private readonly jwtService: JwtService,
         private readonly tokenRevocation: TokenRevocationService,
     ) {}
+
+    async logout(payload: RevocableJwtPayload): Promise<{ message: string }> {
+        await this.tokenRevocation.revokeToken(payload);
+        return { message: 'Session revoked successfully.' };
+    }
 
     // request
     async requestOtp(identifier: string): Promise<{ message: string }> {

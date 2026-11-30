@@ -77,7 +77,7 @@ export class WsJwtGuard implements CanActivate {
       this.logger.log(`WebSocket authenticated: ${payload.sub}`);
 
       return true;
-    } catch (error) {
+    } catch {
       this.logger.warn('WebSocket connection rejected: Invalid token');
 
       throw new UnauthorizedException('Invalid websocket token');

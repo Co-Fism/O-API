@@ -11,6 +11,7 @@ import { Phonenumber } from '../../Domain/ValueObjects/Phonenumber.vo.js';
 
 import { UserSchema, UserDocument } from '../Schemas/User.schema.js';
 import { UserInfrastructureMapper } from '../Mappers/User.mapper.js';
+import { UserStatus } from '../../Domain/Enums/Status.enum.js';
 
 @Injectable()
 class UserRepositoryImpl implements IUserRepository {
@@ -38,7 +39,7 @@ class UserRepositoryImpl implements IUserRepository {
             { upsert: true }
         );
     }
-    async saveStatusChange(user: UserTemp, expectedStatus: string): Promise<boolean> {
+    async saveStatusChange(user: UserTemp, expectedStatus: UserStatus): Promise<boolean> {
         const result = await this.userModel.updateOne(
             { _id: user.getId().getValue(), status: expectedStatus },
             {

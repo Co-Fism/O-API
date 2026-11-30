@@ -95,7 +95,7 @@ class UserService {
     }
 
     // register
-    async registerCustomer(userId: string, dto: RegisterCustomerDto): Promise<UserResponseDto> {
+    async registerCustomer(userId: string, dto: RegisterCustomerDto): Promise<{ accessToken: string; user: UserResponseDto }> {
         const user = await this.userRepository.findById(UserId.createFromPlain(userId));
         if (!user) throw new UserNotFoundException(userId);
         if (user.getRole().getValue() !== UserRole.USER) {
@@ -113,7 +113,11 @@ class UserService {
         user.completeCustomerRegistration(dto.fullName, dto.email);
         await this.userRepository.save(user);
         this.publishEvents(user);
-        return UserResponseMapper.toResponse(user);
+        const accessToken = await this.jwtService.signAsync({
+            sub: user.getId().toString(),
+            role: UserRole.CUSTOMER,
+        });
+        return { accessToken, user: UserResponseMapper.toResponse(user) };
     }
 
     // login

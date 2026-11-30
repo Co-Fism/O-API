@@ -248,7 +248,7 @@ class UserTemp extends AggregateRoot {
         }
     }
     // Complete OTP-authenticated USER registration as a CUSTOMER.
-    completeCustomerRegistration(fullName: string, email?: string): void {
+    completeCustomerRegistration(fullName: string, email?: string | null): void {
         this.ensureCanBeModified();
         if (this.role.getValue() !== UserRole.USER) {
             throw new InvalidSubRoleException(SubRoleErrorReason.NOT_CUSTOMER);

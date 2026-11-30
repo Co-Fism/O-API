@@ -71,7 +71,7 @@ class UserService {
         this.securityLogger.tokensRevoked({
             userId,
             scope: 'all',
-            actorId,
+            ...(actorId ? { actorId } : {}),
             reason,
         });
     }

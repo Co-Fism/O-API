@@ -258,28 +258,51 @@ class UserService {
         return UserResponseMapper.toResponse(targetUser);
     }
 
-    // admin
-    async blockUser(adminId: string, targetUserId: string, reason: string): Promise<UserResponseDto> {
-        const admin = await this.userRepository.findById(UserId.createFromPlain(adminId));
-        const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
-        if (!admin || !targetUser) throw new UserNotFoundException();
+    // Account status changes are idempotent and revoke all previously issued sessions.
+    async changeAccountStatus(actorId: string, targetUserId: string, dto: ChangeUserStatusDto, idempotencyKey: string): Promise<UserResponseDto> {
+        return this.idempotency.execute(
+            'account-status:' + actorId,
+            idempotencyKey,
+            { actorId, targetUserId, status: dto.status, reason: dto.reason?.trim() || null },
+            async () => {
+                const actor = await this.userRepository.findById(UserId.createFromPlain(actorId));
+                const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
+                if (!actor || !targetUser) throw new UserNotFoundException();
 
-        targetUser.block(reason, admin);
-        await this.userRepository.save(targetUser);
-        this.publishEvents(targetUser);
-        return UserResponseMapper.toResponse(targetUser);
+                const previousStatus = targetUser.getStatus().getValue();
+                targetUser.changeStatus(dto.status, dto.reason, actor);
+                // Revoke first: if Redis is unavailable, do not persist a status change
+                // while leaving old credentials usable.
+                await this.tokenRevocation.revokeAllUserTokens(targetUserId);
+                await this.userRepository.save(targetUser);
+                this.publishEvents(targetUser);
+
+                this.securityLogger.statusChanged({
+                    actorId,
+                    actorRole: actor.getRole().getValue(),
+                    targetUserId,
+                    previousStatus,
+                    newStatus: dto.status,
+                    reason: dto.reason?.trim() || '',
+                });
+                this.securityLogger.tokensRevoked({
+                    userId: targetUserId,
+                    scope: 'all',
+                    actorId,
+                    reason: 'Account status changed to ' + dto.status,
+                });
+                return UserResponseMapper.toResponse(targetUser);
+            },
+        );
     }
 
-    // admin
-    async unblockUser(adminId: string, targetUserId: string): Promise<UserResponseDto> {
-        const admin = await this.userRepository.findById(UserId.createFromPlain(adminId));
-        const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
-        if (!admin || !targetUser) throw new UserNotFoundException();
+    // Backward-compatible wrappers use the same policy and revocation path.
+    async blockUser(adminId: string, targetUserId: string, reason: string): Promise<UserResponseDto> {
+        return this.changeAccountStatus(adminId, targetUserId, { status: UserStatus.BLOCKED, reason }, randomUUID());
+    }
 
-        targetUser.unblock(admin);
-        await this.userRepository.save(targetUser);
-        this.publishEvents(targetUser);
-        return UserResponseMapper.toResponse(targetUser);
+    async unblockUser(adminId: string, targetUserId: string): Promise<UserResponseDto> {
+        return this.changeAccountStatus(adminId, targetUserId, { status: UserStatus.ACTIVE }, randomUUID());
     }
     //
     async changeUserLevel(adminId: string, targetUserId: string, dto: ChangeUserLevelDto): Promise<UserResponseDto> {

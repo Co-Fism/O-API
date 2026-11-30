@@ -19,7 +19,7 @@ export class AddressService {
     // create
     async createAddress(userId: string, dto: CreateAddressDto): Promise<AddressResponseDto> {
         const user = await this.userRepository.findById(UserId.createFromPlain(userId));
-        if (!user || !user.getCustomerLevel()) {
+        if (!user || !user.getRole().canPurchase()) {
             throw new ForbiddenException('Only accounts with a customer profile can create addresses.');
         }
         if (dto.isDefault) {

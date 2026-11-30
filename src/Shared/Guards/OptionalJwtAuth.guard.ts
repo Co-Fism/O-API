@@ -15,7 +15,7 @@ class OptionalJwtAuthGuard implements CanActivate {
         try {
             const payload = await this.jwtService.verifyAsync(token);
             if (!(await this.tokenRevocation.isRevoked(payload))) request.user = payload;
-        } catch (e) {
+        } catch {
         }
         return true;
     }

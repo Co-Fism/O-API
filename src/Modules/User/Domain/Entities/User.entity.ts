@@ -336,53 +336,22 @@ export class UserTemp extends AggregateRoot {
     }
 
     //status
-    //active
-    activate(activatedBy?: UserTemp): void {
-
-        if (activatedBy && !activatedBy.role.canManageUsers()) {
-            throw new InsufficientPermissionsException();
-        }
-        this.status = this.status.transitionTo(UserStatus.ACTIVE);
-        this.updatedAt = new Date();
-
-        this.addEvent(new UserActivatedEvent(this.id.getValue()));
+    activate(activatedBy: UserTemp): void {
+        this.changeStatus(UserStatus.ACTIVE, undefined, activatedBy);
     }
-    //block
+
     block(reason: string, blockedBy: UserTemp): void {
-
-        this.ensureActorCanManageThis(blockedBy);
-
-        if (this.id.equals(blockedBy.id)) {
-            throw new CannotBlockYourselfException();
-        }
-        this.status = this.status.transitionTo(UserStatus.BLOCKED);
-        this.updatedAt = new Date();
-        this.addEvent(new UserBlockedEvent(this.id.getValue(), reason));
+        this.changeStatus(UserStatus.BLOCKED, reason, blockedBy);
     }
-    //unblock
+
     unblock(unblockedBy: UserTemp): void {
-
-        this.ensureActorCanManageThis(unblockedBy);
-        if (this.id.equals(unblockedBy.id)) {
-            throw new CannotBlockYourselfException();
-        }
-        this.status = this.status.transitionTo(UserStatus.ACTIVE);
-        this.updatedAt = new Date();
-        this.addEvent(new UserUnblockedEvent(this.id.getValue()));
+        this.changeStatus(UserStatus.ACTIVE, undefined, unblockedBy);
     }
-    //sus
+
     suspend(reason: string, suspendedBy: UserTemp): void {
-
-        this.ensureActorCanManageThis(suspendedBy);
-        if (this.id.equals(suspendedBy.id)) {
-            throw new CannotBlockYourselfException();
-        }
-
-        this.status = this.status.transitionTo(UserStatus.SUSPENDED);
-        this.updatedAt = new Date();
-
-        this.addEvent(new UserSuspendedEvent(this.id.getValue(), reason));
+        this.changeStatus(UserStatus.SUSPENDED, reason, suspendedBy);
     }
+
     upgradeCustomerLevel(newLevel: CustomerLevel, changedBy: UserTemp): void {
         this.ensureCanBeModified();
         if (this.isSelf(changedBy)) {

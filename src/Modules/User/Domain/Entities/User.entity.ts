@@ -75,7 +75,9 @@ class UserTemp extends AggregateRoot {
         let adminLevel: AdminLevel | null = null;
         let developerLevel: DeveloperLevel | null = null;
 
-        if (role === UserRole.CUSTOMER) customerLevel = CustomerLevel.NEW;
+        if (role === UserRole.CUSTOMER || role === UserRole.SELLER || role === UserRole.SUPPORT) {
+            customerLevel = CustomerLevel.NEW;
+        }
         if (role === UserRole.SELLER) sellerLevel = SellerLevel.NEW;
         if (role === UserRole.ADMIN) adminLevel = AdminLevel.TRAINEE;
         if (role === UserRole.DEVELOPER) developerLevel = DeveloperLevel.DEBUGGER;
@@ -245,6 +247,24 @@ class UserTemp extends AggregateRoot {
             this.addEvent(new EmailChangedEvent(this.id.getValue(), null, emailVO.getValue()));
         }
     }
+    // Complete OTP-authenticated USER registration as a CUSTOMER.
+    completeCustomerRegistration(fullName: string, email?: string): void {
+        this.ensureCanBeModified();
+        if (this.role.getValue() !== UserRole.USER) {
+            throw new InvalidSubRoleException(SubRoleErrorReason.NOT_CUSTOMER);
+        }
+        if (!this.phoneNumber.getValue()) {
+            throw new InvalidSubRoleException(SubRoleErrorReason.NOT_CUSTOMER);
+        }
+        const oldRole = this.role.getValue();
+        this.changeFullName(fullName);
+        if (email) this.changeEmail(email);
+        this.role = RoleVO.create(UserRole.CUSTOMER);
+        this.customerLevel = CustomerLevel.NEW;
+        this.touch();
+        this.addEvent(new RoleChangedEvent(this.id.getValue(), oldRole, UserRole.CUSTOMER));
+    }
+
     //Phone number
     changePhoneNumber(newPhone: string): void {
         this.ensureCanBeModified()
@@ -307,28 +327,31 @@ class UserTemp extends AggregateRoot {
 
         this.addEvent(new UserSuspendedEvent(this.id.getValue(), reason));
     }
-    upgradeCustomerLevel(newLevel: CustomerLevel): void {
+    upgradeCustomerLevel(newLevel: CustomerLevel, changedBy: UserTemp): void {
         this.ensureCanBeModified();
-        if (!this.role.isCustomer()) throw new InvalidSubRoleException(SubRoleErrorReason.NOT_CUSTOMER);
-
-        const levels = Object.values(CustomerLevel);
-        const currentIndex = levels.indexOf(this.customerLevel as CustomerLevel);
-        const newIndex = levels.indexOf(newLevel);
-        const oldLevel = this.customerLevel;
-        if (newIndex > currentIndex) {
-            this.customerLevel = newLevel;
-            this.touch();
-            this.addEvent(new CustomerRoleLevelChangedEvent(this.id.getValue(), oldLevel, newLevel))
+        if (!changedBy.role.canManageCustomerSellerLevels()) {
+            throw new InsufficientPermissionsException();
         }
+        if (this.customerLevel === null) {
+            throw new InvalidSubRoleException(SubRoleErrorReason.NOT_CUSTOMER);
+        }
+        const oldLevel = this.customerLevel;
+        if (oldLevel === newLevel) {
+            throw new InvalidSubRoleException(SubRoleErrorReason.NOT_CUSTOMER);
+        }
+        this.customerLevel = newLevel;
+        this.touch();
+        this.addEvent(new CustomerRoleLevelChangedEvent(this.id.getValue(), oldLevel, newLevel));
     }
 
     // upgrade seller level
     upgradeSellerLevel(newLevel: SellerLevel, upgradedBy: UserTemp): void {
         this.ensureCanBeModified();
-        if (!upgradedBy.role.canManageUsers()) throw new InsufficientPermissionsException();
-        if (!this.role.isSeller()) throw new InvalidSubRoleException(SubRoleErrorReason.NOT_SELLER);
+        if (!upgradedBy.role.canManageCustomerSellerLevels()) throw new InsufficientPermissionsException();
+        if (this.sellerLevel === null) throw new InvalidSubRoleException(SubRoleErrorReason.NOT_SELLER);
 
         const oldLevel = this.sellerLevel;
+        if (oldLevel === newLevel) throw new InvalidSubRoleException(SubRoleErrorReason.NOT_SELLER);
         this.sellerLevel = newLevel;
         this.touch();
         this.addEvent(new SellerRoleLevelChangedEvent(this.id.getValue(), oldLevel, newLevel))
@@ -458,10 +481,18 @@ class UserTemp extends AggregateRoot {
         }
 
         const oldRole = this.role.getValue();
+        const nextRole = roleVO.getValue();
+        // Keep historical role levels. Initialize only the level introduced by
+        // the new role; never reset customer/seller levels on later promotions.
+        if ((nextRole === UserRole.CUSTOMER || nextRole === UserRole.SELLER || nextRole === UserRole.SUPPORT)
+            && this.customerLevel === null) this.customerLevel = CustomerLevel.NEW;
+        if (nextRole === UserRole.SELLER && this.sellerLevel === null) this.sellerLevel = SellerLevel.NEW;
+        if (nextRole === UserRole.ADMIN && this.adminLevel === null) this.adminLevel = AdminLevel.TRAINEE;
+        if (nextRole === UserRole.DEVELOPER && this.developerLevel === null) this.developerLevel = DeveloperLevel.DEBUGGER;
         this.role = roleVO;
         this.updatedAt = new Date();
 
-        this.addEvent(new RoleChangedEvent(this.id.getValue(), oldRole, newRole,));
+        this.addEvent(new RoleChangedEvent(this.id.getValue(), oldRole, newRole));
     }
     //output
     getId(): UserId {

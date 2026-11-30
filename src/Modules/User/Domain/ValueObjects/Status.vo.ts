@@ -24,7 +24,8 @@ class StatusVO {
             UserStatus.DELETED,
         ],
         [UserStatus.DELETED]: [
-            //never trans
+            // Restoration is handled only by the dedicated privileged restore operation.
+            UserStatus.ACTIVE,
         ],
         [UserStatus.INACTIVE]: [
             UserStatus.ACTIVE,

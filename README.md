@@ -1,6 +1,6 @@
 # O-API (E-Commerce Backend)
 
-<h2 align="center">v0.18.5-beta</h2>
+<h2 align="center">v0.20.8-beta</h2>
 
 <div align="center">
 

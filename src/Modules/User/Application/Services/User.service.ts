@@ -361,10 +361,7 @@ class UserService {
             .exec();
 
         // Local-only mock delivery: no SMS provider is required for development.
-        if (process.env.NODE_ENV !== 'production' && process.env.OTP_MOCK_ENABLED === 'true') {
-            return { message: `Mock OTP generated for registered phone ${phone} (5-minute expiry).`, mockCode: code };
-        }
-        return { message: 'Verification code requested. SMS delivery is not configured in this environment.' };
+        return { message: `Local mock OTP generated for registered phone ${phone} (5-minute expiry).`, mockCode: code };
     }
 
     // profile

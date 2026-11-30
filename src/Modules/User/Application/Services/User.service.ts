@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
-import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHash, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
 import { IUserRepository } from '../../Domain/Repositories/User.repository.interface.js';
@@ -39,6 +39,11 @@ import { UserNotFoundException } from '../../Domain/Exceptions/UserNotFound.exce
 import { Redis } from 'ioredis';
 import { InsufficientPermissionsException } from '../../Domain/Exceptions/InsufficientPermissions.exception.js';
 import { ChangeUserLevelDto } from '../Dtos/ChangeUserLevel.dto.js';
+import { ChangeUserStatusDto } from '../Dtos/ChangeUserStatus.dto.js';
+import { UserStatus } from '../../Domain/Enums/Status.enum.js';
+import { IdempotencyService } from '../../../../Shared/Security/Idempotency.service.js';
+import { TokenRevocationService } from '../../../../Shared/Security/TokenRevocation.service.js';
+import { AccountSecurityLogger } from '../../../../Shared/Security/AccountSecurityLogger.service.js';
 
 @Injectable()
 class UserService {
@@ -49,6 +54,9 @@ class UserService {
         private readonly redis: Redis,
         private readonly eventEmitter: EventEmitter2,
         private readonly jwtService: JwtService,
+        private readonly idempotency: IdempotencyService,
+        private readonly tokenRevocation: TokenRevocationService,
+        private readonly securityLogger: AccountSecurityLogger,
     ) { }
 
     // helper
@@ -112,9 +120,12 @@ class UserService {
         user.completeCustomerRegistration(dto.fullName, dto.email);
         await this.userRepository.save(user);
         this.publishEvents(user);
+        const userIdValue = user.getId().toString();
         const accessToken = await this.jwtService.signAsync({
-            sub: user.getId().toString(),
+            sub: userIdValue,
             role: UserRole.CUSTOMER,
+            jti: randomUUID(),
+            ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
         });
         return { accessToken, user: UserResponseMapper.toResponse(user) };
     }
@@ -170,9 +181,12 @@ class UserService {
             throw new UnauthorizedException('Your account is not active. Please contact support.');
         }
 
+        const userIdValue = user.getId().toString();
         const payload = {
-            sub: user.getId().toString(),
-            role: user.getRole().getValue()
+            sub: userIdValue,
+            role: user.getRole().getValue(),
+            jti: randomUUID(),
+            ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
         };
         const accessToken = await this.jwtService.signAsync(payload);
         return {

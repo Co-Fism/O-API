@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { createHash, randomInt } from 'node:crypto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
 import { IUserRepository } from '../../Domain/Repositories/User.repository.interface.js';
@@ -327,30 +328,81 @@ class UserService {
         return UserResponseMapper.toResponse(user);
     }
 
+    // Issue a purpose-bound OTP for passwordless accounts. The code is exposed only
+    // when the explicit local mock flag is enabled; production never returns it.
+    async requestEmailChangeOtp(userId: string): Promise<{ message: string; mockCode?: string }> {
+        const user = await this.userRepository.findById(UserId.createFromPlain(userId));
+        if (!user) throw new UserNotFoundException(userId);
+        if (user.getPassword()) {
+            throw new BadRequestException('This account must verify email changes with its password.');
+        }
+        const phone = user.getPhonenumber().getValue();
+        if (!phone) throw new BadRequestException('No registered phone number is available for verification.');
+
+        const key = `email_change_otp:${userId}`;
+        const cooldownKey = `email_change_otp_cooldown:${userId}`;
+        if (await this.redis.exists(cooldownKey)) {
+            throw new BadRequestException('Please wait before requesting another verification code.');
+        }
+
+        const code = randomInt(100000, 1000000).toString();
+        const codeHash = createHash('sha256').update(code).digest('hex');
+        await this.redis
+            .multi()
+            .set(key, codeHash, 'EX', 300)
+            .set(cooldownKey, '1', 'EX', 120)
+            .del(`${key}:attempts`)
+            .exec();
+
+        // Local-only mock delivery: no SMS provider is required for development.
+        if (process.env.NODE_ENV !== 'production' && process.env.OTP_MOCK_ENABLED === 'true') {
+            return { message: `Mock OTP generated for registered phone ${phone} (5-minute expiry).`, mockCode: code };
+        }
+        return { message: 'Verification code requested. SMS delivery is not configured in this environment.' };
+    }
+
     // profile
     async changeEmail(userId: string, dto: ChangeEmailDto): Promise<UserResponseDto> {
         const user = await this.userRepository.findById(UserId.createFromPlain(userId));
-        if (!user) {
-            throw new UserNotFoundException(userId);
-        }
+        if (!user) throw new UserNotFoundException(userId);
 
         const currentPassword = user.getPassword();
-        if (!currentPassword || !(await currentPassword.compare(dto.password))) {
-            throw new UnauthorizedException('Invalid credentials.');
+        if (currentPassword) {
+            if (!dto.password || !(await currentPassword.compare(dto.password))) {
+                throw new UnauthorizedException('Invalid credentials.');
+            }
+        } else {
+            if (!dto.otpCode || !/^\\d{6}$/.test(dto.otpCode)) {
+                throw new UnauthorizedException('A valid phone verification code is required.');
+            }
+            const key = `email_change_otp:${userId}`;
+            const attemptsKey = `${key}:attempts`;
+            const attempts = await this.redis.incr(attemptsKey);
+            if (attempts === 1) await this.redis.expire(attemptsKey, 300);
+            if (attempts > 5) {
+                await this.redis.del(key, attemptsKey);
+                throw new UnauthorizedException('Too many invalid verification attempts. Request a new code.');
+            }
+            const storedHash = await this.redis.get(key);
+            const submittedHash = createHash('sha256').update(dto.otpCode).digest('hex');
+            if (!storedHash || storedHash !== submittedHash) {
+                throw new UnauthorizedException('Invalid or expired verification code.');
+            }
         }
 
         const emailVO = Email.create(dto.newEmail);
-        const currentEmail = user.getEmail();
-        if (currentEmail?.equals(emailVO)) {
-            user.changeEmail(emailVO.getValue());
-        } else {
-            if (await this.userRepository.existsByEmail(emailVO)) {
-                throw InvalidEmailException.ex(EmailErrorReason.EXISTS, emailVO.getValue());
-            }
-            user.changeEmail(emailVO.getValue());
+        if (user.getEmail()?.equals(emailVO)) {
+            throw new BadRequestException('The new email must be different from the current email.');
+        }
+        if (await this.userRepository.existsByEmail(emailVO)) {
+            throw InvalidEmailException.ex(EmailErrorReason.EXISTS, emailVO.getValue());
         }
 
+        user.changeEmail(emailVO.getValue());
         await this.userRepository.save(user);
+        if (!currentPassword) {
+            await this.redis.del(`email_change_otp:${userId}`, `email_change_otp:${userId}:attempts`);
+        }
         this.publishEvents(user);
         return UserResponseMapper.toResponse(user);
     }

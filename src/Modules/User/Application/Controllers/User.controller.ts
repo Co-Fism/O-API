@@ -161,12 +161,14 @@ class UserController {
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN)
     @Patch('admin/:id/block')
+    @ApiHeader({ name: 'Idempotency-Key', required: true, description: 'Unique key for this status-change operation (8-128 characters).' })
     async blockUser(
         @GetUser('sub') adminId: string,
         @Param('id') targetUserId: string,
         @Body('reason') reason: string,
+        @Headers('idempotency-key') idempotencyKey: string,
     ) {
-        return this.userService.blockUser(adminId, targetUserId, reason);
+        return this.userService.blockUser(adminId, targetUserId, reason, idempotencyKey);
     }
     // admin
     @Throttle({ short: { limit: 5, ttl: 60000 } })
@@ -186,11 +188,13 @@ class UserController {
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN)
     @Patch('admin/:id/unblock')
+    @ApiHeader({ name: 'Idempotency-Key', required: true, description: 'Unique key for this status-change operation (8-128 characters).' })
     async unblockUser(
         @GetUser('sub') adminId: string,
         @Param('id') targetUserId: string,
+        @Headers('idempotency-key') idempotencyKey: string,
     ) {
-        return this.userService.unblockUser(adminId, targetUserId);
+        return this.userService.unblockUser(adminId, targetUserId, idempotencyKey);
     }
 
     // admin

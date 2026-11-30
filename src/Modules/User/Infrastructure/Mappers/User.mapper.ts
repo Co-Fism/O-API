@@ -14,7 +14,20 @@ class UserResponseMapper {
         dto.phoneNumber = user.getPhonenumber().getValue();
         dto.role = user.getRole().getValue();
         dto.status = user.getStatus().getValue();
-        
+        const role = user.getRole().getValue();
+        if ([ 'CUSTOMER', 'SELLER', 'ADMIN', 'SUPPORT' ].includes(role) && user.getCustomerLevel()) {
+            dto.customerLevel = user.getCustomerLevel()!;
+        }
+        if ([ 'SELLER', 'ADMIN' ].includes(role) && user.getSellerLevel()) {
+            dto.sellerLevel = user.getSellerLevel()!;
+        }
+        if (role === 'ADMIN' && user.getAdminLevel()) {
+            dto.adminLevel = user.getAdminLevel()!;
+        }
+        if (role === 'ADMIN' && user.getDeveloperLevel()) {
+            dto.developerLevel = user.getDeveloperLevel()!;
+        }
+
         dto.createdAt = user.getCreatedAt();
         dto.updatedAt = user.getUpdatedAt();
         return dto;
@@ -61,7 +74,8 @@ class UserInfrastructureMapper {
             status: user.getStatus().getValue(),
             customerLevel: user.getCustomerLevel(),
             sellerLevel: user.getSellerLevel(),   
-            adminLevel: user.getAdminLevel(), 
+            adminLevel: user.getAdminLevel(),
+            developerLevel: user.getDeveloperLevel(),
             createdAt: user.getCreatedAt(),
             updatedAt: user.getUpdatedAt(),
         };

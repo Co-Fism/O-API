@@ -1,6 +1,9 @@
 import { Module } from '@nestjs/common';
 import { JwtModule, JwtModuleOptions } from '@nestjs/jwt';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { IdempotencyService } from './Security/Idempotency.service.js';
+import { TokenRevocationService } from './Security/TokenRevocation.service.js';
+import { AccountSecurityLogger } from './Security/AccountSecurityLogger.service.js';
 
 @Module({
     imports: [
@@ -15,6 +18,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
             }),
         }),
     ],
-    exports: [JwtModule],
+    providers: [IdempotencyService, TokenRevocationService, AccountSecurityLogger],
+    exports: [JwtModule, IdempotencyService, TokenRevocationService, AccountSecurityLogger],
 })
 export class AuthSharedModule {}

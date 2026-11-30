@@ -435,6 +435,18 @@ class UserTemp extends AggregateRoot {
         this.addEvent(new UserRestoredEvent(this.id.getValue()));
     }
     static restore(props: RestoreUserProps): UserTemp {
+        const role = RoleVO.create(props.role);
+        const baseRole = role.getValue();
+        const customerLevel = props.customerLevel
+            ?? ([UserRole.CUSTOMER, UserRole.SELLER, UserRole.ADMIN, UserRole.SUPPORT].includes(baseRole)
+                ? CustomerLevel.NEW : null);
+        const sellerLevel = props.sellerLevel
+            ?? ([UserRole.SELLER, UserRole.ADMIN].includes(baseRole) ? SellerLevel.NEW : null);
+        const adminLevel = props.adminLevel
+            ?? (baseRole === UserRole.ADMIN ? AdminLevel.TRAINEE : null);
+        const developerLevel = props.developerLevel
+            ?? (baseRole === UserRole.DEVELOPER ? DeveloperLevel.DEBUGGER : null);
+
         return new UserTemp(
             UserId.createFromPlain(props.id),
             props.username ? Username.create(props.username) : null,
@@ -442,12 +454,12 @@ class UserTemp extends AggregateRoot {
             props.email ? Email.create(props.email) : null,
             props.password ? Password.createFromHash(props.password) : null,
             Phonenumber.create(props.phoneNumber),
-            RoleVO.create(props.role),
+            role,
             StatusVO.create(props.status),
-            props.customerLevel,
-            props.sellerLevel,
-            props.adminLevel,
-            props.developerLevel,
+            customerLevel,
+            sellerLevel,
+            adminLevel,
+            developerLevel,
             props.createdAt,
             props.updatedAt
         );

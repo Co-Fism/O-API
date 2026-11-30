@@ -2,10 +2,10 @@ name: CI
 
 on:
   push:
-    branches: ["main", "UpMaster"]
+    branches: ["main", "UpMaster","Module/AdvancedUserModule"]
 
   pull_request:
-    branches: ["main", "UpMaster"]
+    branches: ["main", "UpMaster","Module/AdvancedUserModule"]
 
 jobs:
   build:

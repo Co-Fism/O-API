@@ -400,6 +400,22 @@ class UserTemp extends AggregateRoot {
             throw new CannotChangeOwnRoleException();
         }
 
+        // Admin accounts are protected by the existing AdminLevel hierarchy.
+        // Only a developer or an OWNER admin may promote/demote admin accounts
+        // or assign the ADMIN base role.
+        const actorRole = changedBy.role.getValue();
+        const targetRole = this.role.getValue();
+        if (actorRole !== UserRole.DEVELOPER
+            && (targetRole === UserRole.ADMIN || roleVO.getValue() === UserRole.ADMIN)) {
+            if (actorRole !== UserRole.ADMIN
+                || changedBy.getAdminLevel() !== AdminLevel.OWNER) {
+                throw new InsufficientPermissionsException();
+            }
+            if (this.adminLevel === AdminLevel.OWNER) {
+                throw new InsufficientPermissionsException();
+            }
+        }
+
         const oldRole = this.role.getValue();
         this.role = roleVO;
         this.updatedAt = new Date();

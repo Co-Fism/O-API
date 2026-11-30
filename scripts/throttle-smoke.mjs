@@ -5,14 +5,15 @@ if (!Number.isInteger(attempts) || attempts < 11) {
   throw new Error('THROTTLE_SMOKE_ATTEMPTS must be an integer >= 11.');
 }
 
-const statuses = [];
-for (let i = 0; i < attempts; i += 1) {
-  const response = await fetch(`${baseUrl}/users/me`, {
-    method: 'GET',
-    headers: { 'cache-control': 'no-cache' },
-  });
-  statuses.push(response.status);
-}
+const responses = await Promise.all(
+  Array.from({ length: attempts }, () =>
+    fetch(`${baseUrl}/users/me`, {
+      method: 'GET',
+      headers: { 'cache-control': 'no-cache' },
+    }),
+  ),
+);
+const statuses = responses.map((response) => response.status);
 
 if (!statuses.includes(429)) {
   console.error('Throttle smoke test failed: no HTTP 429 received.', statuses);

@@ -18,6 +18,9 @@ class JwtAuthGuard implements CanActivate {
         const token = authHeader.slice(7);
         try {
             const payload = await this.jwtService.verifyAsync(token);
+            if (typeof payload.sub !== 'string' || typeof payload.role !== 'string') {
+                throw new UnauthorizedException('token payload is invalid');
+            }
             if (await this.tokenRevocation.isRevoked(payload)) {
                 throw new UnauthorizedException('token has been revoked');
             }

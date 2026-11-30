@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Injectable, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Inject, Injectable, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { UserService } from '../Services/User.service.js';
 // import { CreateUserDto } from '../Dtos/CreateUser.dto.js';
 // import { UserResponseDto } from '../Dtos/UserResponse.dto.js';
@@ -20,6 +20,7 @@ import { UserRole } from '../../Domain/Enums/Role.enum.js';
 import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ChangeUserLevelDto } from '../Dtos/ChangeUserLevel.dto.js';
+import { ChangeUserStatusDto } from '../Dtos/ChangeUserStatus.dto.js';
 @ApiTags('User')
 @ApiBearerAuth()
 @Controller('users')
@@ -140,6 +141,19 @@ class UserController {
         return this.userService.changePassword(userId, dto);
     }
 
+    // Account status management (all status changes require an idempotency key).
+    @Throttle({ short: { limit: 10, ttl: 60000 } })
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles(UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT, UserRole.SUPPORT)
+    @Patch('admin/:id/status')
+    async changeAccountStatus(
+        @GetUser('sub') actorId: string,
+        @Param('id') targetUserId: string,
+        @Body() dto: ChangeUserStatusDto,
+        @Headers('idempotency-key') idempotencyKey: string,
+    ) {
+        return this.userService.changeAccountStatus(actorId, targetUserId, dto, idempotencyKey);
+    }
     // admin
     @Throttle({ short: { limit: 10, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)

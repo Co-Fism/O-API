@@ -288,6 +288,9 @@ export class UserTemp extends AggregateRoot {
         const actorRole = actor.role.getValue();
         const currentStatus = this.status.getValue();
 
+        if (!actor.role.canManageAccountStatus()) {
+            throw new InsufficientPermissionsException();
+        }
         if (this.isSelf(actor)) {
             throw new CannotBlockYourselfException();
         }

@@ -1,8 +1,8 @@
-import { IsEnum, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 import { UserStatus } from '../../Domain/Enums/Status.enum.js';
 
 export class ChangeUserStatusDto {
-    @IsEnum(UserStatus)
+    @IsIn([UserStatus.PENDING, UserStatus.ACTIVE, UserStatus.BLOCKED, UserStatus.SUSPENDED, UserStatus.INACTIVE])
     status!: UserStatus;
 
     @IsOptional()

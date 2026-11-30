@@ -1,13 +1,23 @@
 import { IsEnum, IsNotEmpty } from 'class-validator';
-import { UserRole } from './../../Domain/Enums/Role.enum.js';
+import { UserRole } from '../../Domain/Enums/Role.enum.js';
 import { ApiProperty } from '@nestjs/swagger';
-const AllowedRolesForChangeNoParams: Extract<UserRole,UserRole.USER>[] = [
-  UserRole.USER
+
+// Seller/Admin/Developer promotions use the dedicated /promote endpoint.
+const AllowedRolesForChange: UserRole[] = [
+    UserRole.USER,
+    UserRole.CUSTOMER,
+    UserRole.SUPPORT,
+    UserRole.BOT,
 ];
+
 class ChangeRoleDto {
-    @ApiProperty({ description: 'Change user role', example: 'USER',enum:AllowedRolesForChangeNoParams }) 
+    @ApiProperty({
+        description: 'New basic role. SELLER/ADMIN promotions must use /promote.',
+        example: UserRole.CUSTOMER,
+        enum: AllowedRolesForChange,
+    })
     @IsNotEmpty()
-    @IsEnum(AllowedRolesForChangeNoParams)
+    @IsEnum(AllowedRolesForChange)
     newRole!: UserRole;
 }
-export{ChangeRoleDto}
+export { ChangeRoleDto };

@@ -45,6 +45,7 @@ import { CustomerRoleLevelChangedEvent } from "../Events/CustomerRoleLevelChange
 import { SellerRoleLevelChangedEvent } from "../Events/SellerRoleLevelChange.event.js";
 import { AdminRoleLevelChangedEvent } from "../Events/AdminRoleLevelChange.event.js";
 import { InvalidRoleTransitionException } from "../Exceptions/InvalidRoleTransition.exception.js";
+import { UserStatusChangedEvent } from "../Events/UserStatusChanged.event.js";
 
 
 
@@ -286,6 +287,54 @@ export class UserTemp extends AggregateRoot {
         this.updatedAt = new Date();
         this.addEvent(new PhoneNumberChangedEvent(this.id.getValue(), oldPhone, newPhone));
     }
+    // Account status changes are centrally authorized and always produce one domain event.
+    changeStatus(nextStatus: UserStatus, reason: string | undefined, actor: UserTemp): void {
+        const actorRole = actor.role.getValue();
+        const currentStatus = this.status.getValue();
+
+        if (this.isSelf(actor)) {
+            throw new CannotBlockYourselfException();
+        }
+
+        if (nextStatus === UserStatus.BLOCKED || nextStatus === UserStatus.SUSPENDED) {
+            if (!reason || !reason.trim()) {
+                throw new InvalidRoleTransitionException();
+            }
+            if (reason.trim().length > 500) {
+                throw new InvalidRoleTransitionException();
+            }
+        }
+
+        if (actorRole === UserRole.BOT) {
+            if (currentStatus !== UserStatus.PENDING || nextStatus !== UserStatus.ACTIVE) {
+                throw new InsufficientPermissionsException();
+            }
+        } else if (actorRole === UserRole.SUPPORT) {
+            if (currentStatus !== UserStatus.ACTIVE || nextStatus !== UserStatus.SUSPENDED) {
+                throw new InsufficientPermissionsException();
+            }
+            if ([UserRole.ADMIN, UserRole.DEVELOPER, UserRole.SUPPORT].includes(this.role.getValue())) {
+                throw new InsufficientPermissionsException();
+            }
+        } else if (actorRole === UserRole.ADMIN || actorRole === UserRole.DEVELOPER) {
+            this.ensureActorCanManageThis(actor);
+        } else {
+            throw new InsufficientPermissionsException();
+        }
+
+        const previousStatus = currentStatus;
+        this.status = this.status.transitionTo(nextStatus);
+        this.touch();
+        this.addEvent(new UserStatusChangedEvent(
+            this.id.toString(),
+            actor.id.toString(),
+            actorRole,
+            previousStatus,
+            nextStatus,
+            reason?.trim() || null,
+        ));
+    }
+
     //status
     //active
     activate(activatedBy?: UserTemp): void {

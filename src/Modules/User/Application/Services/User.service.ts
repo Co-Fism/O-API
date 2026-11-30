@@ -23,6 +23,7 @@ import { UserResponseDto } from '../Dtos/UserResponse.dto.js';
 
 // Enums & VOs
 import { UserRole } from '../../Domain/Enums/Role.enum.js';
+import { AdminLevel } from '../../Domain/Enums/AdminLevel.enum.js';
 import { UserStatus } from '../../Domain/Enums/Status.enum.js';
 import { Email } from '../../Domain/ValueObjects/Email.vo.js';
 import { Username } from '../../Domain/ValueObjects/Username.vo.js';
@@ -141,8 +142,10 @@ class UserService {
 
         const role = user.getRole().getValue();
         return {
-            role: role,
-            requiresPassword: role === UserRole.ADMIN || role === UserRole.SELLER
+            role,
+            // Authentication method follows the account's actual credentials,
+            // not its role. Passwordless customers remain OTP-first.
+            requiresPassword: user.getPassword() !== null
         };
     }
 
@@ -211,13 +214,30 @@ class UserService {
 
         if (!admin || !targetUser) throw new NotFoundException('User not found.');
 
+        const actorRole = admin.getRole().getValue();
+        const isDeveloper = actorRole === UserRole.DEVELOPER;
+        const isAdminOwner = actorRole === UserRole.ADMIN
+            && admin.getAdminLevel() === AdminLevel.OWNER;
+
         if (!admin.getRole().canManageUsers()) throw new ForbiddenException();
+
         const targetRole = targetUser.getRole().getValue();
         if (targetRole !== UserRole.USER && targetRole !== UserRole.CUSTOMER) {
             throw new BadRequestException('Only normal users and customers can be promoted.');
         }
 
-        await targetUser.assignCredentials(dto.username, dto.password);
+        // Only a developer or an OWNER admin may create another admin account.
+        if (dto.newRole === UserRole.ADMIN && !isDeveloper && !isAdminOwner) {
+            throw new ForbiddenException('Only a developer or OWNER admin can promote a user to ADMIN.');
+        }
+
+        const username = Username.create(dto.username);
+        if (!username) throw new BadRequestException('Username is required.');
+        if (await this.userRepository.existsByUsername(username)) {
+            throw InvalidUsernameException.ex(UsernameErrorReason.EXISTS, dto.username);
+        }
+
+        await targetUser.assignCredentials(username.getValue(), dto.password);
         targetUser.changeRole(dto.newRole, admin);
 
         await this.userRepository.save(targetUser);

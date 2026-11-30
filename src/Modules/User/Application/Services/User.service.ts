@@ -375,7 +375,7 @@ class UserService {
                 throw new UnauthorizedException('Invalid credentials.');
             }
         } else {
-            if (!dto.otpCode || !/^\\d{6}$/.test(dto.otpCode)) {
+            if (!dto.otpCode || !/^\d{6}$/.test(dto.otpCode)) {
                 throw new UnauthorizedException('A valid phone verification code is required.');
             }
             const key = `email_change_otp:${userId}`;

@@ -15,7 +15,7 @@ class ChangeEmailDto {
     @ApiPropertyOptional({ description: 'Six-digit phone OTP (required for passwordless accounts)', example: '123456' })
     @IsOptional()
     @IsString()
-    @Matches(/^\\d{6}$/)
+    @Matches(/^\d{6}$/)
     otpCode?: string;
 }
 export { ChangeEmailDto }

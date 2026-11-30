@@ -329,6 +329,9 @@ class UserTemp extends AggregateRoot {
     }
     upgradeCustomerLevel(newLevel: CustomerLevel, changedBy: UserTemp): void {
         this.ensureCanBeModified();
+        if (this.isSelf(changedBy)) {
+            throw new InvalidSubRoleException(SubRoleErrorReason.SELF);
+        }
         if (!changedBy.role.canManageCustomerSellerLevels()) {
             throw new InsufficientPermissionsException();
         }
@@ -347,6 +350,9 @@ class UserTemp extends AggregateRoot {
     // upgrade seller level
     upgradeSellerLevel(newLevel: SellerLevel, upgradedBy: UserTemp): void {
         this.ensureCanBeModified();
+        if (this.isSelf(upgradedBy)) {
+            throw new InvalidSubRoleException(SubRoleErrorReason.SELF);
+        }
         if (!upgradedBy.role.canManageCustomerSellerLevels()) throw new InsufficientPermissionsException();
         if (this.sellerLevel === null) throw new InvalidSubRoleException(SubRoleErrorReason.NOT_SELLER);
 
@@ -365,7 +371,7 @@ class UserTemp extends AggregateRoot {
         if (this.id.equals(changedBy.id)) throw new InvalidSubRoleException(SubRoleErrorReason.SELF);
         const targetBaseRole = this.role.getValue();
         const changerBaseRole = changedBy.role.getValue();
-        
+
         if (targetBaseRole === UserRole.DEVELOPER && changerBaseRole !== UserRole.DEVELOPER) {
             throw new InsufficientPermissionsException();
         }

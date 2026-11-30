@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable, NotFoundException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
@@ -35,7 +35,7 @@ import { InvalidUsernameException, UsernameErrorReason } from '../../Domain/Exce
 import { InvalidPhonenumberException, PhonenumberErrorReason } from '../../Domain/Exceptions/Phonenumber.exception.js';
 import { UserNotFoundExceptionEP } from '../../Domain/Exceptions/UserNotFoundExceptionEP.exception.js';
 import { UserNotFoundException } from '../../Domain/Exceptions/UserNotFound.exception.js';
-import { ForbiddenException } from '../../../Product/Domain/Exceptions/Forbidden.exception.js';
+
 import { Redis } from 'ioredis';
 import { InsufficientPermissionsException } from '../../Domain/Exceptions/InsufficientPermissions.exception.js';
 import { ChangeUserLevelDto } from '../Dtos/ChangeUserLevel.dto.js';
@@ -98,7 +98,7 @@ class UserService {
         const user = await this.userRepository.findById(UserId.createFromPlain(userId));
         if (!user) throw new UserNotFoundException(userId);
         if (user.getRole().getValue() !== UserRole.USER) {
-            throw new BadRequestException('Only an OTP-authenticated USER account can register as CUSTOMER.');
+            throw new ForbiddenException('Only a USER account can register as CUSTOMER. CUSTOMER and privileged accounts cannot use this endpoint.');
         }
 
         if (dto.email) {
@@ -226,7 +226,7 @@ class UserService {
 
         // Only a developer or an OWNER admin may create another admin account.
         if (dto.newRole === UserRole.ADMIN && !isDeveloper && !isAdminOwner) {
-            throw new ForbiddenException('Only a developer or OWNER admin can promote a user to ADMIN.');
+            throw new ForbiddenException();
         }
 
         const hasUsername = targetUser.getUsername() !== null;
@@ -243,6 +243,9 @@ class UserService {
                 throw new BadRequestException('Username and password are required when promoting an account without credentials.');
             }
             const username = Username.create(dto.username);
+            if (!username) {
+                throw new BadRequestException('Invalid username.');
+            }
             if (await this.userRepository.existsByUsername(username)) {
                 throw InvalidUsernameException.ex(UsernameErrorReason.EXISTS, dto.username);
             }

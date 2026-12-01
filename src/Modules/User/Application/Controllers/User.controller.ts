@@ -23,8 +23,6 @@ import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ChangeUserLevelDto } from '../Dtos/ChangeUserLevel.dto.js';
 import { ChangeUserStatusDto } from '../Dtos/ChangeUserStatus.dto.js';
-@ApiTags('User')
-@ApiBearerAuth()
 @Controller('users')
 @Injectable()
 class UserController {
@@ -36,6 +34,9 @@ class UserController {
     // profile
     @UseGuards(JwtAuthGuard)
     @Throttle({ short: { limit: 20, ttl: 60000 } })
+    @ApiTags('User - Profile')
+    @ApiBearerAuth()
+    @ApiOperation({ summary: 'Get current user profile', description: 'Returns the profile belonging to the authenticated access token.' })
     @Get('me')
     async getProfile(@GetUser('sub') userId: string) {
         return this.userService.getProfile(userId);
@@ -52,6 +53,9 @@ class UserController {
     @Throttle({ short: { limit: 5, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.USER)
+    @ApiTags('User - Registration')
+    @ApiBearerAuth()
+    @ApiOperation({ summary: 'Complete customer registration', description: 'Converts the authenticated USER account to CUSTOMER. If an email is being attached, ownership verification must be completed first.' })
     @Post('register-customer')
     async registerCustomer(@GetUser('sub') userId: string, @Body() dto: RegisterCustomerDto) {
         return this.userService.registerCustomer(userId, dto);
@@ -59,6 +63,8 @@ class UserController {
 
     // login
     @Throttle({ short: { limit: 5, ttl: 60000 } })
+    @ApiTags('User - Password Login')
+    @ApiOperation({ summary: 'Log in with email and password', description: 'Completes password login after OTP verification. Supply the challengeId returned by OTP verification.' })
     @Post('login/email-password')
     async loginEP(@Body() dto: LoginWithEmailPassword) {
         return this.userService.loginEP(dto);
@@ -66,6 +72,8 @@ class UserController {
 
     // login
     @Throttle({ short: { limit: 5, ttl: 60000 } })
+    @ApiTags('User - Password Login')
+    @ApiOperation({ summary: 'Log in with phone and password', description: 'Completes password login after OTP verification. Supply the challengeId returned by OTP verification.' })
     @Post('login/phone-password')
     async loginPP(@Body() dto: LoginWithPhonePasswordDto) {
         return this.userService.loginPP(dto);
@@ -73,6 +81,8 @@ class UserController {
 
     // login
     @Throttle({ short: { limit: 5, ttl: 60000 } })
+    @ApiTags('User - Password Login')
+    @ApiOperation({ summary: 'Log in with username and password', description: 'Completes password login after OTP verification. Supply the challengeId returned by OTP verification.' })
     @Post('login/username-password')
     async loginUP(@Body() dto: LoginWithUsernamePasswordDto) {
         return this.userService.loginUP(dto);
@@ -80,6 +90,8 @@ class UserController {
 
     // login
     @Throttle({ short: { limit: 5, ttl: 60000 } })
+    @ApiTags('User - Password Login')
+    @ApiOperation({ summary: 'Check login identifier requirements', description: 'Looks up an email, phone number, or username and reports the account role and whether password verification is required after OTP.' })
     @Post('login/check-identifier')
     async checkLoginIdentifier(@Body() dto: CheckLoginIdentifierDto) {
         return this.userService.checkLoginIdentifier(dto);
@@ -89,6 +101,9 @@ class UserController {
     @Throttle({ short: { limit: 5, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+    @ApiTags('User - Administration')
+    @ApiBearerAuth()
+    @ApiOperation({ summary: 'Promote a user account', description: 'Promotes an eligible USER or CUSTOMER account. Assigning privileged roles is restricted to authorized administrators.' })
     @Patch('admin/:id/promote')
     async promoteUser(
         @GetUser('sub') adminId: string,
@@ -102,6 +117,9 @@ class UserController {
     @Throttle({ short: { limit: 10, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.SELLER, UserRole.CUSTOMER, UserRole.USER)
+    @ApiTags('User - Profile')
+    @ApiBearerAuth()
+    @ApiOperation({ summary: 'Update current user profile', description: 'Updates editable profile fields for the authenticated account.' })
     @Patch('me')
     async updateProfile(
         @GetUser('sub') userId: string,
@@ -114,6 +132,9 @@ class UserController {
     @Throttle({ short: { limit: 3, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.SELLER, UserRole.CUSTOMER, UserRole.USER)
+    @ApiTags('User - Email & Credentials')
+    @ApiBearerAuth()
+    @ApiOperation({ summary: 'Request email ownership OTP', description: 'Sends a purpose-bound verification code to the new email address. Use the returned requestId and code when changing the email.' })
     @Post('me/email/verification/otp')
     async requestEmailOwnershipOtp(
         @GetUser('sub') userId: string,
@@ -126,6 +147,9 @@ class UserController {
     @Throttle({ short: { limit: 5, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.SELLER, UserRole.CUSTOMER, UserRole.USER)
+    @ApiTags('User - Email & Credentials')
+    @ApiBearerAuth()
+    @ApiOperation({ summary: 'Change current account email', description: 'Changes the email after verifying ownership of the destination address. Password-protected accounts must also provide their current password. All previous sessions are revoked and a fresh accessToken is returned.' })
     @Patch('me/email')
     async changeEmail(
         @GetUser('sub') userId: string,
@@ -138,6 +162,9 @@ class UserController {
     @Throttle({ short: { limit: 3, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.USER, UserRole.CUSTOMER)
+    @ApiTags('User - Email & Credentials')
+    @ApiBearerAuth()
+    @ApiOperation({ summary: 'Request initial password setup OTP', description: 'Available only to USER/CUSTOMER accounts that do not yet have a password. Sends a verification code to a verified contact method.' })
     @Post('me/password/otp')
     async requestPasswordSetupOtp(@GetUser('sub') userId: string) {
         return this.userService.requestPasswordSetupOtp(userId);
@@ -146,6 +173,9 @@ class UserController {
     @Throttle({ short: { limit: 5, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.USER, UserRole.CUSTOMER)
+    @ApiTags('User - Email & Credentials')
+    @ApiBearerAuth()
+    @ApiOperation({ summary: 'Set initial account password', description: 'Sets a password for a passwordless USER/CUSTOMER account after OTP verification. Existing sessions are revoked and a new access token is returned.' })
     @Put('me/password')
     async setInitialPassword(
         @GetUser('sub') userId: string,
@@ -158,6 +188,9 @@ class UserController {
     @Throttle({ short: { limit: 5, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT)
+    @ApiTags('User - Administration')
+    @ApiBearerAuth()
+    @ApiOperation({ summary: 'Revoke a user password', description: 'Admin/Developer/Bot recovery action for USER/CUSTOMER accounts. Removes password credentials and revokes existing sessions.' })
     @Delete('admin/:id/password')
     async revokeUserPassword(
         @GetUser('sub') actorId: string,
@@ -170,6 +203,9 @@ class UserController {
     @Throttle({ short: { limit: 5, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.SELLER)
+    @ApiTags('User - Email & Credentials')
+    @ApiBearerAuth()
+    @ApiOperation({ summary: 'Change current password', description: 'Changes the authenticated account password after validating the current password. Existing sessions are revoked.' })
     @Patch('me/password')
     async changePassword(
         @GetUser('sub') userId: string,
@@ -184,6 +220,9 @@ class UserController {
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT, UserRole.SUPPORT)
     @ApiOperation({ summary: 'Change account status with idempotent request handling' })
     @ApiHeader({ name: 'Idempotency-Key', required: true, description: 'Unique key for this status-change operation (8-128 characters).' })
+    @ApiTags('User - Administration')
+    @ApiBearerAuth()
+    @ApiOperation({ summary: 'Change account status', description: 'Changes a target account status. Requires an Idempotency-Key header (8-128 characters) to prevent duplicate operations.' })
     @Patch(':id/status')
     async changeAccountStatus(
         @GetUser('sub') actorId: string,
@@ -197,6 +236,9 @@ class UserController {
     @Throttle({ short: { limit: 10, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN)
+    @ApiTags('User - Administration')
+    @ApiBearerAuth()
+    @ApiOperation({ summary: 'Block a user account', description: 'Blocks the target account and revokes its active sessions. Requires an Idempotency-Key header.' })
     @Patch('admin/:id/block')
     @ApiHeader({ name: 'Idempotency-Key', required: true, description: 'Unique key for this status-change operation (8-128 characters).' })
     async blockUser(
@@ -212,6 +254,9 @@ class UserController {
     @ApiOperation({ summary: 'Change user level (Customer/Seller/Admin)' })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT)
+    @ApiTags('User - Administration')
+    @ApiBearerAuth()
+    @ApiOperation({ summary: 'Change user level', description: 'Changes exactly one supported customer, seller, or admin level according to the actor permissions and target role.' })
     @Patch('admin/:id/level')
     async changeUserLevel(
         @GetUser('sub') adminId: string,
@@ -224,6 +269,9 @@ class UserController {
     @Throttle({ short: { limit: 10, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN)
+    @ApiTags('User - Administration')
+    @ApiBearerAuth()
+    @ApiOperation({ summary: 'Unblock a user account', description: 'Restores the target account to active status. Requires an Idempotency-Key header.' })
     @Patch('admin/:id/unblock')
     @ApiHeader({ name: 'Idempotency-Key', required: true, description: 'Unique key for this status-change operation (8-128 characters).' })
     async unblockUser(
@@ -238,6 +286,9 @@ class UserController {
     @Throttle({ short: { limit: 10, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+    @ApiTags('User - Administration')
+    @ApiBearerAuth()
+    @ApiOperation({ summary: 'Change user role', description: 'Changes the target account role subject to role-management permissions and account transition rules.' })
     @Patch('admin/:id/role')
     async changeRole(
         @GetUser('sub') adminId: string,

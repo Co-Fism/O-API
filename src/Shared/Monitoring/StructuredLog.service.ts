@@ -378,7 +378,7 @@ export class StructuredLogService {
                     "redis.call('set', KEYS[3], ARGV[5])",
                     "redis.call('set', KEYS[4], ARGV[6])",
                     "return id",
-                ].join('\\n');
+                ].join('\n');
                 await this.redis.eval(
                     importScript, 5,
                     this.monitoringLockKey, this.monitoringFenceKey,

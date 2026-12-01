@@ -1,8 +1,10 @@
-import { Controller, Get, Headers, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { Controller, Get, Headers, NotFoundException, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { timingSafeEqual } from 'node:crypto';
 import { InfrastructureStatusService } from './InfrastructureStatus.service.js';
+import { JwtAuthGuard } from '../Guards/JwtAuth.guard.js';
+import { InfrastructureMetricsAccessGuard } from './InfrastructureMetricsAccess.guard.js';
 
 @ApiTags('System Status')
 @Controller('status')
@@ -19,8 +21,10 @@ export class InfrastructureStatusController {
     }
 
     @Get('metrics')
+    @UseGuards(JwtAuthGuard, InfrastructureMetricsAccessGuard)
+    @ApiHeader({ name: 'Authorization', description: 'Bearer access token', required: true })
     @ApiHeader({ name: 'x-infra-status-key', required: true })
-    @ApiOperation({ summary: 'Get protected host, container, process and disk resource metrics' })
+    @ApiOperation({ summary: 'Get protected host, container, process and disk resource metrics (high-access admin, owner or developer only)' })
     getMetrics(@Headers('x-infra-status-key') suppliedKey?: string) {
         const expectedKey = this.config.get<string>('INFRA_STATUS_API_KEY');
         if (!expectedKey) throw new NotFoundException();

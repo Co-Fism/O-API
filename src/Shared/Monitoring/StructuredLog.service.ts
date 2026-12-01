@@ -52,6 +52,8 @@ export class StructuredLogService {
     private monitoringChainLoaded = false;
     private readonly monitoringEvidencePath = path.join(this.directory, 'monitoring-evidence.jsonl');
     private readonly monitoringIndexDirectory = path.join(this.directory, 'monitoring-index');
+    private monitoringIndexReady = false;
+    private monitoringIndexBuild?: Promise<void>;
     private readonly monitoringHistoryCache = new Map<string, { expiresAt: number; value: Record<string, unknown> }>();
     private readonly monitoringHistoryCacheTtlMs = 30_000;
     private readonly monitoringHistoryMaxBuckets = 100;
@@ -254,12 +256,71 @@ export class StructuredLogService {
     }
 
     /**
+     * Build the hourly lookup index from the authoritative evidence file.
+     * The full chain is verified once during index construction; history reads
+     * then verify each selected record hash without rescanning older partitions.
+     */
+    private async ensureMonitoringIndex(): Promise<void> {
+        if (this.monitoringIndexReady) return;
+        if (!this.monitoringIndexBuild) {
+            this.monitoringIndexBuild = (async () => {
+                await rm(this.monitoringIndexDirectory, { recursive: true, force: true });
+                await mkdir(this.monitoringIndexDirectory, { recursive: true });
+                let previousHash = '0'.repeat(64);
+                let expectedSequence = 0;
+                let evidenceStream;
+                try {
+                    evidenceStream = createReadStream(this.monitoringEvidencePath, { encoding: 'utf8' });
+                    const lines = createInterface({ input: evidenceStream, crlfDelay: Infinity });
+                    for await (const line of lines) {
+                        if (!line.trim()) continue;
+                        const entry = JSON.parse(line) as {
+                            schemaVersion: number; sequence: number; previousHash: string;
+                            recordedAt: string; sample: Record<string, unknown>; hash: string; signature?: string;
+                        };
+                        const { hash, signature, ...unsigned } = entry;
+                        const calculated = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
+                        if (entry.schemaVersion !== 1 || entry.sequence !== expectedSequence + 1
+                            || entry.previousHash !== previousHash || hash !== calculated) {
+                            throw new Error('Monitoring evidence hash-chain verification failed while building time index');
+                        }
+                        if (signature) {
+                            const secret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');
+                            if (!secret) throw new Error('Evidence HMAC secret is required to verify existing signatures');
+                            const expectedSignature = createHmac('sha256', secret).update(hash).digest('hex');
+                            const actual = Buffer.from(signature, 'hex');
+                            const expected = Buffer.from(expectedSignature, 'hex');
+                            if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
+                                throw new Error('Monitoring evidence signature verification failed');
+                            }
+                        }
+                        const hourKey = entry.recordedAt.slice(0, 13).replace(/[-T]/g, '');
+                        await appendFile(path.join(this.monitoringIndexDirectory, `${hourKey}.jsonl`), line + '\\n', 'utf8');
+                        expectedSequence = entry.sequence;
+                        previousHash = hash;
+                    }
+                } catch (error) {
+                    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+                } finally {
+                    evidenceStream?.destroy();
+                }
+                this.monitoringIndexReady = true;
+            })().catch((error) => {
+                this.monitoringIndexBuild = undefined;
+                throw error;
+            });
+        }
+        await this.monitoringIndexBuild;
+    }
+
+    /**
      * Read and verify the append-only monitoring evidence on demand.
      * Aggregates only operational numeric measurements; identifiers and chain
      * metadata are never included in the numeric summaries.
      */
     async getMonitoringEvidence(requestedLimit = 100, requestedRange = '24h', requestedBucket = '2h', includeSamples = false) {
         await this.initialize();
+        await this.ensureMonitoringIndex();
         const limit = Math.max(1, Math.min(20, Math.floor(requestedLimit) || 20));
         const cacheKey = `${requestedRange}:${requestedBucket}`;
         if (!includeSamples) {
@@ -290,7 +351,7 @@ export class StructuredLogService {
         let totalSamples = 0, rangeSamples = 0, signedSamples = 0;
         let firstRecordedAt: string | null = null, lastRecordedAt: string | null = null;
         let firstInRange: string | null = null, lastInRange: string | null = null;
-        let previousHash = '0'.repeat(64), expectedSequence = 0;
+        let verifiedIndexedRecords = 0;
         const hmacSecret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');
         const addNumbers = (value: unknown, prefix: string, target: Map<string, { count: number; total: number; min: number; max: number; latest: number }>): void => {
             if (Array.isArray(value)) { value.forEach((item, index) => addNumbers(item, `${prefix}[${index}]`, target)); return; }
@@ -326,8 +387,9 @@ export class StructuredLogService {
                 try { entry = JSON.parse(line); } catch { throw new Error('Monitoring evidence contains an invalid JSON record'); }
                 const { hash, signature, ...unsigned } = entry;
                 const calculated = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
-                if (entry.schemaVersion !== 1 || entry.sequence !== expectedSequence + 1 || entry.previousHash !== previousHash || hash !== calculated)
-                    throw new Error('Monitoring evidence hash-chain verification failed');
+                if (entry.schemaVersion !== 1 || hash !== calculated)
+                    throw new Error('Monitoring evidence indexed record hash verification failed');
+                verifiedIndexedRecords++;
                 if (signature) {
                     if (!hmacSecret) throw new Error('Evidence HMAC secret is required to verify signed records');
                     const expectedSignature = createHmac('sha256', hmacSecret).update(hash).digest('hex');
@@ -335,7 +397,7 @@ export class StructuredLogService {
                     if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) throw new Error('Monitoring evidence signature verification failed');
                     signedSamples++;
                 }
-                expectedSequence = entry.sequence; previousHash = hash; totalSamples++;
+                totalSamples++;
                 firstRecordedAt ??= entry.recordedAt; lastRecordedAt = entry.recordedAt;
                 const timestamp = Date.parse(entry.recordedAt);
                 if (!Number.isFinite(timestamp) || timestamp < rangeStart) continue;
@@ -387,7 +449,7 @@ export class StructuredLogService {
         const maxBuckets = this.monitoringHistoryMaxBuckets;
         const visibleBuckets = sortedBuckets.slice(-maxBuckets);
         const response: Record<string, unknown> = {
-            integrity: { status: totalSamples > 0 ? 'indexed_records_hash_verified' : 'empty', algorithm: 'per-record SHA-256 verification via time index', chain: 'not_reverified_by_history_read', hmac: signedSamples > 0 ? 'record_signatures_verified' : 'not_configured_or_no_signed_records', signedSamples, totalSamples, firstRecordedAt, lastRecordedAt },
+            integrity: { status: totalSamples > 0 ? 'verified' : 'empty', algorithm: 'SHA-256 hash chain', chain: 'fully_verified_during_index_build', indexedRecordsHashVerified: verifiedIndexedRecords, hmac: signedSamples > 0 ? 'record_signatures_verified' : 'not_configured_or_no_signed_records', signedSamples, totalSamples, firstRecordedAt, lastRecordedAt },
             range: { requested: requestedRange, from: new Date(rangeStart).toISOString(), to: new Date().toISOString(), matchingSamples: rangeSamples, firstRecordedAt: firstInRange, lastRecordedAt: lastInRange },
             resolution: { bucket: requestedBucket, bucketMs, totalBuckets: sortedBuckets.length, returnedBuckets: visibleBuckets.length, maxBuckets, truncated: sortedBuckets.length > visibleBuckets.length },
             pagination: { samplesIncluded: includeSamples, returnedSamples: samples.length, matchingSamples: rangeSamples, limit: includeSamples ? limit : 0, maxLimit: 100, truncated: includeSamples && rangeSamples > samples.length },

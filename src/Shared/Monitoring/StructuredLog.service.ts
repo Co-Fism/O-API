@@ -329,12 +329,13 @@ export class StructuredLogService {
 
         const evidenceStream = createReadStream(this.monitoringEvidencePath, { encoding: 'utf8', start: checkpoint.evidenceSize });
         const lines = createInterface({ input: evidenceStream, crlfDelay: Infinity });
+        const tailLineCount = hasTrailingNewline ? -1 : await this.countMonitoringTailLines(checkpoint.evidenceSize);
         let lineIndex = 0;
         try {
             for await (const line of lines) {
                 lineIndex += 1;
                 // A missing final newline means the last append was interrupted.
-                if (!hasTrailingNewline && lineIndex === (await this.countMonitoringTailLines(checkpoint.evidenceSize))) continue;
+                if (!hasTrailingNewline && lineIndex === tailLineCount) continue;
                 if (!line.trim()) continue;
                 const entry = JSON.parse(line) as {
                     schemaVersion: number; sequence: number; previousHash: string;

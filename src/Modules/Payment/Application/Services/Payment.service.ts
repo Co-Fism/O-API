@@ -21,7 +21,7 @@ class PaymentService {
         private readonly structuredLogs: StructuredLogService,
     ) { }
     async initiatePayment(dto: InitiatePaymentDto): Promise<{ redirectUrl: string,authority: string }> {
-        this.logger.info(`srart init pay, amount:${dto.amount}, gateway: ${dto.gateway}`);
+        this.logger.info('Starting payment initiation.');
         const payment = Payment.create(
             dto.orderId,
             dto.amount,
@@ -39,7 +39,7 @@ class PaymentService {
             void this.structuredLogs.record('business', 'info', 'payment.initiated', {
                 gateway: dto.gateway,
             }, 'Payment initiated');
-            this.logger.info(`payment successfully, code:${payment.getRefId()}`);
+            this.logger.info('Payment request accepted by gateway.');
             
             return { redirectUrl: gatewayResponse.redirectUrl,  authority: gatewayResponse.authority,};
 

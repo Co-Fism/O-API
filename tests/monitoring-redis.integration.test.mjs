@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Redis from 'ioredis';
+import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFile, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { StructuredLogService } from '../src/Shared/Monitoring/StructuredLog.service.ts';
 
 const enabled = Boolean(process.env.REDIS_URL);
@@ -269,5 +271,62 @@ test('monitoring sample submission stays non-blocking when Redis is unavailable'
         assert.ok(errors.some((record) => record.event === 'monitoring_evidence_write_failed'));
     } finally {
         redis.disconnect();
+    }
+});
+
+
+test('separate Node processes commit and rebuild independent local projections', { skip: !enabled, timeout: 20000 }, async () => {
+    const redis = await createConnectedRedis();
+    const tempDirectory = await mkdtemp(path.join(os.tmpdir(), 'o-api-monitoring-processes-'));
+    const replicaA = path.join(tempDirectory, 'replica-a');
+    const replicaB = path.join(tempDirectory, 'replica-b');
+    const prefix = 'process-' + randomUUID();
+    await Promise.all([mkdir(replicaA, { recursive: true }), mkdir(replicaB, { recursive: true })]);
+    const workerPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'monitoring-stream-worker.mjs');
+    const workerEnv = {
+        ...process.env,
+        REDIS_URL: process.env.REDIS_URL,
+        INFRA_MONITORING_REDIS_PREFIX: prefix,
+    };
+    const runWorker = (cwd, mode, owner) => new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, ['--import', 'tsx', workerPath, mode, owner], {
+            cwd,
+            env: workerEnv,
+            stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        let stderr = '';
+        child.stderr.setEncoding('utf8');
+        child.stderr.on('data', (chunk) => { stderr += chunk; });
+        child.once('error', reject);
+        child.once('close', (code) => {
+            if (code === 0) resolve();
+            else reject(new Error('Monitoring worker failed (' + code + '): ' + stderr));
+        });
+    });
+
+    try {
+        await Promise.all([
+            runWorker(replicaA, 'write', 'process-a'),
+            runWorker(replicaB, 'write', 'process-b'),
+        ]);
+        assert.equal(await redis.xlen(prefix + ':{monitoring-evidence}:stream'), 2);
+
+        // A fresh process in each replica directory must replay the shared stream
+        // into its own local JSONL/index projection without duplicating records.
+        await Promise.all([
+            runWorker(replicaA, 'read', 'process-a'),
+            runWorker(replicaB, 'read', 'process-b'),
+        ]);
+        for (const replica of [replicaA, replicaB]) {
+            const records = (await readFile(path.join(replica, 'logs', 'monitoring-evidence.jsonl'), 'utf8'))
+                .trim().split(/\r?\n/).map((line) => JSON.parse(line));
+            assert.deepEqual(records.map((record) => record.sequence), [1, 2]);
+            assert.deepEqual(records.map((record) => record.sample.sampleOwner).sort(), ['process-a', 'process-b']);
+        }
+    } finally {
+        const keys = await redis.keys(prefix + ':*');
+        if (keys.length) await redis.del(...keys);
+        await redis.quit();
+        await rm(tempDirectory, { recursive: true, force: true });
     }
 });

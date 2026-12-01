@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Logger } from 'nestjs-pino';
 import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { RequestContextService } from './RequestContext.service.js';
 
 type LogLevel = 'info' | 'warn' | 'error' | 'debug';
 type LogCategory =
@@ -43,7 +44,10 @@ export class StructuredLogService {
     private readonly maxFileSizeBytes = 10 * 1024 * 1024;
     private readonly rotatedFileCount = 3;
 
-    constructor(private readonly logger: Logger) {}
+    constructor(
+        private readonly logger: Logger,
+        private readonly requestContext: RequestContextService,
+    ) {}
 
     private async initialize(): Promise<void> {
         if (this.initialized) return;
@@ -87,6 +91,7 @@ export class StructuredLogService {
             time: new Date().toISOString(),
             category: category.toUpperCase(),
             event,
+            ...this.requestContext.get(),
             ...data,
         }) as Record<string, unknown>;
 

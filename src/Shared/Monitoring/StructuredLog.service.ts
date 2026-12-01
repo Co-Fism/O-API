@@ -305,6 +305,40 @@ export class StructuredLogService {
      * Cursor advancement happens only after the evidence and index checkpoints.
      */
     private async projectMonitoringStream(): Promise<void> {
+        // Recover a crash during a JSONL append before rebuilding the index.
+        // Redis Stream is authoritative, so bytes beyond the last durable
+        // checkpoint are discarded and replayed from the stream.
+        const checkpointPath = path.join(this.monitoringIndexDirectory, 'checkpoint.json');
+        const savedCheckpoint = JSON.parse(await readFile(checkpointPath, 'utf8')) as {
+            evidenceSize: number; sequence: number; hash: string;
+        };
+        const evidenceSize = await stat(this.monitoringEvidencePath).then((info) => info.size).catch((error: NodeJS.ErrnoException) => {
+            if (error.code === 'ENOENT') return 0;
+            throw error;
+        });
+        if (evidenceSize < savedCheckpoint.evidenceSize) {
+            throw new Error('Monitoring JSONL projection is shorter than its durable checkpoint');
+        }
+        if (evidenceSize > savedCheckpoint.evidenceSize) {
+            const evidenceFile = await open(this.monitoringEvidencePath, 'r+');
+            try {
+                await evidenceFile.truncate(savedCheckpoint.evidenceSize);
+                await evidenceFile.sync();
+            } finally {
+                await evidenceFile.close();
+            }
+            await rm(this.monitoringIndexDirectory, { recursive: true, force: true });
+            await mkdir(this.monitoringIndexDirectory, { recursive: true });
+            this.monitoringIndexReady = false;
+            delete this.monitoringIndexBuild;
+            await this.saveMonitoringCheckpoint({
+                evidenceSize: savedCheckpoint.evidenceSize,
+                sequence: savedCheckpoint.sequence,
+                hash: savedCheckpoint.hash,
+            });
+            await this.ensureMonitoringIndex();
+        }
+
         let cursor = await this.redis.get(this.monitoringProjectionCursorKey);
         if (!cursor) throw new Error('Monitoring projection cursor is missing');
         for (;;) {
@@ -324,8 +358,21 @@ export class StructuredLogService {
                     schemaVersion: number; sequence: number; previousHash: string;
                     recordedAt: string; sample: Record<string, unknown>; hash: string; signature?: string;
                 };
-                if (entry.schemaVersion !== 1 || !Number.isSafeInteger(entry.sequence) || !/^[a-f0-9]{64}$/.test(entry.hash)) {
-                    throw new Error('Monitoring stream entry has an invalid evidence envelope');
+                const { hash, signature, ...unsigned } = entry;
+                const calculatedHash = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
+                if (entry.schemaVersion !== 1 || !Number.isSafeInteger(entry.sequence)
+                    || !/^[a-f0-9]{64}$/.test(entry.hash) || hash !== calculatedHash) {
+                    throw new Error('Monitoring stream entry failed evidence hash verification');
+                }
+                if (signature) {
+                    const secret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');
+                    if (!secret) throw new Error('Evidence HMAC secret is required to verify stream signatures');
+                    const expectedSignature = createHmac('sha256', secret).update(hash).digest('hex');
+                    const actual = Buffer.from(signature, 'hex');
+                    const expected = Buffer.from(expectedSignature, 'hex');
+                    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
+                        throw new Error('Monitoring stream entry failed HMAC verification');
+                    }
                 }
 
                 await this.ensureMonitoringIndex();

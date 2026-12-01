@@ -34,8 +34,8 @@ export class JsonlIntelligenceLogRepository implements IIntelligenceLogRepositor
                 try {
                     for await (const line of lines) {
                         if (!line.trim()) continue;
-                        if (tail.length >= maxPerFile) tail.shift();
                         tail.push(line);
+                        if (tail.length > maxPerFile * 2) tail.splice(0, maxPerFile);
                     }
                     for (const line of tail) {
                         try {

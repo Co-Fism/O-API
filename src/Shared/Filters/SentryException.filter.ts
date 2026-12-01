@@ -23,7 +23,7 @@ class SentryExceptionFilter extends BaseExceptionFilter {
         const status = exception instanceof HttpException ? exception.getStatus() : 500;
         const routePath = typeof request.route?.path === 'string'
             ? `${request.baseUrl ?? ''}${request.route.path}`
-            : request.path;
+            : 'unmatched';
         const safeContext = {
             requestId: request.id,
             traceId: request.traceId,

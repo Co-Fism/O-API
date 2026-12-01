@@ -80,7 +80,6 @@ export class StructuredLogService {
         data: Record<string, unknown> = {},
         message = event,
     ): Promise<void> {
-        await this.initialize();
         const record = this.sanitize({
             time: new Date().toISOString(),
             category: category.toUpperCase(),
@@ -88,12 +87,22 @@ export class StructuredLogService {
             ...data,
         }) as Record<string, unknown>;
 
-        const line = JSON.stringify(record);
-        await appendFile(path.join(this.directory, FILES[category]), line + '\n', { encoding: 'utf8' });
-
         const method = level === 'info' ? 'log' : level;
         const logMethod = (this.logger as unknown as Record<string, (obj: object, msg: string) => void>)[method];
-        logMethod.call(this.logger, record, message);
+        logMethod?.call(this.logger, record, message);
+
+        // Terminal logging must never depend on filesystem availability.
+        try {
+            await this.initialize();
+            const line = JSON.stringify(record);
+            await appendFile(path.join(this.directory, FILES[category]), line + '\n', { encoding: 'utf8' });
+        } catch (error) {
+            this.logger.error({
+                category: category.toUpperCase(),
+                event,
+                persistenceError: error instanceof Error ? error.message : 'unknown',
+            }, 'Failed to persist categorized log');
+        }
     }
 
     async recordSlow(command: string, durationMs: number, thresholdMs: number, requestId?: string): Promise<void> {
@@ -136,7 +145,14 @@ export class StructuredLogService {
             await writeFile(tempPath, JSON.stringify(snapshot, null, 2), 'utf8');
             await rename(tempPath, this.slowStatsPath);
         });
-        await this.statsWriteQueue;
+        try {
+            await this.statsWriteQueue;
+        } catch (error) {
+            this.logger.error({
+                event: 'slow_operation_stats_write_failed',
+                persistenceError: error instanceof Error ? error.message : 'unknown',
+            }, 'Failed to persist slow operation statistics');
+        }
     }
 
     private averageAll(): number {

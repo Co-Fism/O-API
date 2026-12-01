@@ -6,7 +6,7 @@ export class SetInitialPasswordDto {
     @IsUUID()
     requestId!: string;
 
-    @ApiProperty({ description: 'Six-digit verification code' })
+    @ApiProperty({ description: 'Six-digit code returned to the verified contact method.', example: '123456' })
     @IsString()
     @Matches(/^\d{6}$/)
     code!: string;

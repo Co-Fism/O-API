@@ -20,6 +20,17 @@ Files are written to `logs/` at the process working directory. The directory is 
 | `business-events.jsonl` | Order and payment lifecycle events |
 | `background-jobs.jsonl` | Scheduled/background job outcomes |
 | `external-services.jsonl` | Email, SMS, and payment-provider failures |
+| `infrastructure-incidents.jsonl` | Infrastructure status transitions: disruption detected and recovery |
+
+## Infrastructure status
+
+The public `GET /status` endpoint returns the current overall status, last check time, and individual service states. Current probes cover the API process, MongoDB ping, Redis ping, and filesystem disk capacity.
+
+Statuses are `operational`, `degraded_performance`, and `major_outage`. Disk usage defaults to degraded at 85% and major outage at 95%. Checks run every 30 seconds by default; configure the interval and disk thresholds with `INFRA_MONITOR_INTERVAL_MS`, `INFRA_DISK_DEGRADED_PERCENT`, and `INFRA_DISK_OUTAGE_PERCENT`.
+
+Only state transitions are recorded. A service disruption is logged once when it begins, repeated failed checks do not create duplicate incident entries, and recovery is logged once with the incident duration. Disruptions and recoveries are also sent to Sentry when a DSN is configured. Local incident logging continues independently if Sentry is unavailable.
+
+The status endpoint does not expose raw driver errors or connection details. External email and payment providers are not actively probed yet; their delivery failures continue to use the existing external-service logs.
 
 ## Classification rules
 

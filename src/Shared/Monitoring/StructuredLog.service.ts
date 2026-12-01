@@ -268,7 +268,7 @@ export class StructuredLogService {
             if (!value || typeof value !== 'object') {
                 if (typeof value !== 'number' || !Number.isFinite(value)) return;
                 const metric = prefix.split('.').pop() ?? '';
-                if (!/(Percent|Ms|Bytes)$/i.test(metric) && !/^loadAverage\\[\\d+\\]$/.test(prefix.split('.').slice(-1)[0] ?? '')) return;
+                if (!/(Percent|Ms|Bytes)$/i.test(metric) && !prefix.includes('loadAverage[')) return;
                 const current = aggregates.get(prefix) ?? { count: 0, total: 0, min: value, max: value, latest: value };
                 current.count += 1;
                 current.total += value;

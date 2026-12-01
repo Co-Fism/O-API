@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import { Logger } from 'nestjs-pino';
 import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -42,6 +43,11 @@ export class StructuredLogService {
     private initialization?: Promise<void>;
     private statsWriteQueue: Promise<void> = Promise.resolve();
     private readonly fileWriteQueues = new Map<string, Promise<void>>();
+    private monitoringWriteQueue: Promise<void> = Promise.resolve();
+    private monitoringSequence = 0;
+    private monitoringPreviousHash = '0'.repeat(64);
+    private monitoringChainLoaded = false;
+    private readonly monitoringEvidencePath = path.join(this.directory, 'monitoring-evidence.jsonl');
     private readonly maxFileSizeBytes = 10 * 1024 * 1024;
     private readonly rotatedFileCount = 3;
 
@@ -149,6 +155,57 @@ export class StructuredLogService {
             }, 'Failed to append categorized log file');
         }));
         await this.fileWriteQueues.get(fileName);
+    }
+
+
+    /**
+     * Append-only, hash-chained monitoring evidence. Each record commits to the
+     * previous record, making accidental edits, deletions and reordering detectable.
+     * This is tamper-evident, not a digital signature or a substitute for trusted
+     * timestamping / off-host immutable retention.
+     */
+    async recordMonitoringSample(sample: Record<string, unknown>): Promise<void> {
+        this.monitoringWriteQueue = this.monitoringWriteQueue.catch(() => undefined).then(async () => {
+            await this.initialize();
+            if (!this.monitoringChainLoaded) {
+                try {
+                    const content = await readFile(this.monitoringEvidencePath, 'utf8');
+                    const lines = content.trim().split('\\n').filter(Boolean);
+                    const last = lines.length ? JSON.parse(lines[lines.length - 1]!) as {
+                        sequence?: number; hash?: string;
+                    } : undefined;
+                    if (last?.sequence && last.hash) {
+                        this.monitoringSequence = last.sequence;
+                        this.monitoringPreviousHash = last.hash;
+                    }
+                } catch {
+                    // A missing file starts a new evidence chain. A malformed tail
+                    // is not silently treated as trusted: emit a terminal warning.
+                    this.logger.warn({ event: 'monitoring_evidence_chain_load_failed' },
+                        'Could not load monitoring evidence chain head');
+                }
+                this.monitoringChainLoaded = true;
+            }
+
+            const sanitized = this.sanitize(sample) as Record<string, unknown>;
+            const unsigned = {
+                schemaVersion: 1,
+                sequence: ++this.monitoringSequence,
+                previousHash: this.monitoringPreviousHash,
+                recordedAt: new Date().toISOString(),
+                sample: sanitized,
+            };
+            const hash = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
+            const line = JSON.stringify({ ...unsigned, hash }) + '\\n';
+            await appendFile(this.monitoringEvidencePath, line, { encoding: 'utf8', flag: 'a' });
+            this.monitoringPreviousHash = hash;
+        }).catch((error) => {
+            this.logger.error({
+                event: 'monitoring_evidence_write_failed',
+                persistenceError: error instanceof Error ? error.message : 'unknown',
+            }, 'Failed to persist monitoring evidence');
+        });
+        await this.monitoringWriteQueue;
     }
 
     async recordSlow(command: string, durationMs: number, thresholdMs: number, databaseName?: string): Promise<void> {

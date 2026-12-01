@@ -335,82 +335,74 @@ export class StructuredLogService {
 
         const evidenceStream = createReadStream(this.monitoringEvidencePath, { encoding: 'utf8', start: checkpoint.evidenceSize });
         const lines = createInterface({ input: evidenceStream, crlfDelay: Infinity });
-        const tailLineCount = hasTrailingNewline ? -1 : await this.countMonitoringTailLines(checkpoint.evidenceSize);
-        let lineIndex = 0;
-        try {
-            for await (const line of lines) {
-                lineIndex += 1;
-                // A missing final newline means the last append was interrupted.
-                if (!hasTrailingNewline && lineIndex === tailLineCount) continue;
-                if (!line.trim()) continue;
-                const entry = JSON.parse(line) as {
-                    schemaVersion: number; sequence: number; previousHash: string;
-                    recordedAt: string; sample: Record<string, unknown>; hash: string; signature?: string;
-                };
-                const { hash, signature, ...unsigned } = entry;
-                const calculatedHash = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
-                if (entry.schemaVersion !== 1 || !Number.isSafeInteger(entry.sequence)
-                    || !/^[a-f0-9]{64}$/.test(entry.hash) || hash !== calculatedHash) {
-                    throw new Error('Legacy monitoring tail failed evidence hash verification');
-                }
-                if (signature) {
-                    const secret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');
-                    if (!secret) throw new Error('Evidence HMAC secret is required to import signed legacy records');
-                    const expectedSignature = createHmac('sha256', secret).update(hash).digest('hex');
-                    const actual = Buffer.from(signature, 'hex');
-                    const expected = Buffer.from(expectedSignature, 'hex');
-                    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
-                        throw new Error('Legacy monitoring tail failed HMAC verification');
-                    }
-                }
-
-                const currentSequence = Number(await this.redis.get(this.monitoringSequenceKey));
-                const currentHash = await this.redis.get(this.monitoringHashKey);
-                if (!Number.isSafeInteger(currentSequence) || !currentHash) {
-                    throw new Error('Monitoring Redis stream state is invalid while importing legacy records');
-                }
-                if (entry.sequence > currentSequence) {
-                    if (entry.sequence !== currentSequence + 1 || entry.previousHash !== currentHash) {
-                        throw new Error('Legacy monitoring tail cannot be safely imported due to a sequence/hash gap');
-                    }
-                    const lockToken = this.monitoringLockContext.getStore()?.token ?? '';
-                    const fencingToken = this.monitoringLockContext.getStore()?.fencingToken ?? 0;
-                    const importScript = [
-                        "if redis.call('get', KEYS[1]) ~= ARGV[1] then return redis.error_reply('STALE_MONITORING_LOCK') end",
-                        "if redis.call('get', KEYS[2]) ~= ARGV[2] then return redis.error_reply('STALE_FENCING_TOKEN') end",
-                        "if redis.call('get', KEYS[3]) ~= ARGV[3] then return redis.error_reply('MONITORING_SEQUENCE_CONFLICT') end",
-                        "if redis.call('get', KEYS[4]) ~= ARGV[4] then return redis.error_reply('MONITORING_HASH_CONFLICT') end",
-                        "local id = redis.call('xadd', KEYS[5], '*', 'sequence', ARGV[5], 'hash', ARGV[6], 'record', ARGV[7])",
-                        "redis.call('set', KEYS[3], ARGV[5])",
-                        "redis.call('set', KEYS[4], ARGV[6])",
-                        "return id",
-                    ].join('\n');
-                    await this.redis.eval(
-                        importScript, 5,
-                        this.monitoringLockKey, this.monitoringFenceKey,
-                        this.monitoringSequenceKey, this.monitoringHashKey, this.monitoringStreamKey,
-                        lockToken, String(fencingToken), String(currentSequence), currentHash,
-                        String(entry.sequence), entry.hash, line,
-                    );
-                } else if (entry.sequence === currentSequence && entry.hash !== currentHash) {
-                    throw new Error('Legacy monitoring tail conflicts with the latest Redis stream record');
+        const importLine = async (line: string): Promise<void> => {
+            if (!line.trim()) return;
+            const entry = JSON.parse(line) as {
+                schemaVersion: number; sequence: number; previousHash: string;
+                recordedAt: string; sample: Record<string, unknown>; hash: string; signature?: string;
+            };
+            const { hash, signature, ...unsigned } = entry;
+            const calculatedHash = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
+            if (entry.schemaVersion !== 1 || !Number.isSafeInteger(entry.sequence)
+                || !/^[a-f0-9]{64}$/.test(entry.hash) || hash !== calculatedHash) {
+                throw new Error('Legacy monitoring tail failed evidence hash verification');
+            }
+            if (signature) {
+                const secret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');
+                if (!secret) throw new Error('Evidence HMAC secret is required to import signed legacy records');
+                const expectedSignature = createHmac('sha256', secret).update(hash).digest('hex');
+                const actual = Buffer.from(signature, 'hex');
+                const expected = Buffer.from(expectedSignature, 'hex');
+                if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
+                    throw new Error('Legacy monitoring tail failed HMAC verification');
                 }
             }
+
+            const currentSequence = Number(await this.redis.get(this.monitoringSequenceKey));
+            const currentHash = await this.redis.get(this.monitoringHashKey);
+            if (!Number.isSafeInteger(currentSequence) || !currentHash) {
+                throw new Error('Monitoring Redis stream state is invalid while importing legacy records');
+            }
+            if (entry.sequence > currentSequence) {
+                if (entry.sequence !== currentSequence + 1 || entry.previousHash !== currentHash) {
+                    throw new Error('Legacy monitoring tail cannot be safely imported due to a sequence/hash gap');
+                }
+                const lockToken = this.monitoringLockContext.getStore()?.token ?? '';
+                const fencingToken = this.monitoringLockContext.getStore()?.fencingToken ?? 0;
+                const importScript = [
+                    "if redis.call('get', KEYS[1]) ~= ARGV[1] then return redis.error_reply('STALE_MONITORING_LOCK') end",
+                    "if redis.call('get', KEYS[2]) ~= ARGV[2] then return redis.error_reply('STALE_FENCING_TOKEN') end",
+                    "if redis.call('get', KEYS[3]) ~= ARGV[3] then return redis.error_reply('MONITORING_SEQUENCE_CONFLICT') end",
+                    "if redis.call('get', KEYS[4]) ~= ARGV[4] then return redis.error_reply('MONITORING_HASH_CONFLICT') end",
+                    "local id = redis.call('xadd', KEYS[5], '*', 'sequence', ARGV[5], 'hash', ARGV[6], 'record', ARGV[7])",
+                    "redis.call('set', KEYS[3], ARGV[5])",
+                    "redis.call('set', KEYS[4], ARGV[6])",
+                    "return id",
+                ].join('\\n');
+                await this.redis.eval(
+                    importScript, 5,
+                    this.monitoringLockKey, this.monitoringFenceKey,
+                    this.monitoringSequenceKey, this.monitoringHashKey, this.monitoringStreamKey,
+                    lockToken, String(fencingToken), String(currentSequence), currentHash,
+                    String(entry.sequence), entry.hash, line,
+                );
+            } else if (entry.sequence === currentSequence && entry.hash !== currentHash) {
+                throw new Error('Legacy monitoring tail conflicts with the latest Redis stream record');
+            }
+        };
+
+        // Keep one line of look-ahead so an unterminated final fragment can be
+        // discarded without opening and scanning the tail a second time.
+        let pendingLine: string | undefined;
+        try {
+            for await (const line of lines) {
+                if (pendingLine !== undefined) await importLine(pendingLine);
+                pendingLine = line;
+            }
+            if (hasTrailingNewline && pendingLine !== undefined) await importLine(pendingLine);
         } finally {
             evidenceStream.destroy();
         }
-    }
-
-    private async countMonitoringTailLines(offset: number): Promise<number> {
-        const stream = createReadStream(this.monitoringEvidencePath, { encoding: 'utf8', start: offset });
-        const lines = createInterface({ input: stream, crlfDelay: Infinity });
-        let count = 0;
-        try {
-            for await (const _line of lines) count += 1;
-        } finally {
-            stream.destroy();
-        }
-        return count;
     }
 
     /**

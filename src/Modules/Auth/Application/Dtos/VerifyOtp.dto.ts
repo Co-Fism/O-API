@@ -9,6 +9,12 @@ export class VerifyOtpDto {
     @MaxLength(254)
     identifier!: string;
 
+    @ApiProperty({ description: 'Request ID returned by the OTP request endpoint' })
+    @IsString()
+    @IsNotEmpty()
+    @MaxLength(64)
+    requestId!: string;
+
     // prop
     @ApiProperty({ description: 'OTP Code', example: '123456' })
     @IsString()

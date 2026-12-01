@@ -1,4 +1,4 @@
-import { createHash, createHmac } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import { IOtpRepository } from '../../Domain/Repositories/Otp.repository.interface.js';
@@ -17,19 +17,22 @@ const MAX_OTP_ATTEMPTS = 5;
 const OTP_TTL_SECONDS = 120;
 
 const CONSUME_OTP_SCRIPT = `
+local storedTarget = redis.call('HGET', KEYS[1], 'target')
+if not storedTarget or storedTarget ~= ARGV[1] then
+    return {-1}
+end
+
 local stored = redis.call('HGET', KEYS[1], 'codeHash')
 if not stored then
     return {-1}
 end
 
--- Failed attempts live inside this OTP record and are partitioned by source IP.
-local attemptsField = 'attempts:' .. ARGV[4]
-local attempts = tonumber(redis.call('HGET', KEYS[1], attemptsField) or '0')
+local attempts = tonumber(redis.call('HGET', KEYS[1], 'attempts') or '0')
 if attempts >= tonumber(ARGV[3]) then
     return {0}
 end
 
-local supplied = ARGV[1]
+local supplied = ARGV[2]
 local matched = 1
 if string.len(stored) ~= 64 or string.len(supplied) ~= 64 then
     matched = 0
@@ -47,7 +50,7 @@ if matched == 1 then
     return {1, channel}
 end
 
-redis.call('HINCRBY', KEYS[1], attemptsField, 1)
+redis.call('HINCRBY', KEYS[1], 'attempts', 1)
 return {0}
 `;
 
@@ -58,37 +61,40 @@ export class RedisOtpRepositoryImpl implements IOtpRepository {
         private readonly redis: Redis,
     ) {}
 
-    async save(otp: Otp): Promise<void> {
-        const key = `otp:${otp.getTarget()}`;
+    async save(otp: Otp, requestId: string): Promise<void> {
+        const key = `otp_request:${requestId}`;
         const codeHash = hashOtp(otp.getCode());
 
         await this.redis
             .multi()
             .del(key)
-            .hset(key, 'codeHash', codeHash, 'channel', otp.getChannel())
+            .hset(
+                key,
+                'target', otp.getTarget(),
+                'codeHash', codeHash,
+                'channel', otp.getChannel(),
+                'attempts', '0',
+            )
             .expire(key, OTP_TTL_SECONDS)
             .exec();
     }
 
-    async consumeByTarget(target: string, code: string, clientIp: string): Promise<Otp | null> {
-        const key = `otp:${target}`;
-        const ipHash = createHash('sha256').update(clientIp || 'unknown').digest('hex');
-        const codeHash = hashOtp(code);
+    async consumeByRequest(requestId: string, target: string, code: string): Promise<Otp | null> {
+        const key = `otp_request:${requestId}`;
         const result = await this.redis.eval(
             CONSUME_OTP_SCRIPT,
             1,
             key,
-            codeHash,
-            OTP_TTL_SECONDS,
+            target,
+            hashOtp(code),
             MAX_OTP_ATTEMPTS,
-            ipHash,
         ) as Array<number | string>;
 
         if (!Array.isArray(result) || Number(result[0]) !== 1) return null;
         return Otp.create(target, code, result[1] as OtpChannel);
     }
 
-    async deleteByTarget(target: string): Promise<void> {
-        await this.redis.del(`otp:${target}`);
+    async deleteByRequest(requestId: string): Promise<void> {
+        await this.redis.del(`otp_request:${requestId}`);
     }
 }

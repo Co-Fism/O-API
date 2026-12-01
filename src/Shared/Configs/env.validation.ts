@@ -15,6 +15,7 @@ const envSchema = z.object({
         message: 'JWT_SECRET must be at least 32 characters long for security',
     }),
     JWT_EXPIRES_IN: z.string().default('1d'),
+    THROTTLE_DISABLE_FOR_LOADTEST: booleanFromEnv.default(false),
     SENTRY_DSN: z.string().optional(),
     SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).optional(),
     MONGODB_SLOW_QUERY_THRESHOLD_MS: z.coerce.number().int().positive().default(100),
@@ -45,6 +46,14 @@ const envSchema = z.object({
     SMTP_GREETING_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
     SMTP_SOCKET_TIMEOUT_MS: z.coerce.number().int().positive().default(20000),
 }).superRefine((config, ctx) => {
+    if (config.NODE_ENV === 'production' && config.THROTTLE_DISABLE_FOR_LOADTEST) {
+        ctx.addIssue({
+            code: 'custom',
+            path: ['THROTTLE_DISABLE_FOR_LOADTEST'],
+            message: 'THROTTLE_DISABLE_FOR_LOADTEST cannot be enabled in production.',
+        });
+    }
+
     for (const [degradedKey, outageKey] of [
         ['INFRA_DISK_DEGRADED_PERCENT', 'INFRA_DISK_OUTAGE_PERCENT'],
         ['INFRA_MEMORY_DEGRADED_PERCENT', 'INFRA_MEMORY_OUTAGE_PERCENT'],

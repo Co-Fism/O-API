@@ -54,15 +54,19 @@ import { SupportModule } from './Modules/Support/Support.module.js';
                 },
                 level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
                 // Use a server-generated ID so clients cannot spoof request correlation.
-                genReqId: (_req, res) => {
+                genReqId: (req, res) => {
                     const requestId = randomUUID();
+                    const traceId = randomUUID();
+                    (req as typeof req & { traceId?: string }).traceId = traceId;
                     res.setHeader('X-Request-Id', requestId);
+                    res.setHeader('X-Trace-Id', traceId);
                     return requestId;
                 },
                 // Keep request logs useful without recording query strings or credentials.
                 serializers: {
                     req: (req) => ({
                         id: req.id,
+                        trace_id: (req as typeof req & { traceId?: string }).traceId,
                         method: req.method,
                         url: req.url?.split('?')[0] ?? req.url,
                     }),

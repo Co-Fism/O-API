@@ -1,4 +1,4 @@
-import { Body, Controller, Post, Inject, UseGuards, Ip } from '@nestjs/common';
+import { Body, Controller, Post, Inject, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { AuthService } from '../Services/Auth.service.js';
@@ -37,7 +37,7 @@ export class AuthController {
     @ApiOperation({ summary: 'Verify OTP and login/register' })
     @Throttle({ short: { limit: 5, ttl: 60000 } })
     @Post('otp/verify')
-    async verifyOtp(@Body() dto: VerifyOtpDto, @Ip() clientIp: string) {
-        return this.authService.verifyOtp(dto.identifier, dto.code, clientIp);
+    async verifyOtp(@Body() dto: VerifyOtpDto) {
+        return this.authService.verifyOtp(dto.identifier, dto.code, dto.requestId);
     }
 }

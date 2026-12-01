@@ -92,8 +92,9 @@ test('production service commits to Redis Stream and replays projections idempot
         ['INFRA_MONITOR_QUEUE_CAPACITY', 10],
     ]);
     process.chdir(tempDirectory);
+    const serviceErrors = [];
     const service = new StructuredLogService(
-        { log() {}, warn() {}, error() {}, debug() {} },
+        { log() {}, warn() {}, error(record) { serviceErrors.push(record); }, debug() {} },
         { get: () => ({}) },
         { get: (key) => configValues.get(key) },
         redis,
@@ -112,7 +113,7 @@ test('production service commits to Redis Stream and replays projections idempot
         const hashKey = service.monitoringHashKey;
         const lockKey = service.monitoringLockKey;
         const fenceKey = service.monitoringFenceKey;
-        assert.equal(await redis.xlen(streamKey), 1);
+        assert.equal(await redis.xlen(streamKey), 1, JSON.stringify(serviceErrors));
 
         // Simulate a process crash immediately after the Redis commit: add a
         // valid committed entry and advance stream metadata, but do not project it.
@@ -193,8 +194,9 @@ test('independent service instances serialize concurrent commits through the sha
     const prefix = 'multi-' + randomUUID();
     const config = { get: (key) => key === 'INFRA_MONITORING_REDIS_PREFIX' ? prefix : undefined };
     process.chdir(tempDirectory);
+    const serviceErrors = [];
     const makeService = (redis) => new StructuredLogService(
-        { log() {}, warn() {}, error() {}, debug() {} },
+        { log() {}, warn() {}, error(record) { serviceErrors.push(record); }, debug() {} },
         { get: () => ({}) },
         config,
         redis,
@@ -216,7 +218,7 @@ test('independent service instances serialize concurrent commits through the sha
         await Promise.all([serviceA.monitoringWriteQueue, serviceB.monitoringWriteQueue]);
 
         const entries = await redisA.xrange(serviceA.monitoringStreamKey, '-', '+');
-        assert.equal(entries.length, 2);
+        assert.equal(entries.length, 2, JSON.stringify(serviceErrors));
         const evidencePath = path.join(tempDirectory, 'logs', 'monitoring-evidence.jsonl');
         const replicaAEvidence = (await readFile(evidencePath, 'utf8')).trim().split(/\r?\n/).map((line) => JSON.parse(line));
         const replicaBEvidence = (await readFile(serviceB.monitoringEvidencePath, 'utf8')).trim().split(/\r?\n/).map((line) => JSON.parse(line));

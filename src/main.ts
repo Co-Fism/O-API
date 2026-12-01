@@ -97,7 +97,7 @@ async function bootstrap() {
         for (const operation of Object.values(pathItem ?? {})) {
             if (!operation || typeof operation !== 'object' || !('tags' in operation)) continue;
             const currentTags = Array.isArray(operation.tags) ? operation.tags : [];
-            operation.tags = currentTags.filter((tag) =>
+            operation.tags = currentTags.filter((tag:any) =>
                 isAuthRoute ? tag !== 'Auth' : tag !== 'User'
             );
         }

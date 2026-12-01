@@ -21,6 +21,12 @@ const envSchema = z.object({
     INFRA_MONITOR_INTERVAL_MS: z.coerce.number().int().min(5000).default(30000),
     INFRA_DISK_DEGRADED_PERCENT: z.coerce.number().min(1).max(99).default(85),
     INFRA_DISK_OUTAGE_PERCENT: z.coerce.number().min(2).max(100).default(95),
+    INFRA_MEMORY_DEGRADED_PERCENT: z.coerce.number().min(1).max(99).default(85),
+    INFRA_MEMORY_OUTAGE_PERCENT: z.coerce.number().min(2).max(100).default(95),
+    INFRA_CPU_DEGRADED_PERCENT: z.coerce.number().min(1).max(99).default(85),
+    INFRA_CPU_OUTAGE_PERCENT: z.coerce.number().min(2).max(100).default(95),
+    INFRA_EXTERNAL_CHECK_INTERVAL_MS: z.coerce.number().int().min(15000).default(60000),
+    INFRA_METRICS_TO_SENTRY: booleanFromEnv.default(true),
     REDIS_HOST: z.string().default('localhost'),
     REDIS_PORT: z.coerce.number().default(6379),
 
@@ -37,12 +43,7 @@ const envSchema = z.object({
     SMTP_GREETING_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
     SMTP_SOCKET_TIMEOUT_MS: z.coerce.number().int().positive().default(20000),
 }).superRefine((config, ctx) => {
-    if (config.INFRA_DISK_OUTAGE_PERCENT <= config.INFRA_DISK_DEGRADED_PERCENT) {
-        ctx.addIssue({
-            code: 'custom',
-            path: ['INFRA_DISK_OUTAGE_PERCENT'],
-            message: 'INFRA_DISK_OUTAGE_PERCENT must be greater than INFRA_DISK_DEGRADED_PERCENT.',
-        });
+    for (const [degradedKey, outageKey] of [\n        ['INFRA_DISK_DEGRADED_PERCENT', 'INFRA_DISK_OUTAGE_PERCENT'],\n        ['INFRA_MEMORY_DEGRADED_PERCENT', 'INFRA_MEMORY_OUTAGE_PERCENT'],\n        ['INFRA_CPU_DEGRADED_PERCENT', 'INFRA_CPU_OUTAGE_PERCENT'],\n    ] as const) {\n        if (config[outageKey] <= config[degradedKey]) {\n            ctx.addIssue({\n                code: 'custom',\n                path: [outageKey],\n                message: `${outageKey} must be greater than ${degradedKey}.`,\n            });\n        }\n    }\n\n    if (false) {
     }
 
     if (config.NODE_ENV === 'production' && !['smtp', 'brevo-smtp'].includes(config.NOTIFICATION_PROVIDER)) {

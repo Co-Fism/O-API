@@ -60,6 +60,7 @@ export class StructuredLogService {
     private readonly monitoringStreamKey: string;
     private readonly monitoringSequenceKey: string;
     private readonly monitoringHashKey: string;
+    private readonly monitoringStreamBaseSequenceKey: string;
     private readonly monitoringLockContext = new AsyncLocalStorage<{ token: string; fencingToken: number }>();
     private monitoringIndexReady = false;
     private monitoringIndexBuild?: Promise<void>;
@@ -87,6 +88,7 @@ export class StructuredLogService {
         this.monitoringStreamKey = `${prefix}:{monitoring-evidence}:stream`;
         this.monitoringSequenceKey = `${prefix}:{monitoring-evidence}:sequence`;
         this.monitoringHashKey = `${prefix}:{monitoring-evidence}:hash`;
+        this.monitoringStreamBaseSequenceKey = `${prefix}:{monitoring-evidence}:base-sequence`;
         this.monitoringQueueCapacity = Math.max(1, Math.min(10_000,
             this.config.get<number>('INFRA_MONITOR_QUEUE_CAPACITY') ?? 100));
     }
@@ -283,20 +285,29 @@ export class StructuredLogService {
             sequence: number; hash: string;
         };
         const initializeScript = [
-            "local seq = redis.call('exists', KEYS[1])",
-            "local hash = redis.call('exists', KEYS[2])",
-            "if seq == 1 and hash == 1 then return 0 end",
-            "if seq ~= 0 or hash ~= 0 then return redis.error_reply('MONITORING_STREAM_STATE_INCOMPLETE') end",
-            "if redis.call('xlen', KEYS[3]) ~= 0 then return redis.error_reply('MONITORING_STREAM_STATE_MISSING') end",
+            "local seqExists = redis.call('exists', KEYS[1])",
+            "local hashExists = redis.call('exists', KEYS[2])",
+            "local baseExists = redis.call('exists', KEYS[3])",
+            "if seqExists == 1 and hashExists == 1 and baseExists == 1 then",
+            "  local seq = tonumber(redis.call('get', KEYS[1]))",
+            "  local base = tonumber(redis.call('get', KEYS[3]))",
+            "  local length = redis.call('xlen', KEYS[4])",
+            "  if not seq or not base or seq < base or seq - base ~= length then return redis.error_reply('MONITORING_STREAM_STATE_MISMATCH') end",
+            "  return 0",
+            "end",
+            "if seqExists ~= 0 or hashExists ~= 0 or baseExists ~= 0 then return redis.error_reply('MONITORING_STREAM_STATE_INCOMPLETE') end",
+            "if redis.call('xlen', KEYS[4]) ~= 0 then return redis.error_reply('MONITORING_STREAM_STATE_MISSING') end",
             "redis.call('set', KEYS[1], ARGV[1])",
             "redis.call('set', KEYS[2], ARGV[2])",
+            "redis.call('set', KEYS[3], ARGV[1])",
             "return 1",
         ].join('\n');
         await this.redis.eval(
             initializeScript,
-            3,
+            4,
             this.monitoringSequenceKey,
             this.monitoringHashKey,
+            this.monitoringStreamBaseSequenceKey,
             this.monitoringStreamKey,
             String(checkpoint.sequence),
             checkpoint.hash,

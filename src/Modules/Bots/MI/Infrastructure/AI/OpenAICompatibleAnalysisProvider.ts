@@ -10,7 +10,8 @@ export class OpenAICompatibleAnalysisProvider implements IAIAnalysisProvider {
     constructor(private readonly config: ConfigService) {}
 
     isAvailable(): boolean {
-        return this.config.get<string>('MI_AI_ENABLED') === 'true'
+        const enabled = this.config.get<boolean | string>('MI_AI_ENABLED');
+        return (enabled === true || enabled === 'true')
             && Boolean(this.config.get<string>('MI_AI_API_KEY'))
             && Boolean(this.config.get<string>('MI_AI_BASE_URL'))
             && Boolean(this.config.get<string>('MI_AI_MODEL'))

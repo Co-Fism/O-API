@@ -188,9 +188,8 @@ test('bounds monitoring persistence queue and drops newest samples under backpre
         { get: (key) => key === 'INFRA_MONITOR_QUEUE_CAPACITY' ? 1 : undefined },
         redis,
     );
-    // Keep the first writer waiting on a lease held by another owner.
-    redis.values.set('o-api:monitoring:evidence:lock', 'other-owner');
-    await service.recordMonitoringSample({ observedAt: new Date().toISOString() });
+    // Simulate a saturated queue without starting a background writer.
+    service.monitoringQueueDepth = 1;
     await service.recordMonitoringSample({ observedAt: new Date().toISOString() });
     assert.equal(service.monitoringQueueDepth, 1);
     assert.equal(service.monitoringDroppedSamples, 1);

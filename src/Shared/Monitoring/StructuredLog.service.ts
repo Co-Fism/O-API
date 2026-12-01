@@ -52,8 +52,6 @@ export class StructuredLogService {
     private monitoringQueueDepth = 0;
     private monitoringDroppedSamples = 0;
     private readonly monitoringQueueCapacity: number;
-    private monitoringSequence = 0;
-    private monitoringPreviousHash = '0'.repeat(64);
     private readonly monitoringEvidencePath = path.join(this.directory, 'monitoring-evidence.jsonl');
     private readonly monitoringIndexDirectory = path.join(this.directory, 'monitoring-index');
     // All monitoring keys share a Redis Cluster hash tag so Lua scripts remain single-slot.
@@ -359,7 +357,9 @@ export class StructuredLogService {
             for (const [streamId, fields] of entries) {
                 const values = new Map<string, string>();
                 for (let index = 0; index < fields.length; index += 2) {
-                    values.set(fields[index], fields[index + 1]);
+                    const fieldName = fields[index];
+                    const fieldValue = fields[index + 1];
+                    if (fieldName !== undefined && fieldValue !== undefined) values.set(fieldName, fieldValue);
                 }
                 const line = values.get('record');
                 if (!line) throw new Error('Monitoring stream entry is missing its record payload');
@@ -491,8 +491,6 @@ export class StructuredLogService {
                 );
                 // A successful XADD is the commit point. Projection failure is
                 // recoverable and must not roll back or hide the committed event.
-                this.monitoringSequence = unsigned.sequence;
-                this.monitoringPreviousHash = hash;
                 this.monitoringHistoryCache.clear();
                 try {
                     await this.projectMonitoringStream();

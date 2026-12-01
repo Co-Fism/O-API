@@ -50,7 +50,6 @@ export class StructuredLogService {
     private monitoringWriteQueue: Promise<void> = Promise.resolve();
     private monitoringSequence = 0;
     private monitoringPreviousHash = '0'.repeat(64);
-    private monitoringChainLoaded = false;
     private readonly monitoringEvidencePath = path.join(this.directory, 'monitoring-evidence.jsonl');
     private readonly monitoringIndexDirectory = path.join(this.directory, 'monitoring-index');
     private readonly monitoringLockDirectory = path.join(this.directory, 'monitoring-evidence.lock');
@@ -290,7 +289,6 @@ export class StructuredLogService {
             }
             this.monitoringSequence = saved.sequence;
             this.monitoringPreviousHash = saved.hash;
-            this.monitoringChainLoaded = true;
 
             const sanitized = this.sanitize(sample) as Record<string, unknown>;
             const unsigned = {

@@ -6,10 +6,8 @@ import { ThrottlerException } from '@nestjs/throttler';
 import { StructuredLogService } from '../Monitoring/StructuredLog.service.js';
 
 /**
- * Captures unexpected server-side exceptions and correlates them with the
- * request ID emitted by the HTTP logger middleware.
- *
- * Expected 4xx responses are not reported as application errors.
+ * Captures unexpected server-side exceptions and correlates them with request IDs.
+ * Expected 4xx responses are logged locally but are not reported as Sentry issues.
  */
 @Catch()
 class SentryExceptionFilter extends BaseExceptionFilter {
@@ -18,27 +16,31 @@ class SentryExceptionFilter extends BaseExceptionFilter {
     }
 
     catch(exception: unknown, host: ArgumentsHost): void {
-        const http = host.switchToHttp();
-        const request = http.getRequest<Request & { id?: string; traceId?: string }>();
+        const request = host.getType() === 'http'
+            ? host.switchToHttp().getRequest<Request & { id?: string; traceId?: string }>()
+            : undefined;
         const status = exception instanceof HttpException ? exception.getStatus() : 500;
-        const routePath = typeof request.route?.path === 'string'
-            ? `${request.baseUrl ?? ''}${request.route.path}`
-            : 'unmatched';
-        const safeContext = {
-            requestId: request.id,
-            traceId: request.traceId,
-            method: request.method,
-            route: routePath,
-            statusCode: status,
-            exceptionType: exception instanceof Error ? exception.name : 'UnknownException',
-        };
 
-        if (exception instanceof ThrottlerException) {
-            void this.logs.record('throttle', 'warn', 'http.throttled', safeContext, 'Request rate limit exceeded');
-        } else if (status >= 500) {
-            void this.logs.record('serverError', 'error', 'http.server_error', safeContext, 'Unhandled server exception');
-        } else if (status >= 400) {
-            void this.logs.record('clientError', 'warn', 'http.client_error', safeContext, 'Client request error');
+        if (request) {
+            const routePath = typeof request.route?.path === 'string'
+                ? `${request.baseUrl ?? ''}${request.route.path}`
+                : 'unmatched';
+            const safeContext = {
+                requestId: request.id,
+                traceId: request.traceId,
+                method: request.method,
+                route: routePath,
+                statusCode: status,
+                exceptionType: exception instanceof Error ? exception.name : 'UnknownException',
+            };
+
+            if (exception instanceof ThrottlerException) {
+                void this.logs.record('throttle', 'warn', 'http.throttled', safeContext, 'Request rate limit exceeded');
+            } else if (status >= 500) {
+                void this.logs.record('serverError', 'error', 'http.server_error', safeContext, 'Unhandled server exception');
+            } else if (status >= 400) {
+                void this.logs.record('clientError', 'warn', 'http.client_error', safeContext, 'Client request error');
+            }
         }
 
         const isUnexpectedServerError =
@@ -46,27 +48,22 @@ class SentryExceptionFilter extends BaseExceptionFilter {
             exception.getStatus() >= 500;
 
         if (isUnexpectedServerError) {
-            const requestId = request.id;
-
             Sentry.withScope((scope) => {
-                if (requestId) {
-                    scope.setTag('request_id', requestId);
-                }
-                if (request.traceId) {
-                    scope.setTag('trace_id', request.traceId);
-                }
+                if (request?.id) scope.setTag('request_id', request.id);
+                if (request?.traceId) scope.setTag('trace_id', request.traceId);
 
-                const routePath = typeof request.route?.path === 'string'
-                    ? request.route.path
-                    : request.path;
-
-                scope.setContext('http_request', {
-                    request_id: requestId,
-                    trace_id: request.traceId,
-                    method: request.method,
-                    route: `${request.baseUrl ?? ''}${routePath ?? ''}`,
-                    status_code: exception instanceof HttpException ? exception.getStatus() : 500,
-                });
+                if (request) {
+                    const routePath = typeof request.route?.path === 'string'
+                        ? request.route.path
+                        : 'unmatched';
+                    scope.setContext('http_request', {
+                        request_id: request.id,
+                        trace_id: request.traceId,
+                        method: request.method,
+                        route: `${request.baseUrl ?? ''}${routePath}`,
+                        status_code: status,
+                    });
+                }
 
                 Sentry.captureException(exception);
             });

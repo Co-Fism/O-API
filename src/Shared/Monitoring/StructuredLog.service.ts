@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { Logger } from 'nestjs-pino';
-import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { RequestContextService } from './RequestContext.service.js';
 
@@ -8,7 +10,7 @@ type LogLevel = 'info' | 'warn' | 'error' | 'debug';
 type LogCategory =
     | 'slow' | 'database' | 'databaseError' | 'token' | 'security'
     | 'serverError' | 'clientError' | 'throttle' | 'business'
-    | 'background' | 'external';
+    | 'background' | 'external' | 'incident';
 
 const FILES: Record<LogCategory, string> = {
     slow: 'slow-operations.jsonl',
@@ -22,6 +24,7 @@ const FILES: Record<LogCategory, string> = {
     business: 'business-events.jsonl',
     background: 'background-jobs.jsonl',
     external: 'external-services.jsonl',
+    incident: 'infrastructure-incidents.jsonl',
 };
 
 type SlowGroup = {
@@ -41,12 +44,18 @@ export class StructuredLogService {
     private initialization?: Promise<void>;
     private statsWriteQueue: Promise<void> = Promise.resolve();
     private readonly fileWriteQueues = new Map<string, Promise<void>>();
+    private monitoringWriteQueue: Promise<void> = Promise.resolve();
+    private monitoringSequence = 0;
+    private monitoringPreviousHash = '0'.repeat(64);
+    private monitoringChainLoaded = false;
+    private readonly monitoringEvidencePath = path.join(this.directory, 'monitoring-evidence.jsonl');
     private readonly maxFileSizeBytes = 10 * 1024 * 1024;
     private readonly rotatedFileCount = 3;
 
     constructor(
         private readonly logger: Logger,
         private readonly requestContext: RequestContextService,
+        private readonly config: ConfigService,
     ) {}
 
     private async initialize(): Promise<void> {
@@ -99,7 +108,6 @@ export class StructuredLogService {
         const logMethod = (this.logger as unknown as Record<string, (obj: object, msg: string) => void>)[method];
         logMethod?.call(this.logger, record, message);
 
-        // Terminal logging must never depend on filesystem availability.
         try {
             await this.initialize();
             const line = JSON.stringify(record) + '\n';
@@ -149,6 +157,87 @@ export class StructuredLogService {
             }, 'Failed to append categorized log file');
         }));
         await this.fileWriteQueues.get(fileName);
+    }
+
+
+    /**
+     * Append-only, hash-chained monitoring evidence. Each record commits to the
+     * previous record, making accidental edits, deletions and reordering detectable.
+     * This is tamper-evident, not a digital signature or a substitute for trusted
+     * timestamping / off-host immutable retention.
+     */
+    async recordMonitoringSample(sample: Record<string, unknown>): Promise<void> {
+        this.monitoringWriteQueue = this.monitoringWriteQueue.catch(() => undefined).then(async () => {
+            await this.initialize();
+            if (!this.monitoringChainLoaded) {
+                let content = '';
+                try {
+                    content = await readFile(this.monitoringEvidencePath, 'utf8');
+                } catch (error) {
+                    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+                }
+
+                let expectedPreviousHash = '0'.repeat(64);
+                let expectedSequence = 0;
+                for (const line of content.split('\n').filter(Boolean)) {
+                    const entry = JSON.parse(line) as {
+                        schemaVersion: number; sequence: number; previousHash: string;
+                        recordedAt: string; sample: Record<string, unknown>; hash: string; signature?: string;
+                    };
+                    const { hash, signature, ...unsigned } = entry;
+                    const calculated = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
+                    if (entry.schemaVersion !== 1 || entry.sequence !== expectedSequence + 1
+                        || entry.previousHash !== expectedPreviousHash || hash !== calculated) {
+                        throw new Error('Monitoring evidence hash-chain verification failed');
+                    }
+                    const hmacSecret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');
+                    if (entry.signature) {
+                        if (!hmacSecret) throw new Error('Evidence HMAC secret is required to verify existing signatures');
+                        const expectedSignature = createHmac('sha256', hmacSecret).update(hash).digest('hex');
+                        const actual = Buffer.from(entry.signature, 'hex');
+                        const expected = Buffer.from(expectedSignature, 'hex');
+                        if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
+                            throw new Error('Monitoring evidence signature verification failed');
+                        }
+                    }
+                    expectedSequence = entry.sequence;
+                    expectedPreviousHash = hash;
+                }
+                this.monitoringSequence = expectedSequence;
+                this.monitoringPreviousHash = expectedPreviousHash;
+                this.monitoringChainLoaded = true;
+            }
+
+            const sanitized = this.sanitize(sample) as Record<string, unknown>;
+            const unsigned = {
+                schemaVersion: 1,
+                sequence: this.monitoringSequence + 1,
+                previousHash: this.monitoringPreviousHash,
+                recordedAt: new Date().toISOString(),
+                sample: sanitized,
+            };
+            const hash = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
+            const hmacSecret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');
+            const signature = hmacSecret
+                ? createHmac('sha256', hmacSecret).update(hash).digest('hex')
+                : undefined;
+            const line = JSON.stringify({ ...unsigned, hash, ...(signature ? { signature } : {}) }) + '\n';
+            const evidenceFile = await open(this.monitoringEvidencePath, 'a');
+            try {
+                await evidenceFile.writeFile(line, 'utf8');
+                await evidenceFile.sync();
+            } finally {
+                await evidenceFile.close();
+            }
+            this.monitoringSequence = unsigned.sequence;
+            this.monitoringPreviousHash = hash;
+        }).catch((error) => {
+            this.logger.error({
+                event: 'monitoring_evidence_write_failed',
+                persistenceError: error instanceof Error ? error.message : 'unknown',
+            }, 'Failed to persist monitoring evidence');
+        });
+        await this.monitoringWriteQueue;
     }
 
     async recordSlow(command: string, durationMs: number, thresholdMs: number, databaseName?: string): Promise<void> {

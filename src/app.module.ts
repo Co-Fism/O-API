@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, ExecutionContext } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { MongooseModule } from '@nestjs/mongoose';
 import { EventEmitterModule } from '@nestjs/event-emitter';
@@ -28,6 +28,23 @@ import { SupportModule } from './Modules/Support/Support.module.js';
 import { SentryModule } from '@sentry/nestjs/setup';
 import { MonitoringModule } from './Shared/Monitoring/Monitoring.module.js';
 import { RequestContextInterceptor } from './Shared/Monitoring/RequestContext.interceptor.js';
+
+/**
+ * The load-test bypass is deliberately restricted to non-production environments.
+ * env.validation.ts rejects the flag in production before the app starts.
+ */
+class EnvironmentAwareThrottlerGuard extends ThrottlerGuard {
+    async canActivate(context: ExecutionContext): Promise<boolean> {
+        if (
+            process.env.THROTTLE_DISABLE_FOR_LOADTEST?.toLowerCase() === 'true' &&
+            process.env.NODE_ENV !== 'production'
+        ) {
+            return true;
+        }
+
+        return super.canActivate(context);
+    }
+}
 
 @Module({
     imports: [
@@ -113,26 +130,13 @@ import { RequestContextInterceptor } from './Shared/Monitoring/RequestContext.in
 
         // throttle
         ThrottlerModule.forRoot([
-            {
-                name: 'short',
-                ttl: 1000,
-                limit: 10,
-            },
-            {
-                name: 'medium',
-                ttl: 60000,
-                limit: 100,
-            },
-            {
-                name: 'long',
-                ttl: 3600000,
-                limit: 1000,
-            },
+            { name: 'short', ttl: 1000, limit: 10 },
+            { name: 'medium', ttl: 60000, limit: 100 },
+            { name: 'long', ttl: 3600000, limit: 1000 },
         ]),
 
         // events
         EventEmitterModule.forRoot(),
-        
         // schedule
         ScheduleModule.forRoot(),
 
@@ -149,21 +153,18 @@ import { RequestContextInterceptor } from './Shared/Monitoring/RequestContext.in
         ReviewModule,
         AddressModule,
         WalletModule,
-        SupportModule
+        SupportModule,
     ],
     controllers: [],
     providers: [
-        // global
         {
             provide: APP_GUARD,
-            useClass: ThrottlerGuard,
+            useClass: EnvironmentAwareThrottlerGuard,
         },
         {
             provide: APP_INTERCEPTOR,
             useClass: RequestContextInterceptor,
         },
-       
-        
     ],
 })
 export class AppModule {}

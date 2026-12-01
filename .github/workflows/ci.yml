@@ -6,7 +6,10 @@ concurrency:
 
 on:
   push:
-    branches: ["main", "UpMaster","Module/AdvancedUserModule","Monitoring/HardeningPhaseOne"]
+
+
+    branches: ["main", "UpMaster","Module/AdvancedUserModule","Monitoring/HardeningPhaseOne","Bots/MI-Intelligence"]
+
 
   pull_request:
     branches: ["main", "UpMaster","Module/AdvancedUserModule"]
@@ -54,3 +57,8 @@ jobs:
 
       - name: Test monitoring fencing against real Redis
         run: pnpm run test:monitoring-redis
+
+      - name: Test monitoring load and recovery reliability
+        run: pnpm run test:monitoring-reliability
+      - name: Test staged API load runner
+        run: pnpm run test:api-load

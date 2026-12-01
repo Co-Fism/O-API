@@ -6,7 +6,7 @@ concurrency:
 
 on:
   push:
-    branches: ["main", "UpMaster","Module/AdvancedUserModule","Monitoring/HardeningPhaseOne"]
+    branches: ["main", "UpMaster","Module/AdvancedUserModule","Monitoring/HardeningPhaseOne","Bots/MI-Intelligence"]
 
   pull_request:
     branches: ["main", "UpMaster","Module/AdvancedUserModule"]
@@ -49,7 +49,7 @@ jobs:
       - name: Build project
         run: pnpm run build
 
-      - name: Test distributed monitoring lock
+      - name: Test monitoring intelligence aggregation\n        run: pnpm run test:monitoring-intelligence\n\n      - name: Test distributed monitoring lock
         run: pnpm run test:monitoring-lock
 
       - name: Test monitoring fencing against real Redis

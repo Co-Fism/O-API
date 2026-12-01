@@ -32,8 +32,8 @@ class UserResponseDto {
     email!: string | null;
 
     // prop
-    @ApiProperty({ description: 'Phone number', example: '09123456789' })
-    phoneNumber!: string;
+    @ApiProperty({ description: 'Phone number', example: '09123456789', nullable: true })
+    phoneNumber!: string | null;
 
     // prop
     @ApiProperty({

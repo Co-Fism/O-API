@@ -28,6 +28,15 @@ class FakeRedis {
         if (this.fail) throw new Error('redis unavailable');
         const keys = args.slice(0, keyCount);
         const argv = args.slice(keyCount);
+        if (script.includes("redis.call('set'") && script.includes("redis.call('incr'")) {
+            this.#expire(keys[0]);
+            if (this.values.has(keys[0])) return 0;
+            this.values.set(keys[0], argv[0]);
+            this.expiresAt.set(keys[0], Date.now() + Number(argv[1]));
+            this.counter += 1;
+            this.values.set(keys[1], String(this.counter));
+            return this.counter;
+        }
         if (script.includes('pexpire')) {
             this.#expire(keys[0]);
             if (this.values.get(keys[0]) !== argv[0]) return 0;
@@ -168,4 +177,21 @@ test('isolates fencing context between concurrent async execution contexts', asy
         seen.push(fence);
     })));
     assert.equal(new Set(seen).size, 5);
+});
+
+
+test('bounds monitoring persistence queue and drops newest samples under backpressure', async () => {
+    const redis = new FakeRedis();
+    const service = new StructuredLogService(
+        { log() {}, warn() {}, error() {}, debug() {} },
+        { get: () => ({}) },
+        { get: (key) => key === 'INFRA_MONITOR_QUEUE_CAPACITY' ? 1 : undefined },
+        redis,
+    );
+    // Keep the first writer waiting on a lease held by another owner.
+    redis.values.set('o-api:monitoring:evidence:lock', 'other-owner');
+    await service.recordMonitoringSample({ observedAt: new Date().toISOString() });
+    await service.recordMonitoringSample({ observedAt: new Date().toISOString() });
+    assert.equal(service.monitoringQueueDepth, 1);
+    assert.equal(service.monitoringDroppedSamples, 1);
 });

@@ -294,7 +294,7 @@ export class StructuredLogService {
             "redis.call('set', KEYS[1], ARGV[1])",
             "redis.call('set', KEYS[2], ARGV[2])",
             "return 1",
-        ].join('; ');
+        ].join('\n');
         await this.redis.eval(
             initializeScript,
             3,
@@ -379,7 +379,7 @@ export class StructuredLogService {
                         "redis.call('set', KEYS[3], ARGV[5])",
                         "redis.call('set', KEYS[4], ARGV[6])",
                         "return id",
-                    ].join('; ');
+                    ].join('\n');
                     await this.redis.eval(
                         importScript, 5,
                         this.monitoringLockKey, this.monitoringFenceKey,
@@ -576,7 +576,7 @@ export class StructuredLogService {
                     "redis.call('set', KEYS[3], ARGV[5])",
                     "redis.call('set', KEYS[4], ARGV[6])",
                     "return id",
-                ].join('; ');
+                ].join('\n');
                 await this.redis.eval(
                     commitScript,
                     5,

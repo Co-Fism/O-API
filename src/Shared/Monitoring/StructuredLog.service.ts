@@ -1,0 +1,211 @@
+import { Injectable } from '@nestjs/common';
+import { Logger } from 'nestjs-pino';
+import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { RequestContextService } from './RequestContext.service.js';
+
+type LogLevel = 'info' | 'warn' | 'error' | 'debug';
+type LogCategory =
+    | 'slow' | 'database' | 'databaseError' | 'token' | 'security'
+    | 'serverError' | 'clientError' | 'throttle' | 'business'
+    | 'background' | 'external';
+
+const FILES: Record<LogCategory, string> = {
+    slow: 'slow-operations.jsonl',
+    database: 'database-changes.jsonl',
+    databaseError: 'database-errors.jsonl',
+    token: 'token-events.jsonl',
+    security: 'security-events.jsonl',
+    serverError: 'server-errors.jsonl',
+    clientError: 'client-errors.jsonl',
+    throttle: 'throttle-spam.jsonl',
+    business: 'business-events.jsonl',
+    background: 'background-jobs.jsonl',
+    external: 'external-services.jsonl',
+};
+
+type SlowGroup = {
+    count: number;
+    totalDurationMs: number;
+    averageDurationMs: number;
+    minDurationMs: number;
+    maxDurationMs: number;
+};
+
+@Injectable()
+export class StructuredLogService {
+    private readonly directory = path.join(process.cwd(), 'logs');
+    private readonly slowStatsPath = path.join(this.directory, 'slow-operations-stats.json');
+    private readonly slowGroups = new Map<string, SlowGroup>();
+    private initialized = false;
+    private initialization?: Promise<void>;
+    private statsWriteQueue: Promise<void> = Promise.resolve();
+    private readonly fileWriteQueues = new Map<string, Promise<void>>();
+    private readonly maxFileSizeBytes = 10 * 1024 * 1024;
+    private readonly rotatedFileCount = 3;
+
+    constructor(
+        private readonly logger: Logger,
+        private readonly requestContext: RequestContextService,
+    ) {}
+
+    private async initialize(): Promise<void> {
+        if (this.initialized) return;
+        if (!this.initialization) {
+            this.initialization = (async () => {
+                await mkdir(this.directory, { recursive: true });
+                try {
+                    const saved = JSON.parse(await readFile(this.slowStatsPath, 'utf8')) as { groups?: Record<string, SlowGroup> };
+                    for (const [key, value] of Object.entries(saved.groups ?? {})) this.slowGroups.set(key, value);
+                } catch {
+                    // A missing or malformed summary is rebuilt from new observations.
+                }
+                this.initialized = true;
+            })();
+        }
+        await this.initialization;
+    }
+
+    private sanitize(value: unknown, key = ''): unknown {
+        if (/^(authorization|cookie|set-cookie|password|currentPassword|token|accessToken|refreshToken|secret|otp|code|email|phone|userId|actorId|targetUserId|sub|jti|body|query|filter|payload|credential)$/i.test(key)) {
+            return '[REDACTED]';
+        }
+        if (Array.isArray(value)) return value.map((item) => this.sanitize(item));
+        if (value && typeof value === 'object') {
+            return Object.fromEntries(Object.entries(value).map(([childKey, childValue]) => [
+                childKey, this.sanitize(childValue, childKey),
+            ]));
+        }
+        if (typeof value === 'string') return value.length > 500 ? value.slice(0, 500) : value;
+        return value;
+    }
+
+    async record(
+        category: LogCategory,
+        level: LogLevel,
+        event: string,
+        data: Record<string, unknown> = {},
+        message = event,
+    ): Promise<void> {
+        const record = this.sanitize({
+            time: new Date().toISOString(),
+            category: category.toUpperCase(),
+            event,
+            ...this.requestContext.get(),
+            ...data,
+        }) as Record<string, unknown>;
+
+        const method = level === 'info' ? 'log' : level;
+        const logMethod = (this.logger as unknown as Record<string, (obj: object, msg: string) => void>)[method];
+        logMethod?.call(this.logger, record, message);
+
+        // Terminal logging must never depend on filesystem availability.
+        try {
+            await this.initialize();
+            const line = JSON.stringify(record) + '\n';
+            await this.appendRotating(FILES[category], line);
+        } catch (error) {
+            this.logger.error({
+                category: category.toUpperCase(),
+                event,
+                persistenceError: error instanceof Error ? error.message : 'unknown',
+            }, 'Failed to persist categorized log');
+        }
+    }
+
+    private async appendRotating(fileName: string, line: string): Promise<void> {
+        const filePath = path.join(this.directory, fileName);
+        const previous = this.fileWriteQueues.get(fileName) ?? Promise.resolve();
+        const current = previous.then(async () => {
+            let currentSize = 0;
+            try {
+                currentSize = (await stat(filePath)).size;
+            } catch {
+                // The log file has not been created yet.
+            }
+
+            if (currentSize + Buffer.byteLength(line, 'utf8') > this.maxFileSizeBytes) {
+                await rm(`${filePath}.${this.rotatedFileCount}`, { force: true });
+                for (let index = this.rotatedFileCount - 1; index >= 1; index -= 1) {
+                    try {
+                        await rename(`${filePath}.${index}`, `${filePath}.${index + 1}`);
+                    } catch {
+                        // Older rotation slots are optional.
+                    }
+                }
+                try {
+                    await rename(filePath, `${filePath}.1`);
+                } catch {
+                    // Another process may have rotated the file; append to a fresh file.
+                }
+            }
+
+            await appendFile(filePath, line, { encoding: 'utf8' });
+        });
+        this.fileWriteQueues.set(fileName, current.catch((error) => {
+            this.logger.error({
+                fileName,
+                persistenceError: error instanceof Error ? error.message : 'unknown',
+            }, 'Failed to append categorized log file');
+        }));
+        await this.fileWriteQueues.get(fileName);
+    }
+
+    async recordSlow(command: string, durationMs: number, thresholdMs: number, databaseName?: string): Promise<void> {
+        await this.record('slow', 'warn', 'mongodb.slow_operation', {
+            database: databaseName, command, durationMs, thresholdMs,
+        }, 'Slow database operation');
+
+        const groupKey = databaseName ? `${databaseName}.${command}` : command;
+        const current = this.slowGroups.get(groupKey) ?? {
+            count: 0, totalDurationMs: 0, averageDurationMs: 0,
+            minDurationMs: durationMs, maxDurationMs: durationMs,
+        };
+        current.count += 1;
+        current.totalDurationMs += durationMs;
+        current.averageDurationMs = Number((current.totalDurationMs / current.count).toFixed(2));
+        current.minDurationMs = Math.min(current.minDurationMs, durationMs);
+        current.maxDurationMs = Math.max(current.maxDurationMs, durationMs);
+        this.slowGroups.set(groupKey, current);
+
+        const summary = Object.fromEntries(
+            [...this.slowGroups.entries()].sort((a, b) => b[1].totalDurationMs - a[1].totalDurationMs),
+        );
+        const slowestByMaxDuration = Object.fromEntries(
+            [...this.slowGroups.entries()].sort((a, b) => b[1].maxDurationMs - a[1].maxDurationMs),
+        );
+        const snapshot = {
+            updatedAt: new Date().toISOString(),
+            groups: summary,
+            totals: {
+                operationGroups: this.slowGroups.size,
+                count: [...this.slowGroups.values()].reduce((sum, item) => sum + item.count, 0),
+                averageDurationMs: this.averageAll(),
+                maxDurationMs: Math.max(...[...this.slowGroups.values()].map((item) => item.maxDurationMs)),
+                minDurationMs: Math.min(...[...this.slowGroups.values()].map((item) => item.minDurationMs)),
+            },
+            slowestByTotalDuration: summary,
+            slowestByMaxDuration,
+        };
+        const tempPath = this.slowStatsPath + '.tmp';
+        this.statsWriteQueue = this.statsWriteQueue.catch(() => undefined).then(async () => {
+            await writeFile(tempPath, JSON.stringify(snapshot, null, 2), 'utf8');
+            await rename(tempPath, this.slowStatsPath);
+        });
+        try {
+            await this.statsWriteQueue;
+        } catch (error) {
+            this.logger.error({
+                event: 'slow_operation_stats_write_failed',
+                persistenceError: error instanceof Error ? error.message : 'unknown',
+            }, 'Failed to persist slow operation statistics');
+        }
+    }
+
+    private averageAll(): number {
+        const values = [...this.slowGroups.values()];
+        const count = values.reduce((sum, item) => sum + item.count, 0);
+        const total = values.reduce((sum, item) => sum + item.totalDurationMs, 0);
+        return count ? Number((total / count).toFixed(2)) : 0;
+    }
+}

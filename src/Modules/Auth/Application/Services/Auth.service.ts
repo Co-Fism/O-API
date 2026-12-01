@@ -90,6 +90,7 @@ export class AuthService {
         const normalized = this.normalizeOtpIdentifier(identifier);
         const otp = await this.otpRepository.consumeByRequest(requestId, normalized.value, code);
         if (!otp) {
+            this.securityLogger.securityFailure('auth.otp.verification_failed', { channel: normalized.channel });
             throw new UnauthorizedException('OTP is invalid, expired, already used, or has exceeded the allowed attempts.');
         }
 
@@ -113,6 +114,7 @@ export class AuthService {
             const userIdValue = user.getId().toString();
             const payload = { sub: userIdValue, role: user.getRole().getValue(), jti: randomUUID(), ver: await this.tokenRevocation.getCurrentVersion(userIdValue) };
             const accessToken = await this.jwtService.signAsync(payload);
+            this.securityLogger.tokensCreated({ type: 'access', reason: 'otp_registration' });
 
             return {
                 accessToken,
@@ -151,6 +153,7 @@ export class AuthService {
         const userIdValue = user.getId().toString();
         const payload = { sub: userIdValue, role: userRole, jti: randomUUID(), ver: await this.tokenRevocation.getCurrentVersion(userIdValue) };
         const accessToken = await this.jwtService.signAsync(payload);
+        this.securityLogger.tokensCreated({ type: 'access', reason: 'otp_login' });
 
         return {
             accessToken,

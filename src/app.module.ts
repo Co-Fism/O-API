@@ -6,7 +6,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
 import { LoggerModule } from 'nestjs-pino';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
-import {  APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 
 // config
 import { validateEnv } from './Shared/Configs/env.validation.js';
@@ -26,11 +26,14 @@ import { AddressModule } from './Modules/Address/Address.module.js';
 import { WalletModule } from './Modules/Wallet/Wallet.module.js';
 import { SupportModule } from './Modules/Support/Support.module.js';
 import { SentryModule } from '@sentry/nestjs/setup';
+import { MonitoringModule } from './Shared/Monitoring/Monitoring.module.js';
+import { RequestContextInterceptor } from './Shared/Monitoring/RequestContext.interceptor.js';
 
 @Module({
     imports: [
         // Sentry NestJS instrumentation for request lifecycle and application spans
         SentryModule.forRoot(),
+        MonitoringModule,
         // config
         ConfigModule.forRoot({
             isGlobal: true,
@@ -69,12 +72,17 @@ import { SentryModule } from '@sentry/nestjs/setup';
                 },
                 // Keep request logs useful without recording query strings or credentials.
                 serializers: {
-                    req: (req) => ({
-                        id: req.id,
-                        trace_id: (req as typeof req & { traceId?: string }).traceId,
-                        method: req.method,
-                        url: req.url?.split('?')[0] ?? req.url,
-                    }),
+                    req: (req) => {
+                        const route = (req as typeof req & { route?: { path?: string } }).route?.path;
+                        return {
+                            id: req.id,
+                            trace_id: (req as typeof req & { traceId?: string }).traceId,
+                            method: req.method,
+                            route: typeof route === 'string' ? route : 'unmatched',
+                        };
+                    },
+                    // Never serialize response headers (Set-Cookie and auth metadata).
+                    res: (res) => ({ statusCode: res.statusCode }),
                 },
                 redact: {
                     paths: [
@@ -149,6 +157,10 @@ import { SentryModule } from '@sentry/nestjs/setup';
         {
             provide: APP_GUARD,
             useClass: ThrottlerGuard,
+        },
+        {
+            provide: APP_INTERCEPTOR,
+            useClass: RequestContextInterceptor,
         },
        
         

@@ -1,38 +1,40 @@
 import type { INestApplication } from '@nestjs/common';
-import { Logger } from 'nestjs-pino';
 import { getConnectionToken } from '@nestjs/mongoose';
 import type { Connection } from 'mongoose';
+import { StructuredLogService } from './StructuredLog.service.js';
 
 type MongoCommandEvent = {
     commandName: string;
     duration: number;
+    databaseName?: string;
 };
 
-type MongoCommandFailedEvent = MongoCommandEvent;
+const WRITE_COMMANDS = new Set(['insert', 'update', 'delete', 'findAndModify', 'bulkWrite']);
 
 export function setupMongoPerformanceMonitoring(app: INestApplication, thresholdMs: number): void {
     const connection = app.get<Connection>(getConnectionToken());
-    const logger = app.get(Logger);
+    const logs = app.get(StructuredLogService);
     const client = connection.getClient();
 
     client.on('commandSucceeded', (event: MongoCommandEvent) => {
-        if (event.duration < thresholdMs) return;
+        if (WRITE_COMMANDS.has(event.commandName)) {
+            void logs.record('database', 'info', 'database.write_succeeded', {
+                database: event.databaseName,
+                command: event.commandName,
+                durationMs: event.duration,
+            }, 'Database write completed');
+        }
 
-        // Never log command documents, filters, parameters, replies, or user data.
-        logger.warn({
-            event: 'slow_mongodb_operation',
-            command: event.commandName,
-            durationMs: event.duration,
-            thresholdMs,
-        }, 'Slow MongoDB operation');
+        if (event.duration >= thresholdMs) {
+            void logs.recordSlow(event.commandName, event.duration, thresholdMs, event.databaseName);
+        }
     });
 
-    client.on('commandFailed', (event: MongoCommandFailedEvent) => {
-        // Failure details may contain server or query information; log metadata only.
-        logger.error({
-            event: 'mongodb_operation_failed',
+    client.on('commandFailed', (event: MongoCommandEvent) => {
+        void logs.record('databaseError', 'error', 'database.operation_failed', {
+            database: event.databaseName,
             command: event.commandName,
             durationMs: event.duration,
-        }, 'MongoDB operation failed');
+        }, 'Database operation failed');
     });
 }

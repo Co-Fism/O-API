@@ -163,6 +163,7 @@ class UserService {
             submittedHash,
         );
         if (Number(result) !== 1) {
+            this.securityLogger.securityFailure('auth.purpose_otp.verification_failed', { purpose });
             throw new UnauthorizedException('Verification code is invalid, expired, already used, or has exceeded the allowed attempts.');
         }
     }
@@ -239,6 +240,7 @@ class UserService {
             jti: randomUUID(),
             ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
         });
+        this.securityLogger.tokensCreated({ type: 'access', reason: 'customer_registration' });
         return { accessToken, user: UserResponseMapper.toResponse(user) };
     }
 
@@ -272,10 +274,12 @@ class UserService {
     // helper
     private async handlePasswordLogin(user: UserTemp | null, plainPassword: string, challengeId?: string): Promise<{ accessToken: string, user: UserResponseDto }> {
         if (!user) {
+            this.securityLogger.securityFailure('auth.password_login_failed', { reason: 'account_not_found' });
             throw new UnauthorizedException('Invalid credentials');
         }
         const isPasswordValid = await user.getPassword()?.compare(plainPassword);
         if (!isPasswordValid) {
+            this.securityLogger.securityFailure('auth.password_login_failed', { reason: 'invalid_password' });
             throw new UnauthorizedException('Invalid credentials');
         }
         const userId = user.getId().toString();
@@ -305,6 +309,7 @@ class UserService {
             ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
         };
         const accessToken = await this.jwtService.signAsync(payload);
+        this.securityLogger.tokensCreated({ type: 'access', reason: 'password_login' });
         return {
             accessToken,
             user: UserResponseMapper.toResponse(user),
@@ -576,6 +581,7 @@ class UserService {
             jti: randomUUID(),
             ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
         });
+        this.securityLogger.tokensCreated({ type: 'access', reason: 'email_change' });
 
         return {
             message: 'Email updated successfully.',
@@ -652,6 +658,7 @@ class UserService {
             jti: randomUUID(),
             ver: await this.tokenRevocation.getCurrentVersion(userId),
         });
+        this.securityLogger.tokensCreated({ type: 'access', reason: 'initial_password_setup' });
         return { message: 'Password set successfully.', accessToken, user: UserResponseMapper.toResponse(user) };
     }
 

@@ -13,6 +13,7 @@ import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { AppModule } from './app.module.js';
 import { DomainExceptionFilter } from './Shared/Filters/DomainException.filter.js';
 import { setupMongoPerformanceMonitoring } from './Shared/Monitoring/MongoPerformance.monitor.js';
+import { StructuredLogService } from './Shared/Monitoring/StructuredLog.service.js';
 
 async function bootstrap() {
     // app
@@ -69,9 +70,10 @@ async function bootstrap() {
     });
     //sentry
     const httpAdapterHost = app.get(HttpAdapterHost);
-    app.useGlobalFilters(new SentryExceptionFilter(httpAdapterHost));
+    const structuredLogs = app.get(StructuredLogService);
+    app.useGlobalFilters(new SentryExceptionFilter(httpAdapterHost, structuredLogs));
     // filters
-    app.useGlobalFilters(new DomainExceptionFilter());
+    app.useGlobalFilters(new DomainExceptionFilter(structuredLogs));
     //swaggerConfig
      const swaggerConfig = new DocumentBuilder()
         .setTitle('Shop API')

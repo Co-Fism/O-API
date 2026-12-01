@@ -6,6 +6,7 @@ import { InitiatePaymentDto } from '../Dtos/InitiatePayment.dto.js';
 import { PaymentStatus } from '../../Domain/Enums/PaymentStatus.enum.js';
 import { Cron } from '@nestjs/schedule';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+import { StructuredLogService } from '../../../../Shared/Monitoring/StructuredLog.service.js';
 
 
 @Injectable()
@@ -17,9 +18,10 @@ class PaymentService {
         private readonly paymentGateway: IPaymentGateway,
         @InjectPinoLogger(PaymentService.name)
         private readonly logger: PinoLogger,
+        private readonly structuredLogs: StructuredLogService,
     ) { }
     async initiatePayment(dto: InitiatePaymentDto): Promise<{ redirectUrl: string,authority: string }> {
-        this.logger.info(`srart init pay, amount:${dto.amount}, gateway: ${dto.gateway}`);
+        this.logger.info('Starting payment initiation.');
         const payment = Payment.create(
             dto.orderId,
             dto.amount,
@@ -34,13 +36,19 @@ class PaymentService {
             );
             payment.setAuthority(gatewayResponse.authority);
             await this.paymentRepository.save(payment);
-            this.logger.info(`payment successfully, code:${payment.getRefId()}`);
+            void this.structuredLogs.record('business', 'info', 'payment.initiated', {
+                gateway: dto.gateway,
+            }, 'Payment initiated');
+            this.logger.info('Payment request accepted by gateway.');
             
             return { redirectUrl: gatewayResponse.redirectUrl,  authority: gatewayResponse.authority,};
 
         } catch (ex:unknown) {
             payment.markAsFailed();
             await this.paymentRepository.save(payment);
+            void this.structuredLogs.record('external', 'error', 'payment.gateway_request_failed', {
+                gateway: dto.gateway,
+            }, 'Payment gateway request failed');
             this.logger.error(`error on payment`);
             throw new BadRequestException('Error connecting to the payment gateway.');
         }
@@ -63,6 +71,7 @@ class PaymentService {
         if (status !== 'OK') {
             payment.markAsCanceled();
             await this.paymentRepository.save(payment);
+            void this.structuredLogs.record('business', 'info', 'payment.cancelled', {}, 'Payment cancelled by user');
             return { message: 'Payment was cancelled by the user.' };
         }
         const verifyResponse = await this.paymentGateway.verifyPayment(
@@ -73,6 +82,7 @@ class PaymentService {
         if (verifyResponse.isSuccess && verifyResponse.refId) {
             payment.markAsSuccess(verifyResponse.refId!);
             await this.paymentRepository.save(payment);
+            void this.structuredLogs.record('business', 'info', 'payment.succeeded', {}, 'Payment succeeded');
             return {
                 message: 'Payment was successful.',
                 refId: verifyResponse.refId
@@ -92,6 +102,12 @@ class PaymentService {
         for (const payment of stalePayments) {
             payment.markAsFailed();
             await this.paymentRepository.save(payment);
+        }
+        if (stalePayments.length > 0) {
+            void this.structuredLogs.record('background', 'info', 'payments.expired', {
+                count: stalePayments.length,
+                job: 'expireStalePayments',
+            }, 'Stale payment cleanup completed');
         }
     }
     async cancelPayment(authority: string, _userId?: string): Promise<{ message: string }> {

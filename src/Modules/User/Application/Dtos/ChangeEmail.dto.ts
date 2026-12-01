@@ -12,12 +12,6 @@ class ChangeEmailDto {
     @IsString()
     password?: string;
 
-    @ApiPropertyOptional({ description: 'Six-digit phone OTP (required for passwordless accounts)', example: '123456' })
-    @IsOptional()
-    @IsString()
-    @Matches(/^\d{6}$/)
-    otpCode?: string;
-
     @ApiProperty({ description: 'Request ID returned by /users/me/email/verification/otp' })
     @IsUUID()
     emailVerificationRequestId!: string;

@@ -122,15 +122,6 @@ class UserController {
         return this.userService.requestEmailOwnershipOtp(userId, dto.email);
     }
 
-    // Request phone OTP for passwordless email changes
-    @Throttle({ short: { limit: 3, ttl: 60000 } })
-    @UseGuards(JwtAuthGuard, RolesGuard)
-    @Roles(UserRole.ADMIN, UserRole.SELLER, UserRole.CUSTOMER, UserRole.USER)
-    @Post('me/email/otp')
-    async requestEmailChangeOtp(@GetUser('sub') userId: string) {
-        return this.userService.requestEmailChangeOtp(userId);
-    }
-
     // profile
     @Throttle({ short: { limit: 5, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)

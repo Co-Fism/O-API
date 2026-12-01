@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Inject, Injectable, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, Inject, Injectable, Param, Patch, Post, Put, UseGuards } from '@nestjs/common';
 import { UserService } from '../Services/User.service.js';
 // import { CreateUserDto } from '../Dtos/CreateUser.dto.js';
 // import { UserResponseDto } from '../Dtos/UserResponse.dto.js';
@@ -11,6 +11,8 @@ import { PromoteUserDto } from '../Dtos/PromoteUser.dto.js';
 import { UpdateUserDto } from '../Dtos/UpdateUser.dto.js';
 import { ChangeEmailDto } from '../Dtos/ChangeEmail.dto.js';
 import { ChangePasswordDto } from '../Dtos/ChangePassword.dto.js';
+import { SetInitialPasswordDto } from '../Dtos/SetInitialPassword.dto.js';
+import { RequestEmailOwnershipOtpDto } from '../Dtos/RequestEmailOwnershipOtp.dto.js';
 import { ChangeRoleDto } from '../Dtos/ChangeRole.dto.js';
 import { JwtAuthGuard } from '../../../../Shared/Guards/JwtAuth.guard.js';
 import { RolesGuard } from '../../../../Shared/Guards/Roles.guard.js';
@@ -108,13 +110,16 @@ class UserController {
         return this.userService.updateProfile(userId, dto);
     }
 
-    // Request phone OTP for passwordless email changes
+    // Verify ownership of a new email before it is attached to any account.
     @Throttle({ short: { limit: 3, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.SELLER, UserRole.CUSTOMER, UserRole.USER)
-    @Post('me/email/otp')
-    async requestEmailChangeOtp(@GetUser('sub') userId: string) {
-        return this.userService.requestEmailChangeOtp(userId);
+    @Post('me/email/verification/otp')
+    async requestEmailOwnershipOtp(
+        @GetUser('sub') userId: string,
+        @Body() dto: RequestEmailOwnershipOtpDto,
+    ) {
+        return this.userService.requestEmailOwnershipOtp(userId, dto.email);
     }
 
     // profile
@@ -127,6 +132,38 @@ class UserController {
         @Body() dto: ChangeEmailDto
     ) {
         return this.userService.changeEmail(userId, dto);
+    }
+
+    // Initial password setup is available only to ordinary USER/CUSTOMER accounts.
+    @Throttle({ short: { limit: 3, ttl: 60000 } })
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles(UserRole.USER, UserRole.CUSTOMER)
+    @Post('me/password/otp')
+    async requestPasswordSetupOtp(@GetUser('sub') userId: string) {
+        return this.userService.requestPasswordSetupOtp(userId);
+    }
+
+    @Throttle({ short: { limit: 5, ttl: 60000 } })
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles(UserRole.USER, UserRole.CUSTOMER)
+    @Put('me/password')
+    async setInitialPassword(
+        @GetUser('sub') userId: string,
+        @Body() dto: SetInitialPasswordDto,
+    ) {
+        return this.userService.setInitialPassword(userId, dto);
+    }
+
+    // Admin/Bot recovery: revoke the password of an ordinary user/customer account.
+    @Throttle({ short: { limit: 5, ttl: 60000 } })
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles(UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT)
+    @Delete('admin/:id/password')
+    async revokeUserPassword(
+        @GetUser('sub') actorId: string,
+        @Param('id') targetUserId: string,
+    ) {
+        return this.userService.revokeUserPassword(actorId, targetUserId);
     }
 
     // profile

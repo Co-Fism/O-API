@@ -120,6 +120,30 @@ export class UserTemp extends AggregateRoot {
         this.password = null;
         this.touch();
     }
+
+    async setInitialPassword(newPlainPassword: string): Promise<void> {
+        this.ensureCanBeModified();
+        if (![UserRole.USER, UserRole.CUSTOMER].includes(this.role.getValue())) {
+            throw new InvalidRoleTransitionException('Only USER and CUSTOMER accounts can set an initial password through self-service.');
+        }
+        if (this.password) throw new InvalidRoleTransitionException('This account already has a password.');
+        this.password = await Password.create(newPlainPassword);
+        this.touch();
+        this.addEvent(new PasswordChangedEvent(this.id.getValue()));
+    }
+
+    removePassword(): void {
+        this.ensureCanBeModified();
+        if (![UserRole.USER, UserRole.CUSTOMER].includes(this.role.getValue())) {
+            throw new InvalidRoleTransitionException('Password revocation is limited to USER and CUSTOMER accounts.');
+        }
+        if (!this.password) throw new InvalidRoleTransitionException('This account does not have a password.');
+        // Keep username/password credentials paired; passwordless OTP login uses email or phone.
+        this.username = null;
+        this.password = null;
+        this.touch();
+        this.addEvent(new PasswordChangedEvent(this.id.getValue()));
+    }
     private touch() {
         this.updatedAt = new Date()
     }

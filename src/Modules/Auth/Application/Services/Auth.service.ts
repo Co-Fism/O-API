@@ -96,9 +96,9 @@ export class AuthService {
     }
 
     // verify
-    async verifyOtp(identifier: string, code: string): Promise<any> {
+    async verifyOtp(identifier: string, code: string, clientIp: string): Promise<any> {
         const normalized = this.normalizeOtpIdentifier(identifier);
-        const otp = await this.otpRepository.consumeByTarget(normalized.value, code);
+        const otp = await this.otpRepository.consumeByTarget(normalized.value, code, clientIp);
         if (!otp) {
             throw new UnauthorizedException('OTP is invalid, expired, already used, or has exceeded the allowed attempts.');
         }
@@ -138,11 +138,13 @@ export class AuthService {
 
         const userRole = user.getRole().getValue();
         if (userRole === UserRole.ADMIN || userRole === UserRole.SELLER || userRole === UserRole.SUPPORT || userRole === UserRole.DEVELOPER) {
-            await this.redis.setex(`otp_verified:${user.getId().toString()}`, 300, 'true');
+            const challengeId = randomUUID();
+            await this.redis.set(`login_challenge:${challengeId}`, user.getId().toString(), 'EX', 300, 'NX');
             return {
                 accessToken: null,
                 isNewUser: false,
                 requiresCredentials: true,
+                challengeId,
                 role: userRole,
                 message: 'This account is protected. Please enter your password.'
             };

@@ -1,4 +1,4 @@
-import {  HttpException, HttpStatus, Inject, Injectable, UnauthorizedException } from '@nestjs/common';
+import { Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import { randomInt, randomUUID } from 'node:crypto';
 import { RevocableJwtPayload, TokenRevocationService } from '../../../../Shared/Security/TokenRevocation.service.js';
 import { AccountSecurityLogger } from '../../../../Shared/Security/AccountSecurityLogger.service.js';
@@ -125,16 +125,24 @@ export class AuthService {
         }
 
         const userRole = user.getRole().getValue();
-        if (userRole === UserRole.ADMIN || userRole === UserRole.SELLER || userRole === UserRole.SUPPORT || userRole === UserRole.DEVELOPER) {
+        const protectedRole = [UserRole.ADMIN, UserRole.SELLER, UserRole.SUPPORT, UserRole.DEVELOPER].includes(userRole);
+        const requiresPassword = Boolean(user.getPassword()) || protectedRole;
+        if (requiresPassword) {
             const challengeId = randomUUID();
-            await this.redis.set(`login_challenge:${challengeId}`, user.getId().toString(), 'EX', 300, 'NX');
+            const userIdValue = user.getId().toString();
+            await this.redis.multi()
+                .set(`login_challenge:${challengeId}`, userIdValue, 'EX', 300)
+                .sadd(`login_challenges_user:${userIdValue}`, challengeId)
+                .expire(`login_challenges_user:${userIdValue}`, 300)
+                .exec();
             return {
                 accessToken: null,
                 isNewUser: false,
-                requiresCredentials: true,
+                requiresPassword: true,
+                requiresCredentials: protectedRole,
                 challengeId,
                 role: userRole,
-                message: 'This account is protected. Please enter your password.'
+                message: 'OTP verified. Please complete password verification.'
             };
         }
 

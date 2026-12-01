@@ -1,7 +1,49 @@
+import { createHash } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import { IOtpRepository } from '../../Domain/Repositories/Otp.repository.interface.js';
 import { Otp } from '../../Domain/Entities/Otp.entity.js';
+import { OtpChannel } from '../../Domain/Enums/OtpChannel.enum.js';
+
+const MAX_OTP_ATTEMPTS = 5;
+const OTP_TTL_SECONDS = 120;
+
+const CONSUME_OTP_SCRIPT = `
+local raw = redis.call('GET', KEYS[1])
+if not raw then
+    return {-1}
+end
+
+local payload = cjson.decode(raw)
+local stored = payload.codeHash or ''
+local supplied = ARGV[1]
+local matched = 1
+
+if string.len(stored) ~= 64 or string.len(supplied) ~= 64 then
+    matched = 0
+else
+    for i = 1, 64 do
+        if string.byte(stored, i) ~= string.byte(supplied, i) then
+            matched = 0
+        end
+    end
+end
+
+if matched == 1 then
+    redis.call('DEL', KEYS[1], KEYS[2])
+    return {1, payload.channel}
+end
+
+local attempts = redis.call('INCR', KEYS[2])
+if attempts == 1 then
+    redis.call('EXPIRE', KEYS[2], tonumber(ARGV[2]))
+end
+if attempts >= tonumber(ARGV[3]) then
+    redis.call('DEL', KEYS[1])
+end
+
+return {0}
+`;
 
 @Injectable()
 export class RedisOtpRepositoryImpl implements IOtpRepository {
@@ -10,29 +52,38 @@ export class RedisOtpRepositoryImpl implements IOtpRepository {
         private readonly redis: Redis,
     ) {}
 
-    // save
     async save(otp: Otp): Promise<void> {
         const key = `otp:${otp.getTarget()}`;
-        const value = JSON.stringify({
-            code: otp.getCode(),
-            channel: otp.getChannel(),
-        });
-        // setex = set with expiry (120 seconds)
-        await this.redis.setex(key, 120, value);
+        const attemptsKey = `otp_attempts:${otp.getTarget()}`;
+        const codeHash = createHash('sha256').update(otp.getCode()).digest('hex');
+        const value = JSON.stringify({ codeHash, channel: otp.getChannel() });
+
+        await this.redis
+            .multi()
+            .set(key, value, 'EX', OTP_TTL_SECONDS)
+            .del(attemptsKey)
+            .exec();
     }
 
-    // find
-    async findByTarget(target: string): Promise<Otp | null> {
+    async consumeByTarget(target: string, code: string): Promise<Otp | null> {
         const key = `otp:${target}`;
-        const data = await this.redis.get(key);
-        if (!data) return null;
-        
-        const parsed = JSON.parse(data);
-        return Otp.create(target, parsed.code, parsed.channel);
+        const attemptsKey = `otp_attempts:${target}`;
+        const codeHash = createHash('sha256').update(code).digest('hex');
+        const result = await this.redis.eval(
+            CONSUME_OTP_SCRIPT,
+            2,
+            key,
+            attemptsKey,
+            codeHash,
+            OTP_TTL_SECONDS,
+            MAX_OTP_ATTEMPTS,
+        ) as Array<number | string>;
+
+        if (!Array.isArray(result) || Number(result[0]) !== 1) return null;
+        return Otp.create(target, code, result[1] as OtpChannel);
     }
 
-    // delete
     async deleteByTarget(target: string): Promise<void> {
-        await this.redis.del(`otp:${target}`);
+        await this.redis.del(`otp:${target}`, `otp_attempts:${target}`);
     }
 }

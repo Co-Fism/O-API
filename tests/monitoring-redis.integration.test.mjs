@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import Redis from 'ioredis';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { appendFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { StructuredLogService } from '../src/Shared/Monitoring/StructuredLog.service.ts';
@@ -140,13 +140,36 @@ test('production service commits to Redis Stream and replays projections idempot
 
         // Re-running the projector must not duplicate already checkpointed records.
         await service.withMonitoringFileLock(() => service.projectMonitoringStream());
-        const secondProjection = (await readFile(evidencePath, 'utf8')).trim().split(/\\r?\\n/);
+        const secondProjection = (await readFile(evidencePath, 'utf8')).trim().split(/\r?\n/);
         assert.equal(secondProjection.length, 2);
         assert.equal(await redis.get(service.monitoringProjectionCursorKey), (await redis.xrange(streamKey, '-', '+')).at(-1)[0]);
 
+        // Simulate an older replica appending a valid legacy JSONL record while
+        // sharing the distributed lock, before that record exists in the stream.
+        const legacySequence = Number(await redis.get(sequenceKey)) + 1;
+        const legacyPreviousHash = await redis.get(hashKey);
+        const legacyUnsigned = {
+            schemaVersion: 1,
+            sequence: legacySequence,
+            previousHash: legacyPreviousHash,
+            recordedAt: new Date().toISOString(),
+            sample: { observedAt: new Date().toISOString(), overallStatus: 'legacy' },
+        };
+        const legacyHash = createHash('sha256').update(JSON.stringify(legacyUnsigned)).digest('hex');
+        await appendFile(evidencePath, JSON.stringify({ ...legacyUnsigned, hash: legacyHash }) + '\n', 'utf8');
+        await service.withMonitoringFileLock(() => service.projectMonitoringStream());
+        assert.equal(await redis.xlen(streamKey), 3);
+        assert.equal((await readFile(evidencePath, 'utf8')).trim().split(/\r?\n/).length, 3);
+
+        // A torn final append is discarded and replayed from the authoritative stream.
+        await appendFile(evidencePath, '{"schemaVersion":', 'utf8');
+        await service.withMonitoringFileLock(() => service.projectMonitoringStream());
+        const recoveredProjection = (await readFile(evidencePath, 'utf8')).trim().split(/\r?\n/);
+        assert.equal(recoveredProjection.length, 3);
+
         const history = await service.getMonitoringEvidence(10, '24h', '1h', true);
         assert.equal(history.integrity.status, 'verified');
-        assert.equal(history.pagination.returnedSamples, 2);
+        assert.equal(history.pagination.returnedSamples, 3);
 
         await redis.del(
             lockKey, fenceKey, streamKey, sequenceKey, hashKey,

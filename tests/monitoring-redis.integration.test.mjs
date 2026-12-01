@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import Redis from 'ioredis';
+
+const enabled = Boolean(process.env.REDIS_URL);
+const acquireScript = "if redis.call('set', KEYS[1], ARGV[1], 'PX', ARGV[2], 'NX') then return redis.call('incr', KEYS[2]) else return 0 end";
+const assertScript = "if redis.call('get', KEYS[1]) == ARGV[1] and tonumber(redis.call('get', KEYS[2])) == tonumber(ARGV[2]) then return 1 else return 0 end";
+const appendScript = "if redis.call('get', KEYS[1]) ~= ARGV[1] or tonumber(redis.call('get', KEYS[2])) ~= tonumber(ARGV[2]) then return redis.error_reply('STALE_FENCING_TOKEN') end; return redis.call('xadd', KEYS[3], '*', 'fence', ARGV[2], 'payload', ARGV[3])";
+
+test('real Redis atomically allocates unique increasing fencing generations', { skip: !enabled }, async () => {
+    const redis = new Redis(process.env.REDIS_URL, { maxRetriesPerRequest: 1, enableOfflineQueue: false });
+    const suffix = randomUUID();
+    const lockKey = `test:monitoring:${suffix}:lock`;
+    const fenceKey = `test:monitoring:${suffix}:fence`;
+    try {
+        const results = await Promise.all(Array.from({ length: 32 }, async () => {
+            const token = randomUUID();
+            for (;;) {
+                const fence = Number(await redis.eval(acquireScript, 2, lockKey, fenceKey, token, '5000'));
+                if (fence > 0) {
+                    await redis.eval("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end; return 0", 1, lockKey, token);
+                    return fence;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 5));
+            }
+        }));
+        assert.equal(new Set(results).size, 32);
+        assert.deepEqual([...results].sort((a, b) => a - b), results);
+    } finally {
+        await redis.del(lockKey, fenceKey);
+        await redis.quit();
+    }
+});
+
+test('real Redis rejects stale fenced append after lease expiry and reacquisition', { skip: !enabled }, async () => {
+    const redis = new Redis(process.env.REDIS_URL, { maxRetriesPerRequest: 1, enableOfflineQueue: false });
+    const suffix = randomUUID();
+    const lockKey = `test:monitoring:${suffix}:lock`;
+    const fenceKey = `test:monitoring:${suffix}:fence`;
+    const streamKey = `test:monitoring:${suffix}:stream`;
+    const oldToken = randomUUID();
+    const newToken = randomUUID();
+    try {
+        const oldFence = Number(await redis.eval(acquireScript, 2, lockKey, fenceKey, oldToken, '100'));
+        assert.ok(oldFence > 0);
+        await redis.pexpire(lockKey, 1);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        const newFence = Number(await redis.eval(acquireScript, 2, lockKey, fenceKey, newToken, '5000'));
+        assert.ok(newFence > oldFence);
+        await assert.rejects(
+            redis.eval(appendScript, 3, lockKey, fenceKey, streamKey, oldToken, String(oldFence), 'stale'),
+            /STALE_FENCING_TOKEN/,
+        );
+        await redis.eval(appendScript, 3, lockKey, fenceKey, streamKey, newToken, String(newFence), 'current');
+        const entries = await redis.xrange(streamKey, '-', '+');
+        assert.equal(entries.length, 1);
+        assert.equal(entries[0][1][3], 'current');
+    } finally {
+        await redis.del(lockKey, fenceKey, streamKey);
+        await redis.quit();
+    }
+});

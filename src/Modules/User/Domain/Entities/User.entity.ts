@@ -53,7 +53,7 @@ export class UserTemp extends AggregateRoot {
         private fullname: Fullname,
         private email: Email | null,
         private password: Password | null,
-        private phoneNumber: Phonenumber,
+        private phoneNumber: Phonenumber | null,
         private role: RoleVO,
         private status: StatusVO,
         private customerLevel: CustomerLevel | null,
@@ -85,7 +85,7 @@ export class UserTemp extends AggregateRoot {
             Fullname.create(props.fullname),
             props.email ? Email.create(props.email) : null,
             props.password ? await Password.create(props.password) : null,
-            Phonenumber.create(props.phonenumber),
+            props.phonenumber ? Phonenumber.create(props.phonenumber) : null,
             RoleVO.create(role),
             StatusVO.create(props.status ?? UserStatus.PENDING),
             props.customerLevel ?? customerLevel,
@@ -100,7 +100,7 @@ export class UserTemp extends AggregateRoot {
             user.getId().toString(),
             user.getUsername()?.getValue() ?? null,
             user.getEmail()?.getValue() ?? null,
-            user.getPhonenumber().getValue()
+            user.getPhonenumber()?.getValue() ?? null
         ));
 
         return user;
@@ -484,7 +484,7 @@ export class UserTemp extends AggregateRoot {
             Fullname.create(props.fullname),
             props.email ? Email.create(props.email) : null,
             props.password ? Password.createFromHash(props.password) : null,
-            Phonenumber.create(props.phoneNumber),
+            props.phoneNumber ? Phonenumber.create(props.phoneNumber) : null,
             role,
             StatusVO.create(props.status),
             customerLevel,
@@ -614,7 +614,7 @@ if (actorRole === UserRole.ADMIN) {
     getEmail(): Email | null {
         return this.email
     }
-    getPhonenumber(): Phonenumber {
+    getPhonenumber(): Phonenumber | null {
         return this.phoneNumber
     }
     getRole(): RoleVO {

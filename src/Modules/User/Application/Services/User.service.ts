@@ -239,6 +239,7 @@ class UserService {
             jti: randomUUID(),
             ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
         });
+        this.securityLogger.tokensCreated({ type: 'access', reason: 'customer_registration' });
         return { accessToken, user: UserResponseMapper.toResponse(user) };
     }
 
@@ -305,6 +306,7 @@ class UserService {
             ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
         };
         const accessToken = await this.jwtService.signAsync(payload);
+        this.securityLogger.tokensCreated({ type: 'access', reason: 'password_login' });
         return {
             accessToken,
             user: UserResponseMapper.toResponse(user),
@@ -576,6 +578,7 @@ class UserService {
             jti: randomUUID(),
             ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
         });
+        this.securityLogger.tokensCreated({ type: 'access', reason: 'email_change' });
 
         return {
             message: 'Email updated successfully.',
@@ -652,6 +655,7 @@ class UserService {
             jti: randomUUID(),
             ver: await this.tokenRevocation.getCurrentVersion(userId),
         });
+        this.securityLogger.tokensCreated({ type: 'access', reason: 'initial_password_setup' });
         return { message: 'Password set successfully.', accessToken, user: UserResponseMapper.toResponse(user) };
     }
 

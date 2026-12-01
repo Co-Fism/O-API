@@ -283,13 +283,14 @@ test('separate Node processes commit and rebuild independent local projections',
     const prefix = 'process-' + randomUUID();
     await Promise.all([mkdir(replicaA, { recursive: true }), mkdir(replicaB, { recursive: true })]);
     const workerPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'monitoring-stream-worker.mjs');
+    const tsxLoader = import.meta.resolve('tsx');
     const workerEnv = {
         ...process.env,
         REDIS_URL: process.env.REDIS_URL,
         INFRA_MONITORING_REDIS_PREFIX: prefix,
     };
     const runWorker = (cwd, mode, owner) => new Promise((resolve, reject) => {
-        const child = spawn(process.execPath, ['--import', 'tsx', workerPath, mode, owner], {
+        const child = spawn(process.execPath, ['--import', tsxLoader, workerPath, mode, owner], {
             cwd,
             env: workerEnv,
             stdio: ['ignore', 'pipe', 'pipe'],

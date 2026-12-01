@@ -60,7 +60,6 @@ export class StructuredLogService {
     private readonly monitoringStreamKey: string;
     private readonly monitoringSequenceKey: string;
     private readonly monitoringHashKey: string;
-    private readonly monitoringProjectionCursorKey: string;
     private readonly monitoringLockContext = new AsyncLocalStorage<{ token: string; fencingToken: number }>();
     private monitoringIndexReady = false;
     private monitoringIndexBuild?: Promise<void>;
@@ -88,8 +87,6 @@ export class StructuredLogService {
         this.monitoringStreamKey = `${prefix}:{monitoring-evidence}:stream`;
         this.monitoringSequenceKey = `${prefix}:{monitoring-evidence}:sequence`;
         this.monitoringHashKey = `${prefix}:{monitoring-evidence}:hash`;
-        // Projection cursors are per process: every replica maintains its own local JSONL/index view.
-        this.monitoringProjectionCursorKey = `${prefix}:{monitoring-evidence}:projection-cursor:${randomUUID()}`;
         this.monitoringQueueCapacity = Math.max(1, Math.min(10_000,
             this.config.get<number>('INFRA_MONITOR_QUEUE_CAPACITY') ?? 100));
     }
@@ -304,9 +301,6 @@ export class StructuredLogService {
             String(checkpoint.sequence),
             checkpoint.hash,
         );
-        // Each process gets its own projection cursor so local JSONL files can
-        // independently replay the complete Redis Stream.
-        await this.redis.set(this.monitoringProjectionCursorKey, '0-0', 'NX', 'EX', '604800');
     }
 
     /**
@@ -450,8 +444,8 @@ export class StructuredLogService {
             await this.ensureMonitoringIndex();
         }
 
-        let cursor = await this.redis.get(this.monitoringProjectionCursorKey);
-        if (!cursor) throw new Error('Monitoring projection cursor is missing');
+        let cursor = savedCheckpoint.streamId ?? '0-0';
+        let projectionCheckpoint = savedCheckpoint;
         for (;;) {
             const response = await this.redis.xread('COUNT', 100, 'STREAMS', this.monitoringStreamKey, cursor) as
                 Array<[string, Array<[string, string[]]>]> | null;
@@ -491,13 +485,15 @@ export class StructuredLogService {
                 await this.ensureMonitoringIndex();
                 const checkpointPath = path.join(this.monitoringIndexDirectory, 'checkpoint.json');
                 const checkpoint = JSON.parse(await readFile(checkpointPath, 'utf8')) as {
-                    evidenceSize: number; sequence: number; hash: string;
+                    evidenceSize: number; sequence: number; hash: string; streamId?: string;
                 };
+                projectionCheckpoint = checkpoint;
                 if (checkpoint.sequence < entry.sequence) {
                     if (entry.sequence !== checkpoint.sequence + 1 || entry.previousHash !== checkpoint.hash) {
                         throw new Error('Monitoring stream projection detected a sequence gap or hash-chain mismatch');
                     }
                     const projectedLine = line + '\n';
+                    await this.assertMonitoringLockOwnership();
                     const evidenceFile = await open(this.monitoringEvidencePath, 'a');
                     try {
                         await evidenceFile.writeFile(projectedLine, 'utf8');
@@ -512,14 +508,18 @@ export class StructuredLogService {
                         entry.sequence,
                         entry.hash,
                     );
-                    const evidenceSize = (await stat(this.monitoringEvidencePath)).size;
-                    await this.saveMonitoringCheckpoint({ evidenceSize, sequence: entry.sequence, hash: entry.hash });
+                    projectionCheckpoint = {
+                        evidenceSize: (await stat(this.monitoringEvidencePath)).size,
+                        sequence: entry.sequence,
+                        hash: entry.hash,
+                    };
                 } else if (checkpoint.sequence === entry.sequence && checkpoint.hash !== entry.hash) {
                     throw new Error('Monitoring stream and JSONL projection disagree at the same sequence');
                 }
-                // If the process crashes before this SET, replay checks the evidence
-                // checkpoint and safely skips an already projected record.
-                await this.redis.set(this.monitoringProjectionCursorKey, streamId, 'EX', '604800');
+                // Cursor and projection checkpoint are persisted together locally.
+                // A restart replays from 0-0 if needed; sequence/hash make replay idempotent.
+                await this.saveMonitoringCheckpoint({ ...projectionCheckpoint, streamId });
+                projectionCheckpoint = { ...projectionCheckpoint, streamId };
                 cursor = streamId;
             }
         }
@@ -620,7 +620,7 @@ export class StructuredLogService {
      * The full chain is verified once during index construction; history reads
      * then verify each selected record hash without rescanning older partitions.
      */
-    private async saveMonitoringCheckpoint(checkpoint: { evidenceSize: number; sequence: number; hash: string }): Promise<void> {
+    private async saveMonitoringCheckpoint(checkpoint: { evidenceSize: number; sequence: number; hash: string; streamId?: string }): Promise<void> {
         const checkpointPath = path.join(this.monitoringIndexDirectory, 'checkpoint.json');
         const tempPath = `${checkpointPath}.${process.pid}.tmp`;
         const payload = {
@@ -690,9 +690,14 @@ export class StructuredLogService {
                 let checkpoint: { evidenceSize: number; sequence: number; hash: string } | undefined;
                 try {
                     const saved = JSON.parse(await readFile(checkpointPath, 'utf8')) as {
-                        evidenceSize: number; sequence: number; hash: string; checksum: string; signature?: string;
+                        evidenceSize: number; sequence: number; hash: string; streamId?: string; checksum: string; signature?: string;
                     };
-                    const unsigned = { evidenceSize: saved.evidenceSize, sequence: saved.sequence, hash: saved.hash };
+                    const unsigned = {
+                        evidenceSize: saved.evidenceSize,
+                        sequence: saved.sequence,
+                        hash: saved.hash,
+                        ...(typeof saved.streamId === 'string' ? { streamId: saved.streamId } : {}),
+                    };
                     const serialized = JSON.stringify(unsigned);
                     const checksum = createHash('sha256').update(serialized).digest('hex');
                     const secret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');

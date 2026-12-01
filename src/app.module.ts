@@ -6,7 +6,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
 import { LoggerModule } from 'nestjs-pino';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
-import {  APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 
 // config
 import { validateEnv } from './Shared/Configs/env.validation.js';
@@ -27,6 +27,7 @@ import { WalletModule } from './Modules/Wallet/Wallet.module.js';
 import { SupportModule } from './Modules/Support/Support.module.js';
 import { SentryModule } from '@sentry/nestjs/setup';
 import { MonitoringModule } from './Shared/Monitoring/Monitoring.module.js';
+import { RequestContextInterceptor } from './Shared/Monitoring/RequestContext.interceptor.js';
 
 @Module({
     imports: [
@@ -156,6 +157,10 @@ import { MonitoringModule } from './Shared/Monitoring/Monitoring.module.js';
         {
             provide: APP_GUARD,
             useClass: ThrottlerGuard,
+        },
+        {
+            provide: APP_INTERCEPTOR,
+            useClass: RequestContextInterceptor,
         },
        
         

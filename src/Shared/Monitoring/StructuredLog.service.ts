@@ -8,7 +8,7 @@ type LogLevel = 'info' | 'warn' | 'error' | 'debug';
 type LogCategory =
     | 'slow' | 'database' | 'databaseError' | 'token' | 'security'
     | 'serverError' | 'clientError' | 'throttle' | 'business'
-    | 'background' | 'external';
+    | 'background' | 'external' | 'incident';
 
 const FILES: Record<LogCategory, string> = {
     slow: 'slow-operations.jsonl',
@@ -22,6 +22,7 @@ const FILES: Record<LogCategory, string> = {
     business: 'business-events.jsonl',
     background: 'background-jobs.jsonl',
     external: 'external-services.jsonl',
+    incident: 'infrastructure-incidents.jsonl',
 };
 
 type SlowGroup = {
@@ -99,7 +100,6 @@ export class StructuredLogService {
         const logMethod = (this.logger as unknown as Record<string, (obj: object, msg: string) => void>)[method];
         logMethod?.call(this.logger, record, message);
 
-        // Terminal logging must never depend on filesystem availability.
         try {
             await this.initialize();
             const line = JSON.stringify(record) + '\n';

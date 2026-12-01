@@ -182,7 +182,7 @@ export class StructuredLogService {
             slowestByMaxDuration,
         };
         const tempPath = this.slowStatsPath + '.tmp';
-        this.statsWriteQueue = this.statsWriteQueue.then(async () => {
+        this.statsWriteQueue = this.statsWriteQueue.catch(() => undefined).then(async () => {
             await writeFile(tempPath, JSON.stringify(snapshot, null, 2), 'utf8');
             await rename(tempPath, this.slowStatsPath);
         });

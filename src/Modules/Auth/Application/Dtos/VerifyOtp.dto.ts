@@ -9,7 +9,7 @@ export class VerifyOtpDto {
     @MaxLength(254)
     identifier!: string;
 
-    @ApiProperty({ description: 'Request ID returned by the OTP request endpoint' })
+    @ApiProperty({ description: 'Request ID returned by POST /auth/otp/request. It binds verification to that specific OTP request.', example: '550e8400-e29b-41d4-a716-446655440000' })
     @IsUUID()
     requestId!: string;
 

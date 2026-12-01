@@ -75,7 +75,7 @@ import { MonitoringModule } from './Shared/Monitoring/Monitoring.module.js';
                         id: req.id,
                         trace_id: (req as typeof req & { traceId?: string }).traceId,
                         method: req.method,
-                        url: req.url?.split('?')[0] ?? req.url,
+                        route: typeof req.route?.path === 'string' ? req.route.path : 'unmatched',
                     }),
                     // Never serialize response headers (Set-Cookie and auth metadata).
                     res: (res) => ({ statusCode: res.statusCode }),

@@ -10,6 +10,20 @@ import { fileURLToPath } from 'node:url';
 import { StructuredLogService } from '../src/Shared/Monitoring/StructuredLog.service.ts';
 
 const enabled = Boolean(process.env.REDIS_URL);
+
+async function withStageTimeout(promise, stage, timeoutMs = 4000) {
+    let timer;
+    try {
+        return await Promise.race([
+            promise,
+            new Promise((_, reject) => {
+                timer = setTimeout(() => reject(new Error('Monitoring integration stage timed out: ' + stage)), timeoutMs);
+            }),
+        ]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
 const acquireScript = "if redis.call('set', KEYS[1], ARGV[1], 'PX', ARGV[2], 'NX') then return redis.call('incr', KEYS[2]) else return 0 end";
 const assertScript = "if redis.call('get', KEYS[1]) == ARGV[1] and tonumber(redis.call('get', KEYS[2])) == tonumber(ARGV[2]) then return 1 else return 0 end";
 const appendScript = "if redis.call('get', KEYS[1]) ~= ARGV[1] or tonumber(redis.call('get', KEYS[2])) ~= tonumber(ARGV[2]) then return redis.error_reply('STALE_FENCING_TOKEN') end; return redis.call('xadd', KEYS[3], '*', 'fence', ARGV[2], 'payload', ARGV[3])";
@@ -103,12 +117,12 @@ test('production service commits to Redis Stream and replays projections idempot
     );
 
     try {
-        await service.recordMonitoringSample({
+        await withStageTimeout(service.recordMonitoringSample({
             observedAt: new Date().toISOString(),
             overallStatus: 'healthy',
             resources: { host: { cpuPercent: 12.5 } },
-        });
-        await service.monitoringWriteQueue;
+        }), 'initial sample submission');
+        await withStageTimeout(service.monitoringWriteQueue, 'initial Redis commit and projection');
 
         const streamKey = service.monitoringStreamKey;
         const sequenceKey = service.monitoringSequenceKey;
@@ -136,13 +150,13 @@ test('production service commits to Redis Stream and replays projections idempot
             .set(hashKey, hash)
             .exec();
 
-        await service.withMonitoringFileLock(() => service.projectMonitoringStream());
+        await withStageTimeout(service.withMonitoringFileLock(() => service.projectMonitoringStream()), 'crash replay projection');
         const evidencePath = path.join(tempDirectory, 'logs', 'monitoring-evidence.jsonl');
         const firstProjection = (await readFile(evidencePath, 'utf8')).trim().split(/\r?\n/);
         assert.equal(firstProjection.length, 2);
 
         // Re-running the projector must not duplicate already checkpointed records.
-        await service.withMonitoringFileLock(() => service.projectMonitoringStream());
+        await withStageTimeout(service.withMonitoringFileLock(() => service.projectMonitoringStream()), 'idempotent replay projection');
         const secondProjection = (await readFile(evidencePath, 'utf8')).trim().split(/\r?\n/);
         assert.equal(secondProjection.length, 2);
         const projectionCheckpoint = JSON.parse(await readFile(path.join(tempDirectory, 'logs', 'monitoring-index', 'checkpoint.json'), 'utf8'));
@@ -161,17 +175,17 @@ test('production service commits to Redis Stream and replays projections idempot
         };
         const legacyHash = createHash('sha256').update(JSON.stringify(legacyUnsigned)).digest('hex');
         await appendFile(evidencePath, JSON.stringify({ ...legacyUnsigned, hash: legacyHash }) + '\n', 'utf8');
-        await service.withMonitoringFileLock(() => service.projectMonitoringStream());
+        await withStageTimeout(service.withMonitoringFileLock(() => service.projectMonitoringStream()), 'legacy-tail import projection');
         assert.equal(await redis.xlen(streamKey), 3);
         assert.equal((await readFile(evidencePath, 'utf8')).trim().split(/\r?\n/).length, 3);
 
         // A torn final append is discarded and replayed from the authoritative stream.
         await appendFile(evidencePath, '{"schemaVersion":', 'utf8');
-        await service.withMonitoringFileLock(() => service.projectMonitoringStream());
+        await withStageTimeout(service.withMonitoringFileLock(() => service.projectMonitoringStream()), 'torn-tail recovery projection');
         const recoveredProjection = (await readFile(evidencePath, 'utf8')).trim().split(/\r?\n/);
         assert.equal(recoveredProjection.length, 3);
 
-        const history = await service.getMonitoringEvidence(10, '24h', '1h', true);
+        const history = await withStageTimeout(service.getMonitoringEvidence(10, '24h', '1h', true), 'history verification');
         assert.equal(history.integrity.status, 'verified');
         assert.equal(history.pagination.returnedSamples, 3);
 
@@ -179,7 +193,7 @@ test('production service commits to Redis Stream and replays projections idempot
         // silently present a partial JSONL projection as complete evidence.
         await redis.del(streamKey);
         await assert.rejects(
-            () => service.withMonitoringFileLock(() => service.ensureMonitoringStreamState()),
+            () => withStageTimeout(service.withMonitoringFileLock(() => service.ensureMonitoringStreamState()), 'stream-loss fail-closed check'),
             /MONITORING_STREAM_STATE_MISMATCH/,
         );
 
@@ -288,11 +302,14 @@ test('separate Node processes commit and rebuild independent local projections',
         ...process.env,
         REDIS_URL: process.env.REDIS_URL,
         INFRA_MONITORING_REDIS_PREFIX: prefix,
+        MONITORING_TEST_WORKDIR: '',
     };
     const runWorker = (cwd, mode, owner) => new Promise((resolve, reject) => {
         const child = spawn(process.execPath, ['--import', tsxLoader, workerPath, mode, owner], {
-            cwd,
-            env: workerEnv,
+            // Load tsconfig from the package root; the worker changes directory
+            // only after tsx has initialized its TypeScript transform settings.
+            cwd: process.cwd(),
+            env: { ...workerEnv, MONITORING_TEST_WORKDIR: cwd },
             stdio: ['ignore', 'pipe', 'pipe'],
         });
         let stderr = '';

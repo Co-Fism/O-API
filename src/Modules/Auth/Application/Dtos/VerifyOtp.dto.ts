@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsNotEmpty, IsString, Matches, MaxLength } from 'class-validator';
+import { IsNotEmpty, IsString, IsUUID, Matches, MaxLength } from 'class-validator';
 
 export class VerifyOtpDto {
     // prop
@@ -10,9 +10,7 @@ export class VerifyOtpDto {
     identifier!: string;
 
     @ApiProperty({ description: 'Request ID returned by the OTP request endpoint' })
-    @IsString()
-    @IsNotEmpty()
-    @MaxLength(64)
+    @IsUUID()
     requestId!: string;
 
     // prop

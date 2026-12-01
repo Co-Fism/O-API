@@ -168,22 +168,31 @@ export class StructuredLogService {
         this.monitoringWriteQueue = this.monitoringWriteQueue.catch(() => undefined).then(async () => {
             await this.initialize();
             if (!this.monitoringChainLoaded) {
+                let content = '';
                 try {
-                    const content = await readFile(this.monitoringEvidencePath, 'utf8');
-                    const lines = content.trim().split('\\n').filter(Boolean);
-                    const last = lines.length ? JSON.parse(lines[lines.length - 1]!) as {
-                        sequence?: number; hash?: string;
-                    } : undefined;
-                    if (last?.sequence && last.hash) {
-                        this.monitoringSequence = last.sequence;
-                        this.monitoringPreviousHash = last.hash;
-                    }
-                } catch {
-                    // A missing file starts a new evidence chain. A malformed tail
-                    // is not silently treated as trusted: emit a terminal warning.
-                    this.logger.warn({ event: 'monitoring_evidence_chain_load_failed' },
-                        'Could not load monitoring evidence chain head');
+                    content = await readFile(this.monitoringEvidencePath, 'utf8');
+                } catch (error) {
+                    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
                 }
+
+                let expectedPreviousHash = '0'.repeat(64);
+                let expectedSequence = 0;
+                for (const line of content.split('\n').filter(Boolean)) {
+                    const entry = JSON.parse(line) as {
+                        schemaVersion: number; sequence: number; previousHash: string;
+                        recordedAt: string; sample: Record<string, unknown>; hash: string;
+                    };
+                    const { hash, ...unsigned } = entry;
+                    const calculated = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
+                    if (entry.schemaVersion !== 1 || entry.sequence !== expectedSequence + 1
+                        || entry.previousHash !== expectedPreviousHash || hash !== calculated) {
+                        throw new Error('Monitoring evidence hash-chain verification failed');
+                    }
+                    expectedSequence = entry.sequence;
+                    expectedPreviousHash = hash;
+                }
+                this.monitoringSequence = expectedSequence;
+                this.monitoringPreviousHash = expectedPreviousHash;
                 this.monitoringChainLoaded = true;
             }
 
@@ -196,7 +205,7 @@ export class StructuredLogService {
                 sample: sanitized,
             };
             const hash = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
-            const line = JSON.stringify({ ...unsigned, hash }) + '\\n';
+            const line = JSON.stringify({ ...unsigned, hash }) + '\n';
             await appendFile(this.monitoringEvidencePath, line, { encoding: 'utf8', flag: 'a' });
             this.monitoringPreviousHash = hash;
         }).catch((error) => {

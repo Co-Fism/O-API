@@ -26,6 +26,7 @@ import { AddressModule } from './Modules/Address/Address.module.js';
 import { WalletModule } from './Modules/Wallet/Wallet.module.js';
 import { SupportModule } from './Modules/Support/Support.module.js';
 import { SentryModule } from '@sentry/nestjs/setup';
+import { StructuredLogService } from './Shared/Monitoring/StructuredLog.service.js';
 
 @Module({
     imports: [
@@ -145,6 +146,7 @@ import { SentryModule } from '@sentry/nestjs/setup';
     ],
     controllers: [],
     providers: [
+        StructuredLogService,
         // global
         {
             provide: APP_GUARD,

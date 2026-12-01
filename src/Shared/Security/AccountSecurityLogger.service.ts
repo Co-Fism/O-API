@@ -20,6 +20,10 @@ export class AccountSecurityLogger {
         this.logger.warn(JSON.stringify({ event: 'auth.tokens.revoked', ...data, occurredAt: new Date().toISOString() }));
     }
 
+    passwordRevoked(data: { actorId: string; actorRole: string; targetUserId: string }): void {
+        this.logger.warn(JSON.stringify({ event: 'account.password.revoked', ...data, occurredAt: new Date().toISOString() }));
+    }
+
     securityFailure(event: string, data: Record<string, unknown>): void {
         this.logger.warn(JSON.stringify({ event, ...data, occurredAt: new Date().toISOString() }));
     }

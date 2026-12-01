@@ -221,7 +221,7 @@ export class StructuredLogService {
             // on the next history request rather than compromising evidence writes.
             try {
                 const hourKey = unsigned.recordedAt.slice(0, 13).replace(/[-T]/g, '');
-                await appendFile(path.join(this.monitoringIndexDirectory, `${hourKey}.jsonl`), line, { encoding: 'utf8' });
+                await this.appendMonitoringIndexRecord(path.join(this.monitoringIndexDirectory, `${hourKey}.jsonl`), line, unsigned.sequence, hash);
                 const evidenceSize = (await stat(this.monitoringEvidencePath)).size;
                 await this.saveMonitoringCheckpoint({ evidenceSize, sequence: unsigned.sequence, hash });
             } catch (indexError) {
@@ -257,6 +257,36 @@ export class StructuredLogService {
         await rename(tempPath, checkpointPath);
     }
 
+    private async appendMonitoringIndexRecord(indexPath: string, line: string, sequence: number, hash: string): Promise<void> {
+        try {
+            const info = await stat(indexPath);
+            if (info.size > 0) {
+                const handle = await open(indexPath, 'r');
+                try {
+                    const tailLength = Math.min(info.size, 1024 * 1024);
+                    const tail = Buffer.alloc(tailLength);
+                    await handle.read(tail, 0, tailLength, info.size - tailLength);
+                    const lastLine = tail.toString('utf8').trimEnd().split(/\\r?\\n/).pop();
+                    if (lastLine) {
+                        const last = JSON.parse(lastLine) as { sequence: number; hash: string };
+                        if (last.sequence === sequence) {
+                            if (last.hash !== hash) throw new Error('Monitoring index sequence collision detected');
+                            return;
+                        }
+                        if (last.sequence > sequence) {
+                            throw new Error('Monitoring index sequence is ahead of the evidence checkpoint');
+                        }
+                    }
+                } finally {
+                    await handle.close();
+                }
+            }
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        }
+        await appendFile(indexPath, line, 'utf8');
+    }
+
     private async ensureMonitoringIndex(): Promise<void> {
         if (this.monitoringIndexReady) return;
         if (!this.monitoringIndexBuild) {
@@ -272,9 +302,12 @@ export class StructuredLogService {
                     const serialized = JSON.stringify(unsigned);
                     const checksum = createHash('sha256').update(serialized).digest('hex');
                     const secret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');
+                    const expectedCheckpointSignature = secret ? createHmac('sha256', secret).update(serialized).digest('hex') : undefined;
+                    const actualCheckpointSignature = saved.signature ? Buffer.from(saved.signature, 'hex') : Buffer.alloc(0);
+                    const expectedCheckpointBuffer = expectedCheckpointSignature ? Buffer.from(expectedCheckpointSignature, 'hex') : Buffer.alloc(0);
                     const signatureValid = secret
-                        ? typeof saved.signature === 'string'
-                            && timingSafeEqual(Buffer.from(saved.signature, 'hex'), Buffer.from(createHmac('sha256', secret).update(serialized).digest('hex'), 'hex'))
+                        ? actualCheckpointSignature.length === expectedCheckpointBuffer.length
+                            && timingSafeEqual(actualCheckpointSignature, expectedCheckpointBuffer)
                         : saved.signature === undefined;
                     if (saved.checksum === checksum && signatureValid && Number.isSafeInteger(saved.evidenceSize)
                         && saved.evidenceSize >= 0 && Number.isSafeInteger(saved.sequence) && saved.sequence >= 0

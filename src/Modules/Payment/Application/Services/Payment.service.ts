@@ -37,7 +37,7 @@ class PaymentService {
             payment.setAuthority(gatewayResponse.authority);
             await this.paymentRepository.save(payment);
             void this.structuredLogs.record('business', 'info', 'payment.initiated', {
-                gateway: dto.gateway, amount: dto.amount,
+                gateway: dto.gateway,
             }, 'Payment initiated');
             this.logger.info(`payment successfully, code:${payment.getRefId()}`);
             
@@ -83,7 +83,7 @@ class PaymentService {
             payment.markAsSuccess(verifyResponse.refId!);
             await this.paymentRepository.save(payment);
             void this.structuredLogs.record('business', 'info', 'payment.succeeded', {
-                amount: payment.getAmount(),
+                
             }, 'Payment succeeded');
             return {
                 message: 'Payment was successful.',

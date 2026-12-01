@@ -150,6 +150,7 @@ test('recovery: service resumes committing after Redis reconnects and never writ
         assert.equal(record.sequence, 1);
         assert.equal(await redis.get(service.monitoringSequenceKey), '1');
     } finally {
+        if (redis.status === 'end') await redis.connect();
         const keys = await redis.keys(prefix + ':*');
         if (keys.length) await redis.del(...keys);
         await redis.quit();

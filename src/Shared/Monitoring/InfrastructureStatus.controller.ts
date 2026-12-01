@@ -21,6 +21,10 @@ export class InfrastructureStatusController {
     ) {}
 
     @Get()
+    @Throttle({
+        short: { limit: 10, ttl: 60_000 },
+        medium: { limit: 20, ttl: 60 * 60_000 }
+    })
     @ApiOperation({ summary: 'Get current infrastructure and API service status' })
     getStatus() {
         return this.status.getStatus();
@@ -30,7 +34,7 @@ export class InfrastructureStatusController {
     @UseGuards(JwtAuthGuard, RolesGuard, InfrastructureMetricsAccessGuard)
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
     @Throttle({
-        short: { limit: 1, ttl: 60_000 },
+        short: { limit: 2, ttl: 60_000 },
         medium: { limit: 3, ttl: 60 * 60_000 },
         long: { limit: 10, ttl: 24 * 60 * 60_000 },
     })
@@ -89,6 +93,10 @@ export class InfrastructureStatusController {
     }
 
     @Get('metrics')
+    @Throttle({
+        short: { limit: 5, ttl: 60_000 },
+        medium: { limit: 10, ttl: 60 * 60_000 }
+    })
     @UseGuards(JwtAuthGuard, RolesGuard, InfrastructureMetricsAccessGuard)
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
     @ApiBearerAuth()

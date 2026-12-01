@@ -53,7 +53,7 @@ node --test tests/api-load-test.test.mjs
 
 ## Metrics
 
-Each concurrency stage reports total requests and RPS, successful 2xx requests and successful RPS, success rate, 429 throttled count/rate, other 4xx count, 5xx count, network errors, non-throttle error rate, status distribution, and min/P50/P95/P99/max response latency.
+Each concurrency stage reports aggregate requests and RPS, successful 2xx requests and successful RPS, success rate, 429 throttled count/rate, other 4xx count, 5xx count, network errors, non-throttle error rate, status distribution, and min/P50/P95/P99/max response latency. It also includes `pathMetrics`, with the same metrics calculated independently for every configured route. Compare these route-level P95/P99 and successful RPS values to identify which endpoint drives latency or errors.
 
 The `errorRate` and optional `STRESS_MAX_ERROR_RATE` threshold exclude HTTP 429 because throttling is reported separately. This does not mean throttled requests succeeded: use `successRate` and `throttledRate` to assess the configured request policy.
 

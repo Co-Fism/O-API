@@ -1,5 +1,10 @@
 import { z } from 'zod';
 
+const booleanFromEnv = z.preprocess(
+    (value) => typeof value === 'string' ? value.toLowerCase() === 'true' : value,
+    z.boolean(),
+);
+
 const envSchema = z.object({
     NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
     PORT: z.coerce.number().default(3000),
@@ -13,7 +18,55 @@ const envSchema = z.object({
     SENTRY_DSN: z.string().optional(),
     REDIS_HOST: z.string().default('localhost'),
     REDIS_PORT: z.coerce.number().default(6379),
+
+    NOTIFICATION_PROVIDER: z.enum(['mock', 'smtp', 'brevo-smtp']).default('mock'),
+    SMTP_HOST: z.string().optional(),
+    SMTP_PORT: z.coerce.number().int().positive().default(587),
+    SMTP_SECURE: booleanFromEnv.default(false),
+    SMTP_REQUIRE_TLS: booleanFromEnv.default(true),
+    SMTP_USER: z.string().optional(),
+    SMTP_PASS: z.string().optional(),
+    SMTP_FROM_EMAIL: z.string().email().optional(),
+    SMTP_FROM_NAME: z.string().default('O-API'),
+    SMTP_CONNECTION_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
+    SMTP_GREETING_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
+    SMTP_SOCKET_TIMEOUT_MS: z.coerce.number().int().positive().default(20000),
+}).superRefine((config, ctx) => {
+    if (config.NODE_ENV === 'production' && !['smtp', 'brevo-smtp'].includes(config.NOTIFICATION_PROVIDER)) {
+        ctx.addIssue({
+            code: 'custom',
+            path: ['NOTIFICATION_PROVIDER'],
+            message: 'Production requires a real SMTP notification provider; configure smtp.',
+        });
+    }
+
+    if (config.NOTIFICATION_PROVIDER === 'smtp' || config.NOTIFICATION_PROVIDER === 'brevo-smtp') {
+        for (const key of ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM_EMAIL'] as const) {
+            if (!config[key]) {
+                ctx.addIssue({
+                    code: 'custom',
+                    path: [key],
+                    message: `${key} is required when NOTIFICATION_PROVIDER=smtp.`,
+                });
+            }
+        }
+        if (config.SMTP_SECURE && config.SMTP_PORT !== 465) {
+            ctx.addIssue({
+                code: 'custom',
+                path: ['SMTP_PORT'],
+                message: 'Use SMTP port 465 when SMTP_SECURE=true.',
+            });
+        }
+        if (!config.SMTP_SECURE && config.SMTP_PORT === 465) {
+            ctx.addIssue({
+                code: 'custom',
+                path: ['SMTP_SECURE'],
+                message: 'SMTP port 465 requires SMTP_SECURE=true.',
+            });
+        }
+    }
 });
+
 type EnvConfig = z.infer<typeof envSchema>;
 
 function validateEnv(config: Record<string, unknown>) {
@@ -25,4 +78,4 @@ function validateEnv(config: Record<string, unknown>) {
     }
     return parsed.data;
 }
-export{EnvConfig,type envSchema,validateEnv}
+export { EnvConfig, type envSchema, validateEnv };

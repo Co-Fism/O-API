@@ -9,10 +9,12 @@ class UserRegisteredHandler {
 
     @OnEvent('UserRegisteredEvent')
     async handle(event: UserRegisteredEvent): Promise<void> {
-        await this.notificationService.sendSms(
-            event.phonenumber,
-            `سلام، ثبت‌نام شما با موفقیت انجام شد.`
-        );
+        if (event.phonenumber) {
+            await this.notificationService.sendSms(
+                event.phonenumber,
+                `سلام، ثبت‌نام شما با موفقیت انجام شد.`
+            );
+        }
          if (event.email) {
             await this.notificationService.sendEmail(
                 event.email,

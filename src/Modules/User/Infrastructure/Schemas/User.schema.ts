@@ -18,11 +18,11 @@ class UserSchema {
     fullName!: string;
 
     // prop
-    @Prop({ type: String, required: false, unique: true })
+    @Prop({ type: String, required: false })
     username?: string;
 
     // prop
-    @Prop({ type: String, required: false, unique: true })
+    @Prop({ type: String, required: false })
     email?: string;
 
     // prop
@@ -30,8 +30,8 @@ class UserSchema {
     password?: string;
 
     // prop
-    @Prop({ type: String, required: true, unique: true, trim: true })
-    phoneNumber!: string;
+    @Prop({ type: String, required: false, trim: true })
+    phoneNumber?: string;
 
     // prop
     @Prop({ type: String, enum: UserRole, default: UserRole.USER })
@@ -68,5 +68,10 @@ UserSchemaFactory.index(
 UserSchemaFactory.index(
     { email: 1 },
     { unique: true, partialFilterExpression: { email: { $type: 'string' } } }
+);
+
+UserSchemaFactory.index(
+    { phoneNumber: 1 },
+    { unique: true, partialFilterExpression: { phoneNumber: { $type: 'string' } } }
 );
 export { type UserDocument, UserSchemaFactory, UserSchema }

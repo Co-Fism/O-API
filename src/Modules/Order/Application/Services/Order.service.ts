@@ -157,7 +157,7 @@ class OrderService {
                 'WALLET_PAYMENT',
                 order.getTotalPrice(),
                 user?.getEmail()?.getValue() ?? null,
-                user?.getPhonenumber().getValue() ?? ''
+                user?.getPhonenumber()?.getValue() ?? ''
             )
         );
 
@@ -191,7 +191,7 @@ class OrderService {
                 event.refId,
                 order.getTotalPrice(),
                 user?.getEmail()?.getValue() ?? null,
-                user?.getPhonenumber().getValue() ?? ''
+                user?.getPhonenumber()?.getValue() ?? ''
             )
         );
     }
@@ -238,7 +238,7 @@ class OrderService {
                 order.getStringId(),
                 order.getStatus(),
                 user?.getEmail()?.getValue() ?? null,
-                user?.getPhonenumber().getValue() ?? ''
+                user?.getPhonenumber()?.getValue() ?? ''
             )
         );
 

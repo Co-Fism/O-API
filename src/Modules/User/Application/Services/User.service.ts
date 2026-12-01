@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { createHmac, randomInt, randomUUID } from 'node:crypto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
@@ -49,14 +49,6 @@ function hashPurposeOtp(purpose: string, requestId: string, userId: string, targ
     const secret = process.env.OTP_HASH_SECRET ?? process.env.JWT_SECRET;
     if (!secret) throw new Error('OTP_HASH_SECRET (or JWT_SECRET fallback) must be configured before OTP can be used.');
     return createHmac('sha256', secret).update([purpose, requestId, userId, target, code].join(':')).digest('hex');
-}
-
-function hashEmailChangeOtp(code: string): string {
-    const secret = process.env.OTP_HASH_SECRET ?? process.env.JWT_SECRET;
-    if (!secret) {
-        throw new Error('OTP_HASH_SECRET (or JWT_SECRET fallback) must be configured before OTP can be used.');
-    }
-    return createHmac('sha256', secret).update(code).digest('hex');
 }
 
 @Injectable()
@@ -222,19 +214,22 @@ class UserService {
                 && user.getEmail()?.getValue() !== emailVO.getValue()) {
                 throw InvalidEmailException.ex(EmailErrorReason.EXISTS, emailVO.getValue());
             }
-            if (!dto.emailVerificationRequestId || !dto.emailVerificationCode) {
-                throw new BadRequestException('Verify ownership of the email address before attaching it to your account.');
+            if (user.getEmail()?.getValue() !== emailVO.getValue()) {
+                if (!dto.emailVerificationRequestId || !dto.emailVerificationCode) {
+                    throw new BadRequestException('Verify ownership of the email address before attaching it to your account.');
+                }
+                await this.consumePurposeOtp(
+                    'email_ownership',
+                    dto.emailVerificationRequestId,
+                    userId,
+                    emailVO.getValue(),
+                    dto.emailVerificationCode,
+                );
             }
-            await this.consumePurposeOtp(
-                'email_ownership',
-                dto.emailVerificationRequestId,
-                userId,
-                emailVO.getValue(),
-                dto.emailVerificationCode,
-            );
         }
 
         user.completeCustomerRegistration(dto.fullName, dto.email);
+        await this.revokeUserSessions(userId, 'Account registered as CUSTOMER', userId);
         await this.userRepository.save(user);
         this.publishEvents(user);
         const userIdValue = user.getId().toString();
@@ -267,11 +262,10 @@ class UserService {
         if (!user) throw new NotFoundException('User with this information not found.');
 
         const role = user.getRole().getValue();
+        const protectedRole = [UserRole.ADMIN, UserRole.SELLER, UserRole.SUPPORT, UserRole.DEVELOPER].includes(role);
         return {
             role,
-            // Authentication method follows the account's actual credentials,
-            // not its role. Passwordless customers remain OTP-first.
-            requiresPassword: user.getPassword() !== null
+            requiresPassword: user.getPassword() !== null || protectedRole
         };
     }
 
@@ -586,41 +580,6 @@ class UserService {
             if (!dto.password || !(await currentPassword.compare(dto.password))) {
                 throw new UnauthorizedException('Invalid credentials.');
             }
-        } else {
-            if (!dto.otpCode || !/^\d{6}$/.test(dto.otpCode)) {
-                throw new UnauthorizedException('A valid phone verification code is required.');
-            }
-            const key = `email_change_otp:${userId}`;
-            const attemptsKey = `${key}:attempts`;
-            const submittedHash = hashEmailChangeOtp(dto.otpCode);
-            const consumeResult = await this.redis.eval(
-                `local stored = redis.call('GET', KEYS[1])
-                if not stored then return -1 end
-                local supplied = ARGV[1]
-                local matched = 1
-                if string.len(stored) ~= 64 or string.len(supplied) ~= 64 then
-                    matched = 0
-                else
-                    for i = 1, 64 do
-                        if string.byte(stored, i) ~= string.byte(supplied, i) then matched = 0 end
-                    end
-                end
-                if matched == 1 then
-                    redis.call('DEL', KEYS[1], KEYS[2])
-                    return 1
-                end
-                local attempts = redis.call('INCR', KEYS[2])
-                if attempts == 1 then redis.call('EXPIRE', KEYS[2], 300) end
-                if attempts >= 5 then redis.call('DEL', KEYS[1]) end
-                return 0`,
-                2,
-                key,
-                attemptsKey,
-                submittedHash,
-            );
-            if (Number(consumeResult) !== 1) {
-                throw new UnauthorizedException('Invalid, expired, or already consumed verification code.');
-            }
         }
 
         const emailVO = Email.create(dto.newEmail);
@@ -644,9 +603,6 @@ class UserService {
         user.changeEmail(emailVO.getValue());
         await this.revokeUserSessions(userId, 'Account email changed', userId);
         await this.userRepository.save(user);
-        if (!currentPassword) {
-            await this.redis.del(`email_change_otp:${userId}`, `email_change_otp:${userId}:attempts`);
-        }
         this.publishEvents(user);
         return UserResponseMapper.toResponse(user);
     }
@@ -660,8 +616,11 @@ class UserService {
             && user.getEmail()?.getValue() !== emailVO.getValue()) {
             throw InvalidEmailException.ex(EmailErrorReason.EXISTS, emailVO.getValue());
         }
+        if (user.getEmail()?.getValue() === emailVO.getValue()) {
+            throw new BadRequestException('The new email must be different from the current email.');
+        }
         return this.issuePurposeOtp('email_ownership', userId, emailVO.getValue(), (code) =>
-            this.notificationService.sendEmail(
+            this.notificationService.sendEmailStrict(
                 emailVO.getValue(),
                 'Verify your email address',
                 `Your email verification code is: ${code}. It expires in 5 minutes.`,
@@ -682,12 +641,12 @@ class UserService {
         const email = user.getEmail()?.getValue();
         if (phone) {
             return this.issuePurposeOtp('password_setup', userId, userId, (code) =>
-                this.notificationService.sendSms(phone, `Your password setup code is: ${code}. It expires in 5 minutes.`),
+                this.notificationService.sendSmsStrict(phone, `Your password setup code is: ${code}. It expires in 5 minutes.`),
             );
         }
         if (email) {
             return this.issuePurposeOtp('password_setup', userId, userId, (code) =>
-                this.notificationService.sendEmail(email, 'Set your password', `Your password setup code is: ${code}. It expires in 5 minutes.`),
+                this.notificationService.sendEmailStrict(email, 'Set your password', `Your password setup code is: ${code}. It expires in 5 minutes.`),
             );
         }
         throw new BadRequestException('A verified phone number or email address is required to set a password.');

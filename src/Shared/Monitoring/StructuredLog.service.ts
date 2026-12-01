@@ -306,7 +306,7 @@ export class StructuredLogService {
         );
         // Each process gets its own projection cursor so local JSONL files can
         // independently replay the complete Redis Stream.
-        await this.redis.set(this.monitoringProjectionCursorKey, '0-0', 'EX', '604800', 'NX');
+        await this.redis.set(this.monitoringProjectionCursorKey, '0-0', 'NX', 'EX', '604800');
     }
 
     /**

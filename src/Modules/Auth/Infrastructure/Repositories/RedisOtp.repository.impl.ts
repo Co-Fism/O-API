@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import { IOtpRepository } from '../../Domain/Repositories/Otp.repository.interface.js';
@@ -17,6 +17,11 @@ const MAX_OTP_ATTEMPTS = 5;
 const OTP_TTL_SECONDS = 120;
 
 const CONSUME_OTP_SCRIPT = `
+local attempts = tonumber(redis.call('GET', KEYS[2]) or '0')
+if attempts >= tonumber(ARGV[3]) then
+    return {0}
+end
+
 local raw = redis.call('GET', KEYS[1])
 if not raw then
     return {-1}
@@ -46,10 +51,8 @@ local attempts = redis.call('INCR', KEYS[2])
 if attempts == 1 then
     redis.call('EXPIRE', KEYS[2], tonumber(ARGV[2]))
 end
-if attempts >= tonumber(ARGV[3]) then
-    redis.call('DEL', KEYS[1])
-end
 
+-- Lock only this source IP. Never delete the shared OTP because another client failed.
 return {0}
 `;
 
@@ -69,13 +72,13 @@ export class RedisOtpRepositoryImpl implements IOtpRepository {
         await this.redis
             .multi()
             .set(key, value, 'EX', OTP_TTL_SECONDS)
-            .del(attemptsKey)
             .exec();
     }
 
-    async consumeByTarget(target: string, code: string): Promise<Otp | null> {
+    async consumeByTarget(target: string, code: string, clientIp: string): Promise<Otp | null> {
         const key = `otp:${target}`;
-        const attemptsKey = `otp_attempts:${target}`;
+        const ipHash = createHash('sha256').update(clientIp || 'unknown').digest('hex');
+        const attemptsKey = `otp_attempts:${target}:${ipHash}`;
         const codeHash = hashOtp(code);
         const result = await this.redis.eval(
             CONSUME_OTP_SCRIPT,
@@ -92,6 +95,8 @@ export class RedisOtpRepositoryImpl implements IOtpRepository {
     }
 
     async deleteByTarget(target: string): Promise<void> {
-        await this.redis.del(`otp:${target}`, `otp_attempts:${target}`);
+        const attemptsPattern = `otp_attempts:${target}:*`;
+        const attemptKeys = await this.redis.keys(attemptsPattern);
+        await this.redis.del(`otp:${target}`, ...attemptKeys);
     }
 }

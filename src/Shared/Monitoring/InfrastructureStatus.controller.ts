@@ -67,7 +67,14 @@ export class InfrastructureStatusController {
             '2h': 7_200_000, '4h': 14_400_000, '6h': 21_600_000,
             '12h': 43_200_000, '1d': 86_400_000, '1w': 604_800_000,
         };
-        if (rangeMs[range] / bucketMs[bucket] > 1000) {
+
+        // Record lookups can be undefined when noUncheckedIndexedAccess is enabled.
+        const selectedRangeMs = rangeMs[range];
+        const selectedBucketMs = bucketMs[bucket];
+        if (selectedRangeMs === undefined || selectedBucketMs === undefined) {
+            throw new BadRequestException('Invalid range or bucket');
+        }
+        if (selectedRangeMs / selectedBucketMs > 1000) {
             throw new BadRequestException('Selected range and bucket may produce at most 1000 time buckets');
         }
         return this.logs.getMonitoringEvidence(parsedLimit, range, bucket);

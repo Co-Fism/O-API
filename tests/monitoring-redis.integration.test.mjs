@@ -143,7 +143,8 @@ test('production service commits to Redis Stream and replays projections idempot
         await service.withMonitoringFileLock(() => service.projectMonitoringStream());
         const secondProjection = (await readFile(evidencePath, 'utf8')).trim().split(/\r?\n/);
         assert.equal(secondProjection.length, 2);
-        assert.equal(await redis.get(service.monitoringProjectionCursorKey), (await redis.xrange(streamKey, '-', '+')).at(-1)[0]);
+        const projectionCheckpoint = JSON.parse(await readFile(path.join(tempDirectory, 'logs', 'monitoring-index', 'checkpoint.json'), 'utf8'));
+        assert.equal(projectionCheckpoint.streamId, (await redis.xrange(streamKey, '-', '+')).at(-1)[0]);
 
         // Simulate an older replica appending a valid legacy JSONL record while
         // sharing the distributed lock, before that record exists in the stream.
@@ -174,7 +175,6 @@ test('production service commits to Redis Stream and replays projections idempot
 
         await redis.del(
             lockKey, fenceKey, streamKey, sequenceKey, hashKey,
-            service.monitoringProjectionCursorKey,
         );
     } finally {
         const testKeys = await redis.keys(`${prefix}:*`);

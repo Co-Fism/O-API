@@ -91,6 +91,7 @@ test('production service commits to Redis Stream and replays projections idempot
         ['INFRA_MONITORING_REDIS_PREFIX', prefix],
         ['INFRA_MONITOR_QUEUE_CAPACITY', 10],
     ]);
+    process.chdir(tempDirectory);
     const service = new StructuredLogService(
         { log() {}, warn() {}, error() {}, debug() {} },
         { get: () => ({}) },
@@ -98,7 +99,6 @@ test('production service commits to Redis Stream and replays projections idempot
         redis,
     );
 
-    process.chdir(tempDirectory);
     try {
         await service.recordMonitoringSample({
             observedAt: new Date().toISOString(),
@@ -135,7 +135,7 @@ test('production service commits to Redis Stream and replays projections idempot
 
         await service.withMonitoringFileLock(() => service.projectMonitoringStream());
         const evidencePath = path.join(tempDirectory, 'logs', 'monitoring-evidence.jsonl');
-        const firstProjection = (await readFile(evidencePath, 'utf8')).trim().split(/\\r?\\n/);
+        const firstProjection = (await readFile(evidencePath, 'utf8')).trim().split(/\r?\n/);
         assert.equal(firstProjection.length, 2);
 
         // Re-running the projector must not duplicate already checkpointed records.
@@ -153,6 +153,8 @@ test('production service commits to Redis Stream and replays projections idempot
             service.monitoringProjectionCursorKey,
         );
     } finally {
+        const testKeys = await redis.keys(`${prefix}:*`);
+        if (testKeys.length) await redis.del(...testKeys);
         process.chdir(previousCwd);
         await rm(tempDirectory, { recursive: true, force: true });
         await redis.quit();

@@ -42,6 +42,7 @@ class SentryExceptionFilter extends BaseExceptionFilter {
                     trace_id: request.traceId,
                     method: request.method,
                     route: `${request.baseUrl ?? ''}${routePath ?? ''}`,
+                    status_code: exception instanceof HttpException ? exception.getStatus() : 500,
                 });
 
                 Sentry.captureException(exception);

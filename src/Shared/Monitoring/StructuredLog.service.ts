@@ -248,6 +248,8 @@ export class StructuredLogService {
             try {
                 const hourKey = unsigned.recordedAt.slice(0, 13).replace(/[-T]/g, '');
                 await appendFile(path.join(this.monitoringIndexDirectory, `${hourKey}.jsonl`), line, { encoding: 'utf8' });
+                const evidenceSize = (await stat(this.monitoringEvidencePath)).size;
+                await this.saveMonitoringCheckpoint({ evidenceSize, sequence: unsigned.sequence, hash });
             } catch (indexError) {
                 this.monitoringIndexReady = false;
                 this.logger.error({ event: 'monitoring_index_append_failed', error: indexError instanceof Error ? indexError.message : 'unknown' }, 'Monitoring index will be rebuilt');
@@ -266,17 +268,66 @@ export class StructuredLogService {
      * The full chain is verified once during index construction; history reads
      * then verify each selected record hash without rescanning older partitions.
      */
+    private async saveMonitoringCheckpoint(checkpoint: { evidenceSize: number; sequence: number; hash: string }): Promise<void> {
+        const checkpointPath = path.join(this.monitoringIndexDirectory, 'checkpoint.json');
+        const tempPath = checkpointPath + '.tmp';
+        await writeFile(tempPath, JSON.stringify({
+            ...checkpoint,
+            updatedAt: new Date().toISOString(),
+            checksum: createHash('sha256').update(JSON.stringify(checkpoint)).digest('hex'),
+        }), 'utf8');
+        await rename(tempPath, checkpointPath);
+    }
+
     private async ensureMonitoringIndex(): Promise<void> {
         if (this.monitoringIndexReady) return;
         if (!this.monitoringIndexBuild) {
             this.monitoringIndexBuild = (async () => {
-                await rm(this.monitoringIndexDirectory, { recursive: true, force: true });
                 await mkdir(this.monitoringIndexDirectory, { recursive: true });
-                let previousHash = '0'.repeat(64);
-                let expectedSequence = 0;
+                const checkpointPath = path.join(this.monitoringIndexDirectory, 'checkpoint.json');
+                let checkpoint: { evidenceSize: number; sequence: number; hash: string } | undefined;
+                try {
+                    const saved = JSON.parse(await readFile(checkpointPath, 'utf8')) as {
+                        evidenceSize: number; sequence: number; hash: string; checksum: string;
+                    };
+                    const unsigned = { evidenceSize: saved.evidenceSize, sequence: saved.sequence, hash: saved.hash };
+                    const checksum = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
+                    if (saved.checksum === checksum && Number.isSafeInteger(saved.evidenceSize)
+                        && Number.isSafeInteger(saved.sequence) && /^[a-f0-9]{64}$/.test(saved.hash)) {
+                        checkpoint = unsigned;
+                    }
+                } catch {
+                    // No valid checkpoint: perform a full verified index rebuild.
+                }
+
+                const evidenceInfo = await stat(this.monitoringEvidencePath).catch((error: NodeJS.ErrnoException) => {
+                    if (error.code === 'ENOENT') return undefined;
+                    throw error;
+                });
+                if (!evidenceInfo) {
+                    await rm(this.monitoringIndexDirectory, { recursive: true, force: true });
+                    await mkdir(this.monitoringIndexDirectory, { recursive: true });
+                    await this.saveMonitoringCheckpoint({ evidenceSize: 0, sequence: 0, hash: '0'.repeat(64) });
+                    this.monitoringIndexReady = true;
+                    return;
+                }
+
+                const canResume = checkpoint !== undefined && evidenceInfo.size >= checkpoint.evidenceSize;
+                if (!canResume) {
+                    await rm(this.monitoringIndexDirectory, { recursive: true, force: true });
+                    await mkdir(this.monitoringIndexDirectory, { recursive: true });
+                    checkpoint = { evidenceSize: 0, sequence: 0, hash: '0'.repeat(64) };
+                }
+
+                let previousHash = checkpoint!.hash;
+                let expectedSequence = checkpoint!.sequence;
+                let lastGoodSize = checkpoint!.evidenceSize;
                 let evidenceStream;
                 try {
-                    evidenceStream = createReadStream(this.monitoringEvidencePath, { encoding: 'utf8' });
+                    evidenceStream = createReadStream(this.monitoringEvidencePath, {
+                        encoding: 'utf8',
+                        ...(canResume && checkpoint!.evidenceSize > 0 ? { start: checkpoint!.evidenceSize } : {}),
+                    });
                     const lines = createInterface({ input: evidenceStream, crlfDelay: Infinity });
                     for await (const line of lines) {
                         if (!line.trim()) continue;
@@ -288,7 +339,7 @@ export class StructuredLogService {
                         const calculated = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
                         if (entry.schemaVersion !== 1 || entry.sequence !== expectedSequence + 1
                             || entry.previousHash !== previousHash || hash !== calculated) {
-                            throw new Error('Monitoring evidence hash-chain verification failed while building time index');
+                            throw new Error('Monitoring evidence hash-chain verification failed while updating time index');
                         }
                         if (signature) {
                             const secret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');
@@ -304,12 +355,16 @@ export class StructuredLogService {
                         await appendFile(path.join(this.monitoringIndexDirectory, `${hourKey}.jsonl`), line + '\n', 'utf8');
                         expectedSequence = entry.sequence;
                         previousHash = hash;
+                        lastGoodSize += Buffer.byteLength(line, 'utf8') + 1;
                     }
-                } catch (error) {
-                    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
                 } finally {
                     evidenceStream?.destroy();
                 }
+                const finalSize = (await stat(this.monitoringEvidencePath)).size;
+                if (lastGoodSize !== finalSize) {
+                    throw new Error('Monitoring evidence ends with an incomplete record; index checkpoint was not advanced');
+                }
+                await this.saveMonitoringCheckpoint({ evidenceSize: finalSize, sequence: expectedSequence, hash: previousHash });
                 this.monitoringIndexReady = true;
             })().catch((error) => {
                 this.monitoringIndexBuild = undefined;

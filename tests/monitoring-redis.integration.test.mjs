@@ -296,10 +296,18 @@ test('separate Node processes commit and rebuild independent local projections',
             stdio: ['ignore', 'pipe', 'pipe'],
         });
         let stderr = '';
+        const timeout = setTimeout(() => {
+            child.kill('SIGKILL');
+            reject(new Error('Monitoring worker timed out: ' + mode + ' ' + owner + '\\n' + stderr));
+        }, 10000);
         child.stderr.setEncoding('utf8');
         child.stderr.on('data', (chunk) => { stderr += chunk; });
-        child.once('error', reject);
+        child.once('error', (error) => {
+            clearTimeout(timeout);
+            reject(error);
+        });
         child.once('close', (code) => {
+            clearTimeout(timeout);
             if (code === 0) resolve();
             else reject(new Error('Monitoring worker failed (' + code + '): ' + stderr));
         });

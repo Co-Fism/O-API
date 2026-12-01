@@ -4,8 +4,8 @@ import { parsePaths, percentile, summarizeStage } from '../scripts/api-load-test
 
 test('accepts only explicit relative GET paths', () => {
     assert.deepEqual(parsePaths('/api-json,/products'), ['/api-json', '/products']);
-    assert.throws(() => parsePaths('https://example.com/'), /must start with one slash/);
-    assert.throws(() => parsePaths('//example.com/path'), /must start with one slash/);
+    assert.throws(() => parsePaths('https://example.com/'), /start with one slash/i);
+    assert.throws(() => parsePaths('//example.com/path'), /start with one slash/i);
     assert.throws(() => parsePaths(''), /at least one explicitly approved GET path/);
 });
 

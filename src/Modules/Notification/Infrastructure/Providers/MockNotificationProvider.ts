@@ -5,12 +5,13 @@ import { INotificationProvider } from '../../Domain/Interfaces/INotificationProv
 class MockNotificationProvider implements INotificationProvider {
     private readonly logger = new Logger(MockNotificationProvider.name);
 
-    async sendEmail(to: string, subject: string, body: string): Promise<void> {
-        this.logger.log(`📧 [MOCK EMAIL] To: ${to} | Subject: ${subject} | Body: ${body}`);
+    async sendEmail(_to: string, _subject: string, _body: string): Promise<void> {
+        // Never log recipient addresses, message bodies, or OTP values.
+        this.logger.log('[MOCK EMAIL] Message accepted by development adapter.');
     }
 
-    async sendSms(to: string, message: string): Promise<void> {
-        this.logger.log(`📱 [MOCK SMS] To: ${to} | Message: ${message}`);
+    async sendSms(_to: string, _message: string): Promise<void> {
+        this.logger.log('[MOCK SMS] Message accepted by development adapter.');
     }
 }
-export{MockNotificationProvider}
+export { MockNotificationProvider };

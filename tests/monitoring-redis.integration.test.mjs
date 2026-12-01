@@ -26,7 +26,7 @@ test('real Redis atomically allocates unique increasing fencing generations', { 
             }
         }));
         assert.equal(new Set(results).size, 32);
-        assert.deepEqual([...results].sort((a, b) => a - b), results);
+        assert.deepEqual([...results].sort((a, b) => a - b), Array.from({ length: 32 }, (_, index) => index + 1));
     } finally {
         await redis.del(lockKey, fenceKey);
         await redis.quit();

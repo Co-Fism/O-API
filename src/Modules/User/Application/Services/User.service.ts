@@ -230,7 +230,7 @@ class UserService {
     async loginPP(dto: LoginWithPhonePasswordDto): Promise<{ accessToken: string, user: UserResponseDto }> {
         const phonenumberVO = Phonenumber.create(dto.phoneNumber);
         const user = await this.userRepository.findByPhone(phonenumberVO);
-        return this.handlePasswordLogin(user, dto.password)
+        return this.handlePasswordLogin(user, dto.password, dto.challengeId)
     }
 
     // login
@@ -240,7 +240,7 @@ class UserService {
             throw new UnauthorizedException('Invalid login credentials.');
         }
         const user = await this.userRepository.findByUsername(usernameVO);
-        return this.handlePasswordLogin(user, dto.password)
+        return this.handlePasswordLogin(user, dto.password, dto.challengeId)
     }
 
     // admin

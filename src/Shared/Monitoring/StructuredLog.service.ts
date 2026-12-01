@@ -151,12 +151,13 @@ export class StructuredLogService {
         await this.fileWriteQueues.get(fileName);
     }
 
-    async recordSlow(command: string, durationMs: number, thresholdMs: number, requestId?: string): Promise<void> {
+    async recordSlow(command: string, durationMs: number, thresholdMs: number, databaseName?: string): Promise<void> {
         await this.record('slow', 'warn', 'mongodb.slow_operation', {
-            command, durationMs, thresholdMs, requestId,
+            database: databaseName, command, durationMs, thresholdMs,
         }, 'Slow database operation');
 
-        const current = this.slowGroups.get(command) ?? {
+        const groupKey = databaseName ? `${databaseName}.${command}` : command;
+        const current = this.slowGroups.get(groupKey) ?? {
             count: 0, totalDurationMs: 0, averageDurationMs: 0,
             minDurationMs: durationMs, maxDurationMs: durationMs,
         };
@@ -165,7 +166,7 @@ export class StructuredLogService {
         current.averageDurationMs = Number((current.totalDurationMs / current.count).toFixed(2));
         current.minDurationMs = Math.min(current.minDurationMs, durationMs);
         current.maxDurationMs = Math.max(current.maxDurationMs, durationMs);
-        this.slowGroups.set(command, current);
+        this.slowGroups.set(groupKey, current);
 
         const summary = Object.fromEntries(
             [...this.slowGroups.entries()].sort((a, b) => b[1].totalDurationMs - a[1].totalDurationMs),

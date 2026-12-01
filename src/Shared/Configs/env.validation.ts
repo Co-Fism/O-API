@@ -19,7 +19,7 @@ const envSchema = z.object({
     REDIS_HOST: z.string().default('localhost'),
     REDIS_PORT: z.coerce.number().default(6379),
 
-    NOTIFICATION_PROVIDER: z.enum(['mock', 'brevo-smtp']).default('mock'),
+    NOTIFICATION_PROVIDER: z.enum(['mock', 'smtp', 'brevo-smtp']).default('mock'),
     SMTP_HOST: z.string().optional(),
     SMTP_PORT: z.coerce.number().int().positive().default(587),
     SMTP_SECURE: booleanFromEnv.default(false),
@@ -32,21 +32,21 @@ const envSchema = z.object({
     SMTP_GREETING_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
     SMTP_SOCKET_TIMEOUT_MS: z.coerce.number().int().positive().default(20000),
 }).superRefine((config, ctx) => {
-    if (config.NODE_ENV === 'production' && config.NOTIFICATION_PROVIDER !== 'brevo-smtp') {
+    if (config.NODE_ENV === 'production' && !['smtp', 'brevo-smtp'].includes(config.NOTIFICATION_PROVIDER)) {
         ctx.addIssue({
             code: 'custom',
             path: ['NOTIFICATION_PROVIDER'],
-            message: 'Production requires a real notification provider; configure brevo-smtp.',
+            message: 'Production requires a real SMTP notification provider; configure smtp.',
         });
     }
 
-    if (config.NOTIFICATION_PROVIDER === 'brevo-smtp') {
+    if (config.NOTIFICATION_PROVIDER === 'smtp' || config.NOTIFICATION_PROVIDER === 'brevo-smtp') {
         for (const key of ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM_EMAIL'] as const) {
             if (!config[key]) {
                 ctx.addIssue({
                     code: 'custom',
                     path: [key],
-                    message: `${key} is required when NOTIFICATION_PROVIDER=brevo-smtp.`,
+                    message: `${key} is required when NOTIFICATION_PROVIDER=smtp.`,
                 });
             }
         }

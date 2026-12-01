@@ -163,6 +163,7 @@ class UserService {
             submittedHash,
         );
         if (Number(result) !== 1) {
+            this.securityLogger.securityFailure('auth.purpose_otp.verification_failed', { purpose });
             throw new UnauthorizedException('Verification code is invalid, expired, already used, or has exceeded the allowed attempts.');
         }
     }
@@ -273,10 +274,12 @@ class UserService {
     // helper
     private async handlePasswordLogin(user: UserTemp | null, plainPassword: string, challengeId?: string): Promise<{ accessToken: string, user: UserResponseDto }> {
         if (!user) {
+            this.securityLogger.securityFailure('auth.password_login_failed', { reason: 'account_not_found' });
             throw new UnauthorizedException('Invalid credentials');
         }
         const isPasswordValid = await user.getPassword()?.compare(plainPassword);
         if (!isPasswordValid) {
+            this.securityLogger.securityFailure('auth.password_login_failed', { reason: 'invalid_password' });
             throw new UnauthorizedException('Invalid credentials');
         }
         const userId = user.getId().toString();

@@ -247,153 +247,109 @@ export class StructuredLogService {
      * Aggregates only operational numeric measurements; identifiers and chain
      * metadata are never included in the numeric summaries.
      */
-    async getMonitoringEvidence(requestedLimit = 1000, requestedRange = '24h') {
+    async getMonitoringEvidence(requestedLimit = 500, requestedRange = '24h', requestedBucket = '2h') {
         await this.initialize();
-        const limit = Math.max(1, Math.min(10000, Math.floor(requestedLimit) || 1000));
+        const limit = Math.max(1, Math.min(2000, Math.floor(requestedLimit) || 500));
         const rangeDurations: Record<string, number> = {
-            '1h': 60 * 60 * 1000,
-            '6h': 6 * 60 * 60 * 1000,
-            '12h': 12 * 60 * 60 * 1000,
-            '24h': 24 * 60 * 60 * 1000,
-            '7d': 7 * 24 * 60 * 60 * 1000,
-            '30d': 30 * 24 * 60 * 60 * 1000,
-            '90d': 90 * 24 * 60 * 60 * 1000,
+            '1h': 60 * 60 * 1000, '6h': 6 * 60 * 60 * 1000, '12h': 12 * 60 * 60 * 1000,
+            '24h': 24 * 60 * 60 * 1000, '3d': 3 * 24 * 60 * 60 * 1000, '7d': 7 * 24 * 60 * 60 * 1000,
+            '14d': 14 * 24 * 60 * 60 * 1000, '30d': 30 * 24 * 60 * 60 * 1000,
+            '90d': 90 * 24 * 60 * 60 * 1000, '180d': 180 * 24 * 60 * 60 * 1000,
+            '365d': 365 * 24 * 60 * 60 * 1000,
         };
-        if (requestedRange !== 'all' && !rangeDurations[requestedRange]) {
-            throw new Error('range must be one of: 1h, 6h, 12h, 24h, 7d, 30d, 90d, all');
-        }
+        const bucketDurations: Record<string, number> = {
+            '5m': 5 * 60 * 1000, '15m': 15 * 60 * 1000, '30m': 30 * 60 * 1000,
+            '1h': 60 * 60 * 1000, '2h': 2 * 60 * 60 * 1000, '4h': 4 * 60 * 60 * 1000,
+            '6h': 6 * 60 * 60 * 1000, '12h': 12 * 60 * 60 * 1000, '1d': 24 * 60 * 60 * 1000,
+            '1w': 7 * 24 * 60 * 60 * 1000,
+        };
+        if (requestedRange !== 'all' && !rangeDurations[requestedRange]) throw new Error('Unsupported monitoring range');
+        if (!bucketDurations[requestedBucket]) throw new Error('Unsupported monitoring bucket');
+        const bucketMs = bucketDurations[requestedBucket];
         const rangeStart = requestedRange === 'all' ? Number.NEGATIVE_INFINITY : Date.now() - rangeDurations[requestedRange];
         const aggregates = new Map<string, { count: number; total: number; min: number; max: number; latest: number }>();
+        const bucketMap = new Map<number, {
+            start: string; end: string; sampleCount: number; firstRecordedAt: string; lastRecordedAt: string;
+            metrics: Map<string, { count: number; total: number; min: number; max: number; first: number; last: number }>;
+        }>();
         const samples: Array<Record<string, unknown>> = [];
-        let totalSamples = 0;
-        let rangeSamples = 0;
-        let signedSamples = 0;
-        let firstRecordedAt: string | null = null;
-        let lastRecordedAt: string | null = null;
-        let firstInRange: string | null = null;
-        let lastInRange: string | null = null;
-        let previousHash = '0'.repeat(64);
-        let expectedSequence = 0;
+        let totalSamples = 0, rangeSamples = 0, signedSamples = 0;
+        let firstRecordedAt: string | null = null, lastRecordedAt: string | null = null;
+        let firstInRange: string | null = null, lastInRange: string | null = null;
+        let previousHash = '0'.repeat(64), expectedSequence = 0;
         const hmacSecret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');
-
-        const addNumbers = (value: unknown, prefix: string): void => {
-            if (Array.isArray(value)) {
-                value.forEach((item, index) => addNumbers(item, `${prefix}[${index}]`));
-                return;
-            }
+        const addNumbers = (value: unknown, prefix: string, target: Map<string, { count: number; total: number; min: number; max: number; latest: number }>): void => {
+            if (Array.isArray(value)) { value.forEach((item, index) => addNumbers(item, `${prefix}[${index}]`, target)); return; }
             if (!value || typeof value !== 'object') {
                 if (typeof value !== 'number' || !Number.isFinite(value)) return;
                 const metric = prefix.split('.').pop() ?? '';
                 if (!/(Percent|Ms|Bytes)$/i.test(metric) && !prefix.includes('loadAverage[')) return;
-                const current = aggregates.get(prefix) ?? { count: 0, total: 0, min: value, max: value, latest: value };
-                current.count += 1;
-                current.total += value;
-                current.min = Math.min(current.min, value);
-                current.max = Math.max(current.max, value);
-                current.latest = value;
-                aggregates.set(prefix, current);
-                return;
+                const current = target.get(prefix) ?? { count: 0, total: 0, min: value, max: value, latest: value };
+                current.count++; current.total += value; current.min = Math.min(current.min, value);
+                current.max = Math.max(current.max, value); current.latest = value; target.set(prefix, current); return;
             }
-            for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-                addNumbers(child, prefix ? `${prefix}.${key}` : key);
-            }
+            for (const [key, child] of Object.entries(value as Record<string, unknown>)) addNumbers(child, prefix ? `${prefix}.${key}` : key, target);
         };
-
         let stream;
         try {
             stream = createReadStream(this.monitoringEvidencePath, { encoding: 'utf8' });
             const lines = createInterface({ input: stream, crlfDelay: Infinity });
             for await (const line of lines) {
                 if (!line.trim()) continue;
-                let entry: {
-                    schemaVersion: number; sequence: number; previousHash: string;
-                    recordedAt: string; sample: Record<string, unknown>; hash: string; signature?: string;
-                };
-                try {
-                    entry = JSON.parse(line);
-                } catch {
-                    throw new Error('Monitoring evidence contains an invalid JSON record');
-                }
+                let entry: { schemaVersion: number; sequence: number; previousHash: string; recordedAt: string; sample: Record<string, unknown>; hash: string; signature?: string };
+                try { entry = JSON.parse(line); } catch { throw new Error('Monitoring evidence contains an invalid JSON record'); }
                 const { hash, signature, ...unsigned } = entry;
                 const calculated = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
-                if (entry.schemaVersion !== 1 || entry.sequence !== expectedSequence + 1
-                    || entry.previousHash !== previousHash || hash !== calculated) {
+                if (entry.schemaVersion !== 1 || entry.sequence !== expectedSequence + 1 || entry.previousHash !== previousHash || hash !== calculated)
                     throw new Error('Monitoring evidence hash-chain verification failed');
-                }
                 if (signature) {
                     if (!hmacSecret) throw new Error('Evidence HMAC secret is required to verify signed records');
                     const expectedSignature = createHmac('sha256', hmacSecret).update(hash).digest('hex');
-                    const actual = Buffer.from(signature, 'hex');
-                    const expected = Buffer.from(expectedSignature, 'hex');
-                    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
-                        throw new Error('Monitoring evidence signature verification failed');
-                    }
-                    signedSamples += 1;
+                    const actual = Buffer.from(signature, 'hex'), expected = Buffer.from(expectedSignature, 'hex');
+                    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) throw new Error('Monitoring evidence signature verification failed');
+                    signedSamples++;
                 }
-                expectedSequence = entry.sequence;
-                previousHash = hash;
-                totalSamples += 1;
-                firstRecordedAt ??= entry.recordedAt;
-                lastRecordedAt = entry.recordedAt;
-
-                const recordedAtMs = Date.parse(entry.recordedAt);
-                if (!Number.isFinite(recordedAtMs) || recordedAtMs < rangeStart) continue;
-                rangeSamples += 1;
-                firstInRange ??= entry.recordedAt;
-                lastInRange = entry.recordedAt;
-                addNumbers(entry.sample?.resources, 'resources');
-                addNumbers(entry.sample?.services, 'services');
-                samples.push({
-                    sequence: entry.sequence,
-                    recordedAt: entry.recordedAt,
-                    observedAt: entry.sample?.observedAt ?? null,
-                    instanceId: entry.sample?.instanceId ?? null,
-                    overallStatus: entry.sample?.overallStatus ?? 'unknown',
-                    intervalMs: entry.sample?.intervalMs ?? null,
-                    services: entry.sample?.services ?? [],
-                    resources: entry.sample?.resources ?? null,
-                });
+                expectedSequence = entry.sequence; previousHash = hash; totalSamples++;
+                firstRecordedAt ??= entry.recordedAt; lastRecordedAt = entry.recordedAt;
+                const timestamp = Date.parse(entry.recordedAt);
+                if (!Number.isFinite(timestamp) || timestamp < rangeStart) continue;
+                rangeSamples++; firstInRange ??= entry.recordedAt; lastInRange = entry.recordedAt;
+                const sampleMetrics = new Map<string, { count: number; total: number; min: number; max: number; latest: number }>();
+                addNumbers(entry.sample?.resources, 'resources', sampleMetrics);
+                addNumbers(entry.sample?.services, 'services', sampleMetrics);
+                for (const [key, value] of sampleMetrics) {
+                    const aggregate = aggregates.get(key) ?? { ...value };
+                    if (aggregates.has(key)) { aggregate.count += value.count; aggregate.total += value.total; aggregate.min = Math.min(aggregate.min, value.min); aggregate.max = Math.max(aggregate.max, value.max); aggregate.latest = value.latest; }
+                    aggregates.set(key, aggregate);
+                }
+                const bucketStart = Math.floor(timestamp / bucketMs) * bucketMs;
+                let bucket = bucketMap.get(bucketStart);
+                if (!bucket) {
+                    bucket = { start: new Date(bucketStart).toISOString(), end: new Date(bucketStart + bucketMs).toISOString(), sampleCount: 0, firstRecordedAt: entry.recordedAt, lastRecordedAt: entry.recordedAt, metrics: new Map() };
+                    bucketMap.set(bucketStart, bucket);
+                }
+                bucket.sampleCount++; bucket.lastRecordedAt = entry.recordedAt;
+                for (const [key, value] of sampleMetrics) {
+                    const metric = bucket.metrics.get(key) ?? { count: 0, total: 0, min: value.min, max: value.max, first: value.latest, last: value.latest };
+                    metric.count += value.count; metric.total += value.total; metric.min = Math.min(metric.min, value.min); metric.max = Math.max(metric.max, value.max); metric.last = value.latest;
+                    bucket.metrics.set(key, metric);
+                }
+                samples.push({ sequence: entry.sequence, recordedAt: entry.recordedAt, observedAt: entry.sample?.observedAt ?? null, instanceId: entry.sample?.instanceId ?? null, overallStatus: entry.sample?.overallStatus ?? 'unknown', intervalMs: entry.sample?.intervalMs ?? null, services: entry.sample?.services ?? [], resources: entry.sample?.resources ?? null });
                 if (samples.length > limit) samples.shift();
             }
-        } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-        } finally {
-            stream?.destroy();
-        }
-
+        } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+        finally { stream?.destroy(); }
+        const sortedBuckets = [...bucketMap.entries()].sort((a, b) => a[0] - b[0]);
+        const maxBuckets = 1000;
+        const visibleBuckets = sortedBuckets.slice(-maxBuckets);
         return {
-            integrity: {
-                status: totalSamples > 0 ? 'verified' : 'empty',
-                algorithm: 'SHA-256 hash chain',
-                hmac: signedSamples === totalSamples && totalSamples > 0 ? 'verified' : 'partial_or_not_configured',
-                signedSamples,
-                totalSamples,
-                firstRecordedAt,
-                lastRecordedAt,
-                lastSequence: expectedSequence,
-                lastHash: previousHash,
-            },
-            range: {
-                requested: requestedRange,
-                from: Number.isFinite(rangeStart) ? new Date(rangeStart).toISOString() : null,
-                to: new Date().toISOString(),
-                matchingSamples: rangeSamples,
-                firstRecordedAt: firstInRange,
-                lastRecordedAt: lastInRange,
-            },
-            pagination: {
-                returnedSamples: samples.length,
-                matchingSamples: rangeSamples,
-                limit,
-                truncated: rangeSamples > samples.length,
-            },
-            averages: Object.fromEntries([...aggregates.entries()].map(([key, value]) => [key, {
-                count: value.count,
-                average: Number((value.total / value.count).toFixed(2)),
-                min: value.min,
-                max: value.max,
-                latest: value.latest,
-            }])),
+            integrity: { status: totalSamples > 0 ? 'verified' : 'empty', algorithm: 'SHA-256 hash chain', hmac: signedSamples === totalSamples && totalSamples > 0 ? 'verified' : 'partial_or_not_configured', signedSamples, totalSamples, firstRecordedAt, lastRecordedAt, lastSequence: expectedSequence, lastHash: previousHash },
+            range: { requested: requestedRange, from: Number.isFinite(rangeStart) ? new Date(rangeStart).toISOString() : null, to: new Date().toISOString(), matchingSamples: rangeSamples, firstRecordedAt: firstInRange, lastRecordedAt: lastInRange },
+            resolution: { bucket: requestedBucket, bucketMs, totalBuckets: sortedBuckets.length, returnedBuckets: visibleBuckets.length, maxBuckets, truncated: sortedBuckets.length > visibleBuckets.length },
+            pagination: { returnedSamples: samples.length, matchingSamples: rangeSamples, limit, maxLimit: 2000, truncated: rangeSamples > samples.length },
+            metricPriority: ['resources.host.cpuPercent', 'resources.host.memoryUsagePercent', 'resources.container.memoryUsagePercent', 'resources.disk.usagePercent', 'resources.process.eventLoopLagMs', 'services.mongodb.latencyMs', 'services.redis.latencyMs', 'services.smtp.latencyMs'],
+            averages: Object.fromEntries([...aggregates.entries()].map(([key, value]) => [key, { count: value.count, average: Number((value.total / value.count).toFixed(2)), min: value.min, max: value.max, latest: value.latest }])),
+            buckets: visibleBuckets.map(([timestamp, bucket]) => ({ start: bucket.start, end: bucket.end, sampleCount: bucket.sampleCount, firstRecordedAt: bucket.firstRecordedAt, lastRecordedAt: bucket.lastRecordedAt, metrics: Object.fromEntries([...bucket.metrics.entries()].map(([key, value]) => [key, { count: value.count, average: Number((value.total / value.count).toFixed(2)), min: value.min, max: value.max, first: value.first, last: value.last }])) })),
             samples,
         };
     }

@@ -6,6 +6,7 @@ import type { Connection } from 'mongoose';
 import { Redis } from 'ioredis';
 import nodemailer from 'nodemailer';
 import { statfs, readFile } from 'node:fs/promises';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import os from 'node:os';
 import { StructuredLogService } from './StructuredLog.service.js';
 
@@ -69,7 +70,7 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
     private readonly degradedCpuPercent: number;
     private readonly outageCpuPercent: number;
     private lastExternalCheckAt = 0;
-    private eventLoopLagMs = 0;
+    private readonly eventLoopDelay = monitorEventLoopDelay({ resolution: 20 });
 
     constructor(
         private readonly config: ConfigService,
@@ -88,6 +89,7 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
     }
 
     onModuleInit(): void {
+        this.eventLoopDelay.enable();
         void this.checkAll();
         this.timer = setInterval(() => void this.checkAll(), this.intervalMs);
         this.timer.unref?.();
@@ -95,6 +97,7 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
 
     onModuleDestroy(): void {
         if (this.timer) clearInterval(this.timer);
+        this.eventLoopDelay.disable();
     }
 
     private classify(usage: number, degraded: number, outage: number): ServiceState {
@@ -179,7 +182,7 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
                 heapUsedBytes: usage.heapUsed,
                 heapTotalBytes: usage.heapTotal,
                 uptimeSeconds: process.uptime(),
-                eventLoopLagMs: this.eventLoopLagMs,
+                eventLoopLagMs: Number((this.eventLoopDelay.max / 1e6).toFixed(2)),
             },
             ...(container ? { container } : {}),
             disk: {
@@ -302,12 +305,9 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
     async checkAll(): Promise<void> {
         if (this.checking) return;
         this.checking = true;
-        const loopStartedAt = performance.now();
         try {
             const metrics = await this.sampleResources();
             this.latestMetrics = metrics;
-            const loopDelay = performance.now() - loopStartedAt;
-            this.eventLoopLagMs = Number(Math.max(0, loopDelay - 1).toFixed(2));
 
             await Promise.all([
                 this.measure('mongodb', async () => {
@@ -351,6 +351,7 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
                 }))] : []),
             ]);
             await this.checkExternalServices();
+            this.eventLoopDelay.reset();
             const sample = {
                 schemaVersion: 1,
                 observedAt: new Date().toISOString(),

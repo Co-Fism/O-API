@@ -625,8 +625,10 @@ class UserService {
         if (user.getPassword()) throw new ConflictException('This account already has a password.');
         if (!user.canLogin()) throw new ForbiddenException('Inactive accounts cannot set a password.');
 
-        await this.consumePurposeOtp('password_setup', dto.requestId, userId, userId, dto.code);
+        // Validate and hash the new password before consuming the OTP.
+        // Weak passwords must not burn a valid verification code.
         await user.setInitialPassword(dto.newPassword);
+        await this.consumePurposeOtp('password_setup', dto.requestId, userId, userId, dto.code);
         await this.revokeUserSessions(userId, 'Initial account password configured', userId);
         await this.userRepository.save(user);
         this.publishEvents(user);

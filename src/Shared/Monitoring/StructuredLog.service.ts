@@ -82,8 +82,11 @@ export class StructuredLogService {
     ) {
         const configuredPrefix = this.config.get<string>('INFRA_MONITORING_REDIS_PREFIX') ?? 'o-api';
         const prefix = configuredPrefix.replace(/[^a-zA-Z0-9:_-]/g, '-').replace(/-+/g, '-').slice(0, 80) || 'o-api';
-        this.monitoringLockKey = `${prefix}:{monitoring-evidence}:lock`;
-        this.monitoringFenceKey = `${prefix}:{monitoring-evidence}:fence`;
+        // Preserve the pre-stream lock names so old and new replicas coordinate
+        // during a rolling deployment. Redis Cluster is not supported by the
+        // existing lock protocol because its legacy lock/fence keys are untagged.
+        this.monitoringLockKey = prefix === 'o-api' ? 'o-api:monitoring:evidence:lock' : `${prefix}:monitoring:evidence:lock`;
+        this.monitoringFenceKey = prefix === 'o-api' ? 'o-api:monitoring:evidence:fence' : `${prefix}:monitoring:evidence:fence`;
         this.monitoringStreamKey = `${prefix}:{monitoring-evidence}:stream`;
         this.monitoringSequenceKey = `${prefix}:{monitoring-evidence}:sequence`;
         this.monitoringHashKey = `${prefix}:{monitoring-evidence}:hash`;

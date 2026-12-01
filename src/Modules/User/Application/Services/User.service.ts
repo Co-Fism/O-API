@@ -535,7 +535,7 @@ class UserService {
     }
 
     // profile
-    async changeEmail(userId: string, dto: ChangeEmailDto): Promise<UserResponseDto> {
+    async changeEmail(userId: string, dto: ChangeEmailDto): Promise<{ message: string; accessToken: string; user: UserResponseDto }> {
         const user = await this.userRepository.findById(UserId.createFromPlain(userId));
         if (!user) throw new UserNotFoundException(userId);
 
@@ -568,7 +568,20 @@ class UserService {
         await this.revokeUserSessions(userId, 'Account email changed', userId);
         await this.userRepository.save(user);
         this.publishEvents(user);
-        return UserResponseMapper.toResponse(user);
+
+        const userIdValue = user.getId().toString();
+        const accessToken = await this.jwtService.signAsync({
+            sub: userIdValue,
+            role: user.getRole().getValue(),
+            jti: randomUUID(),
+            ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
+        });
+
+        return {
+            message: 'Email updated successfully.',
+            accessToken,
+            user: UserResponseMapper.toResponse(user),
+        };
     }
 
     // Send a purpose-bound code to the new email. This code cannot be used for login or password setup.

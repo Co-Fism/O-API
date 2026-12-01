@@ -32,7 +32,7 @@ Sentry.init({
                 event.request.headers = redactSensitiveData(event.request.headers) as typeof event.request.headers;
             }
             if (event.request.data !== undefined) {
-                event.request.data = redactSensitiveData(event.request.data);
+                event.request.data = redactSensitiveData(event.request.data) as typeof event.request.data;
             }
             delete event.request.cookies;
             delete event.request.query_string;

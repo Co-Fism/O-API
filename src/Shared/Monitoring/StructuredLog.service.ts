@@ -247,15 +247,31 @@ export class StructuredLogService {
      * Aggregates only operational numeric measurements; identifiers and chain
      * metadata are never included in the numeric summaries.
      */
-    async getMonitoringEvidence(requestedLimit = 1000) {
+    async getMonitoringEvidence(requestedLimit = 1000, requestedRange = '24h') {
         await this.initialize();
         const limit = Math.max(1, Math.min(10000, Math.floor(requestedLimit) || 1000));
+        const rangeDurations: Record<string, number> = {
+            '1h': 60 * 60 * 1000,
+            '6h': 6 * 60 * 60 * 1000,
+            '12h': 12 * 60 * 60 * 1000,
+            '24h': 24 * 60 * 60 * 1000,
+            '7d': 7 * 24 * 60 * 60 * 1000,
+            '30d': 30 * 24 * 60 * 60 * 1000,
+            '90d': 90 * 24 * 60 * 60 * 1000,
+        };
+        if (requestedRange !== 'all' && !rangeDurations[requestedRange]) {
+            throw new Error('range must be one of: 1h, 6h, 12h, 24h, 7d, 30d, 90d, all');
+        }
+        const rangeStart = requestedRange === 'all' ? Number.NEGATIVE_INFINITY : Date.now() - rangeDurations[requestedRange];
         const aggregates = new Map<string, { count: number; total: number; min: number; max: number; latest: number }>();
         const samples: Array<Record<string, unknown>> = [];
         let totalSamples = 0;
+        let rangeSamples = 0;
         let signedSamples = 0;
         let firstRecordedAt: string | null = null;
         let lastRecordedAt: string | null = null;
+        let firstInRange: string | null = null;
+        let lastInRange: string | null = null;
         let previousHash = '0'.repeat(64);
         let expectedSequence = 0;
         const hmacSecret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');
@@ -319,6 +335,12 @@ export class StructuredLogService {
                 totalSamples += 1;
                 firstRecordedAt ??= entry.recordedAt;
                 lastRecordedAt = entry.recordedAt;
+
+                const recordedAtMs = Date.parse(entry.recordedAt);
+                if (!Number.isFinite(recordedAtMs) || recordedAtMs < rangeStart) continue;
+                rangeSamples += 1;
+                firstInRange ??= entry.recordedAt;
+                lastInRange = entry.recordedAt;
                 addNumbers(entry.sample?.resources, 'resources');
                 addNumbers(entry.sample?.services, 'services');
                 samples.push({
@@ -341,7 +363,7 @@ export class StructuredLogService {
 
         return {
             integrity: {
-                status: 'verified',
+                status: totalSamples > 0 ? 'verified' : 'empty',
                 algorithm: 'SHA-256 hash chain',
                 hmac: signedSamples === totalSamples && totalSamples > 0 ? 'verified' : 'partial_or_not_configured',
                 signedSamples,
@@ -351,11 +373,19 @@ export class StructuredLogService {
                 lastSequence: expectedSequence,
                 lastHash: previousHash,
             },
+            range: {
+                requested: requestedRange,
+                from: Number.isFinite(rangeStart) ? new Date(rangeStart).toISOString() : null,
+                to: new Date().toISOString(),
+                matchingSamples: rangeSamples,
+                firstRecordedAt: firstInRange,
+                lastRecordedAt: lastInRange,
+            },
             pagination: {
                 returnedSamples: samples.length,
-                totalSamples,
+                matchingSamples: rangeSamples,
                 limit,
-                truncated: totalSamples > samples.length,
+                truncated: rangeSamples > samples.length,
             },
             averages: Object.fromEntries([...aggregates.entries()].map(([key, value]) => [key, {
                 count: value.count,

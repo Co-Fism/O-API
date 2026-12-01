@@ -6,24 +6,29 @@ Email OTP registration now creates users without a phone number. The application
 
 Configure `OTP_HASH_SECRET` as a high-entropy secret (at least 32 random bytes, stored in the deployment secret manager). The implementation falls back to the existing `JWT_SECRET` only when `OTP_HASH_SECRET` is absent; using a dedicated secret is recommended.
 
-## Email delivery with Brevo SMTP
+## Email delivery with SMTP
 
-For local development, `NOTIFICATION_PROVIDER=mock` keeps the mock notification adapter enabled. Production startup rejects this setting and requires `NOTIFICATION_PROVIDER=brevo-smtp`.
+For local development, `NOTIFICATION_PROVIDER=mock` keeps the mock notification adapter enabled. Production requires `NOTIFICATION_PROVIDER=smtp` and valid SMTP credentials.
 
-Create a Brevo account, verify the sender/domain you intend to use, and generate SMTP credentials from the Brevo SMTP settings page. Use the SMTP login and SMTP key shown by Brevo; the SMTP key is not the Brevo API key.
+The application uses a generic SMTP transport, so it can work with Gmail or another SMTP relay. For a personal Gmail account:
 
-Configure these environment variables in the deployment secret manager (do not commit real credentials):
+1. Enable Google 2-Step Verification.
+2. Create an App Password for this application from the Google Account security settings.
+3. Use the 16-character App Password as `SMTP_PASS`; never use your regular Google password.
+4. Use the same Gmail address for `SMTP_USER` and `SMTP_FROM_EMAIL`.
+
+Example Gmail configuration (store real values in the deployment secret manager; do not commit credentials):
 
 | Variable | Value |
 | --- | --- |
-| `NOTIFICATION_PROVIDER` | `brevo-smtp` |
-| `SMTP_HOST` | `smtp-relay.brevo.com` |
+| `NOTIFICATION_PROVIDER` | `smtp` |
+| `SMTP_HOST` | `smtp.gmail.com` |
 | `SMTP_PORT` | `587` |
 | `SMTP_SECURE` | `false` |
 | `SMTP_REQUIRE_TLS` | `true` |
-| `SMTP_USER` | Brevo SMTP login |
-| `SMTP_PASS` | Brevo SMTP key |
-| `SMTP_FROM_EMAIL` | Verified sender email address |
+| `SMTP_USER` | Full Gmail address |
+| `SMTP_PASS` | Google App Password (16 characters) |
+| `SMTP_FROM_EMAIL` | Same Gmail address |
 | `SMTP_FROM_NAME` | Sender display name, e.g. `O-API` |
 
 Port 587 uses STARTTLS. Port 465 can be used with `SMTP_SECURE=true`. The transport enforces TLS 1.2 or newer and uses bounded connection, greeting, and socket timeouts. Never log SMTP credentials or OTP/message content.

@@ -14,18 +14,18 @@ class NotificationService {
     async sendEmail(to: string, subject: string, body: string): Promise<void> {
         try {
             await this.provider.sendEmail(to, subject, body);
-            this.logger.log(`[${NotificationChannel.EMAIL}] Sent to ${to}`);
-        } catch (error:any) {
-            this.logger.error(`[${NotificationChannel.EMAIL}] Failed to send to ${to}`, error.stack);
+            this.logger.log(`[${NotificationChannel.EMAIL}] Message delivered to provider.`);
+        } catch {
+            this.logger.error(`[${NotificationChannel.EMAIL}] Delivery failed.`);
         }
     }
 
     async sendSms(to: string, message: string): Promise<void> {
         try {
             await this.provider.sendSms(to, message);
-            this.logger.log(`[${NotificationChannel.SMS}] Sent to ${to}`);
-        } catch (error:any) {
-            this.logger.error(`[${NotificationChannel.SMS}] Failed to send to ${to}`, error.stack);
+            this.logger.log(`[${NotificationChannel.SMS}] Message delivered to provider.`);
+        } catch {
+            this.logger.error(`[${NotificationChannel.SMS}] Delivery failed.`);
         }
     }
 
@@ -33,9 +33,9 @@ class NotificationService {
     async sendEmailStrict(to: string, subject: string, body: string): Promise<void> {
         try {
             await this.provider.sendEmail(to, subject, body);
-            this.logger.log(`[${NotificationChannel.EMAIL}] Security code sent to ${to}`);
-        } catch (error: any) {
-            this.logger.error(`[${NotificationChannel.EMAIL}] Security code delivery failed to ${to}`, error?.stack);
+            this.logger.log(`[${NotificationChannel.EMAIL}] Security message delivered to provider.`);
+        } catch (error) {
+            this.logger.error(`[${NotificationChannel.EMAIL}] Security message delivery failed.`);
             throw error;
         }
     }
@@ -43,11 +43,11 @@ class NotificationService {
     async sendSmsStrict(to: string, message: string): Promise<void> {
         try {
             await this.provider.sendSms(to, message);
-            this.logger.log(`[${NotificationChannel.SMS}] Security code sent to ${to}`);
-        } catch (error: any) {
-            this.logger.error(`[${NotificationChannel.SMS}] Security code delivery failed to ${to}`, error?.stack);
+            this.logger.log(`[${NotificationChannel.SMS}] Security message delivered to provider.`);
+        } catch (error) {
+            this.logger.error(`[${NotificationChannel.SMS}] Security message delivery failed.`);
             throw error;
         }
     }
 }
-export{NotificationService}
+export { NotificationService };

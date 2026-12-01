@@ -295,11 +295,6 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
         await this.measure('sms_provider', async () => ({
             name: 'sms_provider', status: 'not_configured', message: 'SMS delivery currently uses a mock adapter',
         }));
-        await this.measure('sentry', async () => ({
-            name: 'sentry',
-            status: this.config.get<string>('SENTRY_DSN') ? 'operational' : 'not_configured',
-            message: this.config.get<string>('SENTRY_DSN') ? 'DSN configured; delivery is not independently verified' : 'Sentry DSN is not configured',
-        }));
     }
 
     async checkAll(): Promise<void> {

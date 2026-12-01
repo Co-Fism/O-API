@@ -6,7 +6,7 @@ import { appendFile, mkdir, open, readFile, rename, rm, stat, writeFile } from '
 import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 import path from 'node:path';
-import type Redis from 'ioredis';
+import { Redis } from 'ioredis';
 import { RequestContextService } from './RequestContext.service.js';
 
 type LogLevel = 'info' | 'warn' | 'error' | 'debug';
@@ -71,7 +71,7 @@ export class StructuredLogService {
         private readonly requestContext: RequestContextService,
         private readonly config: ConfigService,
         @Inject('REDIS_CLIENT') private readonly redis: Redis,
-    ) {}
+    ) { }
 
     /**
      * Redis-backed distributed lock with a monotonically increasing fencing token.
@@ -138,7 +138,7 @@ export class StructuredLogService {
             try {
                 await this.redis.eval(releaseScript, 1, lockKey, token);
             } finally {
-                this.activeMonitoringLockToken = undefined;
+                delete this.activeMonitoringLockToken
                 this.activeMonitoringFence = 0;
             }
         }
@@ -424,7 +424,7 @@ export class StructuredLogService {
                     const expectedCheckpointBuffer = expectedCheckpointSignature ? Buffer.from(expectedCheckpointSignature, 'hex') : Buffer.alloc(0);
                     const signatureValid = secret
                         ? actualCheckpointSignature.length === expectedCheckpointBuffer.length
-                            && timingSafeEqual(actualCheckpointSignature, expectedCheckpointBuffer)
+                        && timingSafeEqual(actualCheckpointSignature, expectedCheckpointBuffer)
                         : saved.signature === undefined;
                     if (saved.checksum === checksum && signatureValid && Number.isSafeInteger(saved.evidenceSize)
                         && saved.evidenceSize >= 0 && Number.isSafeInteger(saved.sequence) && saved.sequence >= 0
@@ -603,55 +603,55 @@ export class StructuredLogService {
                 }
                 const lines = createInterface({ input: indexStream, crlfDelay: Infinity });
                 for await (const line of lines) {
-                if (!line.trim()) continue;
-                let entry: { schemaVersion: number; sequence: number; previousHash: string; recordedAt: string; sample: Record<string, unknown>; hash: string; signature?: string };
-                try { entry = JSON.parse(line); } catch { throw new Error('Monitoring evidence contains an invalid JSON record'); }
-                const { hash, signature, ...unsigned } = entry;
-                const calculated = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
-                if (entry.schemaVersion !== 1 || hash !== calculated)
-                    throw new Error('Monitoring evidence indexed record hash verification failed');
-                verifiedIndexedRecords++;
-                if (signature) {
-                    if (!hmacSecret) throw new Error('Evidence HMAC secret is required to verify signed records');
-                    const expectedSignature = createHmac('sha256', hmacSecret).update(hash).digest('hex');
-                    const actual = Buffer.from(signature, 'hex'), expected = Buffer.from(expectedSignature, 'hex');
-                    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) throw new Error('Monitoring evidence signature verification failed');
-                    signedSamples++;
-                }
-                totalSamples++;
-                firstRecordedAt ??= entry.recordedAt; lastRecordedAt = entry.recordedAt;
-                const timestamp = Date.parse(entry.recordedAt);
-                if (!Number.isFinite(timestamp) || timestamp < rangeStart) continue;
-                rangeSamples++; firstInRange ??= entry.recordedAt; lastInRange = entry.recordedAt;
-                const sampleMetrics = new Map<string, { count: number; total: number; min: number; max: number; latest: number }>();
-                addNumbers(entry.sample?.resources, 'resources', sampleMetrics);
-                if (Array.isArray(entry.sample?.services)) {
-                    for (const service of entry.sample.services as Array<Record<string, unknown>>) {
-                        const serviceName = typeof service.name === 'string' ? service.name : 'unknown';
-                        addNumbers(service, `services.${serviceName}`, sampleMetrics);
+                    if (!line.trim()) continue;
+                    let entry: { schemaVersion: number; sequence: number; previousHash: string; recordedAt: string; sample: Record<string, unknown>; hash: string; signature?: string };
+                    try { entry = JSON.parse(line); } catch { throw new Error('Monitoring evidence contains an invalid JSON record'); }
+                    const { hash, signature, ...unsigned } = entry;
+                    const calculated = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
+                    if (entry.schemaVersion !== 1 || hash !== calculated)
+                        throw new Error('Monitoring evidence indexed record hash verification failed');
+                    verifiedIndexedRecords++;
+                    if (signature) {
+                        if (!hmacSecret) throw new Error('Evidence HMAC secret is required to verify signed records');
+                        const expectedSignature = createHmac('sha256', hmacSecret).update(hash).digest('hex');
+                        const actual = Buffer.from(signature, 'hex'), expected = Buffer.from(expectedSignature, 'hex');
+                        if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) throw new Error('Monitoring evidence signature verification failed');
+                        signedSamples++;
                     }
-                }
-                for (const [key, value] of sampleMetrics) {
-                    const aggregate = aggregates.get(key) ?? { ...value };
-                    if (aggregates.has(key)) { aggregate.count += value.count; aggregate.total += value.total; aggregate.min = Math.min(aggregate.min, value.min); aggregate.max = Math.max(aggregate.max, value.max); aggregate.latest = value.latest; }
-                    aggregates.set(key, aggregate);
-                }
-                const bucketStart = Math.floor(timestamp / bucketMs) * bucketMs;
-                let bucket = bucketMap.get(bucketStart);
-                if (!bucket) {
-                    bucket = { start: new Date(bucketStart).toISOString(), end: new Date(bucketStart + bucketMs).toISOString(), sampleCount: 0, firstRecordedAt: entry.recordedAt, lastRecordedAt: entry.recordedAt, metrics: new Map() };
-                    bucketMap.set(bucketStart, bucket);
-                }
-                bucket.sampleCount++; bucket.lastRecordedAt = entry.recordedAt;
-                for (const [key, value] of sampleMetrics) {
-                    const metric = bucket.metrics.get(key) ?? { count: 0, total: 0, min: value.min, max: value.max, first: value.latest, last: value.latest };
-                    metric.count += value.count; metric.total += value.total; metric.min = Math.min(metric.min, value.min); metric.max = Math.max(metric.max, value.max); metric.last = value.latest;
-                    bucket.metrics.set(key, metric);
-                }
-                if (includeSamples) {
-                    samples.push({ sequence: entry.sequence, recordedAt: entry.recordedAt, observedAt: entry.sample?.observedAt ?? null, overallStatus: entry.sample?.overallStatus ?? 'unknown', intervalMs: entry.sample?.intervalMs ?? null, services: entry.sample?.services ?? [], resources: entry.sample?.resources ?? null });
-                    if (samples.length > limit) samples.shift();
-                }
+                    totalSamples++;
+                    firstRecordedAt ??= entry.recordedAt; lastRecordedAt = entry.recordedAt;
+                    const timestamp = Date.parse(entry.recordedAt);
+                    if (!Number.isFinite(timestamp) || timestamp < rangeStart) continue;
+                    rangeSamples++; firstInRange ??= entry.recordedAt; lastInRange = entry.recordedAt;
+                    const sampleMetrics = new Map<string, { count: number; total: number; min: number; max: number; latest: number }>();
+                    addNumbers(entry.sample?.resources, 'resources', sampleMetrics);
+                    if (Array.isArray(entry.sample?.services)) {
+                        for (const service of entry.sample.services as Array<Record<string, unknown>>) {
+                            const serviceName = typeof service.name === 'string' ? service.name : 'unknown';
+                            addNumbers(service, `services.${serviceName}`, sampleMetrics);
+                        }
+                    }
+                    for (const [key, value] of sampleMetrics) {
+                        const aggregate = aggregates.get(key) ?? { ...value };
+                        if (aggregates.has(key)) { aggregate.count += value.count; aggregate.total += value.total; aggregate.min = Math.min(aggregate.min, value.min); aggregate.max = Math.max(aggregate.max, value.max); aggregate.latest = value.latest; }
+                        aggregates.set(key, aggregate);
+                    }
+                    const bucketStart = Math.floor(timestamp / bucketMs) * bucketMs;
+                    let bucket = bucketMap.get(bucketStart);
+                    if (!bucket) {
+                        bucket = { start: new Date(bucketStart).toISOString(), end: new Date(bucketStart + bucketMs).toISOString(), sampleCount: 0, firstRecordedAt: entry.recordedAt, lastRecordedAt: entry.recordedAt, metrics: new Map() };
+                        bucketMap.set(bucketStart, bucket);
+                    }
+                    bucket.sampleCount++; bucket.lastRecordedAt = entry.recordedAt;
+                    for (const [key, value] of sampleMetrics) {
+                        const metric = bucket.metrics.get(key) ?? { count: 0, total: 0, min: value.min, max: value.max, first: value.latest, last: value.latest };
+                        metric.count += value.count; metric.total += value.total; metric.min = Math.min(metric.min, value.min); metric.max = Math.max(metric.max, value.max); metric.last = value.latest;
+                        bucket.metrics.set(key, metric);
+                    }
+                    if (includeSamples) {
+                        samples.push({ sequence: entry.sequence, recordedAt: entry.recordedAt, observedAt: entry.sample?.observedAt ?? null, overallStatus: entry.sample?.overallStatus ?? 'unknown', intervalMs: entry.sample?.intervalMs ?? null, services: entry.sample?.services ?? [], resources: entry.sample?.resources ?? null });
+                        if (samples.length > limit) samples.shift();
+                    }
                 }
                 indexStream?.destroy();
             }

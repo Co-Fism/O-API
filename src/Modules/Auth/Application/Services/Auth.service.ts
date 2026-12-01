@@ -1,4 +1,4 @@
-import {  HttpException, HttpStatus, Inject, Injectable, UnauthorizedException } from '@nestjs/common';
+import {  Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import { randomInt, randomUUID } from 'node:crypto';
 import { RevocableJwtPayload, TokenRevocationService } from '../../../../Shared/Security/TokenRevocation.service.js';
 import { AccountSecurityLogger } from '../../../../Shared/Security/AccountSecurityLogger.service.js';

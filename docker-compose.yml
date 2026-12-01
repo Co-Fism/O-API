@@ -26,6 +26,7 @@ services:
     environment:
       # Local development settings
       - NODE_ENV=development
+      - OTP_HASH_SECRET=${OTP_HASH_SECRET:?Set OTP_HASH_SECRET in .env}
       - OTP_MOCK_ENABLED=true
       - PORT=3000
       # database

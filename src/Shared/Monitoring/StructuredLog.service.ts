@@ -92,7 +92,7 @@ export class StructuredLogService {
         await appendFile(path.join(this.directory, FILES[category]), line + '\n', { encoding: 'utf8' });
 
         const method = level === 'info' ? 'log' : level;
-        const logMethod = this.logger[method] as (obj: object, msg: string) => void;
+        const logMethod = (this.logger as unknown as Record<string, (obj: object, msg: string) => void>)[method];
         logMethod.call(this.logger, record, message);
     }
 

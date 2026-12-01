@@ -2,6 +2,9 @@ import Redis from 'ioredis';
 import { StructuredLogService } from '../src/Shared/Monitoring/StructuredLog.service.ts';
 
 const [mode, sampleOwner] = process.argv.slice(2);
+const workdir = process.env.MONITORING_TEST_WORKDIR;
+if (!workdir) throw new Error('MONITORING_TEST_WORKDIR is required');
+process.chdir(workdir);
 const redis = new Redis(process.env.REDIS_URL);
 const config = {
     get(key) {

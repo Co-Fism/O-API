@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { appendFile, mkdir } from 'node:fs/promises';
+import { writeFile, mkdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
@@ -61,6 +61,7 @@ export function summarizeStage(samples, elapsedMs, concurrency) {
         successRate: rate(successful),
         throttledRequests: throttled,
         throttledRate: rate(throttled),
+        redirectRequests: redirects,
         clientErrorRequests: clientErrors,
         serverErrorRequests: serverErrors,
         networkErrorRequests: networkErrors,
@@ -144,6 +145,7 @@ async function main() {
     if (parsedBase.username || parsedBase.password) throw new Error('Do not put credentials in STRESS_BASE_URL; use STRESS_AUTHORIZATION');
     const paths = parsePaths(process.env.STRESS_TEST_PATHS);
     const maxConcurrency = parsePositiveInteger(process.env.STRESS_MAX_CONCURRENCY, 'STRESS_MAX_CONCURRENCY', 100);
+    if (maxConcurrency > 200) throw new Error('STRESS_MAX_CONCURRENCY cannot exceed the hard safety ceiling of 200');
     const stageValues = (process.env.STRESS_STAGES ?? '10,25,50,100').split(',').map((value) => parsePositiveInteger(value.trim(), 'STRESS_STAGES item', 1));
     if (stageValues.some((value, index) => value > maxConcurrency || (index > 0 && value <= stageValues[index - 1]))) {
         throw new Error('STRESS_STAGES must be strictly increasing and not exceed STRESS_MAX_CONCURRENCY');

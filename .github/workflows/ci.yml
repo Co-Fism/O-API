@@ -6,7 +6,7 @@ concurrency:
 
 on:
   push:
-    branches: ["main", "UpMaster","Module/AdvancedUserModule","Monitoring/HardeningPhaseOne"]
+    branches: ["main", "UpMaster","Module/AdvancedUserModule","Monitoring/HardeningPhaseOne","Monitoring/PhaseTwo-Reliability"]
 
   pull_request:
     branches: ["main", "UpMaster","Module/AdvancedUserModule"]

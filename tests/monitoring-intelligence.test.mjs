@@ -39,3 +39,36 @@ test('error analysis separates error categories and groups recurring events', as
 test('rejects unsupported time ranges', async () => {
     await assert.rejects(() => createService().overview('2y'), /range must be one of/);
 });
+
+
+import { MonitoringAIService } from '../src/Modules/Bots/MI/Application/Services/MonitoringAI.service.ts';
+
+test('AI provider failure preserves local intelligence response', async () => {
+    const local = {
+        overview: async () => ({ recordsAnalyzed: 4, categories: { slow: 2 }, endpoints: [], errors: { count: 1 }, slowOperations: { count: 2 } }),
+        errors: async () => ({ count: 1, byEvent: [], byCategory: [] }),
+        slowOperations: async () => ({ count: 2, latency: { p95Ms: 40 }, groups: [] }),
+    };
+    const provider = {
+        isAvailable: () => true,
+        analyze: async () => { throw new Error('provider unavailable'); },
+    };
+    const result = await new MonitoringAIService(local, provider).analyze('24h');
+    assert.equal(result.mode, 'local');
+    assert.equal(result.externalAI.status, 'failed_using_local_analysis');
+    assert.equal(result.overview.recordsAnalyzed, 4);
+    assert.equal(result.aiAnalysis, null);
+});
+
+test('AI disabled or unconfigured returns local analysis without a network call', async () => {
+    let calls = 0;
+    const local = {
+        overview: async () => ({ recordsAnalyzed: 1, categories: {}, endpoints: [], errors: {}, slowOperations: {} }),
+        errors: async () => ({ count: 0, byEvent: [], byCategory: [] }),
+        slowOperations: async () => ({ count: 0, latency: {}, groups: [] }),
+    };
+    const provider = { isAvailable: () => false, analyze: async () => { calls++; throw new Error('must not run'); } };
+    const result = await new MonitoringAIService(local, provider).analyze('1h');
+    assert.equal(result.externalAI.status, 'unavailable_using_local_analysis');
+    assert.equal(calls, 0);
+});

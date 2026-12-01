@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Logger } from 'nestjs-pino';
-import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 type LogLevel = 'info' | 'warn' | 'error' | 'debug';
@@ -47,8 +47,8 @@ export class StructuredLogService {
             this.initialization = (async () => {
                 await mkdir(this.directory, { recursive: true });
                 try {
-                    const saved = JSON.parse(await readFile(this.slowStatsPath, 'utf8')) as Record<string, SlowGroup>;
-                    for (const [key, value] of Object.entries(saved)) this.slowGroups.set(key, value);
+                    const saved = JSON.parse(await readFile(this.slowStatsPath, 'utf8')) as { groups?: Record<string, SlowGroup> };
+                    for (const [key, value] of Object.entries(saved.groups ?? {})) this.slowGroups.set(key, value);
                 } catch {
                     // A missing or malformed summary is rebuilt from new observations.
                 }
@@ -115,6 +115,7 @@ export class StructuredLogService {
         );
         const snapshot = {
             updatedAt: new Date().toISOString(),
+            groups: summary,
             totals: {
                 operationGroups: this.slowGroups.size,
                 count: [...this.slowGroups.values()].reduce((sum, item) => sum + item.count, 0),
@@ -126,7 +127,6 @@ export class StructuredLogService {
         };
         const tempPath = this.slowStatsPath + '.tmp';
         await writeFile(tempPath, JSON.stringify(snapshot, null, 2), 'utf8');
-        const { rename } = await import('node:fs/promises');
         await rename(tempPath, this.slowStatsPath);
     }
 

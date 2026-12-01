@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Logger } from 'nestjs-pino';
-import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 type LogLevel = 'info' | 'warn' | 'error' | 'debug';
@@ -39,6 +39,9 @@ export class StructuredLogService {
     private initialized = false;
     private initialization?: Promise<void>;
     private statsWriteQueue: Promise<void> = Promise.resolve();
+    private readonly fileWriteQueues = new Map<string, Promise<void>>();
+    private readonly maxFileSizeBytes = 10 * 1024 * 1024;
+    private readonly rotatedFileCount = 3;
 
     constructor(private readonly logger: Logger) {}
 
@@ -94,8 +97,8 @@ export class StructuredLogService {
         // Terminal logging must never depend on filesystem availability.
         try {
             await this.initialize();
-            const line = JSON.stringify(record);
-            await appendFile(path.join(this.directory, FILES[category]), line + '\n', { encoding: 'utf8' });
+            const line = JSON.stringify(record) + '\n';
+            await this.appendRotating(FILES[category], line);
         } catch (error) {
             this.logger.error({
                 category: category.toUpperCase(),
@@ -103,6 +106,44 @@ export class StructuredLogService {
                 persistenceError: error instanceof Error ? error.message : 'unknown',
             }, 'Failed to persist categorized log');
         }
+    }
+
+    private async appendRotating(fileName: string, line: string): Promise<void> {
+        const filePath = path.join(this.directory, fileName);
+        const previous = this.fileWriteQueues.get(fileName) ?? Promise.resolve();
+        const current = previous.then(async () => {
+            let currentSize = 0;
+            try {
+                currentSize = (await stat(filePath)).size;
+            } catch {
+                // The log file has not been created yet.
+            }
+
+            if (currentSize + Buffer.byteLength(line, 'utf8') > this.maxFileSizeBytes) {
+                await rm(`${filePath}.${this.rotatedFileCount}`, { force: true });
+                for (let index = this.rotatedFileCount - 1; index >= 1; index -= 1) {
+                    try {
+                        await rename(`${filePath}.${index}`, `${filePath}.${index + 1}`);
+                    } catch {
+                        // Older rotation slots are optional.
+                    }
+                }
+                try {
+                    await rename(filePath, `${filePath}.1`);
+                } catch {
+                    // Another process may have rotated the file; append to a fresh file.
+                }
+            }
+
+            await appendFile(filePath, line, { encoding: 'utf8' });
+        });
+        this.fileWriteQueues.set(fileName, current.catch((error) => {
+            this.logger.error({
+                fileName,
+                persistenceError: error instanceof Error ? error.message : 'unknown',
+            }, 'Failed to append categorized log file');
+        }));
+        await this.fileWriteQueues.get(fileName);
     }
 
     async recordSlow(command: string, durationMs: number, thresholdMs: number, requestId?: string): Promise<void> {

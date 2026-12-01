@@ -370,7 +370,7 @@ export class StructuredLogService {
                             }
                         }
                         const hourKey = entry.recordedAt.slice(0, 13).replace(/[-T]/g, '');
-                        await appendFile(path.join(this.monitoringIndexDirectory, `${hourKey}.jsonl`), line + '\n', 'utf8');
+                        await this.appendMonitoringIndexRecord(path.join(this.monitoringIndexDirectory, `${hourKey}.jsonl`), line + '\n', entry.sequence, hash);
                         expectedSequence = entry.sequence;
                         previousHash = hash;
                         lastGoodSize += Buffer.byteLength(line, 'utf8') + 1;

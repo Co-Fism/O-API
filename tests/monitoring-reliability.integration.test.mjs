@@ -150,10 +150,13 @@ test('recovery: service resumes committing after Redis reconnects and never writ
         assert.equal(record.sequence, 1);
         assert.equal(await redis.get(service.monitoringSequenceKey), '1');
     } finally {
-        if (redis.status === 'end') await redis.connect();
-        const keys = await redis.keys(prefix + ':*');
-        if (keys.length) await redis.del(...keys);
-        await redis.quit();
+        // Use a fresh connection for cleanup: the tested client is deliberately
+        // disconnected during the outage scenario and must remain so until recovery.
+        const cleanupRedis = await connectRedis();
+        const keys = await cleanupRedis.keys(prefix + ':*');
+        if (keys.length) await cleanupRedis.del(...keys);
+        await cleanupRedis.quit();
+        redis.disconnect();
         await rm(root, { recursive: true, force: true });
     }
 });

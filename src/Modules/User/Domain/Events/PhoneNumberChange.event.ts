@@ -5,7 +5,7 @@ class PhoneNumberChangedEvent {
 
     constructor(
         public readonly userId: ObjectId,
-        public readonly oldPhonenumber: string,
+        public readonly oldPhonenumber: string | null,
         public readonly newPhonenumber: string,
     ) {
         this.occurredAt = new Date();

@@ -14,7 +14,7 @@ export class VerifyOtpDto {
     requestId!: string;
 
     // prop
-    @ApiProperty({ description: 'OTP Code', example: '123456' })
+    @ApiProperty({ description: 'Six-digit OTP delivered to the supplied identifier.', example: '123456' })
     @IsString()
     @IsNotEmpty()
     @Matches(/^\d{6}$/, { message: 'OTP code must contain exactly 6 digits.' })

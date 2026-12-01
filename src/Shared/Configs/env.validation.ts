@@ -32,6 +32,7 @@ const envSchema = z.object({
     MI_AI_API_KEY: z.string().min(1).optional(),
     MI_AI_MODEL: z.string().min(1).optional(),
     MI_AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(8000),
+    MI_AI_CIRCUIT_COOLDOWN_MS: z.coerce.number().int().min(10000).max(600000).default(60000),
     NOTIFICATION_PROVIDER: z.enum(['mock', 'smtp', 'brevo-smtp']).default('mock'),
     SMTP_HOST: z.string().optional(),
     SMTP_PORT: z.coerce.number().int().positive().default(587),

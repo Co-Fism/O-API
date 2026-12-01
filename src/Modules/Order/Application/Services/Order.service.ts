@@ -21,6 +21,7 @@ import { OrderPaidEvent } from '../../Domain/Events/OrderPaid.event.js'; // make
 import { IAddressRepository } from '../../../Address/Domain/Repositories/Address.repository.interface.js';
 import { CheckoutDto } from '../Dtos/Checkout.dto.js';
 import { IWalletRepository } from '../../../Wallet/Domain/Repositories/Wallet.repository.interface.js';
+import { StructuredLogService } from '../../../../Shared/Monitoring/StructuredLog.service.js';
 
 @Injectable()
 class OrderService {
@@ -39,6 +40,7 @@ class OrderService {
         private readonly walletRepository: IWalletRepository,
         private readonly paymentService: PaymentService,
         private readonly eventEmitter: EventEmitter2,
+        private readonly structuredLogs: StructuredLogService,
     ) { }
 
     // checkout
@@ -98,6 +100,9 @@ class OrderService {
             },
         });
         await this.orderRepository.save(order);
+        void this.structuredLogs.record('business', 'info', 'order.created', {
+            itemCount: orderItems.length,
+        }, 'Order created');
         cart.clearCart();
         await this.cartRepository.save(cart);
 
@@ -140,6 +145,9 @@ class OrderService {
         await this.walletRepository.save(wallet);
         order.markAsPaid();
         await this.orderRepository.save(order);
+        void this.structuredLogs.record('business', 'info', 'order.paid', {
+            paymentMethod: 'wallet',
+        }, 'Order paid');
 
         for (const item of order.getItems()) {
             const product = await this.productRepository.findById(ProductId.createFromPlain(item.productId));
@@ -227,6 +235,9 @@ class OrderService {
         }
 
         await this.orderRepository.save(order); // remove duplicate
+        void this.structuredLogs.record('business', 'info', 'order.status_changed', {
+            newStatus: order.getStatus(),
+        }, 'Order status changed');
 
         // fetch user
         const user = await this.userRepository.findById(UserId.createFromPlain(order.getUserId()));

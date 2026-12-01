@@ -1,11 +1,12 @@
 import { Module } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { MongooseModule } from '@nestjs/mongoose';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
 import { LoggerModule } from 'nestjs-pino';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
-import {  APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 
 // config
 import { validateEnv } from './Shared/Configs/env.validation.js';
@@ -24,9 +25,15 @@ import { ReviewModule } from './Modules/Reviews/Review.module.js';
 import { AddressModule } from './Modules/Address/Address.module.js';
 import { WalletModule } from './Modules/Wallet/Wallet.module.js';
 import { SupportModule } from './Modules/Support/Support.module.js';
+import { SentryModule } from '@sentry/nestjs/setup';
+import { MonitoringModule } from './Shared/Monitoring/Monitoring.module.js';
+import { RequestContextInterceptor } from './Shared/Monitoring/RequestContext.interceptor.js';
 
 @Module({
     imports: [
+        // Sentry NestJS instrumentation for request lifecycle and application spans
+        SentryModule.forRoot(),
+        MonitoringModule,
         // config
         ConfigModule.forRoot({
             isGlobal: true,
@@ -38,6 +45,8 @@ import { SupportModule } from './Modules/Support/Support.module.js';
             inject: [ConfigService],
             useFactory: (config: ConfigService) => ({
                 uri: config.getOrThrow<string>('MONGO_URI'),
+                // Enable MongoDB driver command events; payloads are never logged.
+                monitorCommands: true,
             }),
         }),
 
@@ -52,8 +61,43 @@ import { SupportModule } from './Modules/Support/Support.module.js';
                     },
                 },
                 level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
+                // Use a server-generated ID so clients cannot spoof request correlation.
+                genReqId: (req, res) => {
+                    const requestId = randomUUID();
+                    const traceId = randomUUID();
+                    (req as typeof req & { traceId?: string }).traceId = traceId;
+                    res.setHeader('X-Request-Id', requestId);
+                    res.setHeader('X-Trace-Id', traceId);
+                    return requestId;
+                },
+                // Keep request logs useful without recording query strings or credentials.
+                serializers: {
+                    req: (req) => {
+                        const route = (req as typeof req & { route?: { path?: string } }).route?.path;
+                        return {
+                            id: req.id,
+                            trace_id: (req as typeof req & { traceId?: string }).traceId,
+                            method: req.method,
+                            route: typeof route === 'string' ? route : 'unmatched',
+                        };
+                    },
+                    // Never serialize response headers (Set-Cookie and auth metadata).
+                    res: (res) => ({ statusCode: res.statusCode }),
+                },
                 redact: {
-                    paths: ['req.headers.authorization', 'req.body.password', 'req.body.currentPassword'],
+                    paths: [
+                        'req.headers.authorization',
+                        'req.headers.cookie',
+                        'req.headers.set-cookie',
+                        'req.headers.x-api-key',
+                        'req.body.password',
+                        'req.body.currentPassword',
+                        'req.body.token',
+                        'req.body.accessToken',
+                        'req.body.refreshToken',
+                        'req.body.otp',
+                        'req.body.code',
+                    ],
                     censor: '***HIDDEN***',
                 },
                 customProps: (_req, _res) => ({
@@ -113,6 +157,10 @@ import { SupportModule } from './Modules/Support/Support.module.js';
         {
             provide: APP_GUARD,
             useClass: ThrottlerGuard,
+        },
+        {
+            provide: APP_INTERCEPTOR,
+            useClass: RequestContextInterceptor,
         },
        
         

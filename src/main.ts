@@ -7,11 +7,13 @@ import { Logger } from 'nestjs-pino';
 import helmet from 'helmet';
 import compression from 'compression';
 import { json, urlencoded } from 'express';
-import { SentryGlobalFilter } from '@sentry/nestjs/setup';
+import { SentryExceptionFilter } from './Shared/Filters/SentryException.filter.js';
 import path from 'node:path';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { AppModule } from './app.module.js';
 import { DomainExceptionFilter } from './Shared/Filters/DomainException.filter.js';
+import { setupMongoPerformanceMonitoring } from './Shared/Monitoring/MongoPerformance.monitor.js';
+import { StructuredLogService } from './Shared/Monitoring/StructuredLog.service.js';
 
 async function bootstrap() {
     // app
@@ -19,6 +21,7 @@ async function bootstrap() {
 
     // config
     const configService = app.get(ConfigService);
+    setupMongoPerformanceMonitoring(app, configService.get<number>('MONGODB_SLOW_QUERY_THRESHOLD_MS') ?? 100);
     
     // port
     const port = configService.get<number>('PORT') || 3000;
@@ -63,12 +66,14 @@ async function bootstrap() {
             : '*',
         credentials: true,
         methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+        exposedHeaders: ['X-Request-Id', 'X-Trace-Id'],
     });
     //sentry
-    const { httpAdapter } = app.get(HttpAdapterHost);
-    app.useGlobalFilters(new SentryGlobalFilter(httpAdapter));
+    const httpAdapterHost = app.get(HttpAdapterHost);
+    const structuredLogs = app.get(StructuredLogService);
+    app.useGlobalFilters(new SentryExceptionFilter(httpAdapterHost, structuredLogs));
     // filters
-    app.useGlobalFilters(new DomainExceptionFilter());
+    app.useGlobalFilters(new DomainExceptionFilter(structuredLogs));
     //swaggerConfig
      const swaggerConfig = new DocumentBuilder()
         .setTitle('Shop API')

@@ -57,12 +57,12 @@ export class StructuredLogService {
     private readonly monitoringEvidencePath = path.join(this.directory, 'monitoring-evidence.jsonl');
     private readonly monitoringIndexDirectory = path.join(this.directory, 'monitoring-index');
     // All monitoring keys share a Redis Cluster hash tag so Lua scripts remain single-slot.
-    private readonly monitoringLockKey = 'o-api:{monitoring-evidence}:lock';
-    private readonly monitoringFenceKey = 'o-api:{monitoring-evidence}:fence';
-    private readonly monitoringStreamKey = 'o-api:{monitoring-evidence}:stream';
-    private readonly monitoringSequenceKey = 'o-api:{monitoring-evidence}:sequence';
-    private readonly monitoringHashKey = 'o-api:{monitoring-evidence}:hash';
-    private readonly monitoringProjectionCursorKey = 'o-api:{monitoring-evidence}:projection-cursor';
+    private readonly monitoringLockKey: string;
+    private readonly monitoringFenceKey: string;
+    private readonly monitoringStreamKey: string;
+    private readonly monitoringSequenceKey: string;
+    private readonly monitoringHashKey: string;
+    private readonly monitoringProjectionCursorKey: string;
     private readonly monitoringLockContext = new AsyncLocalStorage<{ token: string; fencingToken: number }>();
     private monitoringIndexReady = false;
     private monitoringIndexBuild?: Promise<void>;
@@ -80,6 +80,14 @@ export class StructuredLogService {
         private readonly config: ConfigService,
         @Inject('REDIS_CLIENT') private readonly redis: Redis,
     ) {
+        const configuredPrefix = this.config.get<string>('INFRA_MONITORING_REDIS_PREFIX') ?? 'o-api';
+        const prefix = configuredPrefix.replace(/[^a-zA-Z0-9:_-]/g, '-').replace(/-+/g, '-').slice(0, 80) || 'o-api';
+        this.monitoringLockKey = `${prefix}:{monitoring-evidence}:lock`;
+        this.monitoringFenceKey = `${prefix}:{monitoring-evidence}:fence`;
+        this.monitoringStreamKey = `${prefix}:{monitoring-evidence}:stream`;
+        this.monitoringSequenceKey = `${prefix}:{monitoring-evidence}:sequence`;
+        this.monitoringHashKey = `${prefix}:{monitoring-evidence}:hash`;
+        this.monitoringProjectionCursorKey = `${prefix}:{monitoring-evidence}:projection-cursor`;
         this.monitoringQueueCapacity = Math.max(1, Math.min(10_000,
             this.config.get<number>('INFRA_MONITOR_QUEUE_CAPACITY') ?? 100));
     }

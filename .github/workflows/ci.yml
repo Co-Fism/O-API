@@ -49,7 +49,10 @@ jobs:
       - name: Build project
         run: pnpm run build
 
-      - name: Test monitoring intelligence aggregation\n        run: pnpm run test:monitoring-intelligence\n\n      - name: Test distributed monitoring lock
+      - name: Test monitoring intelligence aggregation
+        run: pnpm run test:monitoring-intelligence
+
+      - name: Test distributed monitoring lock
         run: pnpm run test:monitoring-lock
 
       - name: Test monitoring fencing against real Redis

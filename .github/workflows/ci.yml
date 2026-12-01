@@ -54,3 +54,6 @@ jobs:
 
       - name: Test monitoring fencing against real Redis
         run: pnpm run test:monitoring-redis
+
+      - name: Test monitoring load and recovery reliability
+        run: pnpm run test:monitoring-reliability

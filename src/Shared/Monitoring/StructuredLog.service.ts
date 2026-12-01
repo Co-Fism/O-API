@@ -94,18 +94,13 @@ export class StructuredLogService {
         let acquired = false;
 
         while (!acquired) {
-            const result = await this.redis.set(lockKey, token, 'PX', leaseMs, 'NX');
-            if (result === 'OK') {
-                try {
-                    fencingToken = await this.redis.incr(fenceKey);
-                    acquired = true;
-                } catch (error) {
-                    await this.redis.eval(
-                        "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
-                        1, lockKey, token,
-                    );
-                    throw error;
-                }
+            // Lock acquisition and fencing generation must be one Redis transaction.
+            // A process can never own a lease without its corresponding generation.
+            const acquireScript = "if redis.call('set', KEYS[1], ARGV[1], 'PX', ARGV[2], 'NX') then return redis.call('incr', KEYS[2]) else return 0 end";
+            const acquiredFence = await this.redis.eval(acquireScript, 2, lockKey, fenceKey, token, String(leaseMs));
+            if (Number(acquiredFence) > 0) {
+                fencingToken = Number(acquiredFence);
+                acquired = true;
             } else {
                 if (Date.now() >= waitDeadline) {
                     throw new Error('Timed out waiting for the Redis monitoring evidence lock');
@@ -309,14 +304,7 @@ export class StructuredLogService {
                 sequence: this.monitoringSequence + 1,
                 previousHash: this.monitoringPreviousHash,
                 recordedAt: new Date().toISOString(),
-                sample: {
-                    ...sanitized,
-                    monitoringPersistence: {
-                        queueDepth: this.monitoringQueueDepth,
-                        queueCapacity: this.monitoringQueueCapacity,
-                        droppedSamples: this.monitoringDroppedSamples,
-                    },
-                },
+                sample: sanitized,
             };
             const hash = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
             const hmacSecret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');

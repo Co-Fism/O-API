@@ -1,6 +1,6 @@
 {
   "name": "api",
-  "version": "0.1.0",
+  "version": "0.26.17",
   "description": "api a",
   "license": "ISC",
   "author": "",
@@ -15,7 +15,9 @@
     "test:throttle": "node scripts/throttle-smoke.mjs",
     "test:monitoring-lock": "tsx --test tests/monitoring-lock.integration.test.mjs",
     "test:monitoring-redis": "tsx --test tests/monitoring-redis.integration.test.mjs",
-    "test:monitoring-reliability": "tsx --test tests/monitoring-reliability.integration.test.mjs"
+    "test:monitoring-reliability": "tsx --test tests/monitoring-reliability.integration.test.mjs",
+    "test:api-load": "node --test tests/api-load-test.test.mjs",
+    "test:monitoring-intelligence": "tsx --test tests/monitoring-intelligence.test.mjs"
   },
   "dependencies": {
     "@mirad-work/sms-core": "^0.5.1",

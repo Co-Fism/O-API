@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import Redis from 'ioredis';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { StructuredLogService } from '../src/Shared/Monitoring/StructuredLog.service.ts';
 
 const enabled = Boolean(process.env.REDIS_URL);
 const acquireScript = "if redis.call('set', KEYS[1], ARGV[1], 'PX', ARGV[2], 'NX') then return redis.call('incr', KEYS[2]) else return 0 end";
@@ -73,6 +77,84 @@ test('real Redis rejects stale fenced append after lease expiry and reacquisitio
         assert.equal(entries[0][1][3], 'current');
     } finally {
         await redis.del(lockKey, fenceKey, streamKey);
+        await redis.quit();
+    }
+});
+
+
+test('production service commits to Redis Stream and replays projections idempotently', { skip: !enabled }, async () => {
+    const redis = await createConnectedRedis();
+    const previousCwd = process.cwd();
+    const tempDirectory = await mkdtemp(path.join(os.tmpdir(), 'o-api-monitoring-'));
+    const prefix = `test-${randomUUID()}`;
+    const configValues = new Map([
+        ['INFRA_MONITORING_REDIS_PREFIX', prefix],
+        ['INFRA_MONITOR_QUEUE_CAPACITY', 10],
+    ]);
+    const service = new StructuredLogService(
+        { log() {}, warn() {}, error() {}, debug() {} },
+        { get: () => ({}) },
+        { get: (key) => configValues.get(key) },
+        redis,
+    );
+
+    process.chdir(tempDirectory);
+    try {
+        await service.recordMonitoringSample({
+            observedAt: new Date().toISOString(),
+            overallStatus: 'healthy',
+            resources: { host: { cpuPercent: 12.5 } },
+        });
+        await service.monitoringWriteQueue;
+
+        const streamKey = service.monitoringStreamKey;
+        const sequenceKey = service.monitoringSequenceKey;
+        const hashKey = service.monitoringHashKey;
+        const lockKey = service.monitoringLockKey;
+        const fenceKey = service.monitoringFenceKey;
+        assert.equal(await redis.xlen(streamKey), 1);
+
+        // Simulate a process crash immediately after the Redis commit: add a
+        // valid committed entry and advance stream metadata, but do not project it.
+        const sequence = Number(await redis.get(sequenceKey)) + 1;
+        const previousHash = await redis.get(hashKey);
+        const unsigned = {
+            schemaVersion: 1,
+            sequence,
+            previousHash,
+            recordedAt: new Date().toISOString(),
+            sample: { observedAt: new Date().toISOString(), overallStatus: 'degraded' },
+        };
+        const hash = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
+        const record = JSON.stringify({ ...unsigned, hash });
+        await redis.multi()
+            .xadd(streamKey, '*', 'sequence', String(sequence), 'hash', hash, 'record', record)
+            .set(sequenceKey, String(sequence))
+            .set(hashKey, hash)
+            .exec();
+
+        await service.withMonitoringFileLock(() => service.projectMonitoringStream());
+        const evidencePath = path.join(tempDirectory, 'logs', 'monitoring-evidence.jsonl');
+        const firstProjection = (await readFile(evidencePath, 'utf8')).trim().split(/\\r?\\n/);
+        assert.equal(firstProjection.length, 2);
+
+        // Re-running the projector must not duplicate already checkpointed records.
+        await service.withMonitoringFileLock(() => service.projectMonitoringStream());
+        const secondProjection = (await readFile(evidencePath, 'utf8')).trim().split(/\\r?\\n/);
+        assert.equal(secondProjection.length, 2);
+        assert.equal(await redis.get(service.monitoringProjectionCursorKey), (await redis.xrange(streamKey, '-', '+')).at(-1)[0]);
+
+        const history = await service.getMonitoringEvidence(10, '24h', '1h', true);
+        assert.equal(history.integrity.status, 'verified');
+        assert.equal(history.pagination.returnedSamples, 2);
+
+        await redis.del(
+            lockKey, fenceKey, streamKey, sequenceKey, hashKey,
+            service.monitoringProjectionCursorKey,
+        );
+    } finally {
+        process.chdir(previousCwd);
+        await rm(tempDirectory, { recursive: true, force: true });
         await redis.quit();
     }
 });

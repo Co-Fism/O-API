@@ -60,7 +60,7 @@ export class StructuredLogService {
     }
 
     private sanitize(value: unknown, key = ''): unknown {
-        if (/^(authorization|cookie|set-cookie|password|currentPassword|token|accessToken|refreshToken|secret|otp|code|email|phone|body|query|filter|payload|credential)$/i.test(key)) {
+        if (/^(authorization|cookie|set-cookie|password|currentPassword|token|accessToken|refreshToken|secret|otp|code|email|phone|userId|actorId|targetUserId|sub|jti|body|query|filter|payload|credential)$/i.test(key)) {
             return '[REDACTED]';
         }
         if (Array.isArray(value)) return value.map((item) => this.sanitize(item));

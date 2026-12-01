@@ -38,6 +38,7 @@ export class StructuredLogService {
     private readonly slowGroups = new Map<string, SlowGroup>();
     private initialized = false;
     private initialization?: Promise<void>;
+    private statsWriteQueue: Promise<void> = Promise.resolve();
 
     constructor(private readonly logger: Logger) {}
 
@@ -59,7 +60,7 @@ export class StructuredLogService {
     }
 
     private sanitize(value: unknown, key = ''): unknown {
-        if (/(authorization|cookie|password|token|secret|otp|code|email|phone|body|query|filter|payload|credential)/i.test(key)) {
+        if (/^(authorization|cookie|set-cookie|password|currentPassword|token|accessToken|refreshToken|secret|otp|code|email|phone|body|query|filter|payload|credential)$/i.test(key)) {
             return '[REDACTED]';
         }
         if (Array.isArray(value)) return value.map((item) => this.sanitize(item));
@@ -114,6 +115,9 @@ export class StructuredLogService {
         const summary = Object.fromEntries(
             [...this.slowGroups.entries()].sort((a, b) => b[1].totalDurationMs - a[1].totalDurationMs),
         );
+        const slowestByMaxDuration = Object.fromEntries(
+            [...this.slowGroups.entries()].sort((a, b) => b[1].maxDurationMs - a[1].maxDurationMs),
+        );
         const snapshot = {
             updatedAt: new Date().toISOString(),
             groups: summary,
@@ -125,10 +129,14 @@ export class StructuredLogService {
                 minDurationMs: Math.min(...[...this.slowGroups.values()].map((item) => item.minDurationMs)),
             },
             slowestByTotalDuration: summary,
+            slowestByMaxDuration,
         };
         const tempPath = this.slowStatsPath + '.tmp';
-        await writeFile(tempPath, JSON.stringify(snapshot, null, 2), 'utf8');
-        await rename(tempPath, this.slowStatsPath);
+        this.statsWriteQueue = this.statsWriteQueue.then(async () => {
+            await writeFile(tempPath, JSON.stringify(snapshot, null, 2), 'utf8');
+            await rename(tempPath, this.slowStatsPath);
+        });
+        await this.statsWriteQueue;
     }
 
     private averageAll(): number {

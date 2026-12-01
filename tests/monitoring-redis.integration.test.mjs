@@ -49,7 +49,7 @@ test('real Redis atomically allocates unique increasing fencing generations', { 
 });
 
 test('real Redis rejects stale fenced append after lease expiry and reacquisition', { skip: !enabled }, async () => {
-    const redis = new Redis(process.env.REDIS_URL, { maxRetriesPerRequest: 1, enableOfflineQueue: false });
+    const redis = await createConnectedRedis();
     const suffix = randomUUID();
     const lockKey = `test:monitoring:${suffix}:lock`;
     const fenceKey = `test:monitoring:${suffix}:fence`;

@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
-import { createHash, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomInt, randomUUID } from 'node:crypto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
 import { IUserRepository } from '../../Domain/Repositories/User.repository.interface.js';
@@ -42,6 +42,14 @@ import { UserStatus } from '../../Domain/Enums/Status.enum.js';
 import { IdempotencyService } from '../../../../Shared/Security/Idempotency.service.js';
 import { TokenRevocationService } from '../../../../Shared/Security/TokenRevocation.service.js';
 import { AccountSecurityLogger } from '../../../../Shared/Security/AccountSecurityLogger.service.js';
+
+function hashEmailChangeOtp(code: string): string {
+    const secret = process.env.OTP_HASH_SECRET ?? process.env.JWT_SECRET;
+    if (!secret) {
+        throw new Error('OTP_HASH_SECRET (or JWT_SECRET fallback) must be configured before OTP can be used.');
+    }
+    return createHmac('sha256', secret).update(code).digest('hex');
+}
 
 @Injectable()
 class UserService {
@@ -454,7 +462,7 @@ class UserService {
         }
 
         const code = randomInt(100000, 1000000).toString();
-        const codeHash = createHash('sha256').update(code).digest('hex');
+        const codeHash = hashEmailChangeOtp(code);
         await this.redis
             .multi()
             .set(key, codeHash, 'EX', 300)
@@ -481,18 +489,34 @@ class UserService {
             }
             const key = `email_change_otp:${userId}`;
             const attemptsKey = `${key}:attempts`;
-            const attempts = await this.redis.incr(attemptsKey);
-            if (attempts === 1) await this.redis.expire(attemptsKey, 300);
-            if (attempts > 5) {
-                await this.redis.del(key, attemptsKey);
-                throw new UnauthorizedException('Too many invalid verification attempts. Request a new code.');
-            }
-            const storedHash = await this.redis.get(key);
-            const submittedHash = createHash('sha256').update(dto.otpCode).digest('hex');
-            const storedBuffer = storedHash ? Buffer.from(storedHash, 'hex') : Buffer.alloc(0);
-            const submittedBuffer = Buffer.from(submittedHash, 'hex');
-            if (storedBuffer.length !== submittedBuffer.length || !timingSafeEqual(storedBuffer, submittedBuffer)) {
-                throw new UnauthorizedException('Invalid or expired verification code.');
+            const submittedHash = hashEmailChangeOtp(dto.otpCode);
+            const consumeResult = await this.redis.eval(
+                `local stored = redis.call('GET', KEYS[1])
+                if not stored then return -1 end
+                local supplied = ARGV[1]
+                local matched = 1
+                if string.len(stored) ~= 64 or string.len(supplied) ~= 64 then
+                    matched = 0
+                else
+                    for i = 1, 64 do
+                        if string.byte(stored, i) ~= string.byte(supplied, i) then matched = 0 end
+                    end
+                end
+                if matched == 1 then
+                    redis.call('DEL', KEYS[1], KEYS[2])
+                    return 1
+                end
+                local attempts = redis.call('INCR', KEYS[2])
+                if attempts == 1 then redis.call('EXPIRE', KEYS[2], 300) end
+                if attempts >= 5 then redis.call('DEL', KEYS[1]) end
+                return 0`,
+                2,
+                key,
+                attemptsKey,
+                submittedHash,
+            );
+            if (Number(consumeResult) !== 1) {
+                throw new UnauthorizedException('Invalid, expired, or already consumed verification code.');
             }
         }
 

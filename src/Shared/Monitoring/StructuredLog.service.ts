@@ -266,7 +266,7 @@ export class StructuredLogService {
                     const tailLength = Math.min(info.size, 1024 * 1024);
                     const tail = Buffer.alloc(tailLength);
                     await handle.read(tail, 0, tailLength, info.size - tailLength);
-                    const lastLine = tail.toString('utf8').trimEnd().split(/\\r?\\n/).pop();
+                    const lastLine = tail.toString('utf8').trimEnd().split(/\r?\n/).pop();
                     if (lastLine) {
                         const last = JSON.parse(lastLine) as { sequence: number; hash: string };
                         if (last.sequence === sequence) {

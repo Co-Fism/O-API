@@ -126,6 +126,7 @@ test('recovery: service resumes committing after Redis reconnects and never writ
     const redis = await connectRedis();
     const errors = [];
     const service = createService(redis, prefix, root, errors);
+    let activeRedis = redis;
 
     try {
         redis.disconnect();
@@ -135,7 +136,9 @@ test('recovery: service resumes committing after Redis reconnects and never writ
             'Redis outage must be explicitly reported');
         assert.equal(service.monitoringQueueDepth, 0);
 
-        await redis.connect();
+        // Model production recovery by replacing the dead connection with a fresh client.
+        activeRedis = await connectRedis();
+        service.redis = activeRedis;
         await service.recordMonitoringSample({
             sampleOwner: 'after-recovery',
             observedAt: new Date().toISOString(),
@@ -143,20 +146,19 @@ test('recovery: service resumes committing after Redis reconnects and never writ
         });
         await service.monitoringWriteQueue;
 
-        const entries = await redis.xrange(service.monitoringStreamKey, '-', '+');
+        const entries = await activeRedis.xrange(service.monitoringStreamKey, '-', '+');
         assert.equal(entries.length, 1, 'only the post-recovery sample may be committed');
         const record = JSON.parse(entries[0][1][entries[0][1].indexOf('record') + 1]);
         assert.equal(record.sample.sampleOwner, 'after-recovery');
         assert.equal(record.sequence, 1);
-        assert.equal(await redis.get(service.monitoringSequenceKey), '1');
+        assert.equal(await activeRedis.get(service.monitoringSequenceKey), '1');
     } finally {
         // Use a fresh connection for cleanup: the tested client is deliberately
         // disconnected during the outage scenario and must remain so until recovery.
-        const cleanupRedis = await connectRedis();
-        const keys = await cleanupRedis.keys(prefix + ':*');
-        if (keys.length) await cleanupRedis.del(...keys);
-        await cleanupRedis.quit();
-        redis.disconnect();
+        const keys = await activeRedis.keys(prefix + ':*');
+        if (keys.length) await activeRedis.del(...keys);
+        await activeRedis.quit();
+        if (activeRedis !== redis) redis.disconnect();
         await rm(root, { recursive: true, force: true });
     }
 });

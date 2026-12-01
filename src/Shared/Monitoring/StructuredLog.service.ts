@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { createHash } from 'node:crypto';
+import { ConfigService } from '@nestjs/config';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { Logger } from 'nestjs-pino';
 import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -54,6 +55,7 @@ export class StructuredLogService {
     constructor(
         private readonly logger: Logger,
         private readonly requestContext: RequestContextService,
+        private readonly config: ConfigService,
     ) {}
 
     private async initialize(): Promise<void> {
@@ -180,13 +182,23 @@ export class StructuredLogService {
                 for (const line of content.split('\n').filter(Boolean)) {
                     const entry = JSON.parse(line) as {
                         schemaVersion: number; sequence: number; previousHash: string;
-                        recordedAt: string; sample: Record<string, unknown>; hash: string;
+                        recordedAt: string; sample: Record<string, unknown>; hash: string; signature?: string;
                     };
                     const { hash, ...unsigned } = entry;
                     const calculated = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
                     if (entry.schemaVersion !== 1 || entry.sequence !== expectedSequence + 1
                         || entry.previousHash !== expectedPreviousHash || hash !== calculated) {
                         throw new Error('Monitoring evidence hash-chain verification failed');
+                    }
+                    const hmacSecret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');
+                    if (entry.signature) {
+                        if (!hmacSecret) throw new Error('Evidence HMAC secret is required to verify existing signatures');
+                        const expectedSignature = createHmac('sha256', hmacSecret).update(hash).digest('hex');
+                        const actual = Buffer.from(entry.signature, 'hex');
+                        const expected = Buffer.from(expectedSignature, 'hex');
+                        if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
+                            throw new Error('Monitoring evidence signature verification failed');
+                        }
                     }
                     expectedSequence = entry.sequence;
                     expectedPreviousHash = hash;

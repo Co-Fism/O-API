@@ -12,4 +12,10 @@ export class InfrastructureStatusController {
     getStatus() {
         return this.status.getStatus();
     }
+
+    @Get('metrics')
+    @ApiOperation({ summary: 'Get the latest host, container, process and disk resource metrics' })
+    getMetrics() {
+        return this.status.getMetrics();
+    }
 }

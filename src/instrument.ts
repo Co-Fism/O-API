@@ -28,16 +28,17 @@ Sentry.init({
     sendDefaultPii: false,
     beforeSend(event) {
         if (event.request) {
-            event.request = {
-                ...event.request,
-                headers: event.request.headers
-                    ? redactSensitiveData(event.request.headers) as typeof event.request.headers
-                    : undefined,
-                cookies: undefined,
-                data: redactSensitiveData(event.request.data),
-                query_string: undefined,
-                url: event.request.url?.split('?')[0],
-            };
+            if (event.request.headers) {
+                event.request.headers = redactSensitiveData(event.request.headers) as typeof event.request.headers;
+            }
+            if (event.request.data !== undefined) {
+                event.request.data = redactSensitiveData(event.request.data);
+            }
+            delete event.request.cookies;
+            delete event.request.query_string;
+            if (event.request.url) {
+                event.request.url = event.request.url.split('?')[0];
+            }
         }
 
         if (event.user) {

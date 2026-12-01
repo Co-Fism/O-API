@@ -8,8 +8,23 @@ const acquireScript = "if redis.call('set', KEYS[1], ARGV[1], 'PX', ARGV[2], 'NX
 const assertScript = "if redis.call('get', KEYS[1]) == ARGV[1] and tonumber(redis.call('get', KEYS[2])) == tonumber(ARGV[2]) then return 1 else return 0 end";
 const appendScript = "if redis.call('get', KEYS[1]) ~= ARGV[1] or tonumber(redis.call('get', KEYS[2])) ~= tonumber(ARGV[2]) then return redis.error_reply('STALE_FENCING_TOKEN') end; return redis.call('xadd', KEYS[3], '*', 'fence', ARGV[2], 'payload', ARGV[3])";
 
+async function createConnectedRedis() {
+    const redis = new Redis(process.env.REDIS_URL, {
+        lazyConnect: true,
+        maxRetriesPerRequest: 1,
+        enableOfflineQueue: false,
+    });
+    try {
+        await redis.connect();
+        return redis;
+    } catch (error) {
+        redis.disconnect();
+        throw error;
+    }
+}
+
 test('real Redis atomically allocates unique increasing fencing generations', { skip: !enabled }, async () => {
-    const redis = new Redis(process.env.REDIS_URL, { maxRetriesPerRequest: 1, enableOfflineQueue: false });
+    const redis = await createConnectedRedis();
     const suffix = randomUUID();
     const lockKey = `test:monitoring:${suffix}:lock`;
     const fenceKey = `test:monitoring:${suffix}:fence`;

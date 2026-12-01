@@ -1,5 +1,7 @@
 # Support Module API Documentation
 
+### v0.22.12
+
 Documentation for using the Support Module in the O-API project with Swagger UI, Postman, and Socket.IO.
 
 ## 1. Introduction
@@ -187,7 +189,7 @@ Connection URL:
 {{BASE_URL}}/support
 ```
 
-A valid JWT is required for authentication. The exact token field and handshake format depend on the implementation of `WsJwtGuard`. Since that Guard is not included in the provided ZIP, its exact handshake configuration cannot be confirmed here.
+A valid JWT is required for authentication. The token must be supplied using the handshake format implemented by the project's WebSocket JWT guard. Check the current Gateway/Guard implementation and Socket.IO client setup when configuring a client; do not assume that the HTTP Authorization header is automatically forwarded by every Socket.IO client.
 
 ### 6.1. Join a Ticket
 
@@ -402,7 +404,7 @@ Note: Swagger UI is used for REST API testing. Socket.IO events must be tested w
 
 ## 11. Current Implementation Limitations
 
-The following limitations should be considered when using the current version of the code:
+The following implementation notes should be considered when using the current version of the code:
 
 1. The Controller passes only `userId` to the Service when retrieving ticket messages. Therefore, ADMIN is also checked as the ticket owner in this endpoint, and administrative access to other users' messages is not currently available.
 
@@ -419,3 +421,12 @@ The following limitations should be considered when using the current version of
 ---
 
 **End of Support Module Documentation**
+
+## 12. Authentication and Security Notes for v0.22.12
+
+- Obtain the access token through the current OTP-first authentication flow. Password-bearing accounts must complete the password challenge before they receive a JWT.
+- The frontend must use the backend-issued access token and must not manufacture OTP request IDs or login challenge IDs.
+- The sender identity and role must be derived from the authenticated WebSocket connection, never from message payload fields.
+- A successful HTTP authentication does not bypass ticket ownership and role checks in the Gateway/Service.
+- Session revocation and security-sensitive credential changes invalidate active authentication state; clients should reconnect using a fresh access token when required.
+- SMS is still mock-backed in this version. Support WebSocket messaging is separate from notification delivery.

@@ -1,5 +1,5 @@
 # O-API — Centralized Error Management System
-### 0.18.5
+### v0.22.12
 ### Co-Fism
 > A centralized, consistent, and extensible error management architecture for O-API.
 
@@ -1314,3 +1314,30 @@ The Error Management System provides O-API with a unified infrastructure for pro
 Every endpoint can have its own execution path and domain-specific exceptions, but all uncaught errors ultimately converge into a centralized exception-handling pipeline.
 
 **One API architecture. One error contract. One centralized exception-handling system.**
+
+
+---
+
+# v0.22.12 Authentication & Security Error Notes
+
+The authentication flow uses request-scoped OTP state and a second password challenge for password-bearing accounts.
+
+| Failure condition | Expected handling |
+|---|---|
+| OTP request ID is missing or malformed | Reject the request as invalid input |
+| OTP request does not match the identifier | Reject verification; do not consume another request's OTP |
+| OTP is expired, already consumed, or has exhausted attempts | Reject verification; the request cannot be replayed |
+| OTP digest does not match | Increment the attempt counter atomically and reject |
+| Password challenge is missing, expired, reused, or belongs to another account | Reject password login |
+| Password is incorrect | Reject authentication without issuing an access token |
+| Account is inactive or cannot log in | Reject authentication |
+| Destination email verification is invalid | Reject email change and keep the existing email |
+| SMTP transport fails | Propagate notification failure; do not report the OTP as successfully delivered |
+
+## Operational Guidance
+
+- Never include raw OTP values, password values, SMTP credentials, or JWT secrets in logs or client-facing error details.
+- Use requestId and challengeId only as correlation/authentication state identifiers; neither is an access token.
+- Keep error messages stable enough for clients to handle by status/code, without disclosing whether sensitive account data exists.
+- SMTP delivery acceptance is not proof of inbox placement. Use provider delivery logs and SPF/DKIM/DMARC diagnostics for deliverability investigations.
+- The SMS adapter remains mock-backed in this release; do not describe SMS delivery as production-ready.

@@ -1,86 +1,84 @@
 # Authorization
-### 0.18.5
+### v0.22.12
 ### Co-Fism
 
 ## Overview
 
-Authorization determines what an authenticated user is allowed to do within the application.
+Authentication establishes the identity of a caller. Authorization determines which resources and operations that identity may access. O-API keeps role checks, account status, and credential requirements as separate concerns.
 
-O-API uses user roles to distinguish permissions and access levels. Authentication identifies the user, while authorization determines whether the user can perform a specific operation.
+## Roles
 
-## User Roles
+The current authentication/security flows recognize the following protected roles:
 
-The application currently uses three primary roles:
-
-| Role | Description |
+| Role | Summary |
 |---|---|
-| `USER` | Regular customer account |
-| `SELLER` | Seller account |
-| `ADMIN` | Administrative account |
+| USER | Standard customer-facing account |
+| CUSTOMER | Customer role used by credential lifecycle and role transitions |
+| SELLER | Seller account; password required for login |
+| ADMIN | Administrative account; password required for login |
+| SUPPORT | Support account; password required for login |
+| DEVELOPER | Developer-level protected account; password required for login |
 
-## Role Responsibilities
+Role names and operation-specific permissions are enforced by the relevant guards and services. A role label alone must not be treated as permission to access every resource.
 
-### USER
+## Authentication vs Authorization
 
-Regular users can access customer-related functionality.
+All protected roles require two authentication steps:
 
-Their authentication can be completed through OTP verification, and they do not require password authentication in the standard OTP flow.
+1. Verify an OTP sent to the account's registered email or phone.
+2. Complete password authentication using a short-lived, backend-issued challenge.
 
-### SELLER
+The challenge is bound to the user, expires after five minutes, and can be consumed only once. OTP verification alone does not grant a JWT to protected roles.
 
-Seller accounts are protected accounts.
-
-Logging in requires:
-
-1. OTP verification
-2. Password verification
-3. Successful account validation
-
-An access token is issued after successful authentication.
-
-### ADMIN
-
-Administrative accounts follow the same protected authentication process as sellers.
-
-They must verify their OTP and password before receiving an access token.
-
-## Protected Account Authentication
-
-`ADMIN` and `SELLER` accounts require an additional password verification step.
-
-After successful OTP verification, the system temporarily stores a verification flag in Redis:
-
-`otp_verified:${userId}`
-
-The flag has a limited lifetime and is used during password authentication.
-
-After successful password login, the flag is deleted.
+Accounts that have a password also follow the password challenge flow. Passwordless USER/CUSTOMER accounts may complete login after OTP verification.
 
 ## Account Status
 
-Authorization and account status are separate concerns.
+A valid credential or role does not guarantee that an account may log in. Authentication checks the account's current login eligibility before issuing a token.
 
-A valid role does not automatically mean that an account is allowed to log in.
+Authorization decisions should also consider:
+- Current account status.
+- Resource ownership.
+- Required role/permission for the endpoint.
+- Whether the operation is valid for the resource's current state.
 
-The User service checks `user.canLogin()` during password authentication to ensure that the account is permitted to continue.
+## Role Management and Credential Safety
 
-## Role Management
+Role changes must preserve credential invariants:
 
-The User module includes functionality for administrative user management.
+- Demoting an elevated account to CUSTOMER clears its username and password credentials.
+- The demoted customer can later set a new password through the OTP-protected initial-password flow.
+- Administrative password removal is restricted to eligible USER/CUSTOMER accounts.
+- Removing a password also removes the associated username to avoid an incomplete credential pair.
+- Password changes/removal and other session-revoking operations invalidate existing sessions and outstanding login challenges.
 
-An administrator can:
+Do not assume that a client-side role selector is authoritative. The server must validate the actor's permission and the target's eligibility for every role transition.
 
-- Promote a regular user.
-- Block a user.
-- Unblock a user.
-- Change user roles through administrative functionality.
+## Session and Challenge Revocation
 
-Promotion logic checks that the requesting user has administrative management permission and that the target user is eligible for promotion.
+Revoking a user's sessions must also invalidate outstanding login challenges. This prevents a previously verified OTP challenge from being used after a security-sensitive account change.
+
+A challenge must be treated as temporary authentication state, not as an access token.
+
+## API Enforcement
+
+- Use JWT authentication for protected endpoints.
+- Apply role/permission guards at endpoint boundaries.
+- Enforce resource ownership inside the application service, not only in the frontend.
+- Re-check state before sensitive mutations.
+- Return a forbidden response when the caller is authenticated but not authorized.
+- Avoid exposing whether another user's private resource exists when the access policy requires concealment.
+
+## Security Checklist
+
+- [ ] The endpoint authenticates the caller.
+- [ ] The caller's account is active and eligible.
+- [ ] The required role/permission is checked server-side.
+- [ ] Resource ownership or delegated access is verified.
+- [ ] State transitions are validated by the service/domain layer.
+- [ ] Sensitive changes revoke stale sessions/challenges where required.
+- [ ] Client-supplied role, sender ID, or ownership claims are never trusted.
 
 ## Important
 
-Having a valid access token does not necessarily mean that every operation is permitted.
-
-Access control should be enforced at the application or endpoint level based on the required role and permissions.
-
-Authentication, authorization, and account status should remain separate responsibilities.
+Possession of a valid JWT proves authentication, not universal authorization. Every endpoint must enforce its own role, permission, ownership, and business-state requirements.

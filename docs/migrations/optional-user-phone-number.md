@@ -82,3 +82,23 @@ If your deployment uses different index names, substitute the names reported by 
 - Consumers of `UserRegisteredEvent` must treat `phonenumber` as nullable; the notification handler skips SMS when it is absent.
 
 Do not rely on Mongoose `autoIndex` to remove old indexes. Apply and verify this migration explicitly before deploying the new application version.
+
+
+## Authentication hardening in v0.22.12
+
+The current authentication implementation adds request isolation and stronger replay protection:
+
+- Each OTP request receives a backend-generated UUID requestId.
+- OTP state is stored per request in Redis and bound to the intended identifier and delivery channel.
+- OTP values are stored as HMAC-SHA256 digests using OTP_HASH_SECRET (a dedicated high-entropy secret is recommended).
+- Verification uses an atomic Redis operation and a maximum of five failed attempts per request.
+- Password-bearing accounts continue through a backend-generated, short-lived, single-use challengeId after OTP verification.
+- Session revocation also clears outstanding login challenges.
+
+The frontend must retain the requestId returned by the OTP request and submit it with the verification request. It must not generate this identifier itself.
+
+## SMTP and deployment notes
+
+The Compose API service loads environment variables from the root .env file via env_file. Within Docker Compose, use mongodb and redis as service hostnames. Keep the actual .env file out of Git and do not copy production secrets into .env.example.
+
+NOTIFICATION_PROVIDER=smtp enables generic SMTP email delivery. NOTIFICATION_PROVIDER=mock is for local development. SMS continues to use the mock notification adapter in this release. For production email deliverability, configure SPF, DKIM, and DMARC on the sending domain; SMTP acceptance alone does not guarantee inbox placement.

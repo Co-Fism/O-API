@@ -62,7 +62,6 @@ export function summarizeStage(samples, elapsedMs, concurrency) {
         throttledRequests: throttled,
         throttledRate: rate(throttled),
         redirectRequests: redirects,
-        redirectRequests: redirects,
         clientErrorRequests: clientErrors,
         serverErrorRequests: serverErrors,
         networkErrorRequests: networkErrors,

@@ -5,13 +5,15 @@ import { UserService } from './Application/Services/User.service.js';
 import { UserSchema, UserSchemaFactory } from './Infrastructure/Schemas/User.schema.js';
 import { UserRepositoryImpl } from './Infrastructure/Repositories/User.repsitory.impl.js';
 import { AuthSharedModule } from '../../Shared/AuthShared.module.js';
+import { NotificationModule } from '../Notification/Notification.module.js';
 @Module({
     
     imports: [
         MongooseModule.forFeature([
             { name: UserSchema.name, schema: UserSchemaFactory },
         ]),
-          AuthSharedModule
+          AuthSharedModule,
+          NotificationModule,
     ],
     
     controllers: [UserController],

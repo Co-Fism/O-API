@@ -101,7 +101,7 @@ class OrderService {
         });
         await this.orderRepository.save(order);
         void this.structuredLogs.record('business', 'info', 'order.created', {
-            itemCount: orderItems.length, totalAmount: order.getTotalPrice(),
+            itemCount: orderItems.length,
         }, 'Order created');
         cart.clearCart();
         await this.cartRepository.save(cart);
@@ -146,7 +146,7 @@ class OrderService {
         order.markAsPaid();
         await this.orderRepository.save(order);
         void this.structuredLogs.record('business', 'info', 'order.paid', {
-            paymentMethod: 'wallet', totalAmount: order.getTotalPrice(),
+            paymentMethod: 'wallet',
         }, 'Order paid');
 
         for (const item of order.getItems()) {

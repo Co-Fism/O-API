@@ -175,7 +175,7 @@ class UserService {
     }
 
     // helper
-    private async handlePasswordLogin(user: UserTemp | null, plainPassword: string): Promise<{ accessToken: string, user: UserResponseDto }> {
+    private async handlePasswordLogin(user: UserTemp | null, plainPassword: string, challengeId?: string): Promise<{ accessToken: string, user: UserResponseDto }> {
         if (!user) {
             throw new UnauthorizedException('Invalid credentials');
         }
@@ -185,14 +185,19 @@ class UserService {
         }
         const userRole = user.getRole().getValue();
         if (userRole === UserRole.ADMIN || userRole === UserRole.SELLER || userRole === UserRole.SUPPORT || userRole === UserRole.DEVELOPER) {
-            const otpVerifiedKey = `otp_verified:${user.getId().toString()}`;
-            const isOtpVerified = await this.redis.eval(
-                "local value = redis.call('GET', KEYS[1]); if value then redis.call('DEL', KEYS[1]); end; return value",
+            if (!challengeId) {
+                throw new UnauthorizedException('You must verify your OTP before logging in with a password.');
+            }
+            const challengeKey = `login_challenge:${challengeId}`;
+            const userId = user.getId().toString();
+            const challengeConsumed = await this.redis.eval(
+                "local value = redis.call('GET', KEYS[1]); if value and value == ARGV[1] then redis.call('DEL', KEYS[1]); return 1; end; return 0",
                 1,
-                otpVerifiedKey,
+                challengeKey,
+                userId,
             );
 
-            if (!isOtpVerified) {
+            if (Number(challengeConsumed) !== 1) {
                 throw new UnauthorizedException('You must verify your OTP before logging in with a password.');
             }
         }
@@ -218,7 +223,7 @@ class UserService {
     async loginEP(dto: LoginWithEmailPassword): Promise<{ accessToken: string, user: UserResponseDto }> {
         const emailVO = Email.create(dto.email);
         const user = await this.userRepository.findByEmail(emailVO);
-        return this.handlePasswordLogin(user, dto.password)
+        return this.handlePasswordLogin(user, dto.password, dto.challengeId)
     }
 
     // login

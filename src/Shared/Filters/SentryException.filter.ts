@@ -1,4 +1,4 @@
-import { Catch, HttpException } from '@nestjs/common';
+import { ArgumentsHost, Catch, HttpException } from '@nestjs/common';
 import { BaseExceptionFilter, HttpAdapterHost } from '@nestjs/core';
 import * as Sentry from '@sentry/nestjs';
 
@@ -15,7 +15,7 @@ class SentryExceptionFilter extends BaseExceptionFilter {
         super(httpAdapterHost.httpAdapter);
     }
 
-    catch(exception: unknown, host: Parameters<BaseExceptionFilter['catch']>[1]): void {
+    catch(exception: unknown, host: ArgumentsHost): void {
         const isUnexpectedServerError =
             !(exception instanceof HttpException) ||
             exception.getStatus() >= 500;

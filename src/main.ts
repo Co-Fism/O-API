@@ -12,6 +12,7 @@ import path from 'node:path';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { AppModule } from './app.module.js';
 import { DomainExceptionFilter } from './Shared/Filters/DomainException.filter.js';
+import { setupMongoPerformanceMonitoring } from './Shared/Monitoring/MongoPerformance.monitor.js';
 
 async function bootstrap() {
     // app
@@ -19,6 +20,7 @@ async function bootstrap() {
 
     // config
     const configService = app.get(ConfigService);
+    setupMongoPerformanceMonitoring(app, configService.get<number>('MONGODB_SLOW_QUERY_THRESHOLD_MS') ?? 100);
     
     // port
     const port = configService.get<number>('PORT') || 3000;

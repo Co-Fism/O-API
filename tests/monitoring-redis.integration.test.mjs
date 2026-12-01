@@ -82,7 +82,7 @@ test('real Redis rejects stale fenced append after lease expiry and reacquisitio
 });
 
 
-test('production service commits to Redis Stream and replays projections idempotently', { skip: !enabled }, async () => {
+test('production service commits to Redis Stream and replays projections idempotently', { skip: !enabled, timeout: 15000 }, async () => {
     const redis = await createConnectedRedis();
     const previousCwd = process.cwd();
     const tempDirectory = await mkdtemp(path.join(os.tmpdir(), 'o-api-monitoring-'));
@@ -194,7 +194,7 @@ test('production service commits to Redis Stream and replays projections idempot
 });
 
 
-test('independent service instances serialize concurrent commits through the shared Redis lock', { skip: !enabled }, async () => {
+test('independent service instances serialize concurrent commits through the shared Redis lock', { skip: !enabled, timeout: 15000 }, async () => {
     const redisA = await createConnectedRedis();
     const redisB = await createConnectedRedis();
     const previousCwd = process.cwd();
@@ -250,7 +250,7 @@ test('independent service instances serialize concurrent commits through the sha
     }
 });
 
-test('monitoring sample submission stays non-blocking when Redis is unavailable', { skip: !enabled }, async () => {
+test('monitoring sample submission stays non-blocking when Redis is unavailable', { skip: !enabled, timeout: 5000 }, async () => {
     const redis = new Redis(process.env.REDIS_URL, {
         lazyConnect: true,
         maxRetriesPerRequest: 1,

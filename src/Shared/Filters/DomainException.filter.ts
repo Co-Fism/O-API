@@ -17,7 +17,7 @@ class DomainExceptionFilter implements ExceptionFilter {
       requestId: request.id,
       traceId: request.traceId,
       method: request.method,
-      route: request.path,
+      route: typeof request.route?.path === 'string' ? request.route.path : 'unmatched',
       statusCode: status,
       errorCode: exception.code,
     }, 'Domain validation error');

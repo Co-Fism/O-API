@@ -237,7 +237,7 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
             return;
         }
 
-        if (current.status !== 'operational' && current.status !== 'not_configured') {
+        if (current.status !== 'operational') {
             if (previous === undefined || previous === 'operational' || previous === 'not_configured') {
                 this.incidentStartedAt.set(name, Date.now());
             }

@@ -71,12 +71,15 @@ import { MonitoringModule } from './Shared/Monitoring/Monitoring.module.js';
                 },
                 // Keep request logs useful without recording query strings or credentials.
                 serializers: {
-                    req: (req) => ({
-                        id: req.id,
-                        trace_id: (req as typeof req & { traceId?: string }).traceId,
-                        method: req.method,
-                        route: typeof req.route?.path === 'string' ? req.route.path : 'unmatched',
-                    }),
+                    req: (req) => {
+                        const route = (req as typeof req & { route?: { path?: string } }).route?.path;
+                        return {
+                            id: req.id,
+                            trace_id: (req as typeof req & { traceId?: string }).traceId,
+                            method: req.method,
+                            route: typeof route === 'string' ? route : 'unmatched',
+                        };
+                    },
                     // Never serialize response headers (Set-Cookie and auth metadata).
                     res: (res) => ({ statusCode: res.statusCode }),
                 },

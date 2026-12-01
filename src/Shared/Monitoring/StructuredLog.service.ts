@@ -231,21 +231,27 @@ export class StructuredLogService {
             const signature = hmacSecret
                 ? createHmac('sha256', hmacSecret).update(hash).digest('hex')
                 : undefined;
+            await this.ensureMonitoringIndex();
             const line = JSON.stringify({ ...unsigned, hash, ...(signature ? { signature } : {}) }) + '\n';
             const evidenceFile = await open(this.monitoringEvidencePath, 'a');
             try {
                 await evidenceFile.writeFile(line, 'utf8');
                 await evidenceFile.sync();
-                // Time-partitioned lookup index. The evidence file remains the
-                // authoritative append-only source; this index is rebuildable.
-                const hourKey = unsigned.recordedAt.slice(0, 13).replace(/[-T]/g, '');
-                const indexPath = path.join(this.monitoringIndexDirectory, `${hourKey}.jsonl`);
-                await appendFile(indexPath, line, { encoding: 'utf8' });
+
             } finally {
                 await evidenceFile.close();
             }
             this.monitoringSequence = unsigned.sequence;
             this.monitoringPreviousHash = hash;
+            // Index updates are rebuildable; if one fails, force a verified rebuild
+            // on the next history request rather than compromising evidence writes.
+            try {
+                const hourKey = unsigned.recordedAt.slice(0, 13).replace(/[-T]/g, '');
+                await appendFile(path.join(this.monitoringIndexDirectory, `${hourKey}.jsonl`), line, { encoding: 'utf8' });
+            } catch (indexError) {
+                this.monitoringIndexReady = false;
+                this.logger.error({ event: 'monitoring_index_append_failed', error: indexError instanceof Error ? indexError.message : 'unknown' }, 'Monitoring index will be rebuilt');
+            }
         }).catch((error) => {
             this.logger.error({
                 event: 'monitoring_evidence_write_failed',
@@ -365,7 +371,6 @@ export class StructuredLogService {
             }
             for (const [key, child] of Object.entries(value as Record<string, unknown>)) addNumbers(child, prefix ? `${prefix}.${key}` : key, target);
         };
-        let stream;
         try {
             const startHour = new Date(rangeStart);
             startHour.setUTCMinutes(0, 0, 0);

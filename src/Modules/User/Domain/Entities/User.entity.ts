@@ -257,7 +257,7 @@ export class UserTemp extends AggregateRoot {
         if (this.role.getValue() !== UserRole.USER) {
             throw new InvalidSubRoleException(SubRoleErrorReason.NOT_CUSTOMER);
         }
-        if (!this.phoneNumber.getValue()) {
+        if (!this.phoneNumber?.getValue()) {
             throw new InvalidSubRoleException(SubRoleErrorReason.NOT_CUSTOMER);
         }
         const oldRole = this.role.getValue();
@@ -274,11 +274,11 @@ export class UserTemp extends AggregateRoot {
         this.ensureCanBeModified()
         const phoneVO = Phonenumber.create(newPhone);
 
-        if (this.phoneNumber.equals(phoneVO)) {
+        if (this.phoneNumber?.equals(phoneVO)) {
             throw new PhoneNumberSameAsOldException();
         }
 
-        const oldPhone = this.phoneNumber.getValue();
+        const oldPhone = this.phoneNumber?.getValue() ?? null;
         this.phoneNumber = phoneVO;
         this.updatedAt = new Date();
         this.addEvent(new PhoneNumberChangedEvent(this.id.getValue(), oldPhone, newPhone));

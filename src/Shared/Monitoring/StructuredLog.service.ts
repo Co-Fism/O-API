@@ -56,8 +56,13 @@ export class StructuredLogService {
     private monitoringPreviousHash = '0'.repeat(64);
     private readonly monitoringEvidencePath = path.join(this.directory, 'monitoring-evidence.jsonl');
     private readonly monitoringIndexDirectory = path.join(this.directory, 'monitoring-index');
-    private readonly monitoringLockKey = 'o-api:monitoring:evidence:lock';
-    private readonly monitoringFenceKey = 'o-api:monitoring:evidence:fence';
+    // All monitoring keys share a Redis Cluster hash tag so Lua scripts remain single-slot.
+    private readonly monitoringLockKey = 'o-api:{monitoring-evidence}:lock';
+    private readonly monitoringFenceKey = 'o-api:{monitoring-evidence}:fence';
+    private readonly monitoringStreamKey = 'o-api:{monitoring-evidence}:stream';
+    private readonly monitoringSequenceKey = 'o-api:{monitoring-evidence}:sequence';
+    private readonly monitoringHashKey = 'o-api:{monitoring-evidence}:hash';
+    private readonly monitoringProjectionCursorKey = 'o-api:{monitoring-evidence}:projection-cursor';
     private readonly monitoringLockContext = new AsyncLocalStorage<{ token: string; fencingToken: number }>();
     private monitoringIndexReady = false;
     private monitoringIndexBuild?: Promise<void>;
@@ -259,9 +264,112 @@ export class StructuredLogService {
      * This is tamper-evident, not a digital signature or a substitute for trusted
      * timestamping / off-host immutable retention.
      */
+    /**
+     * Initialize stream metadata once from the verified legacy JSONL checkpoint.
+     * If stream data exists without its metadata, fail closed instead of guessing
+     * whether Redis lost committed state.
+     */
+    private async ensureMonitoringStreamState(): Promise<void> {
+        await this.ensureMonitoringIndex();
+        const checkpointPath = path.join(this.monitoringIndexDirectory, 'checkpoint.json');
+        const checkpoint = JSON.parse(await readFile(checkpointPath, 'utf8')) as {
+            sequence: number; hash: string;
+        };
+        const initializeScript = [
+            "local seq = redis.call('exists', KEYS[1])",
+            "local hash = redis.call('exists', KEYS[2])",
+            "local cursor = redis.call('exists', KEYS[3])",
+            "if seq == 1 and hash == 1 and cursor == 1 then return 0 end",
+            "if seq ~= 0 or hash ~= 0 or cursor ~= 0 then return redis.error_reply('MONITORING_STREAM_STATE_INCOMPLETE') end",
+            "if redis.call('xlen', KEYS[4]) ~= 0 then return redis.error_reply('MONITORING_STREAM_STATE_MISSING') end",
+            "redis.call('set', KEYS[1], ARGV[1])",
+            "redis.call('set', KEYS[2], ARGV[2])",
+            "redis.call('set', KEYS[3], '0-0')",
+            "return 1",
+        ].join('; ');
+        await this.redis.eval(
+            initializeScript,
+            4,
+            this.monitoringSequenceKey,
+            this.monitoringHashKey,
+            this.monitoringProjectionCursorKey,
+            this.monitoringStreamKey,
+            String(checkpoint.sequence),
+            checkpoint.hash,
+        );
+    }
+
+    /**
+     * Project committed stream entries to the legacy JSONL and hourly index.
+     * The stream is authoritative; projection is idempotent by sequence/hash.
+     * Cursor advancement happens only after the evidence and index checkpoints.
+     */
+    private async projectMonitoringStream(): Promise<void> {
+        let cursor = await this.redis.get(this.monitoringProjectionCursorKey);
+        if (!cursor) throw new Error('Monitoring projection cursor is missing');
+        for (;;) {
+            const response = await this.redis.xread('COUNT', 100, 'STREAMS', this.monitoringStreamKey, cursor) as
+                Array<[string, Array<[string, string[]]>]> | null;
+            const entries = response?.[0]?.[1] ?? [];
+            if (entries.length === 0) return;
+
+            for (const [streamId, fields] of entries) {
+                const values = new Map<string, string>();
+                for (let index = 0; index < fields.length; index += 2) {
+                    values.set(fields[index], fields[index + 1]);
+                }
+                const line = values.get('record');
+                if (!line) throw new Error('Monitoring stream entry is missing its record payload');
+                const entry = JSON.parse(line) as {
+                    schemaVersion: number; sequence: number; previousHash: string;
+                    recordedAt: string; sample: Record<string, unknown>; hash: string; signature?: string;
+                };
+                if (entry.schemaVersion !== 1 || !Number.isSafeInteger(entry.sequence) || !/^[a-f0-9]{64}$/.test(entry.hash)) {
+                    throw new Error('Monitoring stream entry has an invalid evidence envelope');
+                }
+
+                await this.ensureMonitoringIndex();
+                const checkpointPath = path.join(this.monitoringIndexDirectory, 'checkpoint.json');
+                const checkpoint = JSON.parse(await readFile(checkpointPath, 'utf8')) as {
+                    evidenceSize: number; sequence: number; hash: string;
+                };
+                if (checkpoint.sequence < entry.sequence) {
+                    if (entry.sequence !== checkpoint.sequence + 1 || entry.previousHash !== checkpoint.hash) {
+                        throw new Error('Monitoring stream projection detected a sequence gap or hash-chain mismatch');
+                    }
+                    const projectedLine = line + '\n';
+                    const evidenceFile = await open(this.monitoringEvidencePath, 'a');
+                    try {
+                        await evidenceFile.writeFile(projectedLine, 'utf8');
+                        await evidenceFile.sync();
+                    } finally {
+                        await evidenceFile.close();
+                    }
+                    const hourKey = entry.recordedAt.slice(0, 13).replace(/[-T]/g, '');
+                    await this.appendMonitoringIndexRecord(
+                        path.join(this.monitoringIndexDirectory, `${hourKey}.jsonl`),
+                        projectedLine,
+                        entry.sequence,
+                        entry.hash,
+                    );
+                    const evidenceSize = (await stat(this.monitoringEvidencePath)).size;
+                    await this.saveMonitoringCheckpoint({ evidenceSize, sequence: entry.sequence, hash: entry.hash });
+                } else if (checkpoint.sequence === entry.sequence && checkpoint.hash !== entry.hash) {
+                    throw new Error('Monitoring stream and JSONL projection disagree at the same sequence');
+                }
+                // If the process crashes before this SET, replay checks the evidence
+                // checkpoint and safely skips an already projected record.
+                await this.redis.set(this.monitoringProjectionCursorKey, streamId);
+                cursor = streamId;
+            }
+        }
+    }
+
+    /**
+     * Commit monitoring evidence atomically to Redis Stream. JSONL and indexes are
+     * rebuildable projections and never decide whether a sample was committed.
+     */
     async recordMonitoringSample(sample: Record<string, unknown>): Promise<void> {
-        // Monitoring persistence is deliberately non-blocking for the scheduler/API.
-        // The queue is bounded so Redis or disk outages cannot grow memory without limit.
         if (this.monitoringQueueDepth >= this.monitoringQueueCapacity) {
             this.monitoringDroppedSamples += 1;
             this.logger.warn({
@@ -273,82 +381,82 @@ export class StructuredLogService {
             return;
         }
         this.monitoringQueueDepth += 1;
-        this.monitoringWriteQueue = this.monitoringWriteQueue.catch(() => undefined).then(() => this.withMonitoringFileLock(async (_fencingToken) => {
-            await this.initialize();
-            await this.ensureMonitoringIndex();
-            let checkpointPath = path.join(this.monitoringIndexDirectory, 'checkpoint.json');
-            let saved = JSON.parse(await readFile(checkpointPath, 'utf8')) as {
-                evidenceSize: number; sequence: number; hash: string;
-            };
-            // Another replica may have appended since this process last wrote.
-            // Rebuild if evidence and checkpoint diverged before allocating a sequence.
-            const currentEvidenceSize = await stat(this.monitoringEvidencePath).then((info) => info.size).catch((error: NodeJS.ErrnoException) => {
-                if (error.code === 'ENOENT') return 0;
-                throw error;
-            });
-            if (saved.evidenceSize !== currentEvidenceSize) {
-                this.monitoringIndexReady = false;
-                delete this.monitoringIndexBuild;
-                await this.ensureMonitoringIndex();
-                checkpointPath = path.join(this.monitoringIndexDirectory, 'checkpoint.json');
-                saved = JSON.parse(await readFile(checkpointPath, 'utf8')) as {
-                    evidenceSize: number; sequence: number; hash: string;
+        this.monitoringWriteQueue = this.monitoringWriteQueue.catch(() => undefined).then(() =>
+            this.withMonitoringFileLock(async (fencingToken) => {
+                await this.initialize();
+                await this.ensureMonitoringStreamState();
+                await this.projectMonitoringStream();
+
+                const currentSequence = Number(await this.redis.get(this.monitoringSequenceKey));
+                const previousHash = await this.redis.get(this.monitoringHashKey);
+                if (!Number.isSafeInteger(currentSequence) || currentSequence < 0 || !previousHash) {
+                    throw new Error('Monitoring Redis stream state is invalid');
+                }
+
+                const unsigned = {
+                    schemaVersion: 1,
+                    sequence: currentSequence + 1,
+                    previousHash,
+                    recordedAt: new Date().toISOString(),
+                    sample: this.sanitize(sample) as Record<string, unknown>,
                 };
-            }
-            this.monitoringSequence = saved.sequence;
-            this.monitoringPreviousHash = saved.hash;
+                const hash = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
+                const hmacSecret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');
+                const signature = hmacSecret
+                    ? createHmac('sha256', hmacSecret).update(hash).digest('hex')
+                    : undefined;
+                const line = JSON.stringify({ ...unsigned, hash, ...(signature ? { signature } : {}) });
 
-            const sanitized = this.sanitize(sample) as Record<string, unknown>;
-            const unsigned = {
-                schemaVersion: 1,
-                sequence: this.monitoringSequence + 1,
-                previousHash: this.monitoringPreviousHash,
-                recordedAt: new Date().toISOString(),
-                sample: sanitized,
-            };
-            const hash = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
-            const hmacSecret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');
-            const signature = hmacSecret
-                ? createHmac('sha256', hmacSecret).update(hash).digest('hex')
-                : undefined;
-            await this.ensureMonitoringIndex();
-            const line = JSON.stringify({ ...unsigned, hash, ...(signature ? { signature } : {}) }) + '\n';
-            await this.assertMonitoringLockOwnership();
-            const evidenceFile = await open(this.monitoringEvidencePath, 'a');
-            try {
-                await this.assertMonitoringLockOwnership();
-                await evidenceFile.writeFile(line, 'utf8');
-                await evidenceFile.sync();
-
-            } finally {
-                await evidenceFile.close();
-            }
-            this.monitoringSequence = unsigned.sequence;
-            this.monitoringPreviousHash = hash;
-            this.monitoringHistoryCache.clear();
-            // Index updates are rebuildable; if one fails, force a verified rebuild
-            // on the next history request rather than compromising evidence writes.
-            try {
-                const hourKey = unsigned.recordedAt.slice(0, 13).replace(/[-T]/g, '');
-                await this.appendMonitoringIndexRecord(path.join(this.monitoringIndexDirectory, `${hourKey}.jsonl`), line, unsigned.sequence, hash);
-                const evidenceSize = (await stat(this.monitoringEvidencePath)).size;
-                await this.saveMonitoringCheckpoint({ evidenceSize, sequence: unsigned.sequence, hash });
-            } catch (indexError) {
-                this.monitoringIndexReady = false;
-                this.logger.error({ event: 'monitoring_index_append_failed', error: indexError instanceof Error ? indexError.message : 'unknown' }, 'Monitoring index will be rebuilt');
-            }
-        })).catch((error) => {
+                const commitScript = [
+                    "if redis.call('get', KEYS[1]) ~= ARGV[1] then return redis.error_reply('STALE_MONITORING_LOCK') end",
+                    "if redis.call('get', KEYS[2]) ~= ARGV[2] then return redis.error_reply('STALE_FENCING_TOKEN') end",
+                    "if redis.call('get', KEYS[3]) ~= ARGV[3] then return redis.error_reply('MONITORING_SEQUENCE_CONFLICT') end",
+                    "if redis.call('get', KEYS[4]) ~= ARGV[4] then return redis.error_reply('MONITORING_HASH_CONFLICT') end",
+                    "local id = redis.call('xadd', KEYS[5], '*', 'sequence', ARGV[5], 'hash', ARGV[6], 'record', ARGV[7])",
+                    "redis.call('set', KEYS[3], ARGV[5])",
+                    "redis.call('set', KEYS[4], ARGV[6])",
+                    "return id",
+                ].join('; ');
+                await this.redis.eval(
+                    commitScript,
+                    5,
+                    this.monitoringLockKey,
+                    this.monitoringFenceKey,
+                    this.monitoringSequenceKey,
+                    this.monitoringHashKey,
+                    this.monitoringStreamKey,
+                    this.monitoringLockContext.getStore()?.token ?? '',
+                    String(fencingToken),
+                    String(currentSequence),
+                    previousHash,
+                    String(unsigned.sequence),
+                    hash,
+                    line,
+                );
+                // A successful XADD is the commit point. Projection failure is
+                // recoverable and must not roll back or hide the committed event.
+                this.monitoringSequence = unsigned.sequence;
+                this.monitoringPreviousHash = hash;
+                this.monitoringHistoryCache.clear();
+                try {
+                    await this.projectMonitoringStream();
+                } catch (projectionError) {
+                    this.logger.error({
+                        event: 'monitoring_projection_degraded',
+                        committedSequence: unsigned.sequence,
+                        error: projectionError instanceof Error ? projectionError.message : 'unknown',
+                    }, 'Monitoring sample is committed to Redis Stream; JSONL projection will be retried');
+                }
+            }),
+        ).catch((error) => {
             this.logger.error({
                 event: 'monitoring_evidence_write_failed',
                 persistenceError: error instanceof Error ? error.message : 'unknown',
-            }, 'Failed to persist monitoring evidence');
+            }, 'Failed to commit monitoring evidence to Redis Stream');
         }).finally(() => {
             this.monitoringQueueDepth = Math.max(0, this.monitoringQueueDepth - 1);
         });
-        // Do not await persistence here: a monitoring storage outage must not
-        // hold the monitoring cycle open, and never sits on a business request path.
     }
-
     /**
      * Build the hourly lookup index from the authoritative evidence file.
      * The full chain is verified once during index construction; history reads
@@ -557,6 +665,8 @@ export class StructuredLogService {
 
     private async buildMonitoringEvidenceLocked(requestedLimit = 100, requestedRange = '24h', requestedBucket = '2h', includeSamples = false): Promise<Record<string, unknown>> {
         await this.initialize();
+        await this.ensureMonitoringStreamState();
+        await this.projectMonitoringStream();
         await this.ensureMonitoringIndex();
         const limit = Math.max(1, Math.min(20, Math.floor(requestedLimit) || 20));
         const rangeDurations: Record<string, number> = {

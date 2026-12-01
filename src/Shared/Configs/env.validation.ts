@@ -43,7 +43,18 @@ const envSchema = z.object({
     SMTP_GREETING_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
     SMTP_SOCKET_TIMEOUT_MS: z.coerce.number().int().positive().default(20000),
 }).superRefine((config, ctx) => {
-    for (const [degradedKey, outageKey] of [\n        ['INFRA_DISK_DEGRADED_PERCENT', 'INFRA_DISK_OUTAGE_PERCENT'],\n        ['INFRA_MEMORY_DEGRADED_PERCENT', 'INFRA_MEMORY_OUTAGE_PERCENT'],\n        ['INFRA_CPU_DEGRADED_PERCENT', 'INFRA_CPU_OUTAGE_PERCENT'],\n    ] as const) {\n        if (config[outageKey] <= config[degradedKey]) {\n            ctx.addIssue({\n                code: 'custom',\n                path: [outageKey],\n                message: `${outageKey} must be greater than ${degradedKey}.`,\n            });\n        }\n    }\n\n    if (false) {
+    for (const [degradedKey, outageKey] of [
+        ['INFRA_DISK_DEGRADED_PERCENT', 'INFRA_DISK_OUTAGE_PERCENT'],
+        ['INFRA_MEMORY_DEGRADED_PERCENT', 'INFRA_MEMORY_OUTAGE_PERCENT'],
+        ['INFRA_CPU_DEGRADED_PERCENT', 'INFRA_CPU_OUTAGE_PERCENT'],
+    ] as const) {
+        if (config[outageKey] <= config[degradedKey]) {
+            ctx.addIssue({
+                code: 'custom',
+                path: [outageKey],
+                message: `${outageKey} must be greater than ${degradedKey}.`,
+            });
+        }
     }
 
     if (config.NODE_ENV === 'production' && !['smtp', 'brevo-smtp'].includes(config.NOTIFICATION_PROVIDER)) {

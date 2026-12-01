@@ -62,6 +62,7 @@ export function summarizeStage(samples, elapsedMs, concurrency) {
         throttledRequests: throttled,
         throttledRate: rate(throttled),
         redirectRequests: redirects,
+        redirectRequests: redirects,
         clientErrorRequests: clientErrors,
         serverErrorRequests: serverErrors,
         networkErrorRequests: networkErrors,
@@ -165,7 +166,7 @@ async function main() {
     const reportFile = process.env.STRESS_REPORT_FILE;
     if (reportFile) {
         await mkdir(dirname(reportFile), { recursive: true });
-        await appendFile(reportFile, output + '\\n', 'utf8');
+        await writeFile(reportFile, output + '\n', 'utf8');
     }
 
     const maxErrorRate = Number(process.env.STRESS_MAX_ERROR_RATE ?? 0);

@@ -173,6 +173,14 @@ test('production service commits to Redis Stream and replays projections idempot
         assert.equal(history.integrity.status, 'verified');
         assert.equal(history.pagination.returnedSamples, 3);
 
+        // A missing/truncated authoritative stream must fail closed, never
+        // silently present a partial JSONL projection as complete evidence.
+        await redis.del(streamKey);
+        await assert.rejects(
+            () => service.withMonitoringFileLock(() => service.ensureMonitoringStreamState()),
+            /MONITORING_STREAM_STATE_MISMATCH/,
+        );
+
         await redis.del(
             lockKey, fenceKey, streamKey, sequenceKey, hashKey,
         );

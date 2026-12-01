@@ -33,12 +33,16 @@ export class InfrastructureStatusController {
         summary: 'Read verified infrastructure monitoring history and aggregate statistics for the admin dashboard',
         description: 'Reads the append-only monitoring evidence file, verifies its SHA-256 chain and configured HMAC signatures, and returns recent samples plus averages, minimums and maximums.',
     })
-    async getMetricsHistory(@Query('limit') limit?: string) {
+    async getMetricsHistory(@Query('limit') limit?: string, @Query('range') range = '24h') {
         const parsedLimit = limit === undefined ? 1000 : Number(limit);
         if (limit !== undefined && (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 10000)) {
             throw new BadRequestException('limit must be an integer between 1 and 10000');
         }
-        return this.logs.getMonitoringEvidence(parsedLimit);
+        const allowedRanges = ['1h', '6h', '12h', '24h', '7d', '30d', '90d', 'all'];
+        if (!allowedRanges.includes(range)) {
+            throw new BadRequestException(`range must be one of: ${allowedRanges.join(', ')}`);
+        }
+        return this.logs.getMonitoringEvidence(parsedLimit, range);
     }
 
     @Get('metrics')

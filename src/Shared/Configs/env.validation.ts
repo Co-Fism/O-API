@@ -27,6 +27,8 @@ const envSchema = z.object({
     INFRA_CPU_OUTAGE_PERCENT: z.coerce.number().min(2).max(100).default(95),
     INFRA_EXTERNAL_CHECK_INTERVAL_MS: z.coerce.number().int().min(15000).default(60000),
     INFRA_METRICS_TO_SENTRY: booleanFromEnv.default(true),
+    INFRA_STATUS_API_KEY: z.string().min(32).optional(),
+    INFRA_EVIDENCE_HMAC_SECRET: z.string().min(32).optional(),
     REDIS_HOST: z.string().default('localhost'),
     REDIS_PORT: z.coerce.number().default(6379),
 

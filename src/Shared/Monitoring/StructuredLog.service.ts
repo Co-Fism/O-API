@@ -51,6 +51,7 @@ export class StructuredLogService {
     private monitoringPreviousHash = '0'.repeat(64);
     private monitoringChainLoaded = false;
     private readonly monitoringEvidencePath = path.join(this.directory, 'monitoring-evidence.jsonl');
+    private readonly monitoringIndexDirectory = path.join(this.directory, 'monitoring-index');
     private readonly monitoringHistoryCache = new Map<string, { expiresAt: number; value: Record<string, unknown> }>();
     private readonly monitoringHistoryCacheTtlMs = 30_000;
     private readonly monitoringHistoryMaxBuckets = 100;
@@ -69,6 +70,7 @@ export class StructuredLogService {
         if (!this.initialization) {
             this.initialization = (async () => {
                 await mkdir(this.directory, { recursive: true });
+                await mkdir(this.monitoringIndexDirectory, { recursive: true });
                 try {
                     const saved = JSON.parse(await readFile(this.slowStatsPath, 'utf8')) as { groups?: Record<string, SlowGroup> };
                     for (const [key, value] of Object.entries(saved.groups ?? {})) this.slowGroups.set(key, value);
@@ -232,6 +234,11 @@ export class StructuredLogService {
             try {
                 await evidenceFile.writeFile(line, 'utf8');
                 await evidenceFile.sync();
+                // Time-partitioned lookup index. The evidence file remains the
+                // authoritative append-only source; this index is rebuildable.
+                const hourKey = unsigned.recordedAt.slice(0, 13).replace(/[-T]/g, '');
+                const indexPath = path.join(this.monitoringIndexDirectory, `${hourKey}.jsonl`);
+                await appendFile(indexPath, line, { encoding: 'utf8' });
             } finally {
                 await evidenceFile.close();
             }
@@ -299,9 +306,21 @@ export class StructuredLogService {
         };
         let stream;
         try {
-            stream = createReadStream(this.monitoringEvidencePath, { encoding: 'utf8' });
-            const lines = createInterface({ input: stream, crlfDelay: Infinity });
-            for await (const line of lines) {
+            const startHour = new Date(rangeStart);
+            startHour.setUTCMinutes(0, 0, 0);
+            const endHour = new Date();
+            endHour.setUTCMinutes(0, 0, 0);
+            for (let hour = startHour.getTime(); hour <= endHour.getTime(); hour += 60 * 60 * 1000) {
+                const hourKey = new Date(hour).toISOString().slice(0, 13).replace(/[-T]/g, '');
+                const indexPath = path.join(this.monitoringIndexDirectory, `${hourKey}.jsonl`);
+                let indexStream;
+                try {
+                    indexStream = createReadStream(indexPath, { encoding: 'utf8' });
+                } catch {
+                    continue;
+                }
+                const lines = createInterface({ input: indexStream, crlfDelay: Infinity });
+                for await (const line of lines) {
                 if (!line.trim()) continue;
                 let entry: { schemaVersion: number; sequence: number; previousHash: string; recordedAt: string; sample: Record<string, unknown>; hash: string; signature?: string };
                 try { entry = JSON.parse(line); } catch { throw new Error('Monitoring evidence contains an invalid JSON record'); }
@@ -350,9 +369,10 @@ export class StructuredLogService {
                     samples.push({ sequence: entry.sequence, recordedAt: entry.recordedAt, observedAt: entry.sample?.observedAt ?? null, overallStatus: entry.sample?.overallStatus ?? 'unknown', intervalMs: entry.sample?.intervalMs ?? null, services: entry.sample?.services ?? [], resources: entry.sample?.resources ?? null });
                     if (samples.length > limit) samples.shift();
                 }
+                }
+                indexStream?.destroy();
             }
         } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-        finally { stream?.destroy(); }
         const sortedBuckets = [...bucketMap.entries()].sort((a, b) => a[0] - b[0]);
         const allowedMetricKeys = new Set([
             'resources.host.cpuPercent',
@@ -367,7 +387,7 @@ export class StructuredLogService {
         const maxBuckets = this.monitoringHistoryMaxBuckets;
         const visibleBuckets = sortedBuckets.slice(-maxBuckets);
         const response: Record<string, unknown> = {
-            integrity: { status: totalSamples > 0 ? 'verified' : 'empty', algorithm: 'SHA-256 hash chain', hmac: signedSamples === totalSamples && totalSamples > 0 ? 'verified' : 'partial_or_not_configured', signedSamples, totalSamples, firstRecordedAt, lastRecordedAt, lastSequence: expectedSequence, lastHash: previousHash },
+            integrity: { status: totalSamples > 0 ? 'indexed_records_hash_verified' : 'empty', algorithm: 'per-record SHA-256 verification via time index', chain: 'not_reverified_by_history_read', hmac: signedSamples > 0 ? 'record_signatures_verified' : 'not_configured_or_no_signed_records', signedSamples, totalSamples, firstRecordedAt, lastRecordedAt },
             range: { requested: requestedRange, from: new Date(rangeStart).toISOString(), to: new Date().toISOString(), matchingSamples: rangeSamples, firstRecordedAt: firstInRange, lastRecordedAt: lastInRange },
             resolution: { bucket: requestedBucket, bucketMs, totalBuckets: sortedBuckets.length, returnedBuckets: visibleBuckets.length, maxBuckets, truncated: sortedBuckets.length > visibleBuckets.length },
             pagination: { samplesIncluded: includeSamples, returnedSamples: samples.length, matchingSamples: rangeSamples, limit: includeSamples ? limit : 0, maxLimit: 100, truncated: includeSamples && rangeSamples > samples.length },

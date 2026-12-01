@@ -53,7 +53,7 @@ export class AuthService {
 
     private normalizeOtpIdentifier(identifier: string): { value: string; channel: OtpChannel } {
         const trimmed = identifier?.trim() ?? '';
-        const compactPhone = trimmed.replace(/[\\s\\-()]/g, '');
+        const compactPhone = trimmed.replace(/[\s\-()]/g, '');
         if (/^(\\+98|0098|98|0)?9[0-9]{9}$/.test(compactPhone)) {
             return { value: Phonenumber.create(compactPhone).getValue(), channel: OtpChannel.SMS };
         }

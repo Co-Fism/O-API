@@ -25,6 +25,8 @@ services:
     depends_on:
       - mongodb
       - redis
+    volumes:
+      - ./logs:/app/logs
     restart: always
 
 volumes:

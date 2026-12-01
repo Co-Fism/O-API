@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectConnection } from '@nestjs/mongoose';
 import * as Sentry from '@sentry/nestjs';
 import type { Connection } from 'mongoose';
-import type Redis from 'ioredis';
+import { Redis } from 'ioredis';
 import { statfs } from 'node:fs/promises';
 import { StructuredLogService } from './StructuredLog.service.js';
 
@@ -103,13 +103,13 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
             }
             await this.logs.record('incident', current.status === 'major_outage' ? 'error' : 'warn',
                 'infrastructure.service_disruption', {
-                    service: name,
-                    previousStatus: previous ?? 'unknown',
-                    status: current.status,
-                    latencyMs: current.latencyMs,
-                    usagePercent: current.usagePercent,
-                    message: current.message,
-                }, 'Infrastructure service disruption detected');
+                service: name,
+                previousStatus: previous ?? 'unknown',
+                status: current.status,
+                latencyMs: current.latencyMs,
+                usagePercent: current.usagePercent,
+                message: current.message,
+            }, 'Infrastructure service disruption detected');
             Sentry.withScope((scope) => {
                 scope.setTag('monitoring.type', 'infrastructure');
                 scope.setTag('service', name);

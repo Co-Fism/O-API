@@ -31,3 +31,6 @@ jobs:
 
       - name: Build project
         run: pnpm run build
+
+      - name: Test distributed monitoring lock
+        run: pnpm run test:monitoring-lock

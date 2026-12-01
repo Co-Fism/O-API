@@ -304,8 +304,10 @@ export class StructuredLogService {
                 : undefined;
             await this.ensureMonitoringIndex();
             const line = JSON.stringify({ ...unsigned, hash, ...(signature ? { signature } : {}) }) + '\n';
+            await this.assertMonitoringLockOwnership();
             const evidenceFile = await open(this.monitoringEvidencePath, 'a');
             try {
+                await this.assertMonitoringLockOwnership();
                 await evidenceFile.writeFile(line, 'utf8');
                 await evidenceFile.sync();
 
@@ -351,7 +353,9 @@ export class StructuredLogService {
                 ? { signature: createHmac('sha256', this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET')!).update(JSON.stringify(checkpoint)).digest('hex') }
                 : {}),
         };
+        await this.assertMonitoringLockOwnership();
         await writeFile(tempPath, JSON.stringify(payload), 'utf8');
+        await this.assertMonitoringLockOwnership();
         await rename(tempPath, checkpointPath);
     }
 
@@ -382,6 +386,7 @@ export class StructuredLogService {
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
         }
+        await this.assertMonitoringLockOwnership();
         await appendFile(indexPath, line, 'utf8');
     }
 

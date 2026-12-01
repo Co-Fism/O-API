@@ -534,42 +534,6 @@ class UserService {
         return UserResponseMapper.toResponse(user);
     }
 
-    // Issue a purpose-bound OTP for passwordless accounts. The code is exposed only
-    // when the explicit local mock flag is enabled; production never returns it.
-    async requestEmailChangeOtp(userId: string): Promise<{ message: string; mockCode?: string }> {
-        const user = await this.userRepository.findById(UserId.createFromPlain(userId));
-        if (!user) throw new UserNotFoundException(userId);
-        if (user.getPassword()) {
-            throw new BadRequestException('This account must verify email changes with its password.');
-        }
-        const phone = user.getPhonenumber()?.getValue();
-        if (!phone) throw new BadRequestException('No registered phone number is available for verification.');
-        if (process.env.NODE_ENV === 'production') {
-            throw new ServiceUnavailableException('SMS delivery is not configured. Email changes for passwordless accounts are unavailable until an SMS provider is configured.');
-        }
-        if (process.env.OTP_MOCK_ENABLED !== 'true') {
-            throw new ServiceUnavailableException('Local OTP mock is disabled. Set OTP_MOCK_ENABLED=true in development to test this flow.');
-        }
-
-        const key = `email_change_otp:${userId}`;
-        const cooldownKey = `email_change_otp_cooldown:${userId}`;
-        const cooldownClaimed = await this.redis.set(cooldownKey, '1', 'EX', 120, 'NX');
-        if (cooldownClaimed !== 'OK') {
-            throw new BadRequestException('Please wait before requesting another verification code.');
-        }
-
-        const code = randomInt(100000, 1000000).toString();
-        const codeHash = hashEmailChangeOtp(code);
-        await this.redis
-            .multi()
-            .set(key, codeHash, 'EX', 300)
-            .del(`${key}:attempts`)
-            .exec();
-
-        // Local-only mock delivery: no SMS provider is required for development.
-        return { message: `Local mock OTP generated for registered phone ${phone} (5-minute expiry).`, mockCode: code };
-    }
-
     // profile
     async changeEmail(userId: string, dto: ChangeEmailDto): Promise<UserResponseDto> {
         const user = await this.userRepository.findById(UserId.createFromPlain(userId));

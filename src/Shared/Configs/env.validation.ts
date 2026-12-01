@@ -18,6 +18,9 @@ const envSchema = z.object({
     SENTRY_DSN: z.string().optional(),
     SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).optional(),
     MONGODB_SLOW_QUERY_THRESHOLD_MS: z.coerce.number().int().positive().default(100),
+    INFRA_MONITOR_INTERVAL_MS: z.coerce.number().int().min(5000).default(30000),
+    INFRA_DISK_DEGRADED_PERCENT: z.coerce.number().min(1).max(99).default(85),
+    INFRA_DISK_OUTAGE_PERCENT: z.coerce.number().min(2).max(100).default(95),
     REDIS_HOST: z.string().default('localhost'),
     REDIS_PORT: z.coerce.number().default(6379),
 
@@ -34,6 +37,14 @@ const envSchema = z.object({
     SMTP_GREETING_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
     SMTP_SOCKET_TIMEOUT_MS: z.coerce.number().int().positive().default(20000),
 }).superRefine((config, ctx) => {
+    if (config.INFRA_DISK_OUTAGE_PERCENT <= config.INFRA_DISK_DEGRADED_PERCENT) {
+        ctx.addIssue({
+            code: 'custom',
+            path: ['INFRA_DISK_OUTAGE_PERCENT'],
+            message: 'INFRA_DISK_OUTAGE_PERCENT must be greater than INFRA_DISK_DEGRADED_PERCENT.',
+        });
+    }
+
     if (config.NODE_ENV === 'production' && !['smtp', 'brevo-smtp'].includes(config.NOTIFICATION_PROVIDER)) {
         ctx.addIssue({
             code: 'custom',

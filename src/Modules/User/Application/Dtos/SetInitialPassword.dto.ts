@@ -2,7 +2,7 @@ import { ApiProperty } from '@nestjs/swagger';
 import { IsNotEmpty, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
 
 export class SetInitialPasswordDto {
-    @ApiProperty({ description: 'Request ID returned by POST /users/me/password/otp' })
+    @ApiProperty({ description: 'Request ID returned by POST /users/me/password/otp.', example: '550e8400-e29b-41d4-a716-446655440000' })
     @IsUUID()
     requestId!: string;
 

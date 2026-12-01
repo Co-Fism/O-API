@@ -265,7 +265,7 @@ export class StructuredLogService {
      * timestamping / off-host immutable retention.
      */
     async recordMonitoringSample(sample: Record<string, unknown>): Promise<void> {
-        this.monitoringWriteQueue = this.monitoringWriteQueue.catch(() => undefined).then(() => this.withMonitoringFileLock(async (fencingToken) => {
+        this.monitoringWriteQueue = this.monitoringWriteQueue.catch(() => undefined).then(() => this.withMonitoringFileLock(async (_fencingToken) => {
             await this.initialize();
             await this.ensureMonitoringIndex();
             let checkpointPath = path.join(this.monitoringIndexDirectory, 'checkpoint.json');
@@ -280,6 +280,7 @@ export class StructuredLogService {
             });
             if (saved.evidenceSize !== currentEvidenceSize) {
                 this.monitoringIndexReady = false;
+                delete this.monitoringIndexBuild;
                 await this.ensureMonitoringIndex();
                 checkpointPath = path.join(this.monitoringIndexDirectory, 'checkpoint.json');
                 saved = JSON.parse(await readFile(checkpointPath, 'utf8')) as {
@@ -391,7 +392,20 @@ export class StructuredLogService {
     }
 
     private async ensureMonitoringIndex(): Promise<void> {
-        if (this.monitoringIndexReady) return;
+        if (this.monitoringIndexReady) {
+            const [evidenceInfo, savedCheckpoint] = await Promise.all([
+                stat(this.monitoringEvidencePath).catch((error: NodeJS.ErrnoException) => {
+                    if (error.code === 'ENOENT') return undefined;
+                    throw error;
+                }),
+                readFile(path.join(this.monitoringIndexDirectory, 'checkpoint.json'), 'utf8')
+                    .then((content) => JSON.parse(content) as { evidenceSize?: number })
+                    .catch(() => undefined),
+            ]);
+            if ((evidenceInfo?.size ?? 0) === (savedCheckpoint?.evidenceSize ?? -1)) return;
+            this.monitoringIndexReady = false;
+            delete this.monitoringIndexBuild;
+        }
         if (!this.monitoringIndexBuild) {
             this.monitoringIndexBuild = (async () => {
                 await mkdir(this.monitoringIndexDirectory, { recursive: true });

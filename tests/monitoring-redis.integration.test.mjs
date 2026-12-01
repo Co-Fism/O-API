@@ -183,3 +183,69 @@ test('production service commits to Redis Stream and replays projections idempot
         await redis.quit();
     }
 });
+
+
+test('independent service instances serialize concurrent commits through the shared Redis lock', { skip: !enabled }, async () => {
+    const redisA = await createConnectedRedis();
+    const redisB = await createConnectedRedis();
+    const previousCwd = process.cwd();
+    const tempDirectory = await mkdtemp(path.join(os.tmpdir(), 'o-api-monitoring-multi-'));
+    const prefix = 'multi-' + randomUUID();
+    const config = { get: (key) => key === 'INFRA_MONITORING_REDIS_PREFIX' ? prefix : undefined };
+    process.chdir(tempDirectory);
+    const makeService = (redis) => new StructuredLogService(
+        { log() {}, warn() {}, error() {}, debug() {} },
+        { get: () => ({}) },
+        config,
+        redis,
+    );
+    const serviceA = makeService(redisA);
+    const serviceB = makeService(redisB);
+
+    try {
+        await Promise.all([
+            serviceA.recordMonitoringSample({ sampleOwner: 'replica-a', resources: { host: { cpuPercent: 10 } } }),
+            serviceB.recordMonitoringSample({ sampleOwner: 'replica-b', resources: { host: { cpuPercent: 20 } } }),
+        ]);
+        await Promise.all([serviceA.monitoringWriteQueue, serviceB.monitoringWriteQueue]);
+
+        const entries = await redisA.xrange(serviceA.monitoringStreamKey, '-', '+');
+        assert.equal(entries.length, 2);
+        const evidencePath = path.join(tempDirectory, 'logs', 'monitoring-evidence.jsonl');
+        const records = (await readFile(evidencePath, 'utf8')).trim().split(/\r?\n/).map((line) => JSON.parse(line));
+        assert.equal(records.length, 2);
+        assert.deepEqual(records.map((record) => record.sequence), [1, 2]);
+        assert.equal(records[1].previousHash, records[0].hash);
+        assert.deepEqual([...new Set(records.map((record) => record.sample.sampleOwner))].sort(), ['replica-a', 'replica-b']);
+    } finally {
+        const testKeys = await redisA.keys(prefix + ':*');
+        if (testKeys.length) await redisA.del(...testKeys);
+        process.chdir(previousCwd);
+        await rm(tempDirectory, { recursive: true, force: true });
+        await Promise.all([redisA.quit(), redisB.quit()]);
+    }
+});
+
+test('monitoring sample submission stays non-blocking when Redis is unavailable', { skip: !enabled }, async () => {
+    const redis = new Redis(process.env.REDIS_URL, {
+        lazyConnect: true,
+        maxRetriesPerRequest: 1,
+        enableOfflineQueue: false,
+    });
+    const errors = [];
+    const service = new StructuredLogService(
+        { log() {}, warn() {}, error(record) { errors.push(record); }, debug() {} },
+        { get: () => ({}) },
+        { get: () => undefined },
+        redis,
+    );
+    const startedAt = Date.now();
+    try {
+        await service.recordMonitoringSample({ observedAt: new Date().toISOString() });
+        assert.ok(Date.now() - startedAt < 1000, 'sample submission must not wait for Redis persistence');
+        await service.monitoringWriteQueue;
+        assert.ok(errors.some((record) => record.event === 'monitoring_evidence_write_failed'));
+    } finally {
+        redis.disconnect();
+    }
+});

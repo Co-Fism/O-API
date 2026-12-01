@@ -1,9 +1,17 @@
-import { createHash } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import { IOtpRepository } from '../../Domain/Repositories/Otp.repository.interface.js';
 import { Otp } from '../../Domain/Entities/Otp.entity.js';
 import { OtpChannel } from '../../Domain/Enums/OtpChannel.enum.js';
+
+function hashOtp(code: string): string {
+    const secret = process.env.OTP_HASH_SECRET ?? process.env.JWT_SECRET;
+    if (!secret) {
+        throw new Error('OTP_HASH_SECRET (or JWT_SECRET fallback) must be configured before OTP can be used.');
+    }
+    return createHmac('sha256', secret).update(code).digest('hex');
+}
 
 const MAX_OTP_ATTEMPTS = 5;
 const OTP_TTL_SECONDS = 120;
@@ -55,7 +63,7 @@ export class RedisOtpRepositoryImpl implements IOtpRepository {
     async save(otp: Otp): Promise<void> {
         const key = `otp:${otp.getTarget()}`;
         const attemptsKey = `otp_attempts:${otp.getTarget()}`;
-        const codeHash = createHash('sha256').update(otp.getCode()).digest('hex');
+        const codeHash = hashOtp(otp.getCode());
         const value = JSON.stringify({ codeHash, channel: otp.getChannel() });
 
         await this.redis
@@ -68,7 +76,7 @@ export class RedisOtpRepositoryImpl implements IOtpRepository {
     async consumeByTarget(target: string, code: string): Promise<Otp | null> {
         const key = `otp:${target}`;
         const attemptsKey = `otp_attempts:${target}`;
-        const codeHash = createHash('sha256').update(code).digest('hex');
+        const codeHash = hashOtp(code);
         const result = await this.redis.eval(
             CONSUME_OTP_SCRIPT,
             2,

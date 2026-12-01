@@ -247,24 +247,21 @@ export class StructuredLogService {
      * Aggregates only operational numeric measurements; identifiers and chain
      * metadata are never included in the numeric summaries.
      */
-    async getMonitoringEvidence(requestedLimit = 500, requestedRange = '24h', requestedBucket = '2h') {
+    async getMonitoringEvidence(requestedLimit = 100, requestedRange = '24h', requestedBucket = '2h', includeSamples = false) {
         await this.initialize();
-        const limit = Math.max(1, Math.min(2000, Math.floor(requestedLimit) || 500));
+        const limit = Math.max(1, Math.min(100, Math.floor(requestedLimit) || 100));
         const rangeDurations: Record<string, number> = {
             '1h': 60 * 60 * 1000, '6h': 6 * 60 * 60 * 1000, '12h': 12 * 60 * 60 * 1000,
             '24h': 24 * 60 * 60 * 1000, '3d': 3 * 24 * 60 * 60 * 1000, '7d': 7 * 24 * 60 * 60 * 1000,
-            '14d': 14 * 24 * 60 * 60 * 1000, '30d': 30 * 24 * 60 * 60 * 1000,
-            '90d': 90 * 24 * 60 * 60 * 1000, '180d': 180 * 24 * 60 * 60 * 1000,
-            '365d': 365 * 24 * 60 * 60 * 1000,
+            '30d': 30 * 24 * 60 * 60 * 1000,
         };
         const bucketDurations: Record<string, number> = {
-            '5m': 5 * 60 * 1000, '15m': 15 * 60 * 1000, '30m': 30 * 60 * 1000,
-            '1h': 60 * 60 * 1000, '2h': 2 * 60 * 60 * 1000, '4h': 4 * 60 * 60 * 1000,
+            '15m': 15 * 60 * 1000, '30m': 30 * 60 * 1000,
+            '1h': 60 * 60 * 1000, '2h': 2 * 60 * 60 * 1000,
             '6h': 6 * 60 * 60 * 1000, '12h': 12 * 60 * 60 * 1000, '1d': 24 * 60 * 60 * 1000,
-            '1w': 7 * 24 * 60 * 60 * 1000,
         };
-        if (!rangeDurations[requestedRange]) throw new Error('Unsupported monitoring range');
-        if (!bucketDurations[requestedBucket]) throw new Error('Unsupported monitoring bucket');
+        if (rangeDurations[requestedRange] === undefined) throw new Error('Unsupported monitoring range');
+        if (bucketDurations[requestedBucket] === undefined) throw new Error('Unsupported monitoring bucket');
         const bucketMs = bucketDurations[requestedBucket];
         const rangeStart = Date.now() - rangeDurations[requestedRange];
         if (rangeDurations[requestedRange] / bucketDurations[requestedBucket] > 1000) throw new Error('Selected bucket creates more than 1000 time buckets for this range');
@@ -340,22 +337,24 @@ export class StructuredLogService {
                     metric.count += value.count; metric.total += value.total; metric.min = Math.min(metric.min, value.min); metric.max = Math.max(metric.max, value.max); metric.last = value.latest;
                     bucket.metrics.set(key, metric);
                 }
-                samples.push({ sequence: entry.sequence, recordedAt: entry.recordedAt, observedAt: entry.sample?.observedAt ?? null, instanceId: entry.sample?.instanceId ?? null, overallStatus: entry.sample?.overallStatus ?? 'unknown', intervalMs: entry.sample?.intervalMs ?? null, services: entry.sample?.services ?? [], resources: entry.sample?.resources ?? null });
-                if (samples.length > limit) samples.shift();
+                if (includeSamples) {
+                    samples.push({ sequence: entry.sequence, recordedAt: entry.recordedAt, observedAt: entry.sample?.observedAt ?? null, overallStatus: entry.sample?.overallStatus ?? 'unknown', intervalMs: entry.sample?.intervalMs ?? null, services: entry.sample?.services ?? [], resources: entry.sample?.resources ?? null });
+                    if (samples.length > limit) samples.shift();
+                }
             }
         } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
         finally { stream?.destroy(); }
         const sortedBuckets = [...bucketMap.entries()].sort((a, b) => a[0] - b[0]);
-        const maxBuckets = 1000;
+        const maxBuckets = 500;
         const visibleBuckets = sortedBuckets.slice(-maxBuckets);
         return {
             integrity: { status: totalSamples > 0 ? 'verified' : 'empty', algorithm: 'SHA-256 hash chain', hmac: signedSamples === totalSamples && totalSamples > 0 ? 'verified' : 'partial_or_not_configured', signedSamples, totalSamples, firstRecordedAt, lastRecordedAt, lastSequence: expectedSequence, lastHash: previousHash },
             range: { requested: requestedRange, from: new Date(rangeStart).toISOString(), to: new Date().toISOString(), matchingSamples: rangeSamples, firstRecordedAt: firstInRange, lastRecordedAt: lastInRange },
             resolution: { bucket: requestedBucket, bucketMs, totalBuckets: sortedBuckets.length, returnedBuckets: visibleBuckets.length, maxBuckets, truncated: sortedBuckets.length > visibleBuckets.length },
-            pagination: { returnedSamples: samples.length, matchingSamples: rangeSamples, limit, maxLimit: 2000, truncated: rangeSamples > samples.length },
+            pagination: { samplesIncluded: includeSamples, returnedSamples: samples.length, matchingSamples: rangeSamples, limit: includeSamples ? limit : 0, maxLimit: 100, truncated: includeSamples && rangeSamples > samples.length },
             metricPriority: ['resources.host.cpuPercent', 'resources.host.memoryUsagePercent', 'resources.container.memoryUsagePercent', 'resources.disk.usagePercent', 'resources.process.eventLoopLagMs', 'services.mongodb.latencyMs', 'services.redis.latencyMs', 'services.smtp.latencyMs'],
             averages: Object.fromEntries([...aggregates.entries()].map(([key, value]) => [key, { count: value.count, average: Number((value.total / value.count).toFixed(2)), min: value.min, max: value.max, latest: value.latest }])),
-            buckets: visibleBuckets.map(([_timestamp, bucket]) => ({ start: bucket.start, end: bucket.end, sampleCount: bucket.sampleCount, firstRecordedAt: bucket.firstRecordedAt, lastRecordedAt: bucket.lastRecordedAt, metrics: Object.fromEntries([...bucket.metrics.entries()].map(([key, value]) => [key, { count: value.count, average: Number((value.total / value.count).toFixed(2)), min: value.min, max: value.max, first: value.first, last: value.last }])) })),
+            buckets: visibleBuckets.map(([timestamp, bucket]) => ({ start: bucket.start, end: bucket.end, sampleCount: bucket.sampleCount, firstRecordedAt: bucket.firstRecordedAt, lastRecordedAt: bucket.lastRecordedAt, metrics: Object.fromEntries([...bucket.metrics.entries()].map(([key, value]) => [key, { count: value.count, average: Number((value.total / value.count).toFixed(2)), min: value.min, max: value.max, first: value.first, last: value.last }])) })),
             samples,
         };
     }

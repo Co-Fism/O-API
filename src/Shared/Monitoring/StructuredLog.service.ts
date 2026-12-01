@@ -339,7 +339,7 @@ export class StructuredLogService {
                 await this.saveMonitoringCheckpoint({ evidenceSize: finalSize, sequence: expectedSequence, hash: previousHash });
                 this.monitoringIndexReady = true;
             })().catch((error) => {
-                this.monitoringIndexBuild = undefined;
+                delete this.monitoringIndexBuild;
                 throw error;
             });
         }

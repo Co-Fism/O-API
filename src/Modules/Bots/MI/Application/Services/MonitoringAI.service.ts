@@ -2,6 +2,24 @@ import { Inject, Injectable } from '@nestjs/common';
 import { MonitoringIntelligenceService } from './MonitoringIntelligence.service.js';
 import { AI_ANALYSIS_PROVIDER, IAIAnalysisProvider } from '../../Domain/AI/AIAnalysisProvider.interface.js';
 
+function safeGroups(value: unknown): unknown[] {
+    if (!Array.isArray(value)) return [];
+    return value.slice(0, 20).map((item) => {
+        if (!item || typeof item !== 'object') return null;
+        const group = item as Record<string, unknown>;
+        const rawKey = typeof group.key === 'string' ? group.key : 'unclassified';
+        // Never export free-form messages or identifiers as group labels.
+        const safeKey = /^[a-zA-Z0-9_.:/-]{1,100}$/.test(rawKey) ? rawKey.split('?')[0] : 'redacted';
+        return {
+            key: safeKey,
+            count: typeof group.count === 'number' ? group.count : 0,
+            averageDurationMs: typeof group.averageDurationMs === 'number' ? group.averageDurationMs : null,
+            minDurationMs: typeof group.minDurationMs === 'number' ? group.minDurationMs : null,
+            maxDurationMs: typeof group.maxDurationMs === 'number' ? group.maxDurationMs : null,
+        };
+    }).filter(Boolean);
+}
+
 @Injectable()
 export class MonitoringAIService {
     constructor(
@@ -32,19 +50,37 @@ export class MonitoringAIService {
             return local;
         }
 
-        // Only bounded aggregates are offloaded. Raw log lines, credentials, request bodies,
-        // user identifiers, IP addresses and trace payloads are deliberately excluded.
         try {
+            // Export bounded aggregates only. Do not send raw logs, free-form messages,
+            // request bodies, credentials, IP/user identifiers or trace payloads.
             const aiAnalysis = await this.provider.analyze({
                 range,
-                overview: { recordsAnalyzed: overview.recordsAnalyzed, categories: overview.categories, endpoints: overview.endpoints, errors: overview.errors, slowOperations: overview.slowOperations },
-                errors: { count: errors.count, byEvent: errors.byEvent, byCategory: errors.byCategory },
-                slowOperations: { count: slowOperations.count, latency: slowOperations.latency, groups: slowOperations.groups },
+                overview: {
+                    recordsAnalyzed: overview.recordsAnalyzed,
+                    categories: overview.categories,
+                    endpoints: safeGroups(overview.endpoints),
+                    errors: { count: overview.errors.count, top: safeGroups(overview.errors.top) },
+                    slowOperations: {
+                        count: overview.slowOperations.count,
+                        latency: overview.slowOperations.latency,
+                        top: safeGroups(overview.slowOperations.top),
+                    },
+                },
+                errors: {
+                    count: errors.count,
+                    byEvent: safeGroups(errors.byEvent),
+                    byCategory: safeGroups(errors.byCategory),
+                },
+                slowOperations: {
+                    count: slowOperations.count,
+                    latency: slowOperations.latency,
+                    groups: safeGroups(slowOperations.groups),
+                },
             });
             return { ...local, mode: 'hybrid', externalAI: { attempted: true, available: true, status: 'success' }, aiAnalysis };
         } catch {
-            // Provider failure is intentionally isolated: never fail the monitoring endpoint.
-            return { ...local, externalAI: { attempted: true, available: true, status: 'failed_using_local_analysis' } };
+            // Provider failure is intentionally isolated: never fail local monitoring.
+            return { ...local, externalAI: { attempted: true, available: false, status: 'failed_using_local_analysis' } };
         }
     }
 }

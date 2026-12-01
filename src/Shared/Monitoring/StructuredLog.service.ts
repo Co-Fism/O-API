@@ -3,6 +3,8 @@ import { ConfigService } from '@nestjs/config';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { Logger } from 'nestjs-pino';
 import { appendFile, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { createInterface } from 'node:readline';
 import path from 'node:path';
 import { RequestContextService } from './RequestContext.service.js';
 
@@ -238,6 +240,132 @@ export class StructuredLogService {
             }, 'Failed to persist monitoring evidence');
         });
         await this.monitoringWriteQueue;
+    }
+
+    /**
+     * Read and verify the append-only monitoring evidence on demand.
+     * Aggregates only operational numeric measurements; identifiers and chain
+     * metadata are never included in the numeric summaries.
+     */
+    async getMonitoringEvidence(requestedLimit = 1000) {
+        await this.initialize();
+        const limit = Math.max(1, Math.min(10000, Math.floor(requestedLimit) || 1000));
+        const aggregates = new Map<string, { count: number; total: number; min: number; max: number; latest: number }>();
+        const samples: Array<Record<string, unknown>> = [];
+        let totalSamples = 0;
+        let signedSamples = 0;
+        let firstRecordedAt: string | null = null;
+        let lastRecordedAt: string | null = null;
+        let previousHash = '0'.repeat(64);
+        let expectedSequence = 0;
+        const hmacSecret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');
+
+        const addNumbers = (value: unknown, prefix: string): void => {
+            if (Array.isArray(value)) {
+                value.forEach((item, index) => addNumbers(item, `${prefix}[${index}]`));
+                return;
+            }
+            if (!value || typeof value !== 'object') {
+                if (typeof value !== 'number' || !Number.isFinite(value)) return;
+                const metric = prefix.split('.').pop() ?? '';
+                if (!/(Percent|Ms|Bytes)$/i.test(metric) && !/^loadAverage\\[\\d+\\]$/.test(prefix.split('.').slice(-1)[0] ?? '')) return;
+                const current = aggregates.get(prefix) ?? { count: 0, total: 0, min: value, max: value, latest: value };
+                current.count += 1;
+                current.total += value;
+                current.min = Math.min(current.min, value);
+                current.max = Math.max(current.max, value);
+                current.latest = value;
+                aggregates.set(prefix, current);
+                return;
+            }
+            for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+                addNumbers(child, prefix ? `${prefix}.${key}` : key);
+            }
+        };
+
+        let stream;
+        try {
+            stream = createReadStream(this.monitoringEvidencePath, { encoding: 'utf8' });
+            const lines = createInterface({ input: stream, crlfDelay: Infinity });
+            for await (const line of lines) {
+                if (!line.trim()) continue;
+                let entry: {
+                    schemaVersion: number; sequence: number; previousHash: string;
+                    recordedAt: string; sample: Record<string, unknown>; hash: string; signature?: string;
+                };
+                try {
+                    entry = JSON.parse(line);
+                } catch {
+                    throw new Error('Monitoring evidence contains an invalid JSON record');
+                }
+                const { hash, signature, ...unsigned } = entry;
+                const calculated = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
+                if (entry.schemaVersion !== 1 || entry.sequence !== expectedSequence + 1
+                    || entry.previousHash !== previousHash || hash !== calculated) {
+                    throw new Error('Monitoring evidence hash-chain verification failed');
+                }
+                if (signature) {
+                    if (!hmacSecret) throw new Error('Evidence HMAC secret is required to verify signed records');
+                    const expectedSignature = createHmac('sha256', hmacSecret).update(hash).digest('hex');
+                    const actual = Buffer.from(signature, 'hex');
+                    const expected = Buffer.from(expectedSignature, 'hex');
+                    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
+                        throw new Error('Monitoring evidence signature verification failed');
+                    }
+                    signedSamples += 1;
+                }
+                expectedSequence = entry.sequence;
+                previousHash = hash;
+                totalSamples += 1;
+                firstRecordedAt ??= entry.recordedAt;
+                lastRecordedAt = entry.recordedAt;
+                addNumbers(entry.sample?.resources, 'resources');
+                addNumbers(entry.sample?.services, 'services');
+                samples.push({
+                    sequence: entry.sequence,
+                    recordedAt: entry.recordedAt,
+                    observedAt: entry.sample?.observedAt ?? null,
+                    instanceId: entry.sample?.instanceId ?? null,
+                    overallStatus: entry.sample?.overallStatus ?? 'unknown',
+                    intervalMs: entry.sample?.intervalMs ?? null,
+                    services: entry.sample?.services ?? [],
+                    resources: entry.sample?.resources ?? null,
+                });
+                if (samples.length > limit) samples.shift();
+            }
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        } finally {
+            stream?.destroy();
+        }
+
+        return {
+            integrity: {
+                status: 'verified',
+                algorithm: 'SHA-256 hash chain',
+                hmac: signedSamples === totalSamples && totalSamples > 0 ? 'verified' : 'partial_or_not_configured',
+                signedSamples,
+                totalSamples,
+                firstRecordedAt,
+                lastRecordedAt,
+                lastSequence: expectedSequence,
+                lastHash: previousHash,
+            },
+            pagination: {
+                returnedSamples: samples.length,
+                totalSamples,
+                limit,
+                truncated: totalSamples > samples.length,
+            },
+            averages: Object.fromEntries([...aggregates.entries()].map(([key, value]) => [key, {
+                count: value.count,
+                average: Number((value.total / value.count).toFixed(2)),
+                min: value.min,
+                max: value.max,
+                latest: value.latest,
+            }])),
+            samples,
+        };
     }
 
     async recordSlow(command: string, durationMs: number, thresholdMs: number, databaseName?: string): Promise<void> {

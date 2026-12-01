@@ -1,6 +1,6 @@
 # O-API (E-Commerce Backend)
 
-<h2 align="center">v0.22.12</h2>
+<h2 align="center">v0.26.17</h2>
 
 <div align="center">
 
@@ -20,7 +20,11 @@
 
 </div>
 
-**WebSocket Enabled | Real-Time Communication**
+**WebSocket Enabled | Real-Time Communication | Distributed Monitoring | Load-Test Engineering**
+
+[![Version](https://img.shields.io/badge/version-v0.26.17-blue?style=for-the-badge)](https://github.com/Co-Fism/O-API/releases/tag/v0.26.17)
+[![Monitoring](https://img.shields.io/badge/Monitoring-Redis%20%2B%20Hash%20Chain-8A2BE2?style=for-the-badge)](docs/monitoring-api-load-test.md)
+[![Load Testing](https://img.shields.io/badge/Load%20Testing-Staged%20%7C%20P95%20%7C%20P99-orange?style=for-the-badge)](docs/monitoring-api-load-test.md)
 
 A modular REST API for an e-commerce platform, built with **NestJS** and **TypeScript** using **Domain-Driven Design (DDD)** and **Clean Architecture** principles.
 
@@ -38,6 +42,53 @@ A modular REST API for an e-commerce platform, built with **NestJS** and **TypeS
 - **Event-Driven Architecture**: Domain events decouple modules and notification workflows.
 - **Security & Observability**: JWT authentication, validation, Redis-backed ephemeral state, Pino logging, and optional Sentry monitoring.
 - **Docker Ready**: Docker Compose loads API environment variables from the root .env file.
+
+
+## v0.26.17 — Reliability & Performance Engineering
+
+This release hardens the monitoring write path and introduces a controlled, measurable HTTP load-testing workflow.
+
+### Four major changes
+
+1. **Distributed monitoring reliability:** Redis Streams coordinate monitoring samples across independent API replicas, with ordered sequence assignment and fencing-aware writes.
+2. **Tamper-evident monitoring evidence:** monitoring records are linked through a SHA-256 hash chain and projected into independently rebuildable JSONL evidence files.
+3. **Recovery and replica stress coverage:** integration tests exercise four concurrent service replicas, 200 accepted samples, stream ordering, queue drain, projection rebuilds, and Redis outage/reconnect behavior.
+4. **Staged API load testing:** a GET-only runner measures throughput, successful RPS, success/throttle rates, status distribution, P50/P95/P99 latency, and per-route metrics; a manual GitHub Actions workflow stores the JSON report.
+
+### Five reliability and test-harness fixes
+
+- Writes load-test reports as one valid JSON document instead of appending multiple JSON documents to the same file.
+- Separates HTTP 429 throttling from application/client/server/network failures so rate-limit responses cannot be mistaken for successful traffic.
+- Reports route-level metrics independently, exposing which endpoint contributes to latency and failures.
+- Rejects absolute, external, malformed, or non-approved load-test paths; the runner uses GET only and does not follow redirects.
+- Adds an explicit load-test-only throttler bypass that defaults off and is rejected in production.
+
+### Verified local benchmark (Docker, GET read paths)
+
+The recorded local run against `/products?limit=20` and `/categories` returned only HTTP 200 responses with zero throttles and zero network/4xx/5xx errors while the test-only throttler bypass was enabled:
+
+| Concurrency | Throughput | P95 latency |
+|---:|---:|---:|
+| 2 | 144.03 RPS | 23.43 ms |
+| 5 | 217.79 RPS | 38.58 ms |
+| 8 | 240.07 RPS | 53.55 ms |
+| 12 | 245.24 RPS | 82.76 ms |
+| 16 | 237.83 RPS | 101.54 ms |
+| 24 | 254.63 RPS | 136.11 ms |
+
+These are local read-path measurements, not a production capacity guarantee. The results show diminishing throughput gains and rising tail latency at higher concurrency. See [the load-test guide](docs/monitoring-api-load-test.md) for safe execution and interpretation.
+
+### Commands
+
+```bash
+pnpm run test:monitoring-reliability
+pnpm run test:api-load
+pnpm run build
+```
+
+The staged network load workflow is manually triggered and requires explicit staging URL/path configuration. Do not disable throttling in production.
+
+---
 
 ## Architecture Overview
 

@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsNotEmpty, IsString } from 'class-validator';
+import { IsNotEmpty, IsOptional, IsString, IsUUID } from 'class-validator';
 
 export class LoginWithUsernamePasswordDto {
     @ApiProperty({ description: 'Login with Username', example: 'ali_ahmadi' })
@@ -10,4 +10,9 @@ export class LoginWithUsernamePasswordDto {
     @IsString()
     @IsNotEmpty()
     password!: string;
+
+    @ApiProperty({ description: 'One-time challenge returned after OTP verification', required: false })
+    @IsOptional()
+    @IsUUID()
+    challengeId?: string;
 }

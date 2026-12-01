@@ -77,6 +77,37 @@ async function bootstrap() {
         .addBearerAuth()
         .build();
     const document = SwaggerModule.createDocument(app, swaggerConfig);
+
+    // Keep Auth and User endpoints under the new functional groups only.
+    const authUserTagDescriptions = [
+        { name: 'Auth - OTP', description: 'OTP request and verification flows used to authenticate accounts.' },
+        { name: 'Auth - Sessions', description: 'Session revocation and logout operations.' },
+        { name: 'User - Profile', description: 'Read and update the authenticated user profile.' },
+        { name: 'User - Registration', description: 'Customer registration and account completion.' },
+        { name: 'User - Password Login', description: 'Password login and login-identifier requirements after OTP verification.' },
+        { name: 'User - Email & Credentials', description: 'Email ownership verification, email changes, and password management.' },
+        { name: 'User - Administration', description: 'Administrative user, role, level, and account-status management.' },
+    ];
+
+    for (const [route, pathItem] of Object.entries(document.paths)) {
+        const isAuthRoute = route.startsWith('/auth/');
+        const isUserRoute = route.startsWith('/users/');
+        if (!isAuthRoute && !isUserRoute) continue;
+
+        for (const operation of Object.values(pathItem ?? {})) {
+            if (!operation || typeof operation !== 'object' || !('tags' in operation)) continue;
+            const currentTags = Array.isArray(operation.tags) ? operation.tags : [];
+            operation.tags = currentTags.filter((tag: string) =>
+                isAuthRoute ? tag !== 'Auth' : tag !== 'User'
+            );
+        }
+    }
+
+    document.tags = [
+        ...(document.tags ?? []).filter((tag: { name: string }) => tag.name !== 'Auth' && tag.name !== 'User'),
+        ...authUserTagDescriptions,
+    ];
+
     SwaggerModule.setup('api', app, document);
     // start
     await app.listen(port);

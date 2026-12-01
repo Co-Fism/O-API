@@ -7,7 +7,7 @@ import { UserStatus } from "./../Enums/Status.enum.js";
 
 interface CreateUserProps {
     fullname: string;
-    phonenumber: string;
+    phonenumber?: string | null;
 
     email?: string | null | undefined;
     username?: string | null | undefined;
@@ -26,7 +26,7 @@ interface RestoreUserProps {
     fullname: string;
     email: string | null;
     password: string | null;
-    phoneNumber: string;
+    phoneNumber: string | null;
     role: UserRole;
     status: UserStatus;
     customerLevel: CustomerLevel | null;

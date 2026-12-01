@@ -11,7 +11,7 @@ class UserResponseMapper {
         dto.fullName = user.getFullname().getValue();
         dto.username = user.getUsername()?.getValue() ?? null;
         dto.email = user.getEmail()?.getValue() ?? null;
-        dto.phoneNumber = user.getPhonenumber().getValue();
+        dto.phoneNumber = user.getPhonenumber()?.getValue() ?? null;
         dto.role = user.getRole().getValue();
         dto.status = user.getStatus().getValue();
         const role = user.getRole().getValue();
@@ -49,7 +49,7 @@ class UserInfrastructureMapper {
             username: doc.username ?? null,
             email: doc.email ?? null,
             password: doc.password ?? null,
-            phoneNumber: doc.phoneNumber,
+            phoneNumber: doc.phoneNumber ?? null,
             role: doc.role,
             status: doc.status,
             customerLevel: doc.customerLevel ?? null,
@@ -69,7 +69,7 @@ class UserInfrastructureMapper {
             username: user.getUsername()?.getValue() ?? null,
             email: user.getEmail()?.getValue() ?? null,
             password: user.getPassword()?.getValue() ?? null,
-            phoneNumber: user.getPhonenumber().getValue(),
+            phoneNumber: user.getPhonenumber()?.getValue() ?? null,
             role: user.getRole().getValue(),
             status: user.getStatus().getValue(),
             customerLevel: user.getCustomerLevel(),

@@ -5,7 +5,7 @@ class UserRegisteredEvent {
         public readonly userId: string,
         public readonly username: string | null,
         public readonly email: string | null,  
-        public readonly phonenumber:string
+        public readonly phonenumber: string | null
 
     ) {
         this.occurredAt = new Date();

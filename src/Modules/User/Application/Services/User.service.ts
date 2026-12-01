@@ -1,7 +1,8 @@
-import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
-import { createHash, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { createHmac, randomInt, randomUUID } from 'node:crypto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
+import { NotificationService } from '../../../Notification/Application/Services/Notification.service.js';
 import { IUserRepository } from '../../Domain/Repositories/User.repository.interface.js';
 import { UserTemp } from '../../Domain/Entities/User.entity.js';
 import { UserResponseMapper } from '../../Infrastructure/Mappers/User.mapper.js';
@@ -17,6 +18,7 @@ import { LoginWithUsernamePasswordDto } from '../Dtos/LoginUserWithUsernamePassw
 import { UpdateUserDto } from '../Dtos/UpdateUser.dto.js';
 import { ChangeEmailDto } from '../Dtos/ChangeEmail.dto.js';
 import { ChangePasswordDto } from '../Dtos/ChangePassword.dto.js';
+import { SetInitialPasswordDto } from '../Dtos/SetInitialPassword.dto.js';
 import { ChangeRoleDto } from '../Dtos/ChangeRole.dto.js';
 import { UserResponseDto } from '../Dtos/UserResponse.dto.js';
 
@@ -43,6 +45,12 @@ import { IdempotencyService } from '../../../../Shared/Security/Idempotency.serv
 import { TokenRevocationService } from '../../../../Shared/Security/TokenRevocation.service.js';
 import { AccountSecurityLogger } from '../../../../Shared/Security/AccountSecurityLogger.service.js';
 
+function hashPurposeOtp(purpose: string, requestId: string, userId: string, target: string, code: string): string {
+    const secret = process.env.OTP_HASH_SECRET ?? process.env.JWT_SECRET;
+    if (!secret) throw new Error('OTP_HASH_SECRET (or JWT_SECRET fallback) must be configured before OTP can be used.');
+    return createHmac('sha256', secret).update([purpose, requestId, userId, target, code].join(':')).digest('hex');
+}
+
 @Injectable()
 class UserService {
     constructor(
@@ -55,6 +63,7 @@ class UserService {
         private readonly idempotency: IdempotencyService,
         private readonly tokenRevocation: TokenRevocationService,
         private readonly securityLogger: AccountSecurityLogger,
+        private readonly notificationService: NotificationService,
     ) { }
 
     // helper
@@ -67,6 +76,15 @@ class UserService {
     }
 
     private async revokeUserSessions(userId: string, reason: string, actorId?: string): Promise<void> {
+        await this.redis.eval(
+            `local ids = redis.call('SMEMBERS', KEYS[1])
+            for _, id in ipairs(ids) do redis.call('DEL', ARGV[1] .. id) end
+            redis.call('DEL', KEYS[1])
+            return #ids`,
+            1,
+            `login_challenges_user:${userId}`,
+            'login_challenge:',
+        );
         await this.tokenRevocation.revokeAllUserTokens(userId);
         this.securityLogger.tokensRevoked({
             userId,
@@ -74,6 +92,79 @@ class UserService {
             ...(actorId ? { actorId } : {}),
             reason,
         });
+    }
+
+    private async issuePurposeOtp(
+        purpose: 'password_setup' | 'email_ownership',
+        userId: string,
+        target: string,
+        deliver: (code: string) => Promise<void>,
+    ): Promise<{ message: string; requestId: string }> {
+        const cooldownKey = `${purpose}_cooldown:${userId}`;
+        const cooldownClaimed = await this.redis.set(cooldownKey, '1', 'EX', 60, 'NX');
+        if (cooldownClaimed !== 'OK') {
+            throw new BadRequestException('Please wait before requesting another verification code.');
+        }
+
+        const requestId = randomUUID();
+        const code = randomInt(100000, 1000000).toString();
+        const key = `${purpose}_otp:${requestId}`;
+        const codeHash = hashPurposeOtp(purpose, requestId, userId, target, code);
+        await this.redis.multi()
+            .hset(key, 'userId', userId, 'target', target, 'codeHash', codeHash, 'attempts', '0')
+            .expire(key, 300)
+            .exec();
+
+        try {
+            await deliver(code);
+        } catch (error) {
+            await this.redis.del(key);
+            throw error;
+        }
+        return { message: 'Verification code sent successfully.', requestId };
+    }
+
+    private async consumePurposeOtp(
+        purpose: 'password_setup' | 'email_ownership',
+        requestId: string,
+        userId: string,
+        target: string,
+        code: string,
+    ): Promise<void> {
+        const key = `${purpose}_otp:${requestId}`;
+        const submittedHash = hashPurposeOtp(purpose, requestId, userId, target, code);
+        const result = await this.redis.eval(
+            `local storedUser = redis.call('HGET', KEYS[1], 'userId')
+            local storedTarget = redis.call('HGET', KEYS[1], 'target')
+            local storedHash = redis.call('HGET', KEYS[1], 'codeHash')
+            if not storedUser or storedUser ~= ARGV[1] or not storedTarget or storedTarget ~= ARGV[2] or not storedHash then return -1 end
+            local attempts = tonumber(redis.call('HGET', KEYS[1], 'attempts') or '0')
+            if attempts >= 5 then return 0 end
+            local supplied = ARGV[3]
+            local matched = 1
+            if string.len(storedHash) ~= 64 or string.len(supplied) ~= 64 then
+                matched = 0
+            else
+                for i = 1, 64 do
+                    if string.byte(storedHash, i) ~= string.byte(supplied, i) then matched = 0 end
+                end
+            end
+            if matched == 1 then
+                redis.call('DEL', KEYS[1])
+                return 1
+            end
+            attempts = redis.call('HINCRBY', KEYS[1], 'attempts', 1)
+            if attempts >= 5 then redis.call('DEL', KEYS[1]) end
+            return 0`,
+            1,
+            key,
+            userId,
+            target,
+            submittedHash,
+        );
+        if (Number(result) !== 1) {
+            throw new UnauthorizedException('Verification code is invalid, expired, already used, or has exceeded the allowed attempts.');
+        }
     }
 
     // register
@@ -123,9 +214,22 @@ class UserService {
                 && user.getEmail()?.getValue() !== emailVO.getValue()) {
                 throw InvalidEmailException.ex(EmailErrorReason.EXISTS, emailVO.getValue());
             }
+            if (user.getEmail()?.getValue() !== emailVO.getValue()) {
+                if (!dto.emailVerificationRequestId || !dto.emailVerificationCode) {
+                    throw new BadRequestException('Verify ownership of the email address before attaching it to your account.');
+                }
+                await this.consumePurposeOtp(
+                    'email_ownership',
+                    dto.emailVerificationRequestId,
+                    userId,
+                    emailVO.getValue(),
+                    dto.emailVerificationCode,
+                );
+            }
         }
 
         user.completeCustomerRegistration(dto.fullName, dto.email);
+        await this.revokeUserSessions(userId, 'Account registered as CUSTOMER', userId);
         await this.userRepository.save(user);
         this.publishEvents(user);
         const userIdValue = user.getId().toString();
@@ -158,16 +262,15 @@ class UserService {
         if (!user) throw new NotFoundException('User with this information not found.');
 
         const role = user.getRole().getValue();
+        const protectedRole = [UserRole.ADMIN, UserRole.SELLER, UserRole.SUPPORT, UserRole.DEVELOPER].includes(role);
         return {
             role,
-            // Authentication method follows the account's actual credentials,
-            // not its role. Passwordless customers remain OTP-first.
-            requiresPassword: user.getPassword() !== null
+            requiresPassword: user.getPassword() !== null || protectedRole
         };
     }
 
     // helper
-    private async handlePasswordLogin(user: UserTemp | null, plainPassword: string): Promise<{ accessToken: string, user: UserResponseDto }> {
+    private async handlePasswordLogin(user: UserTemp | null, plainPassword: string, challengeId?: string): Promise<{ accessToken: string, user: UserResponseDto }> {
         if (!user) {
             throw new UnauthorizedException('Invalid credentials');
         }
@@ -175,15 +278,20 @@ class UserService {
         if (!isPasswordValid) {
             throw new UnauthorizedException('Invalid credentials');
         }
-        const userRole = user.getRole().getValue();
-        if (userRole === UserRole.ADMIN || userRole === UserRole.SELLER || userRole === UserRole.SUPPORT || userRole === UserRole.DEVELOPER) {
-            const isOtpVerified = await this.redis.get(`otp_verified:${user.getId().toString()}`);
-
-            if (!isOtpVerified) {
-                throw new UnauthorizedException('You must verify your OTP before logging in with a password.');
-            }
-
-            await this.redis.del(`otp_verified:${user.getId().toString()}`);
+        const userId = user.getId().toString();
+        if (!challengeId) {
+            throw new UnauthorizedException('You must verify your OTP before logging in with a password.');
+        }
+        const challengeConsumed = await this.redis.eval(
+            "local value = redis.call('GET', KEYS[1]); if value and value == ARGV[1] then redis.call('DEL', KEYS[1]); redis.call('SREM', KEYS[2], ARGV[2]); return 1; end; return 0",
+            2,
+            `login_challenge:${challengeId}`,
+            `login_challenges_user:${userId}`,
+            userId,
+            challengeId,
+        );
+        if (Number(challengeConsumed) !== 1) {
+            throw new UnauthorizedException('You must verify your OTP before logging in with a password.');
         }
         if (!user.canLogin()) {
             throw new UnauthorizedException('Your account is not active. Please contact support.');
@@ -207,14 +315,14 @@ class UserService {
     async loginEP(dto: LoginWithEmailPassword): Promise<{ accessToken: string, user: UserResponseDto }> {
         const emailVO = Email.create(dto.email);
         const user = await this.userRepository.findByEmail(emailVO);
-        return this.handlePasswordLogin(user, dto.password)
+        return this.handlePasswordLogin(user, dto.password, dto.challengeId)
     }
 
     // login
     async loginPP(dto: LoginWithPhonePasswordDto): Promise<{ accessToken: string, user: UserResponseDto }> {
         const phonenumberVO = Phonenumber.create(dto.phoneNumber);
         const user = await this.userRepository.findByPhone(phonenumberVO);
-        return this.handlePasswordLogin(user, dto.password)
+        return this.handlePasswordLogin(user, dto.password, dto.challengeId)
     }
 
     // login
@@ -224,7 +332,7 @@ class UserService {
             throw new UnauthorizedException('Invalid login credentials.');
         }
         const user = await this.userRepository.findByUsername(usernameVO);
-        return this.handlePasswordLogin(user, dto.password)
+        return this.handlePasswordLogin(user, dto.password, dto.challengeId)
     }
 
     // admin
@@ -426,44 +534,8 @@ class UserService {
         return UserResponseMapper.toResponse(user);
     }
 
-    // Issue a purpose-bound OTP for passwordless accounts. The code is exposed only
-    // when the explicit local mock flag is enabled; production never returns it.
-    async requestEmailChangeOtp(userId: string): Promise<{ message: string; mockCode?: string }> {
-        const user = await this.userRepository.findById(UserId.createFromPlain(userId));
-        if (!user) throw new UserNotFoundException(userId);
-        if (user.getPassword()) {
-            throw new BadRequestException('This account must verify email changes with its password.');
-        }
-        const phone = user.getPhonenumber().getValue();
-        if (!phone) throw new BadRequestException('No registered phone number is available for verification.');
-        if (process.env.NODE_ENV === 'production') {
-            throw new ServiceUnavailableException('SMS delivery is not configured. Email changes for passwordless accounts are unavailable until an SMS provider is configured.');
-        }
-        if (process.env.OTP_MOCK_ENABLED !== 'true') {
-            throw new ServiceUnavailableException('Local OTP mock is disabled. Set OTP_MOCK_ENABLED=true in development to test this flow.');
-        }
-
-        const key = `email_change_otp:${userId}`;
-        const cooldownKey = `email_change_otp_cooldown:${userId}`;
-        const cooldownClaimed = await this.redis.set(cooldownKey, '1', 'EX', 120, 'NX');
-        if (cooldownClaimed !== 'OK') {
-            throw new BadRequestException('Please wait before requesting another verification code.');
-        }
-
-        const code = randomInt(100000, 1000000).toString();
-        const codeHash = createHash('sha256').update(code).digest('hex');
-        await this.redis
-            .multi()
-            .set(key, codeHash, 'EX', 300)
-            .del(`${key}:attempts`)
-            .exec();
-
-        // Local-only mock delivery: no SMS provider is required for development.
-        return { message: `Local mock OTP generated for registered phone ${phone} (5-minute expiry).`, mockCode: code };
-    }
-
     // profile
-    async changeEmail(userId: string, dto: ChangeEmailDto): Promise<UserResponseDto> {
+    async changeEmail(userId: string, dto: ChangeEmailDto): Promise<{ message: string; accessToken: string; user: UserResponseDto }> {
         const user = await this.userRepository.findById(UserId.createFromPlain(userId));
         if (!user) throw new UserNotFoundException(userId);
 
@@ -471,25 +543,6 @@ class UserService {
         if (currentPassword) {
             if (!dto.password || !(await currentPassword.compare(dto.password))) {
                 throw new UnauthorizedException('Invalid credentials.');
-            }
-        } else {
-            if (!dto.otpCode || !/^\d{6}$/.test(dto.otpCode)) {
-                throw new UnauthorizedException('A valid phone verification code is required.');
-            }
-            const key = `email_change_otp:${userId}`;
-            const attemptsKey = `${key}:attempts`;
-            const attempts = await this.redis.incr(attemptsKey);
-            if (attempts === 1) await this.redis.expire(attemptsKey, 300);
-            if (attempts > 5) {
-                await this.redis.del(key, attemptsKey);
-                throw new UnauthorizedException('Too many invalid verification attempts. Request a new code.');
-            }
-            const storedHash = await this.redis.get(key);
-            const submittedHash = createHash('sha256').update(dto.otpCode).digest('hex');
-            const storedBuffer = storedHash ? Buffer.from(storedHash, 'hex') : Buffer.alloc(0);
-            const submittedBuffer = Buffer.from(submittedHash, 'hex');
-            if (storedBuffer.length !== submittedBuffer.length || !timingSafeEqual(storedBuffer, submittedBuffer)) {
-                throw new UnauthorizedException('Invalid or expired verification code.');
             }
         }
 
@@ -500,15 +553,127 @@ class UserService {
         if (await this.userRepository.existsByEmail(emailVO)) {
             throw InvalidEmailException.ex(EmailErrorReason.EXISTS, emailVO.getValue());
         }
+        if (!dto.emailVerificationRequestId || !dto.emailVerificationCode) {
+            throw new BadRequestException('Verify ownership of the new email address before attaching it to your account.');
+        }
+        await this.consumePurposeOtp(
+            'email_ownership',
+            dto.emailVerificationRequestId,
+            userId,
+            emailVO.getValue(),
+            dto.emailVerificationCode,
+        );
 
         user.changeEmail(emailVO.getValue());
         await this.revokeUserSessions(userId, 'Account email changed', userId);
         await this.userRepository.save(user);
-        if (!currentPassword) {
-            await this.redis.del(`email_change_otp:${userId}`, `email_change_otp:${userId}:attempts`);
-        }
         this.publishEvents(user);
-        return UserResponseMapper.toResponse(user);
+
+        const userIdValue = user.getId().toString();
+        const accessToken = await this.jwtService.signAsync({
+            sub: userIdValue,
+            role: user.getRole().getValue(),
+            jti: randomUUID(),
+            ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
+        });
+
+        return {
+            message: 'Email updated successfully.',
+            accessToken,
+            user: UserResponseMapper.toResponse(user),
+        };
+    }
+
+    // Send a purpose-bound code to the new email. This code cannot be used for login or password setup.
+    async requestEmailOwnershipOtp(userId: string, email: string): Promise<{ message: string; requestId: string }> {
+        const user = await this.userRepository.findById(UserId.createFromPlain(userId));
+        if (!user) throw new UserNotFoundException(userId);
+        const emailVO = Email.create(email);
+        if (await this.userRepository.existsByEmail(emailVO)
+            && user.getEmail()?.getValue() !== emailVO.getValue()) {
+            throw InvalidEmailException.ex(EmailErrorReason.EXISTS, emailVO.getValue());
+        }
+        if (user.getEmail()?.getValue() === emailVO.getValue()) {
+            throw new BadRequestException('The new email must be different from the current email.');
+        }
+        return this.issuePurposeOtp('email_ownership', userId, emailVO.getValue(), (code) =>
+            this.notificationService.sendEmailStrict(
+                emailVO.getValue(),
+                'Verify your email address',
+                `Your email verification code is: ${code}. It expires in 5 minutes.`,
+            ),
+        );
+    }
+
+    // Only USER/CUSTOMER accounts without a password can start this flow.
+    async requestPasswordSetupOtp(userId: string): Promise<{ message: string; requestId: string }> {
+        const user = await this.userRepository.findById(UserId.createFromPlain(userId));
+        if (!user) throw new UserNotFoundException(userId);
+        if (![UserRole.USER, UserRole.CUSTOMER].includes(user.getRole().getValue())) {
+            throw new ForbiddenException('Only USER and CUSTOMER accounts can set an initial password through this endpoint.');
+        }
+        if (user.getPassword()) throw new ConflictException('This account already has a password.');
+        if (!user.canLogin()) throw new ForbiddenException('Inactive accounts cannot set a password.');
+        const phone = user.getPhonenumber()?.getValue();
+        const email = user.getEmail()?.getValue();
+        if (phone) {
+            return this.issuePurposeOtp('password_setup', userId, userId, (code) =>
+                this.notificationService.sendSmsStrict(phone, `Your password setup code is: ${code}. It expires in 5 minutes.`),
+            );
+        }
+        if (email) {
+            return this.issuePurposeOtp('password_setup', userId, userId, (code) =>
+                this.notificationService.sendEmailStrict(email, 'Set your password', `Your password setup code is: ${code}. It expires in 5 minutes.`),
+            );
+        }
+        throw new BadRequestException('A verified phone number or email address is required to set a password.');
+    }
+
+    async setInitialPassword(userId: string, dto: SetInitialPasswordDto): Promise<{ message: string; accessToken: string; user: UserResponseDto }> {
+        const user = await this.userRepository.findById(UserId.createFromPlain(userId));
+        if (!user) throw new UserNotFoundException(userId);
+        if (![UserRole.USER, UserRole.CUSTOMER].includes(user.getRole().getValue())) {
+            throw new ForbiddenException('Only USER and CUSTOMER accounts can set an initial password through this endpoint.');
+        }
+        if (user.getPassword()) throw new ConflictException('This account already has a password.');
+        if (!user.canLogin()) throw new ForbiddenException('Inactive accounts cannot set a password.');
+
+        // Validate and hash the new password before consuming the OTP.
+        // Weak passwords must not burn a valid verification code.
+        await user.setInitialPassword(dto.newPassword);
+        await this.consumePurposeOtp('password_setup', dto.requestId, userId, userId, dto.code);
+        await this.revokeUserSessions(userId, 'Initial account password configured', userId);
+        await this.userRepository.save(user);
+        this.publishEvents(user);
+
+        const accessToken = await this.jwtService.signAsync({
+            sub: userId,
+            role: user.getRole().getValue(),
+            jti: randomUUID(),
+            ver: await this.tokenRevocation.getCurrentVersion(userId),
+        });
+        return { message: 'Password set successfully.', accessToken, user: UserResponseMapper.toResponse(user) };
+    }
+
+    // Admin/Developer/Bot recovery action. Protected roles retain mandatory credentials.
+    async revokeUserPassword(actorId: string, targetUserId: string): Promise<{ message: string }> {
+        const actor = await this.userRepository.findById(UserId.createFromPlain(actorId));
+        const target = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
+        if (!actor || !target) throw new UserNotFoundException();
+        const actorRole = actor.getRole().getValue();
+        if (![UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT].includes(actorRole)) {
+            throw new ForbiddenException('Only ADMIN, DEVELOPER, or BOT may revoke a user password.');
+        }
+        if (![UserRole.USER, UserRole.CUSTOMER].includes(target.getRole().getValue())) {
+            throw new ForbiddenException('Password revocation is limited to USER and CUSTOMER accounts.');
+        }
+        if (!target.getPassword()) throw new BadRequestException('This account does not have a password.');
+        target.removePassword();
+        await this.revokeUserSessions(targetUserId, 'Password revoked by ' + actorRole, actorId);
+        await this.userRepository.save(target);
+        this.publishEvents(target);
+        this.securityLogger.passwordRevoked({ actorId, actorRole, targetUserId });
+        return { message: 'Password revoked successfully. The account can sign in with OTP.' };
     }
 
     // profile

@@ -77,6 +77,8 @@ import { MonitoringModule } from './Shared/Monitoring/Monitoring.module.js';
                         method: req.method,
                         url: req.url?.split('?')[0] ?? req.url,
                     }),
+                    // Never serialize response headers (Set-Cookie and auth metadata).
+                    res: (res) => ({ statusCode: res.statusCode }),
                 },
                 redact: {
                     paths: [

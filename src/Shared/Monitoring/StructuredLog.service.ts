@@ -49,6 +49,9 @@ export class StructuredLogService {
     private statsWriteQueue: Promise<void> = Promise.resolve();
     private readonly fileWriteQueues = new Map<string, Promise<void>>();
     private monitoringWriteQueue: Promise<void> = Promise.resolve();
+    private monitoringQueueDepth = 0;
+    private monitoringDroppedSamples = 0;
+    private readonly monitoringQueueCapacity: number;
     private monitoringSequence = 0;
     private monitoringPreviousHash = '0'.repeat(64);
     private readonly monitoringEvidencePath = path.join(this.directory, 'monitoring-evidence.jsonl');
@@ -71,7 +74,10 @@ export class StructuredLogService {
         private readonly requestContext: RequestContextService,
         private readonly config: ConfigService,
         @Inject('REDIS_CLIENT') private readonly redis: Redis,
-    ) { }
+    ) {
+        this.monitoringQueueCapacity = Math.max(1, Math.min(10_000,
+            this.config.get<number>('INFRA_MONITOR_QUEUE_CAPACITY') ?? 100));
+    }
 
     /**
      * Redis-backed distributed lock with a monotonically increasing fencing token.
@@ -259,6 +265,19 @@ export class StructuredLogService {
      * timestamping / off-host immutable retention.
      */
     async recordMonitoringSample(sample: Record<string, unknown>): Promise<void> {
+        // Monitoring persistence is deliberately non-blocking for the scheduler/API.
+        // The queue is bounded so Redis or disk outages cannot grow memory without limit.
+        if (this.monitoringQueueDepth >= this.monitoringQueueCapacity) {
+            this.monitoringDroppedSamples += 1;
+            this.logger.warn({
+                event: 'monitoring_sample_dropped',
+                queueDepth: this.monitoringQueueDepth,
+                queueCapacity: this.monitoringQueueCapacity,
+                droppedSamples: this.monitoringDroppedSamples,
+            }, 'Monitoring persistence queue is full; dropping newest sample');
+            return;
+        }
+        this.monitoringQueueDepth += 1;
         this.monitoringWriteQueue = this.monitoringWriteQueue.catch(() => undefined).then(() => this.withMonitoringFileLock(async (_fencingToken) => {
             await this.initialize();
             await this.ensureMonitoringIndex();
@@ -290,7 +309,14 @@ export class StructuredLogService {
                 sequence: this.monitoringSequence + 1,
                 previousHash: this.monitoringPreviousHash,
                 recordedAt: new Date().toISOString(),
-                sample: sanitized,
+                sample: {
+                    ...sanitized,
+                    monitoringPersistence: {
+                        queueDepth: this.monitoringQueueDepth,
+                        queueCapacity: this.monitoringQueueCapacity,
+                        droppedSamples: this.monitoringDroppedSamples,
+                    },
+                },
             };
             const hash = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
             const hmacSecret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');
@@ -328,8 +354,11 @@ export class StructuredLogService {
                 event: 'monitoring_evidence_write_failed',
                 persistenceError: error instanceof Error ? error.message : 'unknown',
             }, 'Failed to persist monitoring evidence');
+        }).finally(() => {
+            this.monitoringQueueDepth = Math.max(0, this.monitoringQueueDepth - 1);
         });
-        await this.monitoringWriteQueue;
+        // Do not await persistence here: a monitoring storage outage must not
+        // hold the monitoring cycle open, and never sits on a business request path.
     }
 
     /**

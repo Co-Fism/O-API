@@ -22,12 +22,15 @@ class SentryExceptionFilter extends BaseExceptionFilter {
 
         if (isUnexpectedServerError) {
             const http = host.switchToHttp();
-            const request = http.getRequest<Request & { id?: string }>();
+            const request = http.getRequest<Request & { id?: string; traceId?: string }>();
             const requestId = request.id;
 
             Sentry.withScope((scope) => {
                 if (requestId) {
                     scope.setTag('request_id', requestId);
+                }
+                if (request.traceId) {
+                    scope.setTag('trace_id', request.traceId);
                 }
 
                 const routePath = typeof request.route?.path === 'string'
@@ -36,6 +39,7 @@ class SentryExceptionFilter extends BaseExceptionFilter {
 
                 scope.setContext('http_request', {
                     request_id: requestId,
+                    trace_id: request.traceId,
                     method: request.method,
                     route: `${request.baseUrl ?? ''}${routePath ?? ''}`,
                 });

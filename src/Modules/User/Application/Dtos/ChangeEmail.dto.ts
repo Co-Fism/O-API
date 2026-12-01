@@ -12,7 +12,7 @@ class ChangeEmailDto {
     @IsString()
     password?: string;
 
-    @ApiProperty({ description: 'Request ID returned by /users/me/email/verification/otp' })
+    @ApiProperty({ description: 'Request ID returned by POST /users/me/email/verification/otp.', example: '550e8400-e29b-41d4-a716-446655440000' })
     @IsUUID()
     emailVerificationRequestId!: string;
 

@@ -33,3 +33,27 @@ test('calculates nearest-rank percentiles and separates throttling from service 
     assert.equal(result.statusCounts.network_error, 1);
     assert.equal(result.latencyMs.p50, 12);
 });
+
+
+test('reports independent throughput and latency metrics for each route', () => {
+    const samples = [
+        { path: '/categories', status: 200, durationMs: 10 },
+        { path: '/categories', status: 200, durationMs: 20 },
+        { path: '/products?limit=20', status: 200, durationMs: 80 },
+        { path: '/products?limit=20', status: 503, durationMs: 100 },
+    ];
+    const paths = ['/categories', '/products?limit=20'];
+    const elapsedMs = 1000;
+    const pathMetrics = paths.map((path) => ({
+        path,
+        ...summarizeStage(samples.filter((sample) => sample.path === path), elapsedMs, 2),
+    }));
+
+    assert.equal(pathMetrics[0].successfulRequests, 2);
+    assert.equal(pathMetrics[0].successfulRps, 2);
+    assert.equal(pathMetrics[0].latencyMs.p50, 10);
+    assert.equal(pathMetrics[1].successfulRequests, 1);
+    assert.equal(pathMetrics[1].serverErrorRequests, 1);
+    assert.equal(pathMetrics[1].errorRate, 0.5);
+    assert.equal(pathMetrics[1].latencyMs.p50, 80);
+});

@@ -26,7 +26,7 @@ export function setupMongoPerformanceMonitoring(app: INestApplication, threshold
         }
 
         if (event.duration >= thresholdMs) {
-            void logs.recordSlow(event.commandName, event.duration, thresholdMs);
+            void logs.recordSlow(event.commandName, event.duration, thresholdMs, event.databaseName);
         }
     });
 

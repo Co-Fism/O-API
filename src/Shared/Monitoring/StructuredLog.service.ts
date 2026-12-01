@@ -306,7 +306,7 @@ export class StructuredLogService {
         );
         // Each process gets its own projection cursor so local JSONL files can
         // independently replay the complete Redis Stream.
-        await this.redis.set(this.monitoringProjectionCursorKey, '0-0', 'NX');
+        await this.redis.set(this.monitoringProjectionCursorKey, '0-0', 'EX', '604800', 'NX');
     }
 
     /**
@@ -519,7 +519,7 @@ export class StructuredLogService {
                 }
                 // If the process crashes before this SET, replay checks the evidence
                 // checkpoint and safely skips an already projected record.
-                await this.redis.set(this.monitoringProjectionCursorKey, streamId);
+                await this.redis.set(this.monitoringProjectionCursorKey, streamId, 'EX', '604800');
                 cursor = streamId;
             }
         }

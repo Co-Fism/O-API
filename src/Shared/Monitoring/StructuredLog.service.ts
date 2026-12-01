@@ -88,7 +88,8 @@ export class StructuredLogService {
         this.monitoringStreamKey = `${prefix}:{monitoring-evidence}:stream`;
         this.monitoringSequenceKey = `${prefix}:{monitoring-evidence}:sequence`;
         this.monitoringHashKey = `${prefix}:{monitoring-evidence}:hash`;
-        this.monitoringProjectionCursorKey = `${prefix}:{monitoring-evidence}:projection-cursor`;
+        // Projection cursors are per process: every replica maintains its own local JSONL/index view.
+        this.monitoringProjectionCursorKey = `${prefix}:{monitoring-evidence}:projection-cursor:${randomUUID()}`;
         this.monitoringQueueCapacity = Math.max(1, Math.min(10_000,
             this.config.get<number>('INFRA_MONITOR_QUEUE_CAPACITY') ?? 100));
     }
@@ -288,7 +289,10 @@ export class StructuredLogService {
             "local seq = redis.call('exists', KEYS[1])",
             "local hash = redis.call('exists', KEYS[2])",
             "local cursor = redis.call('exists', KEYS[3])",
-            "if seq == 1 and hash == 1 and cursor == 1 then return 0 end",
+            "if seq == 1 and hash == 1 then",
+            "  if cursor == 0 then redis.call('set', KEYS[3], '0-0') end",
+            "  return 0",
+            "end",
             "if seq ~= 0 or hash ~= 0 or cursor ~= 0 then return redis.error_reply('MONITORING_STREAM_STATE_INCOMPLETE') end",
             "if redis.call('xlen', KEYS[4]) ~= 0 then return redis.error_reply('MONITORING_STREAM_STATE_MISSING') end",
             "redis.call('set', KEYS[1], ARGV[1])",

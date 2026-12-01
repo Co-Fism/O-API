@@ -434,7 +434,7 @@ class UserService {
         if (user.getPassword()) {
             throw new BadRequestException('This account must verify email changes with its password.');
         }
-        const phone = user.getPhonenumber().getValue();
+        const phone = user.getPhonenumber()?.getValue();
         if (!phone) throw new BadRequestException('No registered phone number is available for verification.');
         if (process.env.NODE_ENV === 'production') {
             throw new ServiceUnavailableException('SMS delivery is not configured. Email changes for passwordless accounts are unavailable until an SMS provider is configured.');

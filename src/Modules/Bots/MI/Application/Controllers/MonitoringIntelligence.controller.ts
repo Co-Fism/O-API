@@ -1,6 +1,6 @@
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
-import { JwtAuthGuard } from '../../../../Shared/Guards/JwtAuth.guard.js';
+import { JwtAuthGuard } from '../../../../../Shared/Guards/JwtAuth.guard.js';
 import { MIAdminAccessGuard } from '../../Infrastructure/Security/MIAdminAccess.guard.js';
 import { MonitoringIntelligenceService } from '../Services/MonitoringIntelligence.service.js';
 import { MonitoringAIService } from '../Services/MonitoringAI.service.js';

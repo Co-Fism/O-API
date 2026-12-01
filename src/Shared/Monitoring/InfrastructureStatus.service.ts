@@ -1,4 +1,5 @@
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { InjectConnection } from '@nestjs/mongoose';
 import * as Sentry from '@sentry/nestjs';
@@ -71,6 +72,7 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
     private readonly outageCpuPercent: number;
     private lastExternalCheckAt = 0;
     private readonly eventLoopDelay = monitorEventLoopDelay({ resolution: 20 });
+    private readonly instanceId = randomUUID();
 
     constructor(
         private readonly config: ConfigService,
@@ -349,6 +351,7 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
             this.eventLoopDelay.reset();
             const sample = {
                 schemaVersion: 1,
+                instanceId: this.instanceId,
                 observedAt: new Date().toISOString(),
                 intervalMs: this.intervalMs,
                 overallStatus: this.getOverallStatus(),
@@ -372,6 +375,12 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
                 if (metrics.container) {
                     attributes['infra.container.memory_percent'] = metrics.container.memoryUsagePercent;
                     attributes['infra.container.memory_limit_bytes'] = metrics.container.memoryLimitBytes;
+                }
+                for (const service of sample.services) {
+                    attributes[`infra.service.${service.name}.status`] = service.status;
+                    if (service.latencyMs !== undefined) {
+                        attributes[`infra.service.${service.name}.latency_ms`] = service.latencyMs;
+                    }
                 }
                 Sentry.startSpan({
                     name: 'infrastructure.monitoring.sample',

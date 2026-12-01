@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: ["main", "UpMaster","Module/AdvancedUserModule"]
+    branches: ["main", "UpMaster","Module/AdvancedUserModule","Monitoring/HardeningPhaseOne"]
 
   pull_request:
     branches: ["main", "UpMaster","Module/AdvancedUserModule"]

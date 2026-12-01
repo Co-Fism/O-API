@@ -288,28 +288,25 @@ export class StructuredLogService {
         const initializeScript = [
             "local seq = redis.call('exists', KEYS[1])",
             "local hash = redis.call('exists', KEYS[2])",
-            "local cursor = redis.call('exists', KEYS[3])",
-            "if seq == 1 and hash == 1 then",
-            "  if cursor == 0 then redis.call('set', KEYS[3], '0-0') end",
-            "  return 0",
-            "end",
-            "if seq ~= 0 or hash ~= 0 or cursor ~= 0 then return redis.error_reply('MONITORING_STREAM_STATE_INCOMPLETE') end",
-            "if redis.call('xlen', KEYS[4]) ~= 0 then return redis.error_reply('MONITORING_STREAM_STATE_MISSING') end",
+            "if seq == 1 and hash == 1 then return 0 end",
+            "if seq ~= 0 or hash ~= 0 then return redis.error_reply('MONITORING_STREAM_STATE_INCOMPLETE') end",
+            "if redis.call('xlen', KEYS[3]) ~= 0 then return redis.error_reply('MONITORING_STREAM_STATE_MISSING') end",
             "redis.call('set', KEYS[1], ARGV[1])",
             "redis.call('set', KEYS[2], ARGV[2])",
-            "redis.call('set', KEYS[3], '0-0')",
             "return 1",
         ].join('; ');
         await this.redis.eval(
             initializeScript,
-            4,
+            3,
             this.monitoringSequenceKey,
             this.monitoringHashKey,
-            this.monitoringProjectionCursorKey,
             this.monitoringStreamKey,
             String(checkpoint.sequence),
             checkpoint.hash,
         );
+        // Each process gets its own projection cursor so local JSONL files can
+        // independently replay the complete Redis Stream.
+        await this.redis.set(this.monitoringProjectionCursorKey, '0-0', 'NX');
     }
 
     /**

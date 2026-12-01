@@ -1,4 +1,4 @@
-import { Controller, Get, Headers, NotFoundException, Query, UnauthorizedException, UseGuards } from '@nestjs/common';
+import { Controller, Get, Headers, NotFoundException, Query, BadRequestException, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { timingSafeEqual } from 'node:crypto';
@@ -34,9 +34,9 @@ export class InfrastructureStatusController {
         description: 'Reads the append-only monitoring evidence file, verifies its SHA-256 chain and configured HMAC signatures, and returns recent samples plus averages, minimums and maximums.',
     })
     async getMetricsHistory(@Query('limit') limit?: string) {
-        const parsedLimit = limit === undefined ? 1000 : Number.parseInt(limit, 10);
+        const parsedLimit = limit === undefined ? 1000 : Number(limit);
         if (limit !== undefined && (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 10000)) {
-            throw new UnauthorizedException('limit must be an integer between 1 and 10000');
+            throw new BadRequestException('limit must be an integer between 1 and 10000');
         }
         return this.logs.getMonitoringEvidence(parsedLimit);
     }

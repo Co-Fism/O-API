@@ -82,9 +82,7 @@ class PaymentService {
         if (verifyResponse.isSuccess && verifyResponse.refId) {
             payment.markAsSuccess(verifyResponse.refId!);
             await this.paymentRepository.save(payment);
-            void this.structuredLogs.record('business', 'info', 'payment.succeeded', {
-                
-            }, 'Payment succeeded');
+            void this.structuredLogs.record('business', 'info', 'payment.succeeded', {}, 'Payment succeeded');
             return {
                 message: 'Payment was successful.',
                 refId: verifyResponse.refId
@@ -104,6 +102,12 @@ class PaymentService {
         for (const payment of stalePayments) {
             payment.markAsFailed();
             await this.paymentRepository.save(payment);
+        }
+        if (stalePayments.length > 0) {
+            void this.structuredLogs.record('background', 'info', 'payments.expired', {
+                count: stalePayments.length,
+                job: 'expireStalePayments',
+            }, 'Stale payment cleanup completed');
         }
     }
     async cancelPayment(authority: string, _userId?: string): Promise<{ message: string }> {

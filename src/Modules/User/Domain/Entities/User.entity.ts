@@ -138,6 +138,8 @@ export class UserTemp extends AggregateRoot {
             throw new InvalidRoleTransitionException('Password revocation is limited to USER and CUSTOMER accounts.');
         }
         if (!this.password) throw new InvalidRoleTransitionException('This account does not have a password.');
+        // Keep username/password credentials paired; passwordless OTP login uses email or phone.
+        this.username = null;
         this.password = null;
         this.touch();
         this.addEvent(new PasswordChangedEvent(this.id.getValue()));

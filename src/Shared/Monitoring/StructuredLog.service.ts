@@ -180,41 +180,13 @@ export class StructuredLogService {
         this.monitoringWriteQueue = this.monitoringWriteQueue.catch(() => undefined).then(async () => {
             await this.initialize();
             if (!this.monitoringChainLoaded) {
-                let content = '';
-                try {
-                    content = await readFile(this.monitoringEvidencePath, 'utf8');
-                } catch (error) {
-                    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-                }
-
-                let expectedPreviousHash = '0'.repeat(64);
-                let expectedSequence = 0;
-                for (const line of content.split('\n').filter(Boolean)) {
-                    const entry = JSON.parse(line) as {
-                        schemaVersion: number; sequence: number; previousHash: string;
-                        recordedAt: string; sample: Record<string, unknown>; hash: string; signature?: string;
-                    };
-                    const { hash, signature, ...unsigned } = entry;
-                    const calculated = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
-                    if (entry.schemaVersion !== 1 || entry.sequence !== expectedSequence + 1
-                        || entry.previousHash !== expectedPreviousHash || hash !== calculated) {
-                        throw new Error('Monitoring evidence hash-chain verification failed');
-                    }
-                    const hmacSecret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');
-                    if (entry.signature) {
-                        if (!hmacSecret) throw new Error('Evidence HMAC secret is required to verify existing signatures');
-                        const expectedSignature = createHmac('sha256', hmacSecret).update(hash).digest('hex');
-                        const actual = Buffer.from(entry.signature, 'hex');
-                        const expected = Buffer.from(expectedSignature, 'hex');
-                        if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
-                            throw new Error('Monitoring evidence signature verification failed');
-                        }
-                    }
-                    expectedSequence = entry.sequence;
-                    expectedPreviousHash = hash;
-                }
-                this.monitoringSequence = expectedSequence;
-                this.monitoringPreviousHash = expectedPreviousHash;
+                await this.ensureMonitoringIndex();
+                const checkpointPath = path.join(this.monitoringIndexDirectory, 'checkpoint.json');
+                const saved = JSON.parse(await readFile(checkpointPath, 'utf8')) as {
+                    sequence: number; hash: string;
+                };
+                this.monitoringSequence = saved.sequence;
+                this.monitoringPreviousHash = saved.hash;
                 this.monitoringChainLoaded = true;
             }
 

@@ -3,6 +3,8 @@ import { ConfigService } from '@nestjs/config';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { Logger } from 'nestjs-pino';
 import { appendFile, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { createInterface } from 'node:readline';
 import path from 'node:path';
 import { RequestContextService } from './RequestContext.service.js';
 
@@ -49,6 +51,13 @@ export class StructuredLogService {
     private monitoringPreviousHash = '0'.repeat(64);
     private monitoringChainLoaded = false;
     private readonly monitoringEvidencePath = path.join(this.directory, 'monitoring-evidence.jsonl');
+    private readonly monitoringIndexDirectory = path.join(this.directory, 'monitoring-index');
+    private monitoringIndexReady = false;
+    private monitoringIndexBuild?: Promise<void>;
+    private readonly monitoringHistoryCache = new Map<string, { expiresAt: number; value: Record<string, unknown> }>();
+    private readonly monitoringHistoryCacheTtlMs = 30_000;
+    private readonly monitoringHistoryMaxBuckets = 100;
+    private readonly monitoringHistoryMaxResponseBytes = 128 * 1024;
     private readonly maxFileSizeBytes = 10 * 1024 * 1024;
     private readonly rotatedFileCount = 3;
 
@@ -63,6 +72,7 @@ export class StructuredLogService {
         if (!this.initialization) {
             this.initialization = (async () => {
                 await mkdir(this.directory, { recursive: true });
+                await mkdir(this.monitoringIndexDirectory, { recursive: true });
                 try {
                     const saved = JSON.parse(await readFile(this.slowStatsPath, 'utf8')) as { groups?: Record<string, SlowGroup> };
                     for (const [key, value] of Object.entries(saved.groups ?? {})) this.slowGroups.set(key, value);
@@ -170,41 +180,13 @@ export class StructuredLogService {
         this.monitoringWriteQueue = this.monitoringWriteQueue.catch(() => undefined).then(async () => {
             await this.initialize();
             if (!this.monitoringChainLoaded) {
-                let content = '';
-                try {
-                    content = await readFile(this.monitoringEvidencePath, 'utf8');
-                } catch (error) {
-                    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-                }
-
-                let expectedPreviousHash = '0'.repeat(64);
-                let expectedSequence = 0;
-                for (const line of content.split('\n').filter(Boolean)) {
-                    const entry = JSON.parse(line) as {
-                        schemaVersion: number; sequence: number; previousHash: string;
-                        recordedAt: string; sample: Record<string, unknown>; hash: string; signature?: string;
-                    };
-                    const { hash, signature, ...unsigned } = entry;
-                    const calculated = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
-                    if (entry.schemaVersion !== 1 || entry.sequence !== expectedSequence + 1
-                        || entry.previousHash !== expectedPreviousHash || hash !== calculated) {
-                        throw new Error('Monitoring evidence hash-chain verification failed');
-                    }
-                    const hmacSecret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');
-                    if (entry.signature) {
-                        if (!hmacSecret) throw new Error('Evidence HMAC secret is required to verify existing signatures');
-                        const expectedSignature = createHmac('sha256', hmacSecret).update(hash).digest('hex');
-                        const actual = Buffer.from(entry.signature, 'hex');
-                        const expected = Buffer.from(expectedSignature, 'hex');
-                        if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
-                            throw new Error('Monitoring evidence signature verification failed');
-                        }
-                    }
-                    expectedSequence = entry.sequence;
-                    expectedPreviousHash = hash;
-                }
-                this.monitoringSequence = expectedSequence;
-                this.monitoringPreviousHash = expectedPreviousHash;
+                await this.ensureMonitoringIndex();
+                const checkpointPath = path.join(this.monitoringIndexDirectory, 'checkpoint.json');
+                const saved = JSON.parse(await readFile(checkpointPath, 'utf8')) as {
+                    sequence: number; hash: string;
+                };
+                this.monitoringSequence = saved.sequence;
+                this.monitoringPreviousHash = saved.hash;
                 this.monitoringChainLoaded = true;
             }
 
@@ -221,16 +203,29 @@ export class StructuredLogService {
             const signature = hmacSecret
                 ? createHmac('sha256', hmacSecret).update(hash).digest('hex')
                 : undefined;
+            await this.ensureMonitoringIndex();
             const line = JSON.stringify({ ...unsigned, hash, ...(signature ? { signature } : {}) }) + '\n';
             const evidenceFile = await open(this.monitoringEvidencePath, 'a');
             try {
                 await evidenceFile.writeFile(line, 'utf8');
                 await evidenceFile.sync();
+
             } finally {
                 await evidenceFile.close();
             }
             this.monitoringSequence = unsigned.sequence;
             this.monitoringPreviousHash = hash;
+            // Index updates are rebuildable; if one fails, force a verified rebuild
+            // on the next history request rather than compromising evidence writes.
+            try {
+                const hourKey = unsigned.recordedAt.slice(0, 13).replace(/[-T]/g, '');
+                await appendFile(path.join(this.monitoringIndexDirectory, `${hourKey}.jsonl`), line, { encoding: 'utf8' });
+                const evidenceSize = (await stat(this.monitoringEvidencePath)).size;
+                await this.saveMonitoringCheckpoint({ evidenceSize, sequence: unsigned.sequence, hash });
+            } catch (indexError) {
+                this.monitoringIndexReady = false;
+                this.logger.error({ event: 'monitoring_index_append_failed', error: indexError instanceof Error ? indexError.message : 'unknown' }, 'Monitoring index will be rebuilt');
+            }
         }).catch((error) => {
             this.logger.error({
                 event: 'monitoring_evidence_write_failed',
@@ -238,6 +233,277 @@ export class StructuredLogService {
             }, 'Failed to persist monitoring evidence');
         });
         await this.monitoringWriteQueue;
+    }
+
+    /**
+     * Build the hourly lookup index from the authoritative evidence file.
+     * The full chain is verified once during index construction; history reads
+     * then verify each selected record hash without rescanning older partitions.
+     */
+    private async saveMonitoringCheckpoint(checkpoint: { evidenceSize: number; sequence: number; hash: string }): Promise<void> {
+        const checkpointPath = path.join(this.monitoringIndexDirectory, 'checkpoint.json');
+        const tempPath = checkpointPath + '.tmp';
+        await writeFile(tempPath, JSON.stringify({
+            ...checkpoint,
+            updatedAt: new Date().toISOString(),
+            checksum: createHash('sha256').update(JSON.stringify(checkpoint)).digest('hex'),
+        }), 'utf8');
+        await rename(tempPath, checkpointPath);
+    }
+
+    private async ensureMonitoringIndex(): Promise<void> {
+        if (this.monitoringIndexReady) return;
+        if (!this.monitoringIndexBuild) {
+            this.monitoringIndexBuild = (async () => {
+                await mkdir(this.monitoringIndexDirectory, { recursive: true });
+                const checkpointPath = path.join(this.monitoringIndexDirectory, 'checkpoint.json');
+                let checkpoint: { evidenceSize: number; sequence: number; hash: string } | undefined;
+                try {
+                    const saved = JSON.parse(await readFile(checkpointPath, 'utf8')) as {
+                        evidenceSize: number; sequence: number; hash: string; checksum: string;
+                    };
+                    const unsigned = { evidenceSize: saved.evidenceSize, sequence: saved.sequence, hash: saved.hash };
+                    const checksum = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
+                    if (saved.checksum === checksum && Number.isSafeInteger(saved.evidenceSize)
+                        && Number.isSafeInteger(saved.sequence) && /^[a-f0-9]{64}$/.test(saved.hash)) {
+                        checkpoint = unsigned;
+                    }
+                } catch {
+                    // No valid checkpoint: perform a full verified index rebuild.
+                }
+
+                const evidenceInfo = await stat(this.monitoringEvidencePath).catch((error: NodeJS.ErrnoException) => {
+                    if (error.code === 'ENOENT') return undefined;
+                    throw error;
+                });
+                if (!evidenceInfo) {
+                    await rm(this.monitoringIndexDirectory, { recursive: true, force: true });
+                    await mkdir(this.monitoringIndexDirectory, { recursive: true });
+                    await this.saveMonitoringCheckpoint({ evidenceSize: 0, sequence: 0, hash: '0'.repeat(64) });
+                    this.monitoringIndexReady = true;
+                    return;
+                }
+
+                const canResume = checkpoint !== undefined && evidenceInfo.size >= checkpoint.evidenceSize;
+                if (!canResume) {
+                    await rm(this.monitoringIndexDirectory, { recursive: true, force: true });
+                    await mkdir(this.monitoringIndexDirectory, { recursive: true });
+                    checkpoint = { evidenceSize: 0, sequence: 0, hash: '0'.repeat(64) };
+                }
+
+                let previousHash = checkpoint!.hash;
+                let expectedSequence = checkpoint!.sequence;
+                let lastGoodSize = checkpoint!.evidenceSize;
+                let evidenceStream;
+                try {
+                    evidenceStream = createReadStream(this.monitoringEvidencePath, {
+                        encoding: 'utf8',
+                        ...(canResume && checkpoint!.evidenceSize > 0 ? { start: checkpoint!.evidenceSize } : {}),
+                    });
+                    const lines = createInterface({ input: evidenceStream, crlfDelay: Infinity });
+                    for await (const line of lines) {
+                        if (!line.trim()) continue;
+                        const entry = JSON.parse(line) as {
+                            schemaVersion: number; sequence: number; previousHash: string;
+                            recordedAt: string; sample: Record<string, unknown>; hash: string; signature?: string;
+                        };
+                        const { hash, signature, ...unsigned } = entry;
+                        const calculated = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
+                        if (entry.schemaVersion !== 1 || entry.sequence !== expectedSequence + 1
+                            || entry.previousHash !== previousHash || hash !== calculated) {
+                            throw new Error('Monitoring evidence hash-chain verification failed while updating time index');
+                        }
+                        if (signature) {
+                            const secret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');
+                            if (!secret) throw new Error('Evidence HMAC secret is required to verify existing signatures');
+                            const expectedSignature = createHmac('sha256', secret).update(hash).digest('hex');
+                            const actual = Buffer.from(signature, 'hex');
+                            const expected = Buffer.from(expectedSignature, 'hex');
+                            if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
+                                throw new Error('Monitoring evidence signature verification failed');
+                            }
+                        }
+                        const hourKey = entry.recordedAt.slice(0, 13).replace(/[-T]/g, '');
+                        await appendFile(path.join(this.monitoringIndexDirectory, `${hourKey}.jsonl`), line + '\n', 'utf8');
+                        expectedSequence = entry.sequence;
+                        previousHash = hash;
+                        lastGoodSize += Buffer.byteLength(line, 'utf8') + 1;
+                    }
+                } finally {
+                    evidenceStream?.destroy();
+                }
+                const finalSize = (await stat(this.monitoringEvidencePath)).size;
+                if (lastGoodSize !== finalSize) {
+                    throw new Error('Monitoring evidence ends with an incomplete record; index checkpoint was not advanced');
+                }
+                await this.saveMonitoringCheckpoint({ evidenceSize: finalSize, sequence: expectedSequence, hash: previousHash });
+                this.monitoringIndexReady = true;
+            })().catch((error) => {
+                delete this.monitoringIndexBuild;
+                throw error;
+            });
+        }
+        await this.monitoringIndexBuild;
+    }
+
+    /**
+     * Read and verify the append-only monitoring evidence on demand.
+     * Aggregates only operational numeric measurements; identifiers and chain
+     * metadata are never included in the numeric summaries.
+     */
+    async getMonitoringEvidence(requestedLimit = 100, requestedRange = '24h', requestedBucket = '2h', includeSamples = false) {
+        await this.initialize();
+        await this.ensureMonitoringIndex();
+        const limit = Math.max(1, Math.min(20, Math.floor(requestedLimit) || 20));
+        const cacheKey = `${requestedRange}:${requestedBucket}`;
+        if (!includeSamples) {
+            const cached = this.monitoringHistoryCache.get(cacheKey);
+            if (cached && cached.expiresAt > Date.now()) return cached.value;
+        }
+        const rangeDurations: Record<string, number> = {
+            '1h': 60 * 60 * 1000, '6h': 6 * 60 * 60 * 1000, '12h': 12 * 60 * 60 * 1000,
+            '24h': 24 * 60 * 60 * 1000, '3d': 3 * 24 * 60 * 60 * 1000, '7d': 7 * 24 * 60 * 60 * 1000,
+            '30d': 30 * 24 * 60 * 60 * 1000,
+        };
+        const bucketDurations: Record<string, number> = {
+            '15m': 15 * 60 * 1000, '30m': 30 * 60 * 1000,
+            '1h': 60 * 60 * 1000, '2h': 2 * 60 * 60 * 1000,
+            '6h': 6 * 60 * 60 * 1000, '12h': 12 * 60 * 60 * 1000, '1d': 24 * 60 * 60 * 1000,
+        };
+        if (rangeDurations[requestedRange] === undefined) throw new Error('Unsupported monitoring range');
+        if (bucketDurations[requestedBucket] === undefined) throw new Error('Unsupported monitoring bucket');
+        const bucketMs = bucketDurations[requestedBucket];
+        const rangeStart = Date.now() - rangeDurations[requestedRange];
+        if (rangeDurations[requestedRange] / bucketDurations[requestedBucket] > this.monitoringHistoryMaxBuckets) throw new Error(`Selected bucket creates more than ${this.monitoringHistoryMaxBuckets} time buckets for this range`);
+        const aggregates = new Map<string, { count: number; total: number; min: number; max: number; latest: number }>();
+        const bucketMap = new Map<number, {
+            start: string; end: string; sampleCount: number; firstRecordedAt: string; lastRecordedAt: string;
+            metrics: Map<string, { count: number; total: number; min: number; max: number; first: number; last: number }>;
+        }>();
+        const samples: Array<Record<string, unknown>> = [];
+        let totalSamples = 0, rangeSamples = 0, signedSamples = 0;
+        let firstRecordedAt: string | null = null, lastRecordedAt: string | null = null;
+        let firstInRange: string | null = null, lastInRange: string | null = null;
+        let verifiedIndexedRecords = 0;
+        const hmacSecret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');
+        const addNumbers = (value: unknown, prefix: string, target: Map<string, { count: number; total: number; min: number; max: number; latest: number }>): void => {
+            if (Array.isArray(value)) { value.forEach((item, index) => addNumbers(item, `${prefix}[${index}]`, target)); return; }
+            if (!value || typeof value !== 'object') {
+                if (typeof value !== 'number' || !Number.isFinite(value)) return;
+                const metric = prefix.split('.').pop() ?? '';
+                if (!/(Percent|Ms|Bytes)$/i.test(metric) && !prefix.includes('loadAverage[')) return;
+                const current = target.get(prefix) ?? { count: 0, total: 0, min: value, max: value, latest: value };
+                current.count++; current.total += value; current.min = Math.min(current.min, value);
+                current.max = Math.max(current.max, value); current.latest = value; target.set(prefix, current); return;
+            }
+            for (const [key, child] of Object.entries(value as Record<string, unknown>)) addNumbers(child, prefix ? `${prefix}.${key}` : key, target);
+        };
+        try {
+            const startHour = new Date(rangeStart);
+            startHour.setUTCMinutes(0, 0, 0);
+            const endHour = new Date();
+            endHour.setUTCMinutes(0, 0, 0);
+            for (let hour = startHour.getTime(); hour <= endHour.getTime(); hour += 60 * 60 * 1000) {
+                const hourKey = new Date(hour).toISOString().slice(0, 13).replace(/[-T]/g, '');
+                const indexPath = path.join(this.monitoringIndexDirectory, `${hourKey}.jsonl`);
+                let indexStream;
+                try {
+                    await stat(indexPath);
+                    indexStream = createReadStream(indexPath, { encoding: 'utf8' });
+                } catch {
+                    continue;
+                }
+                const lines = createInterface({ input: indexStream, crlfDelay: Infinity });
+                for await (const line of lines) {
+                if (!line.trim()) continue;
+                let entry: { schemaVersion: number; sequence: number; previousHash: string; recordedAt: string; sample: Record<string, unknown>; hash: string; signature?: string };
+                try { entry = JSON.parse(line); } catch { throw new Error('Monitoring evidence contains an invalid JSON record'); }
+                const { hash, signature, ...unsigned } = entry;
+                const calculated = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
+                if (entry.schemaVersion !== 1 || hash !== calculated)
+                    throw new Error('Monitoring evidence indexed record hash verification failed');
+                verifiedIndexedRecords++;
+                if (signature) {
+                    if (!hmacSecret) throw new Error('Evidence HMAC secret is required to verify signed records');
+                    const expectedSignature = createHmac('sha256', hmacSecret).update(hash).digest('hex');
+                    const actual = Buffer.from(signature, 'hex'), expected = Buffer.from(expectedSignature, 'hex');
+                    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) throw new Error('Monitoring evidence signature verification failed');
+                    signedSamples++;
+                }
+                totalSamples++;
+                firstRecordedAt ??= entry.recordedAt; lastRecordedAt = entry.recordedAt;
+                const timestamp = Date.parse(entry.recordedAt);
+                if (!Number.isFinite(timestamp) || timestamp < rangeStart) continue;
+                rangeSamples++; firstInRange ??= entry.recordedAt; lastInRange = entry.recordedAt;
+                const sampleMetrics = new Map<string, { count: number; total: number; min: number; max: number; latest: number }>();
+                addNumbers(entry.sample?.resources, 'resources', sampleMetrics);
+                if (Array.isArray(entry.sample?.services)) {
+                    for (const service of entry.sample.services as Array<Record<string, unknown>>) {
+                        const serviceName = typeof service.name === 'string' ? service.name : 'unknown';
+                        addNumbers(service, `services.${serviceName}`, sampleMetrics);
+                    }
+                }
+                for (const [key, value] of sampleMetrics) {
+                    const aggregate = aggregates.get(key) ?? { ...value };
+                    if (aggregates.has(key)) { aggregate.count += value.count; aggregate.total += value.total; aggregate.min = Math.min(aggregate.min, value.min); aggregate.max = Math.max(aggregate.max, value.max); aggregate.latest = value.latest; }
+                    aggregates.set(key, aggregate);
+                }
+                const bucketStart = Math.floor(timestamp / bucketMs) * bucketMs;
+                let bucket = bucketMap.get(bucketStart);
+                if (!bucket) {
+                    bucket = { start: new Date(bucketStart).toISOString(), end: new Date(bucketStart + bucketMs).toISOString(), sampleCount: 0, firstRecordedAt: entry.recordedAt, lastRecordedAt: entry.recordedAt, metrics: new Map() };
+                    bucketMap.set(bucketStart, bucket);
+                }
+                bucket.sampleCount++; bucket.lastRecordedAt = entry.recordedAt;
+                for (const [key, value] of sampleMetrics) {
+                    const metric = bucket.metrics.get(key) ?? { count: 0, total: 0, min: value.min, max: value.max, first: value.latest, last: value.latest };
+                    metric.count += value.count; metric.total += value.total; metric.min = Math.min(metric.min, value.min); metric.max = Math.max(metric.max, value.max); metric.last = value.latest;
+                    bucket.metrics.set(key, metric);
+                }
+                if (includeSamples) {
+                    samples.push({ sequence: entry.sequence, recordedAt: entry.recordedAt, observedAt: entry.sample?.observedAt ?? null, overallStatus: entry.sample?.overallStatus ?? 'unknown', intervalMs: entry.sample?.intervalMs ?? null, services: entry.sample?.services ?? [], resources: entry.sample?.resources ?? null });
+                    if (samples.length > limit) samples.shift();
+                }
+                }
+                indexStream?.destroy();
+            }
+        } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+        const sortedBuckets = [...bucketMap.entries()].sort((a, b) => a[0] - b[0]);
+        const allowedMetricKeys = new Set([
+            'resources.host.cpuPercent',
+            'resources.host.memoryUsagePercent',
+            'resources.container.memoryUsagePercent',
+            'resources.disk.usagePercent',
+            'resources.process.eventLoopLagMs',
+            'services.mongodb.latencyMs',
+            'services.redis.latencyMs',
+            'services.smtp.latencyMs',
+        ]);
+        const maxBuckets = this.monitoringHistoryMaxBuckets;
+        const visibleBuckets = sortedBuckets.slice(-maxBuckets);
+        const response: Record<string, unknown> = {
+            integrity: { status: totalSamples > 0 ? 'verified' : 'empty', algorithm: 'SHA-256 hash chain', chain: 'fully_verified_during_index_build', indexedRecordsHashVerified: verifiedIndexedRecords, hmac: signedSamples > 0 ? 'record_signatures_verified' : 'not_configured_or_no_signed_records', signedSamples, rangeRecordsRead: totalSamples, firstRecordedAt, lastRecordedAt },
+            range: { requested: requestedRange, from: new Date(rangeStart).toISOString(), to: new Date().toISOString(), matchingSamples: rangeSamples, firstRecordedAt: firstInRange, lastRecordedAt: lastInRange },
+            resolution: { bucket: requestedBucket, bucketMs, totalBuckets: sortedBuckets.length, returnedBuckets: visibleBuckets.length, maxBuckets, truncated: sortedBuckets.length > visibleBuckets.length },
+            pagination: { samplesIncluded: includeSamples, returnedSamples: samples.length, matchingSamples: rangeSamples, limit: includeSamples ? limit : 0, maxLimit: 100, truncated: includeSamples && rangeSamples > samples.length },
+            metricPriority: ['resources.host.cpuPercent', 'resources.host.memoryUsagePercent', 'resources.container.memoryUsagePercent', 'resources.disk.usagePercent', 'resources.process.eventLoopLagMs', 'services.mongodb.latencyMs', 'services.redis.latencyMs', 'services.smtp.latencyMs'],
+            averages: Object.fromEntries([...aggregates.entries()].filter(([key]) => allowedMetricKeys.has(key)).map(([key, value]) => [key, { count: value.count, average: Number((value.total / value.count).toFixed(2)), min: value.min, max: value.max, latest: value.latest }])),
+            buckets: visibleBuckets.map(([_timestamp, bucket]) => ({ start: bucket.start, end: bucket.end, sampleCount: bucket.sampleCount, firstRecordedAt: bucket.firstRecordedAt, lastRecordedAt: bucket.lastRecordedAt, metrics: Object.fromEntries([...bucket.metrics.entries()].filter(([key]) => allowedMetricKeys.has(key)).map(([key, value]) => [key, { count: value.count, average: Number((value.total / value.count).toFixed(2)), min: value.min, max: value.max, first: value.first, last: value.last }])) })),
+            ...(includeSamples ? { samples } : {}),
+        };
+        const responseBytes = Buffer.byteLength(JSON.stringify(response), 'utf8');
+        if (responseBytes > this.monitoringHistoryMaxResponseBytes) {
+            throw new Error('Monitoring history response exceeds the 128 KiB response budget');
+        }
+        if (!includeSamples) {
+            this.monitoringHistoryCache.set(cacheKey, { expiresAt: Date.now() + this.monitoringHistoryCacheTtlMs, value: response });
+            while (this.monitoringHistoryCache.size > 8) {
+                const oldestKey = this.monitoringHistoryCache.keys().next().value;
+                if (oldestKey === undefined) break;
+                this.monitoringHistoryCache.delete(oldestKey);
+            }
+        }
+        return response;
     }
 
     async recordSlow(command: string, durationMs: number, thresholdMs: number, databaseName?: string): Promise<void> {

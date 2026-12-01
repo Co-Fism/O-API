@@ -71,9 +71,9 @@ export class AuthService {
         try {
             await this.otpRepository.save(otp, requestId);
             if (normalized.channel === OtpChannel.SMS) {
-                await this.notificationService.sendSms(normalized.value, `Your login code: ${code}`);
+                await this.notificationService.sendSmsStrict(normalized.value, `Your login code: ${code}`);
             } else {
-                await this.notificationService.sendEmail(normalized.value, 'Login Code', `Your login code: ${code}`);
+                await this.notificationService.sendEmailStrict(normalized.value, 'Login Code', `Your login code: ${code}`);
             }
         } catch (error) {
             await this.otpRepository.deleteByRequest(requestId);

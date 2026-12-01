@@ -218,7 +218,6 @@ class UserController {
     @Throttle({ short: { limit: 10, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT, UserRole.SUPPORT)
-    @ApiOperation({ summary: 'Change account status with idempotent request handling' })
     @ApiHeader({ name: 'Idempotency-Key', required: true, description: 'Unique key for this status-change operation (8-128 characters).' })
     @ApiTags('User - Administration')
     @ApiBearerAuth()
@@ -251,7 +250,6 @@ class UserController {
     }
     // admin
     @Throttle({ short: { limit: 5, ttl: 60000 } })
-    @ApiOperation({ summary: 'Change user level (Customer/Seller/Admin)' })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT)
     @ApiTags('User - Administration')

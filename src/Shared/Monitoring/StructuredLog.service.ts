@@ -5,6 +5,7 @@ import { Logger } from 'nestjs-pino';
 import { appendFile, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import path from 'node:path';
 import { Redis } from 'ioredis';
 import { RequestContextService } from './RequestContext.service.js';
@@ -54,8 +55,7 @@ export class StructuredLogService {
     private readonly monitoringIndexDirectory = path.join(this.directory, 'monitoring-index');
     private readonly monitoringLockKey = 'o-api:monitoring:evidence:lock';
     private readonly monitoringFenceKey = 'o-api:monitoring:evidence:fence';
-    private activeMonitoringFence = 0;
-    private activeMonitoringLockToken?: string;
+    private readonly monitoringLockContext = new AsyncLocalStorage<{ token: string; fencingToken: number }>();
     private monitoringIndexReady = false;
     private monitoringIndexBuild?: Promise<void>;
     private readonly monitoringHistoryCache = new Map<string, { expiresAt: number; value: Record<string, unknown> }>();
@@ -108,8 +108,6 @@ export class StructuredLogService {
             }
         }
 
-        this.activeMonitoringFence = fencingToken;
-        this.activeMonitoringLockToken = token;
         let lockLost = false;
         const renewScript = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end";
         const assertScript = "if redis.call('get', KEYS[1]) == ARGV[1] and tonumber(redis.call('get', KEYS[2])) == tonumber(ARGV[2]) then return 1 else return 0 end";
@@ -132,21 +130,17 @@ export class StructuredLogService {
 
         try {
             await assertOwnership();
-            return await operation(fencingToken);
+            return await this.monitoringLockContext.run({ token, fencingToken }, () => operation(fencingToken));
         } finally {
             clearInterval(heartbeat);
-            try {
-                await this.redis.eval(releaseScript, 1, lockKey, token);
-            } finally {
-                delete this.activeMonitoringLockToken
-                this.activeMonitoringFence = 0;
-            }
+            await this.redis.eval(releaseScript, 1, lockKey, token);
         }
     }
 
     private async assertMonitoringLockOwnership(): Promise<void> {
-        const token = this.activeMonitoringLockToken;
-        const fencingToken = this.activeMonitoringFence;
+        const lockContext = this.monitoringLockContext.getStore();
+        const token = lockContext?.token;
+        const fencingToken = lockContext?.fencingToken ?? 0;
         if (!token || fencingToken <= 0) throw new Error('Monitoring file mutation attempted without a distributed fencing token');
         const valid = await this.redis.eval(
             "if redis.call('get', KEYS[1]) == ARGV[1] and tonumber(redis.call('get', KEYS[2])) == tonumber(ARGV[2]) then return 1 else return 0 end",

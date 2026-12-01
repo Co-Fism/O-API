@@ -1,12 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Logger } from 'nestjs-pino';
 import { appendFile, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
-import { hostname } from 'node:os';
 import path from 'node:path';
+import type Redis from 'ioredis';
 import { RequestContextService } from './RequestContext.service.js';
 
 type LogLevel = 'info' | 'warn' | 'error' | 'debug';
@@ -52,7 +52,10 @@ export class StructuredLogService {
     private monitoringPreviousHash = '0'.repeat(64);
     private readonly monitoringEvidencePath = path.join(this.directory, 'monitoring-evidence.jsonl');
     private readonly monitoringIndexDirectory = path.join(this.directory, 'monitoring-index');
-    private readonly monitoringLockDirectory = path.join(this.directory, 'monitoring-evidence.lock');
+    private readonly monitoringLockKey = 'o-api:monitoring:evidence:lock';
+    private readonly monitoringFenceKey = 'o-api:monitoring:evidence:fence';
+    private activeMonitoringFence = 0;
+    private activeMonitoringLockToken?: string;
     private monitoringIndexReady = false;
     private monitoringIndexBuild?: Promise<void>;
     private readonly monitoringHistoryCache = new Map<string, { expiresAt: number; value: Record<string, unknown> }>();
@@ -67,93 +70,89 @@ export class StructuredLogService {
         private readonly logger: Logger,
         private readonly requestContext: RequestContextService,
         private readonly config: ConfigService,
+        @Inject('REDIS_CLIENT') private readonly redis: Redis,
     ) {}
 
     /**
-     * Cross-process lock for the shared evidence/index directory.
-     * mkdir is atomic on a shared filesystem. A heartbeat lease permits recovery
-     * after a crashed writer; ownership tokens prevent an old owner deleting a
-     * lock that has already been reclaimed by another process.
+     * Redis-backed distributed lock with a monotonically increasing fencing token.
+     * Fail closed when Redis is unavailable: filesystem evidence must never fall
+     * back to an unfenced multi-replica writer.
      */
-    private async withMonitoringFileLock<T>(operation: () => Promise<T>): Promise<T> {
-        await mkdir(this.directory, { recursive: true });
-        const lockPath = this.monitoringLockDirectory;
+    private async withMonitoringFileLock<T>(operation: (fencingToken: number) => Promise<T>): Promise<T> {
+        const lockKey = this.monitoringLockKey;
+        const fenceKey = this.monitoringFenceKey;
         const token = randomUUID();
-        const ownerPath = path.join(lockPath, 'owner.json');
-        const leaseMs = 120_000;
+        const leaseMs = 60_000;
         const waitDeadline = Date.now() + 30_000;
+        let fencingToken = 0;
         let acquired = false;
 
         while (!acquired) {
-            try {
-                await mkdir(lockPath);
-                acquired = true;
-                await writeFile(ownerPath, JSON.stringify({
-                    token, pid: process.pid, host: hostname(), heartbeatAt: Date.now(),
-                }), { encoding: 'utf8', flag: 'wx' });
-            } catch (error) {
-                if (acquired) {
-                    await rm(lockPath, { recursive: true, force: true });
+            const result = await this.redis.set(lockKey, token, 'PX', leaseMs, 'NX');
+            if (result === 'OK') {
+                try {
+                    fencingToken = await this.redis.incr(fenceKey);
+                    acquired = true;
+                } catch (error) {
+                    await this.redis.eval(
+                        "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+                        1, lockKey, token,
+                    );
                     throw error;
                 }
-                if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-
-                let stale = false;
-                try {
-                    const owner = JSON.parse(await readFile(ownerPath, 'utf8')) as { heartbeatAt?: number };
-                    stale = typeof owner.heartbeatAt !== 'number' || Date.now() - owner.heartbeatAt > leaseMs;
-                } catch {
-                    const info = await stat(lockPath).catch(() => undefined);
-                    stale = !!info && Date.now() - info.mtimeMs > leaseMs;
-                }
-                if (stale) {
-                    const stalePath = `${lockPath}.stale.${randomUUID()}`;
-                    try {
-                        await rename(lockPath, stalePath);
-                        await rm(stalePath, { recursive: true, force: true });
-                        continue;
-                    } catch (reclaimError) {
-                        if ((reclaimError as NodeJS.ErrnoException).code !== 'ENOENT') {
-                            // Another contender may have reclaimed the directory first.
-                        }
-                    }
-                }
+            } else {
                 if (Date.now() >= waitDeadline) {
-                    throw new Error('Timed out waiting for the shared monitoring evidence lock');
+                    throw new Error('Timed out waiting for the Redis monitoring evidence lock');
                 }
                 await new Promise((resolve) => setTimeout(resolve, 100 + Math.floor(Math.random() * 150)));
             }
         }
 
+        this.activeMonitoringFence = fencingToken;
+        this.activeMonitoringLockToken = token;
+        let lockLost = false;
+        const renewScript = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end";
+        const assertScript = "if redis.call('get', KEYS[1]) == ARGV[1] and tonumber(redis.call('get', KEYS[2])) == tonumber(ARGV[2]) then return 1 else return 0 end";
+        const releaseScript = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
+        const assertOwnership = async (): Promise<void> => {
+            if (lockLost) throw new Error('Redis monitoring lock lease was lost; refusing an unfenced evidence write');
+            const valid = await this.redis.eval(assertScript, 2, lockKey, fenceKey, token, String(fencingToken));
+            if (Number(valid) !== 1) {
+                lockLost = true;
+                throw new Error('Redis monitoring lock ownership or fencing token is no longer valid');
+            }
+        };
+
         const heartbeat = setInterval(() => {
-            void (async () => {
-                try {
-                    const current = JSON.parse(await readFile(ownerPath, 'utf8')) as { token?: string };
-                    if (current.token !== token) return;
-                    const tempPath = path.join(lockPath, `owner.${token}.tmp`);
-                    await writeFile(tempPath, JSON.stringify({
-                        token, pid: process.pid, host: hostname(), heartbeatAt: Date.now(),
-                    }), 'utf8');
-                    await rename(tempPath, ownerPath);
-                } catch {
-                    // The operation still owns the lock until its callback completes;
-                    // a failed heartbeat is surfaced by timeout for competing writers.
-                }
-            })();
+            void this.redis.eval(renewScript, 1, lockKey, token, String(leaseMs))
+                .then((renewed) => { if (Number(renewed) !== 1) lockLost = true; })
+                .catch(() => { lockLost = true; });
         }, 10_000);
         heartbeat.unref?.();
 
         try {
-            return await operation();
+            await assertOwnership();
+            return await operation(fencingToken);
         } finally {
             clearInterval(heartbeat);
             try {
-                const current = JSON.parse(await readFile(ownerPath, 'utf8')) as { token?: string };
-                if (current.token === token) await rm(lockPath, { recursive: true, force: true });
-            } catch {
-                // The lock may already have been reclaimed after a process/filesystem failure.
+                await this.redis.eval(releaseScript, 1, lockKey, token);
+            } finally {
+                this.activeMonitoringLockToken = undefined;
+                this.activeMonitoringFence = 0;
             }
         }
+    }
+
+    private async assertMonitoringLockOwnership(): Promise<void> {
+        const token = this.activeMonitoringLockToken;
+        const fencingToken = this.activeMonitoringFence;
+        if (!token || fencingToken <= 0) throw new Error('Monitoring file mutation attempted without a distributed fencing token');
+        const valid = await this.redis.eval(
+            "if redis.call('get', KEYS[1]) == ARGV[1] and tonumber(redis.call('get', KEYS[2])) == tonumber(ARGV[2]) then return 1 else return 0 end",
+            2, this.monitoringLockKey, this.monitoringFenceKey, token, String(fencingToken),
+        );
+        if (Number(valid) !== 1) throw new Error('Stale monitoring fencing token; refusing file mutation');
     }
 
     private async initialize(): Promise<void> {
@@ -266,7 +265,7 @@ export class StructuredLogService {
      * timestamping / off-host immutable retention.
      */
     async recordMonitoringSample(sample: Record<string, unknown>): Promise<void> {
-        this.monitoringWriteQueue = this.monitoringWriteQueue.catch(() => undefined).then(() => this.withMonitoringFileLock(async () => {
+        this.monitoringWriteQueue = this.monitoringWriteQueue.catch(() => undefined).then(() => this.withMonitoringFileLock(async (fencingToken) => {
             await this.initialize();
             await this.ensureMonitoringIndex();
             let checkpointPath = path.join(this.monitoringIndexDirectory, 'checkpoint.json');

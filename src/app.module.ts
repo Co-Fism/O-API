@@ -34,9 +34,9 @@ import { RequestContextInterceptor } from './Shared/Monitoring/RequestContext.in
  * env.validation.ts rejects the flag in production before the app starts.
  */
 class EnvironmentAwareThrottlerGuard extends ThrottlerGuard {
-    canActivate(context: ExecutionContext) {
+    async canActivate(context: ExecutionContext): Promise<boolean> {
         if (
-            process.env.THROTTLE_DISABLE_FOR_LOADTEST === 'true' &&
+            process.env.THROTTLE_DISABLE_FOR_LOADTEST?.toLowerCase() === 'true' &&
             process.env.NODE_ENV !== 'production'
         ) {
             return true;

@@ -11,9 +11,15 @@ export class RequestContextInterceptor implements NestInterceptor {
         if (context.getType() !== 'http') return next.handle();
 
         const request = context.switchToHttp().getRequest<Request & { id?: string; traceId?: string }>();
-        return this.requestContext.run({
+        const requestContext = {
             requestId: request.id,
             traceId: request.traceId,
-        }, () => next.handle());
+        };
+
+        // Subscribe inside AsyncLocalStorage.run so async work in the controller,
+        // services, and MongoDB driver inherits the same correlation IDs.
+        return new Observable((subscriber) =>
+            this.requestContext.run(requestContext, () => next.handle().subscribe(subscriber)),
+        );
     }
 }

@@ -16,7 +16,7 @@ class ChangeEmailDto {
     @IsUUID()
     emailVerificationRequestId!: string;
 
-    @ApiProperty({ description: 'Six-digit code sent to the new email address' })
+    @ApiProperty({ description: 'Six-digit code sent to the new email address.', example: '123456' })
     @IsString()
     @Matches(/^\d{6}$/)
     emailVerificationCode!: string;

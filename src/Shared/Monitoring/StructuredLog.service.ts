@@ -77,6 +77,7 @@ export class StructuredLogService {
      * lock that has already been reclaimed by another process.
      */
     private async withMonitoringFileLock<T>(operation: () => Promise<T>): Promise<T> {
+        await mkdir(this.directory, { recursive: true });
         const lockPath = this.monitoringLockDirectory;
         const token = randomUUID();
         const ownerPath = path.join(lockPath, 'owner.json');
@@ -268,16 +269,28 @@ export class StructuredLogService {
     async recordMonitoringSample(sample: Record<string, unknown>): Promise<void> {
         this.monitoringWriteQueue = this.monitoringWriteQueue.catch(() => undefined).then(() => this.withMonitoringFileLock(async () => {
             await this.initialize();
-            if (!this.monitoringChainLoaded) {
+            await this.ensureMonitoringIndex();
+            let checkpointPath = path.join(this.monitoringIndexDirectory, 'checkpoint.json');
+            let saved = JSON.parse(await readFile(checkpointPath, 'utf8')) as {
+                evidenceSize: number; sequence: number; hash: string;
+            };
+            // Another replica may have appended since this process last wrote.
+            // Rebuild if evidence and checkpoint diverged before allocating a sequence.
+            const currentEvidenceSize = await stat(this.monitoringEvidencePath).then((info) => info.size).catch((error: NodeJS.ErrnoException) => {
+                if (error.code === 'ENOENT') return 0;
+                throw error;
+            });
+            if (saved.evidenceSize !== currentEvidenceSize) {
+                this.monitoringIndexReady = false;
                 await this.ensureMonitoringIndex();
-                const checkpointPath = path.join(this.monitoringIndexDirectory, 'checkpoint.json');
-                const saved = JSON.parse(await readFile(checkpointPath, 'utf8')) as {
-                    sequence: number; hash: string;
+                checkpointPath = path.join(this.monitoringIndexDirectory, 'checkpoint.json');
+                saved = JSON.parse(await readFile(checkpointPath, 'utf8')) as {
+                    evidenceSize: number; sequence: number; hash: string;
                 };
-                this.monitoringSequence = saved.sequence;
-                this.monitoringPreviousHash = saved.hash;
-                this.monitoringChainLoaded = true;
             }
+            this.monitoringSequence = saved.sequence;
+            this.monitoringPreviousHash = saved.hash;
+            this.monitoringChainLoaded = true;
 
             const sanitized = this.sanitize(sample) as Record<string, unknown>;
             const unsigned = {

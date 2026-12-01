@@ -96,7 +96,7 @@ async function runWorker({ baseUrl, paths, deadline, workerId, timeoutMs, header
         } catch (cause) {
             error = cause?.name ?? 'RequestError';
         }
-        samples.push({ status, error, durationMs: performance.now() - startedAt });
+        samples.push({ path, status, error, durationMs: performance.now() - startedAt });
     }
 }
 
@@ -109,7 +109,14 @@ export async function runLoadTest(config) {
         const deadline = startedAt + durationSeconds * 1000;
         await Promise.all(Array.from({ length: concurrency }, (_, workerId) =>
             runWorker({ baseUrl, paths, deadline, workerId, timeoutMs, headers, samples })));
-        results.push(summarizeStage(samples, performance.now() - startedAt, concurrency));
+        const elapsedMs = performance.now() - startedAt;
+        results.push({
+            ...summarizeStage(samples, elapsedMs, concurrency),
+            pathMetrics: paths.map((path) => ({
+                path,
+                ...summarizeStage(samples.filter((sample) => sample.path === path), elapsedMs, concurrency),
+            })),
+        });
     }
     return {
         target: new URL(baseUrl).origin,

@@ -59,6 +59,7 @@ export class MonitoringIntelligenceService {
             current.count++;
             if (duration !== undefined) {
                 current.totalDurationMs += duration;
+                current.durationCount++;
                 current.minDurationMs = current.minDurationMs === null ? duration : Math.min(current.minDurationMs, duration);
                 current.maxDurationMs = current.maxDurationMs === null ? duration : Math.max(current.maxDurationMs, duration);
             }
@@ -66,8 +67,8 @@ export class MonitoringIntelligenceService {
         }
         return [...groups.entries()].map(([key, value]) => ({
             key, ...value,
-            averageDurationMs: value.count && value.minDurationMs !== null
-                ? Number((value.totalDurationMs / value.count).toFixed(2)) : null,
+            averageDurationMs: value.durationCount > 0
+                ? Number((value.totalDurationMs / value.durationCount).toFixed(2)) : null,
         })).sort((a, b) => b.count - a.count).slice(0, limit);
     }
 
@@ -80,6 +81,10 @@ export class MonitoringIntelligenceService {
         const slow = records.filter((record) => String(record.category ?? '').toLowerCase() === 'slow');
         return {
             range, generatedAt: new Date().toISOString(), recordsAnalyzed: records.length,
+            endpoints: this.group(
+                records.filter((record) => typeof record.route === 'string' || typeof record.path === 'string'),
+                (record) => String(record.route ?? record.path),
+            ),
             categories: byCategory, errors: { count: errors.length, top: this.group(errors, (r) => String(r.event ?? r.message ?? 'unknown')) },
             slowOperations: { count: slow.length, latency: this.latencySummary(slow), top: this.group(slow, (r) => String(r.command ?? r.operation ?? r.event ?? 'unknown')) },
         };

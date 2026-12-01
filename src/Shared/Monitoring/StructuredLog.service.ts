@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { Logger } from 'nestjs-pino';
-import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { RequestContextService } from './RequestContext.service.js';
 
@@ -211,7 +211,7 @@ export class StructuredLogService {
             const sanitized = this.sanitize(sample) as Record<string, unknown>;
             const unsigned = {
                 schemaVersion: 1,
-                sequence: ++this.monitoringSequence,
+                sequence: this.monitoringSequence + 1,
                 previousHash: this.monitoringPreviousHash,
                 recordedAt: new Date().toISOString(),
                 sample: sanitized,
@@ -222,7 +222,14 @@ export class StructuredLogService {
                 ? createHmac('sha256', hmacSecret).update(hash).digest('hex')
                 : undefined;
             const line = JSON.stringify({ ...unsigned, hash, ...(signature ? { signature } : {}) }) + '\n';
-            await appendFile(this.monitoringEvidencePath, line, { encoding: 'utf8', flag: 'a' });
+            const evidenceFile = await open(this.monitoringEvidencePath, 'a');
+            try {
+                await evidenceFile.writeFile(line, 'utf8');
+                await evidenceFile.sync();
+            } finally {
+                await evidenceFile.close();
+            }
+            this.monitoringSequence = unsigned.sequence;
             this.monitoringPreviousHash = hash;
         }).catch((error) => {
             this.logger.error({

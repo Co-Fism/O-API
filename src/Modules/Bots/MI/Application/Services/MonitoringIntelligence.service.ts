@@ -51,11 +51,11 @@ export class MonitoringIntelligenceService {
     }
 
     private group(records: IntelligenceLogRecord[], keyOf: (record: IntelligenceLogRecord) => string, limit = 10) {
-        const groups = new Map<string, { count: number; totalDurationMs: number; minDurationMs: number | null; maxDurationMs: number | null }>();
+        const groups = new Map<string, { count: number; totalDurationMs: number; durationCount: number; minDurationMs: number | null; maxDurationMs: number | null }>();
         for (const record of records) {
             const key = keyOf(record) || 'unknown';
             const duration = this.duration(record);
-            const current = groups.get(key) ?? { count: 0, totalDurationMs: 0, minDurationMs: null, maxDurationMs: null };
+            const current = groups.get(key) ?? { count: 0, totalDurationMs: 0, durationCount: 0, minDurationMs: null, maxDurationMs: null };
             current.count++;
             if (duration !== undefined) {
                 current.totalDurationMs += duration;

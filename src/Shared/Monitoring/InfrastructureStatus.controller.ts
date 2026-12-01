@@ -45,17 +45,17 @@ export class InfrastructureStatusController {
     })
     @ApiQuery({ name: 'range', required: false, enum: ['1h', '6h', '12h', '24h', '3d', '7d', '30d'], example: '24h' })
     @ApiQuery({ name: 'bucket', required: false, enum: ['15m', '30m', '1h', '2h', '6h', '12h', '1d'], example: '2h' })
-    @ApiQuery({ name: 'limit', required: false, type: Number, minimum: 1, maximum: 100, example: 50, description: 'Maximum raw samples; only applied when includeSamples=true.' })
+    @ApiQuery({ name: 'limit', required: false, type: Number, minimum: 1, maximum: 20, example: 20, description: 'Maximum raw samples; only applied when includeSamples=true.' })
     @ApiQuery({ name: 'includeSamples', required: false, type: Boolean, example: false, description: 'Include a bounded sample list. Defaults to false to keep the response small.' })
     async getMetricsHistory(
-        @Query('limit') limit = '50',
+        @Query('limit') limit = '20',
         @Query('range') range = '24h',
         @Query('bucket') bucket = '2h',
         @Query('includeSamples') includeSamples = 'false',
     ) {
         const parsedLimit = Number(limit);
-        if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100) {
-            throw new BadRequestException('limit must be an integer between 1 and 100');
+        if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 20) {
+            throw new BadRequestException('limit must be an integer between 1 and 20');
         }
         const allowedRanges = ['1h', '6h', '12h', '24h', '3d', '7d', '30d'];
         if (!allowedRanges.includes(range)) {
@@ -72,9 +72,8 @@ export class InfrastructureStatusController {
             '365d': 31_536_000_000,
         };
         const bucketMs: Record<string, number> = {
-            '5m': 300_000, '15m': 900_000, '30m': 1_800_000, '1h': 3_600_000,
-            '2h': 7_200_000, '4h': 14_400_000, '6h': 21_600_000,
-            '12h': 43_200_000, '1d': 86_400_000, '1w': 604_800_000,
+            '15m': 900_000, '30m': 1_800_000, '1h': 3_600_000,
+            '2h': 7_200_000, '6h': 21_600_000, '12h': 43_200_000, '1d': 86_400_000,
         };
 
         // Record lookups can be undefined when noUncheckedIndexedAccess is enabled.
@@ -83,8 +82,8 @@ export class InfrastructureStatusController {
         if (selectedRangeMs === undefined || selectedBucketMs === undefined) {
             throw new BadRequestException('Invalid range or bucket');
         }
-        if (selectedRangeMs / selectedBucketMs > 500) {
-            throw new BadRequestException('Selected range and bucket may produce at most 500 time buckets');
+        if (selectedRangeMs / selectedBucketMs > 100) {
+            throw new BadRequestException('Selected range and bucket may produce at most 100 time buckets');
         }
         if (includeSamples !== 'true' && includeSamples !== 'false') {
             throw new BadRequestException('includeSamples must be true or false');

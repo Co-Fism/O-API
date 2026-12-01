@@ -184,7 +184,7 @@ export class StructuredLogService {
                         schemaVersion: number; sequence: number; previousHash: string;
                         recordedAt: string; sample: Record<string, unknown>; hash: string; signature?: string;
                     };
-                    const { hash, ...unsigned } = entry;
+                    const { hash, signature, ...unsigned } = entry;
                     const calculated = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
                     if (entry.schemaVersion !== 1 || entry.sequence !== expectedSequence + 1
                         || entry.previousHash !== expectedPreviousHash || hash !== calculated) {
@@ -217,7 +217,11 @@ export class StructuredLogService {
                 sample: sanitized,
             };
             const hash = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
-            const line = JSON.stringify({ ...unsigned, hash }) + '\n';
+            const hmacSecret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');
+            const signature = hmacSecret
+                ? createHmac('sha256', hmacSecret).update(hash).digest('hex')
+                : undefined;
+            const line = JSON.stringify({ ...unsigned, hash, ...(signature ? { signature } : {}) }) + '\n';
             await appendFile(this.monitoringEvidencePath, line, { encoding: 'utf8', flag: 'a' });
             this.monitoringPreviousHash = hash;
         }).catch((error) => {

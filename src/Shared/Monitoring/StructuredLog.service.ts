@@ -445,14 +445,12 @@ export class StructuredLogService {
             } finally {
                 await evidenceFile.close();
             }
-            await rm(this.monitoringIndexDirectory, { recursive: true, force: true });
-            await mkdir(this.monitoringIndexDirectory, { recursive: true });
-            this.monitoringIndexReady = false;
-            delete this.monitoringIndexBuild;
-            // No checkpoint is carried across the index-directory reset: force a
-            // complete verified rebuild from byte zero rather than resuming without
-            // the older hourly index files.
-            await this.ensureMonitoringIndex();
+            // The durable checkpoint and hourly index describe exactly the
+            // prefix we just retained. Keep them intact: the Redis Stream is
+            // authoritative for everything after this cursor, including complete
+            // legacy records imported above. Rebuilding the whole index here is
+            // both unnecessary and can turn a torn-tail repair into an O(history)
+            // operation.
         }
 
         let cursor = savedCheckpoint.streamId ?? '0-0';

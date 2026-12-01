@@ -4,17 +4,29 @@ import { AIAnalysisRequest, AIAnalysisResult, IAIAnalysisProvider } from '../../
 
 @Injectable()
 export class OpenAICompatibleAnalysisProvider implements IAIAnalysisProvider {
+    private circuitOpenUntil = 0;
+    private consecutiveFailures = 0;
+
     constructor(private readonly config: ConfigService) {}
 
     isAvailable(): boolean {
         return this.config.get<string>('MI_AI_ENABLED') === 'true'
             && Boolean(this.config.get<string>('MI_AI_API_KEY'))
             && Boolean(this.config.get<string>('MI_AI_BASE_URL'))
-            && Boolean(this.config.get<string>('MI_AI_MODEL'));
+            && Boolean(this.config.get<string>('MI_AI_MODEL'))
+            && Date.now() >= this.circuitOpenUntil;
+    }
+
+    private registerFailure(): void {
+        this.consecutiveFailures++;
+        if (this.consecutiveFailures >= 3) {
+            const cooldownMs = this.config.get<number>('MI_AI_CIRCUIT_COOLDOWN_MS', 60000);
+            this.circuitOpenUntil = Date.now() + cooldownMs;
+        }
     }
 
     async analyze(input: AIAnalysisRequest): Promise<AIAnalysisResult> {
-        if (!this.isAvailable()) throw new Error('External AI provider is not configured');
+        if (!this.isAvailable()) throw new Error('External AI provider is disabled, unconfigured or circuit-open');
         const baseUrl = this.config.getOrThrow<string>('MI_AI_BASE_URL').replace(/\/+$/, '');
         const apiKey = this.config.getOrThrow<string>('MI_AI_API_KEY');
         const model = this.config.getOrThrow<string>('MI_AI_MODEL');
@@ -49,7 +61,17 @@ export class OpenAICompatibleAnalysisProvider implements IAIAnalysisProvider {
                 item && allowed.has(item.severity) && typeof item.title === 'string'
                 && typeof item.evidence === 'string' && typeof item.recommendation === 'string',
             ) as AIAnalysisResult['findings'];
-            return { summary: parsed.summary.slice(0, 5000), findings, limitations: parsed.limitations.filter((v): v is string => typeof v === 'string').slice(0, 20), provider: model };
+            this.consecutiveFailures = 0;
+            this.circuitOpenUntil = 0;
+            return {
+                summary: parsed.summary.slice(0, 5000),
+                findings,
+                limitations: parsed.limitations.filter((v): v is string => typeof v === 'string').slice(0, 20),
+                provider: model,
+            };
+        } catch (error) {
+            this.registerFailure();
+            throw error;
         } finally {
             clearTimeout(timer);
         }

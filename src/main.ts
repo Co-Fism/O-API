@@ -65,8 +65,8 @@ async function bootstrap() {
         methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     });
     //sentry
-    const { httpAdapter } = app.get(HttpAdapterHost);
-    app.useGlobalFilters(new SentryExceptionFilter(app.get(HttpAdapterHost)));
+    const httpAdapterHost = app.get(HttpAdapterHost);
+    app.useGlobalFilters(new SentryExceptionFilter(httpAdapterHost));
     // filters
     app.useGlobalFilters(new DomainExceptionFilter());
     //swaggerConfig

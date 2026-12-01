@@ -42,6 +42,8 @@ import { SentryModule } from '@sentry/nestjs/setup';
             inject: [ConfigService],
             useFactory: (config: ConfigService) => ({
                 uri: config.getOrThrow<string>('MONGO_URI'),
+                // Enable MongoDB driver command events; payloads are never logged.
+                monitorCommands: true,
             }),
         }),
 

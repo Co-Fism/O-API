@@ -1,0 +1,578 @@
+{
+  "target": "http://localhost:3000",
+  "paths": [
+    "/products?limit=20",
+    "/categories"
+  ],
+  "method": "GET",
+  "durationSecondsPerStage": 20,
+  "timeoutMs": 10000,
+  "stages": [
+    {
+      "concurrency": 2,
+      "requests": 4720,
+      "elapsedMs": 20006,
+      "throughputRps": 235.93,
+      "errorRate": 1,
+      "latencyMs": {
+        "min": 2.36,
+        "p50": 7.61,
+        "p95": 16.06,
+        "p99": 22.12,
+        "max": 91.66
+      },
+      "statusCounts": {
+        "429": 4720
+      }
+    },
+    {
+      "concurrency": 5,
+      "requests": 7436,
+      "elapsedMs": 20013,
+      "throughputRps": 371.56,
+      "errorRate": 0.9785,
+      "latencyMs": {
+        "min": 4.74,
+        "p50": 11.92,
+        "p95": 24.79,
+        "p99": 33.13,
+        "max": 51.61
+      },
+      "statusCounts": {
+        "200": 160,
+        "429": 7276
+      }
+    },
+    {
+      "concurrency": 8,
+      "requests": 7037,
+      "elapsedMs": 20015,
+      "throughputRps": 351.59,
+      "errorRate": 0.9943,
+      "latencyMs": {
+        "min": 7.76,
+        "p50": 20.62,
+        "p95": 37.65,
+        "p99": 49.25,
+        "max": 197.01
+      },
+      "statusCounts": {
+        "200": 40,
+        "429": 6997
+      }
+    }
+  ],
+  "generatedAt": "2026-12-01T19:02:51.174Z"
+}
+{
+  "target": "http://localhost:3000",
+  "paths": [
+    "/products?limit=20",
+    "/categories"
+  ],
+  "method": "GET",
+  "durationSecondsPerStage": 20,
+  "timeoutMs": 10000,
+  "stages": [
+    {
+      "concurrency": 2,
+      "requests": 5322,
+      "elapsedMs": 20003,
+      "throughputRps": 266.06,
+      "successfulRequests": 200,
+      "successfulRps": 10,
+      "successRate": 0.0376,
+      "throttledRequests": 5122,
+      "throttledRate": 0.9624,
+      "clientErrorRequests": 0,
+      "serverErrorRequests": 0,
+      "networkErrorRequests": 0,
+      "errorRate": 0,
+      "statusCounts": {
+        "200": 200,
+        "429": 5122
+      },
+      "latencyMs": {
+        "min": 2.4,
+        "p50": 6.48,
+        "p95": 13.8,
+        "p99": 20.84,
+        "max": 124.97
+      }
+    },
+    {
+      "concurrency": 5,
+      "requests": 8232,
+      "elapsedMs": 20009,
+      "throughputRps": 411.42,
+      "successfulRequests": 0,
+      "successfulRps": 0,
+      "successRate": 0,
+      "throttledRequests": 8232,
+      "throttledRate": 1,
+      "clientErrorRequests": 0,
+      "serverErrorRequests": 0,
+      "networkErrorRequests": 0,
+      "errorRate": 0,
+      "statusCounts": {
+        "429": 8232
+      },
+      "latencyMs": {
+        "min": 5.24,
+        "p50": 11.07,
+        "p95": 18.32,
+        "p99": 24.73,
+        "max": 131.54
+      }
+    },
+    {
+      "concurrency": 8,
+      "requests": 8323,
+      "elapsedMs": 20019,
+      "throughputRps": 415.76,
+      "successfulRequests": 0,
+      "successfulRps": 0,
+      "successRate": 0,
+      "throttledRequests": 8323,
+      "throttledRate": 1,
+      "clientErrorRequests": 0,
+      "serverErrorRequests": 0,
+      "networkErrorRequests": 0,
+      "errorRate": 0,
+      "statusCounts": {
+        "429": 8323
+      },
+      "latencyMs": {
+        "min": 6.4,
+        "p50": 17.85,
+        "p95": 28.57,
+        "p99": 36.73,
+        "max": 210.08
+      }
+    }
+  ],
+  "generatedAt": "2026-12-01T19:11:54.328Z"
+}\n{
+  "target": "http://localhost:3000",
+  "paths": [
+    "/products?limit=20",
+    "/categories"
+  ],
+  "method": "GET",
+  "durationSecondsPerStage": 20,
+  "timeoutMs": 10000,
+  "stages": [
+    {
+      "concurrency": 2,
+      "requests": 2882,
+      "elapsedMs": 20009,
+      "throughputRps": 144.03,
+      "successfulRequests": 2882,
+      "successfulRps": 144.03,
+      "successRate": 1,
+      "throttledRequests": 0,
+      "throttledRate": 0,
+      "clientErrorRequests": 0,
+      "serverErrorRequests": 0,
+      "networkErrorRequests": 0,
+      "errorRate": 0,
+      "statusCounts": {
+        "200": 2882
+      },
+      "latencyMs": {
+        "min": 4.91,
+        "p50": 12.78,
+        "p95": 23.43,
+        "p99": 31.65,
+        "max": 163.74
+      }
+    },
+    {
+      "concurrency": 5,
+      "requests": 4358,
+      "elapsedMs": 20010,
+      "throughputRps": 217.79,
+      "successfulRequests": 4358,
+      "successfulRps": 217.79,
+      "successRate": 1,
+      "throttledRequests": 0,
+      "throttledRate": 0,
+      "clientErrorRequests": 0,
+      "serverErrorRequests": 0,
+      "networkErrorRequests": 0,
+      "errorRate": 0,
+      "statusCounts": {
+        "200": 4358
+      },
+      "latencyMs": {
+        "min": 7.7,
+        "p50": 21.56,
+        "p95": 38.58,
+        "p99": 49.59,
+        "max": 72.63
+      }
+    },
+    {
+      "concurrency": 8,
+      "requests": 4810,
+      "elapsedMs": 20036,
+      "throughputRps": 240.07,
+      "successfulRequests": 4810,
+      "successfulRps": 240.07,
+      "successRate": 1,
+      "throttledRequests": 0,
+      "throttledRate": 0,
+      "clientErrorRequests": 0,
+      "serverErrorRequests": 0,
+      "networkErrorRequests": 0,
+      "errorRate": 0,
+      "statusCounts": {
+        "200": 4810
+      },
+      "latencyMs": {
+        "min": 14.42,
+        "p50": 31.46,
+        "p95": 53.55,
+        "p99": 66.29,
+        "max": 83.14
+      }
+    }
+  ],
+  "generatedAt": "2026-12-01T19:20:32.726Z"
+}\n{
+  "target": "http://localhost:3000",
+  "paths": [
+    "/products?limit=20",
+    "/categories"
+  ],
+  "method": "GET",
+  "durationSecondsPerStage": 30,
+  "timeoutMs": 10000,
+  "stages": [
+    {
+      "concurrency": 12,
+      "requests": 7369,
+      "elapsedMs": 30048,
+      "throughputRps": 245.24,
+      "successfulRequests": 7369,
+      "successfulRps": 245.24,
+      "successRate": 1,
+      "throttledRequests": 0,
+      "throttledRate": 0,
+      "clientErrorRequests": 0,
+      "serverErrorRequests": 0,
+      "networkErrorRequests": 0,
+      "errorRate": 0,
+      "statusCounts": {
+        "200": 7369
+      },
+      "latencyMs": {
+        "min": 15.01,
+        "p50": 45.32,
+        "p95": 82.76,
+        "p99": 106,
+        "max": 174.62
+      }
+    },
+    {
+      "concurrency": 16,
+      "requests": 7149,
+      "elapsedMs": 30060,
+      "throughputRps": 237.83,
+      "successfulRequests": 7149,
+      "successfulRps": 237.83,
+      "successRate": 1,
+      "throttledRequests": 0,
+      "throttledRate": 0,
+      "clientErrorRequests": 0,
+      "serverErrorRequests": 0,
+      "networkErrorRequests": 0,
+      "errorRate": 0,
+      "statusCounts": {
+        "200": 7149
+      },
+      "latencyMs": {
+        "min": 32.33,
+        "p50": 64.37,
+        "p95": 101.54,
+        "p99": 121.17,
+        "max": 196.03
+      }
+    },
+    {
+      "concurrency": 24,
+      "requests": 7653,
+      "elapsedMs": 30055,
+      "throughputRps": 254.63,
+      "successfulRequests": 7653,
+      "successfulRps": 254.63,
+      "successRate": 1,
+      "throttledRequests": 0,
+      "throttledRate": 0,
+      "clientErrorRequests": 0,
+      "serverErrorRequests": 0,
+      "networkErrorRequests": 0,
+      "errorRate": 0,
+      "statusCounts": {
+        "200": 7653
+      },
+      "latencyMs": {
+        "min": 40.9,
+        "p50": 91.35,
+        "p95": 136.11,
+        "p99": 161.55,
+        "max": 319.73
+      }
+    }
+  ],
+  "generatedAt": "2026-12-01T19:24:41.781Z"
+}\n{
+  "target": "http://localhost:3000",
+  "paths": [
+    "/products?limit=20",
+    "/categories"
+  ],
+  "method": "GET",
+  "durationSecondsPerStage": 30,
+  "timeoutMs": 10000,
+  "stages": [
+    {
+      "concurrency": 12,
+      "requests": 7291,
+      "elapsedMs": 30033,
+      "throughputRps": 242.76,
+      "successfulRequests": 7291,
+      "successfulRps": 242.76,
+      "successRate": 1,
+      "throttledRequests": 0,
+      "throttledRate": 0,
+      "clientErrorRequests": 0,
+      "serverErrorRequests": 0,
+      "networkErrorRequests": 0,
+      "errorRate": 0,
+      "statusCounts": {
+        "200": 7291
+      },
+      "latencyMs": {
+        "min": 17.62,
+        "p50": 46.91,
+        "p95": 81.11,
+        "p99": 100.96,
+        "max": 177.62
+      },
+      "pathMetrics": [
+        {
+          "path": "/products?limit=20",
+          "concurrency": 12,
+          "requests": 3646,
+          "elapsedMs": 30033,
+          "throughputRps": 121.4,
+          "successfulRequests": 3646,
+          "successfulRps": 121.4,
+          "successRate": 1,
+          "throttledRequests": 0,
+          "throttledRate": 0,
+          "clientErrorRequests": 0,
+          "serverErrorRequests": 0,
+          "networkErrorRequests": 0,
+          "errorRate": 0,
+          "statusCounts": {
+            "200": 3646
+          },
+          "latencyMs": {
+            "min": 17.93,
+            "p50": 52.92,
+            "p95": 88.34,
+            "p99": 108.26,
+            "max": 164.38
+          }
+        },
+        {
+          "path": "/categories",
+          "concurrency": 12,
+          "requests": 3645,
+          "elapsedMs": 30033,
+          "throughputRps": 121.36,
+          "successfulRequests": 3645,
+          "successfulRps": 121.36,
+          "successRate": 1,
+          "throttledRequests": 0,
+          "throttledRate": 0,
+          "clientErrorRequests": 0,
+          "serverErrorRequests": 0,
+          "networkErrorRequests": 0,
+          "errorRate": 0,
+          "statusCounts": {
+            "200": 3645
+          },
+          "latencyMs": {
+            "min": 17.62,
+            "p50": 41.1,
+            "p95": 69.01,
+            "p99": 85.42,
+            "max": 177.62
+          }
+        }
+      ]
+    },
+    {
+      "concurrency": 16,
+      "requests": 7645,
+      "elapsedMs": 30106,
+      "throughputRps": 253.93,
+      "successfulRequests": 7645,
+      "successfulRps": 253.93,
+      "successRate": 1,
+      "throttledRequests": 0,
+      "throttledRate": 0,
+      "clientErrorRequests": 0,
+      "serverErrorRequests": 0,
+      "networkErrorRequests": 0,
+      "errorRate": 0,
+      "statusCounts": {
+        "200": 7645
+      },
+      "latencyMs": {
+        "min": 28.09,
+        "p50": 60.68,
+        "p95": 92.22,
+        "p99": 116.3,
+        "max": 155.2
+      },
+      "pathMetrics": [
+        {
+          "path": "/products?limit=20",
+          "concurrency": 16,
+          "requests": 3823,
+          "elapsedMs": 30106,
+          "throughputRps": 126.98,
+          "successfulRequests": 3823,
+          "successfulRps": 126.98,
+          "successRate": 1,
+          "throttledRequests": 0,
+          "throttledRate": 0,
+          "clientErrorRequests": 0,
+          "serverErrorRequests": 0,
+          "networkErrorRequests": 0,
+          "errorRate": 0,
+          "statusCounts": {
+            "200": 3823
+          },
+          "latencyMs": {
+            "min": 43.64,
+            "p50": 68.53,
+            "p95": 99.65,
+            "p99": 122.91,
+            "max": 155.2
+          }
+        },
+        {
+          "path": "/categories",
+          "concurrency": 16,
+          "requests": 3822,
+          "elapsedMs": 30106,
+          "throughputRps": 126.95,
+          "successfulRequests": 3822,
+          "successfulRps": 126.95,
+          "successRate": 1,
+          "throttledRequests": 0,
+          "throttledRate": 0,
+          "clientErrorRequests": 0,
+          "serverErrorRequests": 0,
+          "networkErrorRequests": 0,
+          "errorRate": 0,
+          "statusCounts": {
+            "200": 3822
+          },
+          "latencyMs": {
+            "min": 28.09,
+            "p50": 52.33,
+            "p95": 77.1,
+            "p99": 99.89,
+            "max": 132.46
+          }
+        }
+      ]
+    },
+    {
+      "concurrency": 24,
+      "requests": 7658,
+      "elapsedMs": 30103,
+      "throughputRps": 254.4,
+      "successfulRequests": 7658,
+      "successfulRps": 254.4,
+      "successRate": 1,
+      "throttledRequests": 0,
+      "throttledRate": 0,
+      "clientErrorRequests": 0,
+      "serverErrorRequests": 0,
+      "networkErrorRequests": 0,
+      "errorRate": 0,
+      "statusCounts": {
+        "200": 7658
+      },
+      "latencyMs": {
+        "min": 35.06,
+        "p50": 91.79,
+        "p95": 133.67,
+        "p99": 158.92,
+        "max": 238.96
+      },
+      "pathMetrics": [
+        {
+          "path": "/products?limit=20",
+          "concurrency": 24,
+          "requests": 3832,
+          "elapsedMs": 30103,
+          "throughputRps": 127.3,
+          "successfulRequests": 3832,
+          "successfulRps": 127.3,
+          "successRate": 1,
+          "throttledRequests": 0,
+          "throttledRate": 0,
+          "clientErrorRequests": 0,
+          "serverErrorRequests": 0,
+          "networkErrorRequests": 0,
+          "errorRate": 0,
+          "statusCounts": {
+            "200": 3832
+          },
+          "latencyMs": {
+            "min": 48.15,
+            "p50": 103.29,
+            "p95": 143.42,
+            "p99": 164.71,
+            "max": 235.57
+          }
+        },
+        {
+          "path": "/categories",
+          "concurrency": 24,
+          "requests": 3826,
+          "elapsedMs": 30103,
+          "throughputRps": 127.1,
+          "successfulRequests": 3826,
+          "successfulRps": 127.1,
+          "successRate": 1,
+          "throttledRequests": 0,
+          "throttledRate": 0,
+          "clientErrorRequests": 0,
+          "serverErrorRequests": 0,
+          "networkErrorRequests": 0,
+          "errorRate": 0,
+          "statusCounts": {
+            "200": 3826
+          },
+          "latencyMs": {
+            "min": 35.06,
+            "p50": 79.48,
+            "p95": 113.05,
+            "p99": 130.74,
+            "max": 238.96
+          }
+        }
+      ]
+    }
+  ],
+  "generatedAt": "2026-12-01T19:32:13.462Z"
+}\n

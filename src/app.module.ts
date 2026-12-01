@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { MongooseModule } from '@nestjs/mongoose';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -52,8 +53,34 @@ import { SupportModule } from './Modules/Support/Support.module.js';
                     },
                 },
                 level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
+                // Use a server-generated ID so clients cannot spoof request correlation.
+                genReqId: (_req, res) => {
+                    const requestId = randomUUID();
+                    res.setHeader('X-Request-Id', requestId);
+                    return requestId;
+                },
+                // Keep request logs useful without recording query strings or credentials.
+                serializers: {
+                    req: (req) => ({
+                        id: req.id,
+                        method: req.method,
+                        url: req.url?.split('?')[0] ?? req.url,
+                    }),
+                },
                 redact: {
-                    paths: ['req.headers.authorization', 'req.body.password', 'req.body.currentPassword'],
+                    paths: [
+                        'req.headers.authorization',
+                        'req.headers.cookie',
+                        'req.headers.set-cookie',
+                        'req.headers.x-api-key',
+                        'req.body.password',
+                        'req.body.currentPassword',
+                        'req.body.token',
+                        'req.body.accessToken',
+                        'req.body.refreshToken',
+                        'req.body.otp',
+                        'req.body.code',
+                    ],
                     censor: '***HIDDEN***',
                 },
                 customProps: (_req, _res) => ({

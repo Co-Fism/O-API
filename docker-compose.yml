@@ -13,6 +13,9 @@ services:
     container_name: shop-redis
     ports:
       - "6379:6379"
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis-data:/data
     restart: always
 
   api:
@@ -31,3 +34,4 @@ services:
 
 volumes:
   mongo-data:
+  redis-data:

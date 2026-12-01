@@ -1,10 +1,13 @@
 import { Controller, Get, Headers, NotFoundException, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { timingSafeEqual } from 'node:crypto';
 import { InfrastructureStatusService } from './InfrastructureStatus.service.js';
 import { JwtAuthGuard } from '../Guards/JwtAuth.guard.js';
 import { InfrastructureMetricsAccessGuard } from './InfrastructureMetricsAccess.guard.js';
+import { RolesGuard } from '../Guards/Roles.guard.js';
+import { Roles } from '../Decorators/Roles.decorator.js';
+import { UserRole } from '../../Modules/User/Domain/Enums/Role.enum.js';
 
 @ApiTags('System Status')
 @Controller('status')
@@ -21,8 +24,9 @@ export class InfrastructureStatusController {
     }
 
     @Get('metrics')
-    @UseGuards(JwtAuthGuard, InfrastructureMetricsAccessGuard)
-    @ApiHeader({ name: 'Authorization', description: 'Bearer access token', required: true })
+    @UseGuards(JwtAuthGuard, RolesGuard, InfrastructureMetricsAccessGuard)
+    @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+    @ApiBearerAuth()
     @ApiHeader({ name: 'x-infra-status-key', required: true })
     @ApiOperation({ summary: 'Get protected host, container, process and disk resource metrics (high-access admin, owner or developer only)' })
     getMetrics(@Headers('x-infra-status-key') suppliedKey?: string) {

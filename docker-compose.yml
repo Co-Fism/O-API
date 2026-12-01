@@ -1,5 +1,4 @@
 services:
-  # database
   mongodb:
     image: mongo:latest
     container_name: shop-mongodb
@@ -9,7 +8,6 @@ services:
       - mongo-data:/data/db
     restart: always
 
-  # cache
   redis:
     image: redis:alpine
     container_name: shop-redis
@@ -17,30 +15,17 @@ services:
       - "6379:6379"
     restart: always
 
-  # api
   api:
     build: .
     container_name: shop-api
     ports:
       - "3000:3000"
-    environment:
-      # Local development settings
-      - NODE_ENV=development
-      - OTP_HASH_SECRET=${OTP_HASH_SECRET:?Set OTP_HASH_SECRET in .env}
-      - OTP_MOCK_ENABLED=true
-      - PORT=3000
-      # database
-      - MONGO_URI=mongodb://mongodb:27017/shop_db
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      # jwt (provide JWT_SECRET in the local .env file)
-      - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET in .env}
-      - JWT_EXPIRES_IN=1d
+    env_file:
+      - .env
     depends_on:
       - mongodb
       - redis
     restart: always
 
-# volume
 volumes:
   mongo-data:

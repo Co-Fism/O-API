@@ -26,12 +26,13 @@ import { AddressModule } from './Modules/Address/Address.module.js';
 import { WalletModule } from './Modules/Wallet/Wallet.module.js';
 import { SupportModule } from './Modules/Support/Support.module.js';
 import { SentryModule } from '@sentry/nestjs/setup';
-import { StructuredLogService } from './Shared/Monitoring/StructuredLog.service.js';
+import { MonitoringModule } from './Shared/Monitoring/Monitoring.module.js';
 
 @Module({
     imports: [
         // Sentry NestJS instrumentation for request lifecycle and application spans
         SentryModule.forRoot(),
+        MonitoringModule,
         // config
         ConfigModule.forRoot({
             isGlobal: true,
@@ -146,7 +147,6 @@ import { StructuredLogService } from './Shared/Monitoring/StructuredLog.service.
     ],
     controllers: [],
     providers: [
-        StructuredLogService,
         // global
         {
             provide: APP_GUARD,

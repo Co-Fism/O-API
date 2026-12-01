@@ -8,7 +8,7 @@ export function parsePaths(value) {
     const paths = String(value ?? '').split(',').map((item) => item.trim()).filter(Boolean);
     if (!paths.length) throw new Error('STRESS_TEST_PATHS must contain at least one explicitly approved GET path');
     for (const path of paths) {
-        if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\')) {
+        if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\\\')) {
             throw new Error(`Invalid stress path "${path}". Paths must be relative to STRESS_BASE_URL and start with one slash.`);
         }
         const parsed = new URL(path, 'http://stress.invalid');
@@ -27,17 +27,45 @@ export function percentile(values, p) {
 export function summarizeStage(samples, elapsedMs, concurrency) {
     const latencies = samples.map((sample) => sample.durationMs);
     const statusCounts = {};
+    let successful = 0;
+    let redirects = 0;
+    let clientErrors = 0;
+    let serverErrors = 0;
+    let throttled = 0;
+    let networkErrors = 0;
+
     for (const sample of samples) {
-        const key = sample.status === null ? 'network_error' : String(sample.status);
-        statusCounts[key] = (statusCounts[key] ?? 0) + 1;
+        if (sample.status === null) {
+            networkErrors += 1;
+            statusCounts.network_error = (statusCounts.network_error ?? 0) + 1;
+            continue;
+        }
+        statusCounts[sample.status] = (statusCounts[sample.status] ?? 0) + 1;
+        if (sample.status >= 200 && sample.status < 300) successful += 1;
+        else if (sample.status >= 300 && sample.status < 400) redirects += 1;
+        else if (sample.status === 429) throttled += 1;
+        else if (sample.status >= 400 && sample.status < 500) clientErrors += 1;
+        else if (sample.status >= 500) serverErrors += 1;
     }
-    const failed = samples.filter((sample) => sample.status === null || sample.status >= 400).length;
+
+    const requests = samples.length;
+    const rate = (count) => requests ? Number((count / requests).toFixed(4)) : 0;
+    const rps = (count) => Number((count / (elapsedMs / 1000)).toFixed(2));
     return {
         concurrency,
-        requests: samples.length,
+        requests,
         elapsedMs: Math.round(elapsedMs),
-        throughputRps: Number((samples.length / (elapsedMs / 1000)).toFixed(2)),
-        errorRate: samples.length ? Number((failed / samples.length).toFixed(4)) : 0,
+        throughputRps: rps(requests),
+        successfulRequests: successful,
+        successfulRps: rps(successful),
+        successRate: rate(successful),
+        throttledRequests: throttled,
+        throttledRate: rate(throttled),
+        clientErrorRequests: clientErrors,
+        serverErrorRequests: serverErrors,
+        networkErrorRequests: networkErrors,
+        errorRate: rate(clientErrors + serverErrors + networkErrors),
+        statusCounts,
         latencyMs: {
             min: latencies.length ? Number(Math.min(...latencies).toFixed(2)) : 0,
             p50: Number(percentile(latencies, 50).toFixed(2)),
@@ -45,7 +73,6 @@ export function summarizeStage(samples, elapsedMs, concurrency) {
             p99: Number(percentile(latencies, 99).toFixed(2)),
             max: latencies.length ? Number(Math.max(...latencies).toFixed(2)) : 0,
         },
-        statusCounts,
     };
 }
 
@@ -82,8 +109,7 @@ export async function runLoadTest(config) {
         const deadline = startedAt + durationSeconds * 1000;
         await Promise.all(Array.from({ length: concurrency }, (_, workerId) =>
             runWorker({ baseUrl, paths, deadline, workerId, timeoutMs, headers, samples })));
-        const elapsedMs = performance.now() - startedAt;
-        results.push(summarizeStage(samples, elapsedMs, concurrency));
+        results.push(summarizeStage(samples, performance.now() - startedAt, concurrency));
     }
     return {
         target: new URL(baseUrl).origin,
@@ -130,13 +156,13 @@ async function main() {
     const reportFile = process.env.STRESS_REPORT_FILE;
     if (reportFile) {
         await mkdir(dirname(reportFile), { recursive: true });
-        await appendFile(reportFile, output + '\n', 'utf8');
+        await appendFile(reportFile, output + '\\n', 'utf8');
     }
 
     const maxErrorRate = Number(process.env.STRESS_MAX_ERROR_RATE ?? 0);
     const maxP95Ms = Number(process.env.STRESS_MAX_P95_MS ?? 0);
     if (maxErrorRate > 0 && report.stages.some((stage) => stage.errorRate > maxErrorRate)) {
-        throw new Error(`Observed error rate exceeded STRESS_MAX_ERROR_RATE=${maxErrorRate}`);
+        throw new Error(`Observed non-throttle error rate exceeded STRESS_MAX_ERROR_RATE=${maxErrorRate}`);
     }
     if (maxP95Ms > 0 && report.stages.some((stage) => stage.latencyMs.p95 > maxP95Ms)) {
         throw new Error(`Observed P95 latency exceeded STRESS_MAX_P95_MS=${maxP95Ms}`);

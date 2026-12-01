@@ -18,11 +18,11 @@ class UserSchema {
     fullName!: string;
 
     // prop
-    @Prop({ type: String, required: false, unique: true })
+    @Prop({ type: String, required: false })
     username?: string;
 
     // prop
-    @Prop({ type: String, required: false, unique: true })
+    @Prop({ type: String, required: false })
     email?: string;
 
     // prop

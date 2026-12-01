@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import { IsEmail, IsNotEmpty, IsOptional, IsString, Matches } from "class-validator";
+import { IsEmail, IsNotEmpty, IsOptional, IsString, IsUUID, Matches } from "class-validator";
 
 class ChangeEmailDto {
     @ApiProperty({ description: 'New email address', example: 'new_ali@test.com' })
@@ -17,5 +17,14 @@ class ChangeEmailDto {
     @IsString()
     @Matches(/^\d{6}$/)
     otpCode?: string;
+
+    @ApiProperty({ description: 'Request ID returned by /users/me/email/verification/otp' })
+    @IsUUID()
+    emailVerificationRequestId!: string;
+
+    @ApiProperty({ description: 'Six-digit code sent to the new email address' })
+    @IsString()
+    @Matches(/^\d{6}$/)
+    emailVerificationCode!: string;
 }
 export { ChangeEmailDto }

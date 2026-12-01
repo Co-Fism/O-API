@@ -1,10 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Logger } from 'nestjs-pino';
 import { appendFile, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
+import { hostname } from 'node:os';
 import path from 'node:path';
 import { RequestContextService } from './RequestContext.service.js';
 
@@ -52,6 +53,7 @@ export class StructuredLogService {
     private monitoringChainLoaded = false;
     private readonly monitoringEvidencePath = path.join(this.directory, 'monitoring-evidence.jsonl');
     private readonly monitoringIndexDirectory = path.join(this.directory, 'monitoring-index');
+    private readonly monitoringLockDirectory = path.join(this.directory, 'monitoring-evidence.lock');
     private monitoringIndexReady = false;
     private monitoringIndexBuild?: Promise<void>;
     private readonly monitoringHistoryCache = new Map<string, { expiresAt: number; value: Record<string, unknown> }>();
@@ -67,6 +69,92 @@ export class StructuredLogService {
         private readonly requestContext: RequestContextService,
         private readonly config: ConfigService,
     ) {}
+
+    /**
+     * Cross-process lock for the shared evidence/index directory.
+     * mkdir is atomic on a shared filesystem. A heartbeat lease permits recovery
+     * after a crashed writer; ownership tokens prevent an old owner deleting a
+     * lock that has already been reclaimed by another process.
+     */
+    private async withMonitoringFileLock<T>(operation: () => Promise<T>): Promise<T> {
+        const lockPath = this.monitoringLockDirectory;
+        const token = randomUUID();
+        const ownerPath = path.join(lockPath, 'owner.json');
+        const leaseMs = 120_000;
+        const waitDeadline = Date.now() + 30_000;
+        let acquired = false;
+
+        while (!acquired) {
+            try {
+                await mkdir(lockPath);
+                acquired = true;
+                await writeFile(ownerPath, JSON.stringify({
+                    token, pid: process.pid, host: hostname(), heartbeatAt: Date.now(),
+                }), { encoding: 'utf8', flag: 'wx' });
+            } catch (error) {
+                if (acquired) {
+                    await rm(lockPath, { recursive: true, force: true });
+                    throw error;
+                }
+                if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+
+                let stale = false;
+                try {
+                    const owner = JSON.parse(await readFile(ownerPath, 'utf8')) as { heartbeatAt?: number };
+                    stale = typeof owner.heartbeatAt !== 'number' || Date.now() - owner.heartbeatAt > leaseMs;
+                } catch {
+                    const info = await stat(lockPath).catch(() => undefined);
+                    stale = !!info && Date.now() - info.mtimeMs > leaseMs;
+                }
+                if (stale) {
+                    const stalePath = `${lockPath}.stale.${randomUUID()}`;
+                    try {
+                        await rename(lockPath, stalePath);
+                        await rm(stalePath, { recursive: true, force: true });
+                        continue;
+                    } catch (reclaimError) {
+                        if ((reclaimError as NodeJS.ErrnoException).code !== 'ENOENT') {
+                            // Another contender may have reclaimed the directory first.
+                        }
+                    }
+                }
+                if (Date.now() >= waitDeadline) {
+                    throw new Error('Timed out waiting for the shared monitoring evidence lock');
+                }
+                await new Promise((resolve) => setTimeout(resolve, 100 + Math.floor(Math.random() * 150)));
+            }
+        }
+
+        const heartbeat = setInterval(() => {
+            void (async () => {
+                try {
+                    const current = JSON.parse(await readFile(ownerPath, 'utf8')) as { token?: string };
+                    if (current.token !== token) return;
+                    const tempPath = path.join(lockPath, `owner.${token}.tmp`);
+                    await writeFile(tempPath, JSON.stringify({
+                        token, pid: process.pid, host: hostname(), heartbeatAt: Date.now(),
+                    }), 'utf8');
+                    await rename(tempPath, ownerPath);
+                } catch {
+                    // The operation still owns the lock until its callback completes;
+                    // a failed heartbeat is surfaced by timeout for competing writers.
+                }
+            })();
+        }, 10_000);
+        heartbeat.unref?.();
+
+        try {
+            return await operation();
+        } finally {
+            clearInterval(heartbeat);
+            try {
+                const current = JSON.parse(await readFile(ownerPath, 'utf8')) as { token?: string };
+                if (current.token === token) await rm(lockPath, { recursive: true, force: true });
+            } catch {
+                // The lock may already have been reclaimed after a process/filesystem failure.
+            }
+        }
+    }
 
     private async initialize(): Promise<void> {
         if (this.initialized) return;
@@ -178,7 +266,7 @@ export class StructuredLogService {
      * timestamping / off-host immutable retention.
      */
     async recordMonitoringSample(sample: Record<string, unknown>): Promise<void> {
-        this.monitoringWriteQueue = this.monitoringWriteQueue.catch(() => undefined).then(async () => {
+        this.monitoringWriteQueue = this.monitoringWriteQueue.catch(() => undefined).then(() => this.withMonitoringFileLock(async () => {
             await this.initialize();
             if (!this.monitoringChainLoaded) {
                 await this.ensureMonitoringIndex();
@@ -228,7 +316,7 @@ export class StructuredLogService {
                 this.monitoringIndexReady = false;
                 this.logger.error({ event: 'monitoring_index_append_failed', error: indexError instanceof Error ? indexError.message : 'unknown' }, 'Monitoring index will be rebuilt');
             }
-        }).catch((error) => {
+        })).catch((error) => {
             this.logger.error({
                 event: 'monitoring_evidence_write_failed',
                 persistenceError: error instanceof Error ? error.message : 'unknown',
@@ -422,6 +510,12 @@ export class StructuredLogService {
     }
 
     private async buildMonitoringEvidence(requestedLimit = 100, requestedRange = '24h', requestedBucket = '2h', includeSamples = false): Promise<Record<string, unknown>> {
+        return this.withMonitoringFileLock(() =>
+            this.buildMonitoringEvidenceLocked(requestedLimit, requestedRange, requestedBucket, includeSamples),
+        );
+    }
+
+    private async buildMonitoringEvidenceLocked(requestedLimit = 100, requestedRange = '24h', requestedBucket = '2h', includeSamples = false): Promise<Record<string, unknown>> {
         await this.initialize();
         await this.ensureMonitoringIndex();
         const limit = Math.max(1, Math.min(20, Math.floor(requestedLimit) || 20));

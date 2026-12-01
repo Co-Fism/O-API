@@ -7,7 +7,7 @@ import { Logger } from 'nestjs-pino';
 import helmet from 'helmet';
 import compression from 'compression';
 import { json, urlencoded } from 'express';
-import { SentryGlobalFilter } from '@sentry/nestjs/setup';
+import { SentryExceptionFilter } from './Shared/Filters/SentryException.filter.js';
 import path from 'node:path';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { AppModule } from './app.module.js';
@@ -65,8 +65,8 @@ async function bootstrap() {
         methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     });
     //sentry
-    const { httpAdapter } = app.get(HttpAdapterHost);
-    app.useGlobalFilters(new SentryGlobalFilter(httpAdapter));
+    const httpAdapterHost = app.get(HttpAdapterHost);
+    app.useGlobalFilters(new SentryExceptionFilter(httpAdapterHost));
     // filters
     app.useGlobalFilters(new DomainExceptionFilter());
     //swaggerConfig

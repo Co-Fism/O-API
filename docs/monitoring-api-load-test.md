@@ -9,7 +9,26 @@ This runner sends **GET requests only** to explicitly approved routes. It does n
 - Keep the concurrency ceiling conservative; increase it only after reviewing the previous report and server/database capacity.
 - Use a dedicated read-only test account if authentication is required. Store the complete Authorization header value as the `STRESS_AUTHORIZATION` secret.
 - Do not put credentials in the target URL or commit tokens to the repository.
-- The API currently configures three global throttling windows: 10 requests/second, 100 requests/minute, and 1,000 requests/hour. A high-speed load test will therefore produce HTTP 429 responses by design. Do not interpret 429 as a 5xx/server failure or disable production throttling to improve a benchmark.
+- The API normally enforces three global throttling windows: 10 requests/second, 100 requests/minute, and 1,000 requests/hour. HTTP 429 responses are expected when those limits are reached.
+
+## Local Docker load-test mode
+
+For a capacity test against your own local Docker stack, you may explicitly disable the global NestJS throttler:
+
+```dotenv
+NODE_ENV=development
+THROTTLE_DISABLE_FOR_LOADTEST=true
+```
+
+Add those two settings to your local, untracked `.env` file, then recreate the API container so it reloads the environment:
+
+```powershell
+docker compose up -d --force-recreate api
+```
+
+Verify the API is healthy, then run the staged load runner. When testing is finished, set `THROTTLE_DISABLE_FOR_LOADTEST=false` (or remove the setting) and recreate the API container again.
+
+**Hard safety rule:** environment validation rejects `THROTTLE_DISABLE_FOR_LOADTEST=true` when `NODE_ENV=production`, so the API will refuse to start rather than run without throttling. The flag defaults to false. Do not enable it in staging or production. Disabling throttling removes an important abuse/DoS protection; keep the test local and use conservative concurrency.
 
 ## Run locally
 

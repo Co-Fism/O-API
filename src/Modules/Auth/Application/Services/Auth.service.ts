@@ -61,44 +61,32 @@ export class AuthService {
         return { value: Email.create(trimmed).getValue(), channel: OtpChannel.EMAIL };
     }
 
-    // request
-    async requestOtp(identifier: string): Promise<{ message: string }> {
+    // Each OTP request receives an independent, unguessable challenge ID.
+    async requestOtp(identifier: string): Promise<{ message: string; requestId: string }> {
         const normalized = this.normalizeOtpIdentifier(identifier);
-        const cooldownKey = `otp_cooldown:${normalized.value}`;
-        const cooldownClaimed = await this.redis.set(cooldownKey, '1', 'EX', 120, 'NX');
-        if (cooldownClaimed !== 'OK') {
-            throw new HttpException(
-                'Please wait 2 minutes before requesting a new OTP.',
-                HttpStatus.TOO_MANY_REQUESTS,
-            );
-        }
-
+        const requestId = randomUUID();
         const code = randomInt(100000, 1000000).toString();
         const otp = Otp.create(normalized.value, code, normalized.channel);
 
         try {
-            await this.otpRepository.save(otp);
+            await this.otpRepository.save(otp, requestId);
             if (normalized.channel === OtpChannel.SMS) {
                 await this.notificationService.sendSms(normalized.value, `Your login code: ${code}`);
             } else {
                 await this.notificationService.sendEmail(normalized.value, 'Login Code', `Your login code: ${code}`);
             }
         } catch (error) {
-            // Release both records so a transient provider failure does not strand the user.
-            await Promise.allSettled([
-                this.otpRepository.deleteByTarget(normalized.value),
-                this.redis.del(cooldownKey),
-            ]);
+            await this.otpRepository.deleteByRequest(requestId);
             throw error;
         }
 
-        return { message: 'OTP sent successfully' };
+        return { message: 'OTP sent successfully', requestId };
     }
 
-    // verify
-    async verifyOtp(identifier: string, code: string, clientIp: string): Promise<any> {
+    // Verification can consume only the exact OTP request created by this client.
+    async verifyOtp(identifier: string, code: string, requestId: string): Promise<any> {
         const normalized = this.normalizeOtpIdentifier(identifier);
-        const otp = await this.otpRepository.consumeByTarget(normalized.value, code, clientIp);
+        const otp = await this.otpRepository.consumeByRequest(requestId, normalized.value, code);
         if (!otp) {
             throw new UnauthorizedException('OTP is invalid, expired, already used, or has exceeded the allowed attempts.');
         }

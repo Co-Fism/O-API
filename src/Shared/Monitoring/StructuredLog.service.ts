@@ -263,10 +263,11 @@ export class StructuredLogService {
             '6h': 6 * 60 * 60 * 1000, '12h': 12 * 60 * 60 * 1000, '1d': 24 * 60 * 60 * 1000,
             '1w': 7 * 24 * 60 * 60 * 1000,
         };
-        if (requestedRange !== 'all' && !rangeDurations[requestedRange]) throw new Error('Unsupported monitoring range');
+        if (!rangeDurations[requestedRange]) throw new Error('Unsupported monitoring range');
         if (!bucketDurations[requestedBucket]) throw new Error('Unsupported monitoring bucket');
         const bucketMs = bucketDurations[requestedBucket];
-        const rangeStart = requestedRange === 'all' ? Number.NEGATIVE_INFINITY : Date.now() - rangeDurations[requestedRange];
+        const rangeStart = Date.now() - rangeDurations[requestedRange];
+        if (rangeDurations[requestedRange] / bucketDurations[requestedBucket] > 1000) throw new Error('Selected bucket creates more than 1000 time buckets for this range');
         const aggregates = new Map<string, { count: number; total: number; min: number; max: number; latest: number }>();
         const bucketMap = new Map<number, {
             start: string; end: string; sampleCount: number; firstRecordedAt: string; lastRecordedAt: string;
@@ -316,7 +317,12 @@ export class StructuredLogService {
                 rangeSamples++; firstInRange ??= entry.recordedAt; lastInRange = entry.recordedAt;
                 const sampleMetrics = new Map<string, { count: number; total: number; min: number; max: number; latest: number }>();
                 addNumbers(entry.sample?.resources, 'resources', sampleMetrics);
-                addNumbers(entry.sample?.services, 'services', sampleMetrics);
+                if (Array.isArray(entry.sample?.services)) {
+                    for (const service of entry.sample.services as Array<Record<string, unknown>>) {
+                        const serviceName = typeof service.name === 'string' ? service.name : 'unknown';
+                        addNumbers(service, `services.${serviceName}`, sampleMetrics);
+                    }
+                }
                 for (const [key, value] of sampleMetrics) {
                     const aggregate = aggregates.get(key) ?? { ...value };
                     if (aggregates.has(key)) { aggregate.count += value.count; aggregate.total += value.total; aggregate.min = Math.min(aggregate.min, value.min); aggregate.max = Math.max(aggregate.max, value.max); aggregate.latest = value.latest; }
@@ -344,7 +350,7 @@ export class StructuredLogService {
         const visibleBuckets = sortedBuckets.slice(-maxBuckets);
         return {
             integrity: { status: totalSamples > 0 ? 'verified' : 'empty', algorithm: 'SHA-256 hash chain', hmac: signedSamples === totalSamples && totalSamples > 0 ? 'verified' : 'partial_or_not_configured', signedSamples, totalSamples, firstRecordedAt, lastRecordedAt, lastSequence: expectedSequence, lastHash: previousHash },
-            range: { requested: requestedRange, from: Number.isFinite(rangeStart) ? new Date(rangeStart).toISOString() : null, to: new Date().toISOString(), matchingSamples: rangeSamples, firstRecordedAt: firstInRange, lastRecordedAt: lastInRange },
+            range: { requested: requestedRange, from: new Date(rangeStart).toISOString(), to: new Date().toISOString(), matchingSamples: rangeSamples, firstRecordedAt: firstInRange, lastRecordedAt: lastInRange },
             resolution: { bucket: requestedBucket, bucketMs, totalBuckets: sortedBuckets.length, returnedBuckets: visibleBuckets.length, maxBuckets, truncated: sortedBuckets.length > visibleBuckets.length },
             pagination: { returnedSamples: samples.length, matchingSamples: rangeSamples, limit, maxLimit: 2000, truncated: rangeSamples > samples.length },
             metricPriority: ['resources.host.cpuPercent', 'resources.host.memoryUsagePercent', 'resources.container.memoryUsagePercent', 'resources.disk.usagePercent', 'resources.process.eventLoopLagMs', 'services.mongodb.latencyMs', 'services.redis.latencyMs', 'services.smtp.latencyMs'],

@@ -25,7 +25,6 @@ Sentry.init({
     environment: process.env.NODE_ENV || 'development',
     // Error tracking only in this stage; performance tracing is configured separately.
     tracesSampleRate: 0,
-    sendDefaultPii: false,
     beforeSend(event) {
         if (event.request) {
             if (event.request.headers) {
@@ -36,8 +35,9 @@ Sentry.init({
             }
             delete event.request.cookies;
             delete event.request.query_string;
-            if (event.request.url) {
-                event.request.url = event.request.url.split('?')[0];
+            const requestUrl = event.request.url;
+            if (requestUrl) {
+                event.request.url = requestUrl.split('?')[0] ?? requestUrl;
             }
         }
 

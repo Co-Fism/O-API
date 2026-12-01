@@ -201,6 +201,12 @@ test('independent service instances serialize concurrent commits through the sha
     );
     const serviceA = makeService(redisA);
     const serviceB = makeService(redisB);
+    // Each replica has its own local projection directory, as in separate containers.
+    const replicaBDirectory = path.join(tempDirectory, 'replica-b', 'logs');
+    serviceB.directory = replicaBDirectory;
+    serviceB.slowStatsPath = path.join(replicaBDirectory, 'slow-operations-stats.json');
+    serviceB.monitoringEvidencePath = path.join(replicaBDirectory, 'monitoring-evidence.jsonl');
+    serviceB.monitoringIndexDirectory = path.join(replicaBDirectory, 'monitoring-index');
 
     try {
         await Promise.all([
@@ -212,11 +218,14 @@ test('independent service instances serialize concurrent commits through the sha
         const entries = await redisA.xrange(serviceA.monitoringStreamKey, '-', '+');
         assert.equal(entries.length, 2);
         const evidencePath = path.join(tempDirectory, 'logs', 'monitoring-evidence.jsonl');
-        const records = (await readFile(evidencePath, 'utf8')).trim().split(/\r?\n/).map((line) => JSON.parse(line));
-        assert.equal(records.length, 2);
-        assert.deepEqual(records.map((record) => record.sequence), [1, 2]);
-        assert.equal(records[1].previousHash, records[0].hash);
-        assert.deepEqual([...new Set(records.map((record) => record.sample.sampleOwner))].sort(), ['replica-a', 'replica-b']);
+        const replicaAEvidence = (await readFile(evidencePath, 'utf8')).trim().split(/\r?\n/).map((line) => JSON.parse(line));
+        const replicaBEvidence = (await readFile(serviceB.monitoringEvidencePath, 'utf8')).trim().split(/\r?\n/).map((line) => JSON.parse(line));
+        for (const records of [replicaAEvidence, replicaBEvidence]) {
+            assert.equal(records.length, 2);
+            assert.deepEqual(records.map((record) => record.sequence), [1, 2]);
+            assert.equal(records[1].previousHash, records[0].hash);
+            assert.deepEqual([...new Set(records.map((record) => record.sample.sampleOwner))].sort(), ['replica-a', 'replica-b']);
+        }
     } finally {
         const testKeys = await redisA.keys(prefix + ':*');
         if (testKeys.length) await redisA.del(...testKeys);

@@ -4,6 +4,9 @@ Email OTP registration now creates users without a phone number. The application
 
 ## Before deploying
 
+Configure `OTP_HASH_SECRET` as a high-entropy secret (at least 32 random bytes, stored in the deployment secret manager). The implementation falls back to the existing `JWT_SECRET` only when `OTP_HASH_SECRET` is absent; using a dedicated secret is recommended.
+
+
 Back up the `users` collection and inspect existing indexes:
 
 ```javascript

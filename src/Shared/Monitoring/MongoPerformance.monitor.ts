@@ -19,20 +19,20 @@ export function setupMongoPerformanceMonitoring(app: INestApplication, threshold
         if (event.duration < thresholdMs) return;
 
         // Never log command documents, filters, parameters, replies, or user data.
-        logger.warn(JSON.stringify({
+        logger.warn({
             event: 'slow_mongodb_operation',
             command: event.commandName,
             durationMs: event.duration,
             thresholdMs,
-        }));
+        }, 'Slow MongoDB operation');
     });
 
     client.on('commandFailed', (event: MongoCommandFailedEvent) => {
         // Failure details may contain server or query information; log metadata only.
-        logger.error(JSON.stringify({
+        logger.error({
             event: 'mongodb_operation_failed',
             command: event.commandName,
             durationMs: event.duration,
-        }));
+        }, 'MongoDB operation failed');
     });
 }

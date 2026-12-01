@@ -8,7 +8,7 @@ export function parsePaths(value) {
     const paths = String(value ?? '').split(',').map((item) => item.trim()).filter(Boolean);
     if (!paths.length) throw new Error('STRESS_TEST_PATHS must contain at least one explicitly approved GET path');
     for (const path of paths) {
-        if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\\\')) {
+        if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\')) {
             throw new Error(`Invalid stress path "${path}". Paths must be relative to STRESS_BASE_URL and start with one slash.`);
         }
         const parsed = new URL(path, 'http://stress.invalid');

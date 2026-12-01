@@ -1,6 +1,6 @@
 import { Controller, Get, Headers, NotFoundException, Query, BadRequestException, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiHeader, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { timingSafeEqual } from 'node:crypto';
 import { InfrastructureStatusService } from './InfrastructureStatus.service.js';
@@ -30,29 +30,34 @@ export class InfrastructureStatusController {
     @UseGuards(JwtAuthGuard, RolesGuard, InfrastructureMetricsAccessGuard)
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
     @Throttle({
-        short: { limit: 2, ttl: 60_000 },
-        medium: { limit: 5, ttl: 60 * 60_000 },
-        long: { limit: 20, ttl: 24 * 60 * 60_000 },
+        short: { limit: 1, ttl: 60_000 },
+        medium: { limit: 3, ttl: 60 * 60_000 },
+        long: { limit: 10, ttl: 24 * 60 * 60_000 },
     })
     @ApiBearerAuth()
     @ApiOperation({
-        summary: 'Read verified, time-bucketed infrastructure monitoring history',
-        description: 'Returns aggregate resource and named-service metrics grouped into fixed time buckets, plus a bounded set of raw samples. The complete evidence chain is verified before a successful response.',
+        summary: 'Read compact, verified infrastructure monitoring history',
+        description: 'Returns aggregates and time buckets by default. Raw samples are excluded unless includeSamples=true; the full evidence chain is verified before a successful response.',
     })
+    @ApiQuery({ name: 'range', required: false, enum: ['1h', '6h', '12h', '24h', '3d', '7d', '30d'], example: '24h' })
+    @ApiQuery({ name: 'bucket', required: false, enum: ['15m', '30m', '1h', '2h', '6h', '12h', '1d'], example: '2h' })
+    @ApiQuery({ name: 'limit', required: false, type: Number, minimum: 1, maximum: 100, example: 50, description: 'Maximum raw samples; only applied when includeSamples=true.' })
+    @ApiQuery({ name: 'includeSamples', required: false, type: Boolean, example: false, description: 'Include a bounded sample list. Defaults to false to keep the response small.' })
     async getMetricsHistory(
-        @Query('limit') limit = '500',
+        @Query('limit') limit = '50',
         @Query('range') range = '24h',
         @Query('bucket') bucket = '2h',
+        @Query('includeSamples') includeSamples = 'false',
     ) {
         const parsedLimit = Number(limit);
-        if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 2000) {
-            throw new BadRequestException('limit must be an integer between 1 and 2000');
+        if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100) {
+            throw new BadRequestException('limit must be an integer between 1 and 100');
         }
-        const allowedRanges = ['1h', '6h', '12h', '24h', '3d', '7d', '14d', '30d', '90d', '180d', '365d'];
+        const allowedRanges = ['1h', '6h', '12h', '24h', '3d', '7d', '30d'];
         if (!allowedRanges.includes(range)) {
             throw new BadRequestException(`range must be one of: ${allowedRanges.join(', ')}`);
         }
-        const allowedBuckets = ['5m', '15m', '30m', '1h', '2h', '4h', '6h', '12h', '1d', '1w'];
+        const allowedBuckets = ['15m', '30m', '1h', '2h', '6h', '12h', '1d'];
         if (!allowedBuckets.includes(bucket)) {
             throw new BadRequestException(`bucket must be one of: ${allowedBuckets.join(', ')}`);
         }
@@ -74,10 +79,13 @@ export class InfrastructureStatusController {
         if (selectedRangeMs === undefined || selectedBucketMs === undefined) {
             throw new BadRequestException('Invalid range or bucket');
         }
-        if (selectedRangeMs / selectedBucketMs > 1000) {
-            throw new BadRequestException('Selected range and bucket may produce at most 1000 time buckets');
+        if (selectedRangeMs / selectedBucketMs > 500) {
+            throw new BadRequestException('Selected range and bucket may produce at most 500 time buckets');
         }
-        return this.logs.getMonitoringEvidence(parsedLimit, range, bucket);
+        if (includeSamples !== 'true' && includeSamples !== 'false') {
+            throw new BadRequestException('includeSamples must be true or false');
+        }
+        return this.logs.getMonitoringEvidence(parsedLimit, range, bucket, includeSamples === 'true');
     }
 
     @Get('metrics')

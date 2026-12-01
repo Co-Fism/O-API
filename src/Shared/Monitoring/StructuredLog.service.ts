@@ -295,7 +295,7 @@ export class StructuredLogService {
                             }
                         }
                         const hourKey = entry.recordedAt.slice(0, 13).replace(/[-T]/g, '');
-                        await appendFile(path.join(this.monitoringIndexDirectory, `${hourKey}.jsonl`), line + '\\n', 'utf8');
+                        await appendFile(path.join(this.monitoringIndexDirectory, `${hourKey}.jsonl`), line + '\n', 'utf8');
                         expectedSequence = entry.sequence;
                         previousHash = hash;
                     }
@@ -376,6 +376,7 @@ export class StructuredLogService {
                 const indexPath = path.join(this.monitoringIndexDirectory, `${hourKey}.jsonl`);
                 let indexStream;
                 try {
+                    await stat(indexPath);
                     indexStream = createReadStream(indexPath, { encoding: 'utf8' });
                 } catch {
                     continue;
@@ -449,7 +450,7 @@ export class StructuredLogService {
         const maxBuckets = this.monitoringHistoryMaxBuckets;
         const visibleBuckets = sortedBuckets.slice(-maxBuckets);
         const response: Record<string, unknown> = {
-            integrity: { status: totalSamples > 0 ? 'verified' : 'empty', algorithm: 'SHA-256 hash chain', chain: 'fully_verified_during_index_build', indexedRecordsHashVerified: verifiedIndexedRecords, hmac: signedSamples > 0 ? 'record_signatures_verified' : 'not_configured_or_no_signed_records', signedSamples, totalSamples, firstRecordedAt, lastRecordedAt },
+            integrity: { status: totalSamples > 0 ? 'verified' : 'empty', algorithm: 'SHA-256 hash chain', chain: 'fully_verified_during_index_build', indexedRecordsHashVerified: verifiedIndexedRecords, hmac: signedSamples > 0 ? 'record_signatures_verified' : 'not_configured_or_no_signed_records', signedSamples, rangeRecordsRead: totalSamples, firstRecordedAt, lastRecordedAt },
             range: { requested: requestedRange, from: new Date(rangeStart).toISOString(), to: new Date().toISOString(), matchingSamples: rangeSamples, firstRecordedAt: firstInRange, lastRecordedAt: lastInRange },
             resolution: { bucket: requestedBucket, bucketMs, totalBuckets: sortedBuckets.length, returnedBuckets: visibleBuckets.length, maxBuckets, truncated: sortedBuckets.length > visibleBuckets.length },
             pagination: { samplesIncluded: includeSamples, returnedSamples: samples.length, matchingSamples: rangeSamples, limit: includeSamples ? limit : 0, maxLimit: 100, truncated: includeSamples && rangeSamples > samples.length },

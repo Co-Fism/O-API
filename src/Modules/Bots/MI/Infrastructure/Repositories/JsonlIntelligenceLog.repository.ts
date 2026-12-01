@@ -30,11 +30,14 @@ export class JsonlIntelligenceLogRepository implements IIntelligenceLogRepositor
                 try { await access(filePath); } catch { continue; }
                 const stream = createReadStream(filePath, { encoding: 'utf8' });
                 const lines = createInterface({ input: stream, crlfDelay: Infinity });
-                let read = 0;
+                const tail: string[] = [];
                 try {
                     for await (const line of lines) {
                         if (!line.trim()) continue;
-                        if (++read > maxPerFile) break;
+                        if (tail.length >= maxPerFile) tail.shift();
+                        tail.push(line);
+                    }
+                    for (const line of tail) {
                         try {
                             const record = JSON.parse(line) as IntelligenceLogRecord;
                             const timestamp = typeof record.time === 'string' ? Date.parse(record.time) : NaN;

@@ -1,174 +1,161 @@
 # Authentication System
-### 0.18.5
+### v0.22.12
 ### Co-Fism
 
 ## Overview
 
-O-API uses an OTP-based authentication flow. Authentication behavior depends on the user's role.
+O-API uses OTP as the first authentication factor. The next step depends on the account's credentials and role:
 
-Normal users can authenticate using OTP, while Admin and Seller accounts require OTP verification followed by password authentication.
+- Passwordless customer accounts can finish login after OTP verification.
+- Accounts with a password must complete a second password step.
+- Protected roles (ADMIN, SELLER, SUPPORT, and DEVELOPER) always require password authentication.
 
-The authentication system supports phone number and email identifiers.
+Email and phone identifiers are supported. New customer registration can be email-only; a phone number is optional.
 
-## Authentication Flow
+## Authentication Endpoints
 
-The general authentication flow:
-
-1. Request an OTP.
-2. Verify the OTP.
-3. Identify the account and its role.
-4. Continue with the appropriate authentication flow.
-5. Issue an access token when authentication is completed.
-
-## OTP Endpoints
-
-| Method | Endpoint | Description |
+| Method | Endpoint | Purpose |
 |---|---|---|
-| POST | `/auth/otp/request` | Request an OTP |
-| POST | `/auth/otp/verify` | Verify an OTP |
+| POST | /auth/otp/request | Request an authentication OTP |
+| POST | /auth/otp/verify | Verify an OTP and continue the login flow |
+| POST | /users/login/check-identifier | Determine whether the identifier belongs to an account and whether password is required |
+| POST | /users/login/email-password | Complete login with email and password |
+| POST | /users/login/phone-password | Complete login with phone and password |
+| POST | /users/login/username-password | Complete login with username and password |
 
-### Request OTP
+Confirm the live Swagger document at /api for exact DTO schemas and response examples.
 
-The client submits a phone number or email address.
+## OTP Request and Verification
 
-The system checks the OTP cooldown, generates a code, stores it, and sends it through the appropriate notification channel.
+### 1. Request
 
-- Phone number → SMS
-- Email → Email
+The client submits an email address or phone number. The API:
 
-OTP requests are rate-limited, and a Redis cooldown prevents repeated requests during the cooldown period.
+1. Validates the identifier and account flow.
+2. Generates a cryptographically secure code.
+3. Creates a backend-generated UUID requestId.
+4. Stores request-bound OTP state in Redis with a limited lifetime.
+5. Sends the code through the appropriate notification channel.
+6. Returns the requestId to the client.
 
-### Verify OTP
+Example response shape:
 
-After receiving the OTP, the client submits the identifier and code.
-
-The system validates the OTP, removes the verified OTP record, and determines the account's authentication flow.
-
-## Role-Based Authentication
-
-Authentication behavior is determined by the account role.
-
-### USER
-
-Normal users authenticate through OTP.
-
-- OTP verification is sufficient for authentication.
-- If the account does not exist, a new USER account is created.
-- An access token is issued after successful OTP verification.
-
-### ADMIN
-
-Admin accounts require two authentication steps:
-
-1. OTP verification.
-2. Password authentication.
-
-OTP verification alone does not issue an access token for Admin accounts. A temporary OTP verification flag is stored in Redis, allowing the client to continue with password login.
-
-### SELLER
-
-Seller accounts follow the same protected authentication flow as Admin accounts:
-
-1. OTP verification.
-2. Password authentication.
-3. Access token issuance after successful authentication.
-
-## Authentication Flow Diagram
-
-```mermaid
-flowchart TD
-    A[Client] --> B[Request OTP]
-    B --> C[Verify OTP]
-    C --> D{Account Exists?}
-
-    D -->|No| E[Create USER Account]
-    E --> F[Issue Access Token]
-
-    D -->|Yes| G{Role}
-    G -->|USER| F
-    G -->|ADMIN| H[Require Password]
-    G -->|SELLER| H
-
-    H --> I[Password Login]
-    I --> J{Credentials Valid?}
-    J -->|No| K[Reject Authentication]
-    J -->|Yes| L[Issue Access Token]
+```json
+{
+  "message": "OTP sent successfully.",
+  "requestId": "backend-generated-uuid"
+}
 ```
 
-## Password Login
+The client must preserve this value and submit it during verification. The frontend must never generate or reuse another request's ID.
 
-Password login is available through three methods.
+### 2. Verify
 
-| Method | Endpoint |
+Verification submits the identifier, code, and corresponding requestId. The backend checks that all values belong to the same pending request, validates the HMAC-based OTP digest, enforces the attempt limit, and atomically consumes the request.
+
+OTP request state is isolated by request ID. A code issued for one request cannot be used to consume another request's state. Expired, consumed, or exhausted requests cannot be reused.
+
+### OTP security properties
+
+- Cryptographically secure OTP generation using Node.js crypto.
+- HMAC-SHA256 OTP digest; configure a dedicated OTP_HASH_SECRET.
+- Redis-backed request isolation and expiration.
+- Atomic verification/consumption to prevent concurrent replay.
+- Maximum of five failed attempts per OTP request.
+- Authentication challenge IDs are generated by the backend and are single-use.
+- OTP and login challenge state is revoked when user sessions are revoked.
+
+The exact expiry and cooldown values are implementation configuration; do not hardcode client-side timers as a security control.
+
+## Role and Credential Flow
+
+| Account state | Authentication result |
 |---|---|
-| Email + Password | `/users/login/email-password` |
-| Phone + Password | `/users/login/phone-password` |
-| Username + Password | `/users/login/username-password` |
+| New email-only customer | OTP ownership verification, customer creation, then token according to the registration flow |
+| Existing passwordless USER/CUSTOMER | OTP verification can complete login |
+| Any account with a password | OTP verification, then password challenge |
+| ADMIN / SELLER / SUPPORT / DEVELOPER | OTP verification, then mandatory password challenge |
 
-All three methods use a shared password authentication handler.
+### Protected login sequence
 
-For Admin and Seller accounts, the handler also checks the temporary OTP verification flag in Redis. Password authentication is rejected if OTP verification has not been completed.
+1. Client requests OTP.
+2. Client verifies OTP using the returned requestId.
+3. If password is required, the API returns a backend-generated challengeId; it does not issue an access token yet.
+4. Client submits the challenge ID and password through the appropriate password-login endpoint.
+5. The backend atomically consumes the challenge, validates its user binding, checks account status and password, and issues the access token only after success.
 
-After successful authentication, the OTP verification flag is deleted to prevent its reuse.
+The challenge is short-lived (five minutes) and single-use. The client must not create the challenge ID.
 
-## Login Identifier
+## Login Identifier Check
 
-The system provides an endpoint for identifying an account before login.
+POST /users/login/check-identifier helps the frontend choose the correct flow. It reports account information and whether password authentication is required. This endpoint is informational and does not authenticate the user or issue a token.
 
-`POST /users/login/check-identifier`
+## Password Lifecycle
 
-It accepts an identifier such as a phone number, email, or username and returns the account role and whether password authentication is required.
+### Initial password setup
 
-This endpoint is used to determine the appropriate authentication flow, but it does not authenticate the user or issue a token.
+Customer accounts without an existing password can set one after completing the password-setup OTP flow:
 
-## OTP Storage and Security
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | /users/me/password/otp | Request a password-setup OTP |
+| PUT | /users/me/password | Set the initial password after verification |
 
-OTP-related state is managed using Redis and the OTP repository abstraction.
+The backend validates the proposed password before consuming the OTP, so a password that fails policy validation does not burn a valid code. Password setup revokes existing sessions/challenges and returns a replacement access token.
 
-- OTP cooldown: 120 seconds.
-- OTP request rate limit: 3 requests per 60 seconds.
-- OTP verification rate limit: 5 requests per 60 seconds.
-- Admin/Seller OTP verification flag: 300 seconds.
-- OTP verification flag is removed after successful password login.
+### Password removal
+
+Administrative password removal is limited to eligible USER/CUSTOMER targets. The operation also removes the associated username credential so the account does not retain an incomplete username/password pair. Sessions and outstanding challenges are revoked.
+
+When an elevated account is demoted to CUSTOMER, its username and password credentials are cleared; the customer can later use the initial-password setup flow if needed.
+
+## Email Ownership and Change
+
+Email changes use destination ownership verification:
+
+1. Request verification OTP for the new email.
+2. Submit the new email, verification request ID, and code to the authenticated email-change endpoint.
+3. Password-bearing accounts must also submit their current password.
+4. On success, the email is updated, existing sessions are revoked, and a new access token is returned.
+
+The client must replace its stored access token with the returned token. It should not trigger a separate OTP login after a successful email change.
 
 ## Access Token
 
-JWT tokens are issued after the appropriate authentication requirements have been satisfied.
+Access tokens are issued only after the account's required authentication steps are complete. JWT claims include the subject/user ID and role; token version/revocation state is also checked by the authentication infrastructure.
 
-The token payload includes:
+## Notification Delivery
 
-- `sub` — User ID
-- `role` — Account role
+- NOTIFICATION_PROVIDER=mock is intended for local development.
+- NOTIFICATION_PROVIDER=smtp enables the generic Nodemailer SMTP provider.
+- Gmail and other SMTP relays can be configured through SMTP_* environment variables.
+- SMS currently delegates to the mock provider; a production SMS integration is still required.
+- SMTP acceptance does not guarantee inbox placement. Configure SPF, DKIM, and DMARC for production email.
 
-JWT configuration is managed through the shared authentication module.
+Never commit real SMTP credentials, JWT secrets, or OTP secrets.
 
-## Authentication Responsibilities
+## Swagger
 
-**Auth Module**
+Auth operations are grouped under Auth - OTP and Auth - Sessions. User authentication and credential operations are grouped under the relevant User sections. Open /api for the live OpenAPI schema.
 
-- OTP request and generation
-- OTP verification
-- SMS and Email delivery
-- OTP cooldown
-- Initial account creation for new users
-- Role-based authentication flow selection
-- OTP verification state for protected accounts
+## Responsibility Boundaries
 
-**User Module**
+**Auth module**
+- OTP request and verification
+- Request-scoped OTP storage and consumption
+- OTP notification dispatch
+- Initial account creation where applicable
 
+**User module**
 - Identifier lookup
-- Password authentication
-- Email, phone, and username login
-- Role-based credential requirements
-- Account status validation
-- Access token issuance after successful credential authentication
+- Password challenge completion
+- Password lifecycle
+- Email ownership/change workflow
+- Account status and role-aware credential checks
+- Session revocation and access-token issuance
 
 ## Summary
 
-O-API separates OTP verification from password authentication for privileged accounts.
-
-- USER → OTP → Access Token
-- ADMIN → OTP → Password → Access Token
-- SELLER → OTP → Password → Access Token
-
-This approach provides a separate verification step for accounts with elevated privileges while keeping the normal user authentication flow simple.
+- Passwordless customer: OTP → Access Token.
+- Password-bearing account: OTP → Password Challenge → Access Token.
+- Protected role: OTP → Mandatory Password Challenge → Access Token.

@@ -1,5 +1,5 @@
 <h1 align="center">O-API</h1>
-<h2 align="center">0.15.3</h2>
+<h2 align="center">v0.22.12</h2>
 
 
 <pre>
@@ -191,3 +191,31 @@ O-API/
 ├── pnpm-lock.yaml
 └── tsconfig.json
 </pre>
+
+## Current module map (v0.22.12)
+
+The tree above is a high-level snapshot. The current src/Modules directory contains:
+
+- Address
+- Auth
+- Cart
+- Notification
+- Order
+- Payment
+- Product (including category functionality)
+- Reviews
+- Support
+- User
+- Wallet
+
+Cross-cutting services live under src/Shared, including authentication composition, configuration, decorators, domain utilities, exception filters, guards, interceptors, ports, Redis, security, storage, utilities, and validators.
+
+### Recent structural additions
+
+- Authentication and user credential flows are separated between the Auth and User modules.
+- Notification infrastructure includes a generic SMTP provider; SMS remains mock-backed.
+- Redis-backed OTP requests and login challenges support isolated, expiring authentication state.
+- Shared security/session infrastructure supports revocation of active sessions and outstanding challenges.
+- Swagger groups Auth and User operations into focused sections.
+
+See the individual documents in Docs/ and the migration notes in docs/migrations/ for behavior and deployment details.

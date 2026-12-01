@@ -1,6 +1,6 @@
 # O-API (E-Commerce Backend)
 
-<h2 align="center">v0.20.8-beta</h2>
+<h2 align="center">v0.22.12</h2>
 
 <div align="center">
 
@@ -16,76 +16,91 @@
 ![Swagger](https://img.shields.io/badge/Swagger-85EA2D?style=for-the-badge&logo=swagger&logoColor=black)
 ![WebSocket](https://img.shields.io/badge/WebSocket-Real--Time-blue?style=for-the-badge)
 
-![CI](https://github.com/mhndsy37-cmd/O-API/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/Co-Fism/O-API/actions/workflows/ci.yml/badge.svg)
 
 </div>
 
 **WebSocket Enabled | Real-Time Communication**
 
-A production-ready, scalable RESTful API for a modern e-commerce platform. Built with **NestJS** and **TypeScript**, strictly following **Domain-Driven Design (DDD)** and **Clean Architecture** principles.
+A modular REST API for an e-commerce platform, built with **NestJS** and **TypeScript** using **Domain-Driven Design (DDD)** and **Clean Architecture** principles.
 
 ## Key Features
 
-- **Passwordless Authentication**: Secure OTP-based login and registration via SMS or Email. Admin and Seller accounts are protected with mandatory 2-Step Verification (OTP + Password).
-- **High-Performance Storage**: Shopping cart and OTP data are stored in **Redis** for fast read/write operations and precise TTL expiration.
-- **Full E-Commerce Flow**: Products, nested categories, cart, address management, orders, and payment abstraction.
-- **Product Reviews & Ratings**: Users can leave reviews (0–5 stars), upload images, and interact through Like/Dislike. Enforces business rules such as one review per user per product.
-- **Advanced Image Validation**: Uses `Sharp` to validate image dimensions, aspect ratios, and formats, helping prevent decompression bombs and maintain UI consistency.
-- **Support Ticket System**: Dedicated support module for ticket management and communication between users, sellers, and administrators.
-- **Wallet Module**: Dedicated wallet module integrated into the platform.
-- **Real-Time WebSocket System**: WebSocket infrastructure for real-time communication and event delivery.
-- **Event-Driven Architecture**: Decoupled modules communicating through Domain Events, such as triggering notifications after successful payment.
-- **Robust Security**: JWT authentication, Helmet, Rate Limiting (Throttler), input validation, and Redis-based OTP cooldowns.
-- **DevOps Ready**: Dockerized environment, automated CI/CD with GitHub Actions, Pino logging, and Sentry monitoring.
+- **Secure OTP Authentication**: Email and phone OTP registration/login with backend-generated request IDs, hashed OTP storage, atomic verification, expiration, and attempt limits.
+- **Protected Account Login**: Password-bearing accounts complete OTP verification and a second password challenge before receiving an access token.
+- **Role-Aware Security**: Protected roles include Admin, Seller, Support, and Developer; account status and credential lifecycle are validated during authentication.
+- **Credential Lifecycle**: Initial password setup, password changes, administrative password removal for eligible customer accounts, and session/challenge revocation.
+- **Email Ownership Verification**: Email changes require verification of the destination address; password-bearing accounts also confirm their current password.
+- **Flexible Notifications**: Generic SMTP email transport supports Gmail and other SMTP relays. SMS currently uses the mock adapter unless a real provider is configured.
+- **Full E-Commerce Flow**: Products, nested categories, cart, address management, orders, wallet, and payment abstraction.
+- **Product Reviews & Ratings**: Reviews, ratings, image uploads, and Like/Dislike interactions with domain-level constraints.
+- **Support Ticket System**: Ticket management and real-time communication through Socket.IO.
+- **Event-Driven Architecture**: Domain events decouple modules and notification workflows.
+- **Security & Observability**: JWT authentication, validation, Redis-backed ephemeral state, Pino logging, and optional Sentry monitoring.
+- **Docker Ready**: Docker Compose loads API environment variables from the root .env file.
 
 ## Architecture Overview
 
-The project is structured into three distinct layers to ensure separation of concerns:
+The project is organized into three main layers:
 
-- **Domain Layer**: Contains Entities, Value Objects, Domain Events, and core business rules. Independent of frameworks and infrastructure.
-- **Application Layer**: Orchestrates use cases through Services, DTOs, and Controllers.
-- **Infrastructure Layer**: Handles technical details such as MongoDB Schemas, Repositories, Redis integration, and external Gateways.
+- **Domain**: Entities, value objects, domain events, repository contracts, and business rules.
+- **Application**: Controllers, DTOs, services, and use-case orchestration.
+- **Infrastructure**: MongoDB/Mongoose persistence, Redis repositories, notification providers, and external gateways.
+
+Shared infrastructure under src/Shared contains cross-cutting authentication, configuration, guards, filters, security, Redis, storage, and utility concerns.
 
 ## Tech Stack
 
 - **Framework**: NestJS
 - **Language**: TypeScript
 - **Database**: MongoDB (Mongoose)
-- **Cache / Temporary Storage**: Redis (ioredis)
-- **Authentication**: JWT, Bcrypt (or Bcryptjs)
-- **Image Processing**: Sharp, Multer
+- **Cache / Temporary State**: Redis (ioredis)
+- **Authentication**: JWT, bcryptjs, cryptographically generated OTP
+- **Validation**: class-validator, class-transformer, Zod
+- **Notifications**: Nodemailer SMTP; mock SMS adapter
 - **Real-Time Communication**: WebSocket, Socket.IO
 - **API Documentation**: Swagger (OpenAPI)
 - **DevOps**: Docker, Docker Compose, GitHub Actions
-- **Observability**: Pino (Logging), Sentry (Error Tracking)
+- **Observability**: Pino, optional Sentry
 
 ---
 
 ## Getting Started
 
-### Option 1: Running with Docker (Recommended)
+### Requirements
 
-The easiest way to run the entire stack (API + MongoDB + Redis) is using Docker.
+- Node.js compatible with the project's TypeScript toolchain
+- pnpm (the repository pins pnpm 10.16.0)
+- Docker Engine and Docker Compose (recommended)
+
+### Option 1: Docker Compose (Recommended)
 
 1. Clone the repository:
 
    ```bash
-   git clone https://github.com/mhndsy37-cmd/O-API.git
+   git clone https://github.com/Co-Fism/O-API.git
    cd O-API
    ```
 
-2. Create a `.env` file in the root directory (or copy it from `.env.example`) and configure the required environment variables.
+2. Create the root .env file from the example:
 
-3. Build and start the containers:
+   ```bash
+   cp .env.example .env
+   ```
+
+3. Set strong, unique values for JWT_SECRET and OTP_HASH_SECRET. Configure SMTP credentials only if real email delivery is required. Never commit .env.
+
+4. Start the stack:
 
    ```bash
    docker compose up -d --build
    ```
 
-4. Access the API:
+5. Open the API:
+   - **Base URL**: http://localhost:3000
+   - **Swagger UI**: http://localhost:3000/api
 
-   - **Base URL**: `http://localhost:3000`
-   - **Swagger Documentation**: `http://localhost:3000/api`
+The Compose file injects the API environment through env_file: .env. Inside Docker, use the Compose service hostnames mongodb and redis in connection settings; do not use localhost for those services.
 
 ### Option 2: Local Development
 
@@ -95,92 +110,155 @@ The easiest way to run the entire stack (API + MongoDB + Redis) is using Docker.
    pnpm install
    ```
 
-2. Start MongoDB and Redis using Docker:
+2. Start MongoDB and Redis:
 
    ```bash
    docker compose up -d mongodb redis
    ```
 
-3. Build and run the application:
+3. Configure local connection addresses in .env, then run:
 
    ```bash
-   npm run build
-   npm run start
+   pnpm dev
    ```
+
+4. Build and run the compiled application:
+
+   ```bash
+   pnpm build
+   pnpm start
+   ```
+
+---
+
+## Authentication Overview
+
+### OTP flow
+
+1. The client requests an OTP using an email address or phone number.
+2. The API returns a backend-generated requestId; the client keeps it for the matching verification request.
+3. The client submits the identifier, requestId, and received code to verify.
+4. OTP records are bound to their request, expire, and are consumed atomically. Failed attempts are limited.
+
+The frontend must not generate the OTP requestId. It must use the value returned by the API.
+
+### Password challenge
+
+Accounts that have a password, including protected roles, must complete OTP verification and then submit the password through the matching login endpoint:
+
+- POST /users/login/email-password
+- POST /users/login/phone-password
+- POST /users/login/username-password
+
+A successful OTP step for a password-protected account returns a backend-generated, short-lived, single-use challengeId, not an access token. The frontend must pass that challenge ID to the password step.
+
+Passwordless customer accounts can complete authentication after successful OTP verification. Protected roles (ADMIN, SELLER, SUPPORT, DEVELOPER) require password authentication.
+
+### Password and email management
+
+- Initial password setup is OTP-protected.
+- Password setup/change revokes existing sessions and outstanding login challenges.
+- Administrative password removal is restricted to eligible USER/CUSTOMER accounts; associated username credentials are removed together.
+- Changing an email requires OTP verification sent to the new address. Password-bearing accounts must also provide their current password. After a successful change, the API returns a replacement access token; the client must replace the old token.
+
+See [Authentication](Docs/AUTHENTICATION.md) and [Authorization](Docs/AUTHORIZATION.md) for the complete flows.
 
 ---
 
 ## API Documentation
 
-Once the application is running, navigate to:
+Swagger UI is available at http://localhost:3000/api.
 
-`http://localhost:3000/api`
+Auth and User endpoints are grouped into focused Swagger sections, including OTP, sessions, profile, registration, password login, email/credentials, and administration.
 
-This opens the interactive **Swagger UI**, where you can explore and test the available REST API endpoints.
+### Core Modules
 
-### Core Modules Overview
+- **Auth**: OTP requests and verification, session-aware authentication.
+- **Users**: Profiles, registration, credentials, password lifecycle, and administration.
+- **Products & Categories**: Product and nested category management.
+- **Cart**: Redis-backed cart operations.
+- **Addresses**: Shipping address management.
+- **Orders & Payments**: Checkout, order lifecycle, and payment gateway abstraction.
+- **Reviews**: Product reviews, ratings, and interactions.
+- **Wallet**: Wallet-related operations.
+- **Support**: Support tickets and Socket.IO messaging.
+- **Notifications**: Email delivery through configurable providers.
 
-- **Auth**: OTP request/verification, passwordless login, and 2FA for administrators and sellers.
-- **Users**: Profile management and role promotion (Admin only).
-- **Products**: CRUD operations, stock management, and image uploads with strict validation.
-- **Categories**: Nested category tree management.
-- **Cart**: Add/remove items and update quantities. Cart data is stored in Redis.
-- **Addresses**: Manage multiple shipping addresses per user.
-- **Orders**: Checkout process with address snapshotting and order status tracking.
-- **Reviews**: Create reviews, Like/Dislike interactions, ratings, and image uploads.
-- **Payments**: Initiate and verify transactions, with a mock payment gateway included.
-- **Wallet**: Wallet-related functionality.
-- **Support**: Support ticket creation, ticket management, and real-time communication.
-- **WebSocket**: Real-time communication infrastructure for supported application modules.
+### SMTP Email Configuration
 
-### Local OTP Mock for Email Changes
+For local development, NOTIFICATION_PROVIDER=mock uses the mock notification provider. To send real email, configure NOTIFICATION_PROVIDER=smtp and the SMTP variables in .env.
 
-Passwordless accounts can test email changes without an SMS provider in local development:
+Example Gmail transport:
 
-1. Set `NODE_ENV=development` and `OTP_MOCK_ENABLED=true` in your local `.env` file.
-2. Sign in as a passwordless user and call `POST /users/me/email/otp` with the JWT bearer token.
-3. Copy the returned `mockCode` and submit it with `newEmail` and `otpCode` to `PATCH /users/me/email`.
+```dotenv
+NOTIFICATION_PROVIDER=smtp
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_SECURE=false
+SMTP_REQUIRE_TLS=true
+SMTP_USER=your-account@gmail.com
+SMTP_PASS=your-google-app-password
+SMTP_FROM_EMAIL=your-account@gmail.com
+SMTP_FROM_NAME=O-API
+```
 
-The mock code expires after 5 minutes, requests are limited by a 2-minute cooldown, and at most 5 verification attempts are allowed. The code is returned only by the explicit local mock; production requests are rejected until a real SMS provider is configured. Do not enable this flag in production.
+Use a provider-specific app password where required. Do not use your normal mailbox password. Other SMTP services can be used by changing the host, port, and credentials. Port 587 normally uses STARTTLS; port 465 uses implicit TLS with SMTP_SECURE=true.
 
-### Real-Time Communication
+**Delivery note:** Successful SMTP submission does not guarantee inbox placement. Configure SPF, DKIM, and DMARC for a custom sending domain and monitor delivery reputation. SMS is still handled by the mock adapter in this version.
 
-O-API includes a WebSocket system powered by Socket.IO.
+### Environment Variables
 
-The WebSocket infrastructure enables real-time communication between connected clients and the server.
+The root .env.example documents the supported configuration, including:
 
-The Support module uses this infrastructure to provide real-time ticket messaging.
+| Variable | Purpose |
+|---|---|
+| NODE_ENV, PORT | Runtime environment and HTTP port |
+| MONGO_URI | MongoDB connection string |
+| REDIS_HOST, REDIS_PORT | Redis connection |
+| JWT_SECRET, JWT_EXPIRES_IN | JWT signing and lifetime |
+| OTP_HASH_SECRET | Dedicated OTP HMAC secret |
+| OTP_MOCK_ENABLED | Explicit local OTP mock behavior |
+| NOTIFICATION_PROVIDER | mock or smtp (legacy brevo-smtp remains accepted) |
+| SMTP_* | SMTP host, credentials, sender, TLS, and timeouts |
+| SENTRY_DSN | Optional Sentry project DSN |
 
-Note: WebSocket events are not REST endpoints and cannot be tested directly through Swagger UI. Use a Socket.IO-compatible client such as Postman.
+Use strong secrets and keep real credentials outside version control. In production, do not enable OTP mock behavior or use the mock notification provider.
 
 ---
 
+## Documentation
+
+- [Authentication](Docs/AUTHENTICATION.md)
+- [Authorization](Docs/AUTHORIZATION.md)
+- [Error Handling](Docs/ErrorHandelling.md)
+- [Support WebSocket Guide](Docs/Use-Web-Socket-(Support-module).md)
+- [Project Structure](Structure.md)
+- [Optional Phone Number & SMTP Migration](docs/migrations/optional-user-phone-number.md)
+
 ## Roadmap
 
-### Completed
+### Completed / Available
 
-- [x] Core Domain & DDD Setup
-- [x] User Authentication & RBAC
-- [x] Product & Category Management
-- [x] Redis Integration (OTP & Cart)
-- [x] Payment & Order Processing (Mock)
-- [x] Address Management Module
-- [x] Product Reviews, Ratings & Images
-- [x] Swagger Documentation
-- [x] CI/CD Pipeline (GitHub Actions)
-- [x] Support Module
-- [x] Wallet Module
-- [x] WebSocket Infrastructure
+- [x] Core DDD and Clean Architecture structure
+- [x] Authentication and role-based access control
+- [x] OTP-based email and phone verification
+- [x] Redis integration for OTP, challenges, and cart state
+- [x] Product, category, cart, address, order, and payment modules
+- [x] Reviews, ratings, and image handling
+- [x] Support tickets and WebSocket infrastructure
+- [x] Wallet module
+- [x] Swagger / OpenAPI documentation
+- [x] Docker Compose environment configuration
+- [x] SMTP email adapter
+- [x] CI build workflow
 
 ### Planned
 
-- [ ] Internal Notification Module
-- [ ] Real Payment Gateway Integration (ZarinPal)
-- [ ] Real SMS/Email Provider Integration (Kavenegar, etc.)
-- [ ] Automated Unit & E2E Testing
-- [ ] add bots for upgrade commerce (support, Assistant, Anti-vandalism, Algorithm)
-- [ ] Adding a data-fetching capability powered by the proprietary "O-API" AI to significantly enhance bot performance and e-commerce analysis.
-- [ ] Adding a control center for individual, group, and global features, as well as bots and AI, for owner-admins or admins with high-level access.
+- [ ] Production SMS provider integration
+- [ ] Real payment gateway integration
+- [ ] Broader automated unit and end-to-end test coverage
+- [ ] Expanded bot and AI-assisted commerce capabilities
+- [ ] Administrative control center and feature management
 
 ---
 

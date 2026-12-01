@@ -55,6 +55,7 @@ export class StructuredLogService {
     private monitoringIndexReady = false;
     private monitoringIndexBuild?: Promise<void>;
     private readonly monitoringHistoryCache = new Map<string, { expiresAt: number; value: Record<string, unknown> }>();
+    private readonly monitoringHistoryInFlight = new Map<string, Promise<Record<string, unknown>>>();
     private readonly monitoringHistoryCacheTtlMs = 30_000;
     private readonly monitoringHistoryMaxBuckets = 100;
     private readonly monitoringHistoryMaxResponseBytes = 128 * 1024;
@@ -215,6 +216,7 @@ export class StructuredLogService {
             }
             this.monitoringSequence = unsigned.sequence;
             this.monitoringPreviousHash = hash;
+            this.monitoringHistoryCache.clear();
             // Index updates are rebuildable; if one fails, force a verified rebuild
             // on the next history request rather than compromising evidence writes.
             try {
@@ -242,12 +244,16 @@ export class StructuredLogService {
      */
     private async saveMonitoringCheckpoint(checkpoint: { evidenceSize: number; sequence: number; hash: string }): Promise<void> {
         const checkpointPath = path.join(this.monitoringIndexDirectory, 'checkpoint.json');
-        const tempPath = checkpointPath + '.tmp';
-        await writeFile(tempPath, JSON.stringify({
+        const tempPath = `${checkpointPath}.${process.pid}.tmp`;
+        const payload = {
             ...checkpoint,
             updatedAt: new Date().toISOString(),
             checksum: createHash('sha256').update(JSON.stringify(checkpoint)).digest('hex'),
-        }), 'utf8');
+            ...(this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET')
+                ? { signature: createHmac('sha256', this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET')!).update(JSON.stringify(checkpoint)).digest('hex') }
+                : {}),
+        };
+        await writeFile(tempPath, JSON.stringify(payload), 'utf8');
         await rename(tempPath, checkpointPath);
     }
 
@@ -260,12 +266,19 @@ export class StructuredLogService {
                 let checkpoint: { evidenceSize: number; sequence: number; hash: string } | undefined;
                 try {
                     const saved = JSON.parse(await readFile(checkpointPath, 'utf8')) as {
-                        evidenceSize: number; sequence: number; hash: string; checksum: string;
+                        evidenceSize: number; sequence: number; hash: string; checksum: string; signature?: string;
                     };
                     const unsigned = { evidenceSize: saved.evidenceSize, sequence: saved.sequence, hash: saved.hash };
-                    const checksum = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
-                    if (saved.checksum === checksum && Number.isSafeInteger(saved.evidenceSize)
-                        && Number.isSafeInteger(saved.sequence) && /^[a-f0-9]{64}$/.test(saved.hash)) {
+                    const serialized = JSON.stringify(unsigned);
+                    const checksum = createHash('sha256').update(serialized).digest('hex');
+                    const secret = this.config.get<string>('INFRA_EVIDENCE_HMAC_SECRET');
+                    const signatureValid = secret
+                        ? typeof saved.signature === 'string'
+                            && timingSafeEqual(Buffer.from(saved.signature, 'hex'), Buffer.from(createHmac('sha256', secret).update(serialized).digest('hex'), 'hex'))
+                        : saved.signature === undefined;
+                    if (saved.checksum === checksum && signatureValid && Number.isSafeInteger(saved.evidenceSize)
+                        && saved.evidenceSize >= 0 && Number.isSafeInteger(saved.sequence) && saved.sequence >= 0
+                        && /^[a-f0-9]{64}$/.test(saved.hash)) {
                         checkpoint = unsigned;
                     }
                 } catch {
@@ -351,15 +364,34 @@ export class StructuredLogService {
      * Aggregates only operational numeric measurements; identifiers and chain
      * metadata are never included in the numeric summaries.
      */
-    async getMonitoringEvidence(requestedLimit = 100, requestedRange = '24h', requestedBucket = '2h', includeSamples = false) {
-        await this.initialize();
-        await this.ensureMonitoringIndex();
-        const limit = Math.max(1, Math.min(20, Math.floor(requestedLimit) || 20));
+    async getMonitoringEvidence(requestedLimit = 100, requestedRange = '24h', requestedBucket = '2h', includeSamples = false): Promise<Record<string, unknown>> {
         const cacheKey = `${requestedRange}:${requestedBucket}`;
         if (!includeSamples) {
             const cached = this.monitoringHistoryCache.get(cacheKey);
             if (cached && cached.expiresAt > Date.now()) return cached.value;
+            const inFlight = this.monitoringHistoryInFlight.get(cacheKey);
+            if (inFlight) return inFlight;
+            const pending = this.buildMonitoringEvidence(requestedLimit, requestedRange, requestedBucket, false)
+                .then((value) => {
+                    this.monitoringHistoryCache.set(cacheKey, { expiresAt: Date.now() + this.monitoringHistoryCacheTtlMs, value });
+                    while (this.monitoringHistoryCache.size > 8) {
+                        const oldestKey = this.monitoringHistoryCache.keys().next().value;
+                        if (oldestKey === undefined) break;
+                        this.monitoringHistoryCache.delete(oldestKey);
+                    }
+                    return value;
+                })
+                .finally(() => this.monitoringHistoryInFlight.delete(cacheKey));
+            this.monitoringHistoryInFlight.set(cacheKey, pending);
+            return pending;
         }
+        return this.buildMonitoringEvidence(requestedLimit, requestedRange, requestedBucket, true);
+    }
+
+    private async buildMonitoringEvidence(requestedLimit = 100, requestedRange = '24h', requestedBucket = '2h', includeSamples = false): Promise<Record<string, unknown>> {
+        await this.initialize();
+        await this.ensureMonitoringIndex();
+        const limit = Math.max(1, Math.min(20, Math.floor(requestedLimit) || 20));
         const rangeDurations: Record<string, number> = {
             '1h': 60 * 60 * 1000, '6h': 6 * 60 * 60 * 1000, '12h': 12 * 60 * 60 * 1000,
             '24h': 24 * 60 * 60 * 1000, '3d': 3 * 24 * 60 * 60 * 1000, '7d': 7 * 24 * 60 * 60 * 1000,
@@ -494,14 +526,6 @@ export class StructuredLogService {
         const responseBytes = Buffer.byteLength(JSON.stringify(response), 'utf8');
         if (responseBytes > this.monitoringHistoryMaxResponseBytes) {
             throw new Error('Monitoring history response exceeds the 128 KiB response budget');
-        }
-        if (!includeSamples) {
-            this.monitoringHistoryCache.set(cacheKey, { expiresAt: Date.now() + this.monitoringHistoryCacheTtlMs, value: response });
-            while (this.monitoringHistoryCache.size > 8) {
-                const oldestKey = this.monitoringHistoryCache.keys().next().value;
-                if (oldestKey === undefined) break;
-                this.monitoringHistoryCache.delete(oldestKey);
-            }
         }
         return response;
     }

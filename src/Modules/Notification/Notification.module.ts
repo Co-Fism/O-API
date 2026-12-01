@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { UserRegisteredHandler } from './Application/Handlers/UserRegistered.handler.js';
 import { MockNotificationProvider } from './Infrastructure/Providers/MockNotificationProvider.js';
+import { BrevoSmtpNotificationProvider } from './Infrastructure/Providers/BrevoSmtpNotificationProvider.js';
 import { NotificationService } from './Application/Services/Notification.service.js';
 import { PaymentSucceededHandler } from './Application/Handlers/PaymentSucceeded.handler.js';
 
@@ -11,9 +13,16 @@ import { PaymentSucceededHandler } from './Application/Handlers/PaymentSucceeded
         PaymentSucceededHandler,
         {
             provide: 'INotificationProvider',
-            useClass: MockNotificationProvider,
+            inject: [ConfigService],
+            useFactory: (config: ConfigService) => {
+                const provider = config.get<string>('NOTIFICATION_PROVIDER', 'mock');
+                if (provider === 'brevo-smtp') {
+                    return new BrevoSmtpNotificationProvider(config);
+                }
+                return new MockNotificationProvider();
+            },
         },
     ],
-    exports:[NotificationService]
+    exports: [NotificationService],
 })
 export class NotificationModule {}

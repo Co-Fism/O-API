@@ -25,7 +25,7 @@ Files are written to `logs/` at the process working directory. The directory is 
 
 - A response status alone does not make an event a throttle event. Only `ThrottlerException` is written to `throttle-spam.jsonl`; unrelated 429 and 409 errors remain client errors.
 - Database change logs contain successful write-command metadata, not query documents or data values.
-- Slow-operation statistics group by MongoDB command name. The summary ranks operations by cumulative time and by their highest individual duration.
+- Slow-operation statistics group by database and MongoDB command name. The summary ranks operations by cumulative time and by their highest individual duration.
 - Request correlation uses server-generated request and trace IDs where available.
 
 ## Privacy and operations

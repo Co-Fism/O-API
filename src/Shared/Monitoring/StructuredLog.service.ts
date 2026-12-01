@@ -331,11 +331,9 @@ export class StructuredLogService {
             await mkdir(this.monitoringIndexDirectory, { recursive: true });
             this.monitoringIndexReady = false;
             delete this.monitoringIndexBuild;
-            await this.saveMonitoringCheckpoint({
-                evidenceSize: savedCheckpoint.evidenceSize,
-                sequence: savedCheckpoint.sequence,
-                hash: savedCheckpoint.hash,
-            });
+            // No checkpoint is carried across the index-directory reset: force a
+            // complete verified rebuild from byte zero rather than resuming without
+            // the older hourly index files.
             await this.ensureMonitoringIndex();
         }
 

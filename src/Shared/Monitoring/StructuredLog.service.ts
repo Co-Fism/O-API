@@ -413,7 +413,7 @@ export class StructuredLogService {
         // checkpoint are discarded and replayed from the stream.
         const checkpointPath = path.join(this.monitoringIndexDirectory, 'checkpoint.json');
         const savedCheckpoint = JSON.parse(await readFile(checkpointPath, 'utf8')) as {
-            evidenceSize: number; sequence: number; hash: string;
+            evidenceSize: number; sequence: number; hash: string; streamId?: string;
         };
         const evidenceSize = await stat(this.monitoringEvidencePath).then((info) => info.size).catch((error: NodeJS.ErrnoException) => {
             if (error.code === 'ENOENT') return 0;

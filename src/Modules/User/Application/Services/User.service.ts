@@ -177,13 +177,16 @@ class UserService {
         }
         const userRole = user.getRole().getValue();
         if (userRole === UserRole.ADMIN || userRole === UserRole.SELLER || userRole === UserRole.SUPPORT || userRole === UserRole.DEVELOPER) {
-            const isOtpVerified = await this.redis.get(`otp_verified:${user.getId().toString()}`);
+            const otpVerifiedKey = `otp_verified:${user.getId().toString()}`;
+            const isOtpVerified = await this.redis.eval(
+                "local value = redis.call('GET', KEYS[1]); if value then redis.call('DEL', KEYS[1]); end; return value",
+                1,
+                otpVerifiedKey,
+            );
 
             if (!isOtpVerified) {
                 throw new UnauthorizedException('You must verify your OTP before logging in with a password.');
             }
-
-            await this.redis.del(`otp_verified:${user.getId().toString()}`);
         }
         if (!user.canLogin()) {
             throw new UnauthorizedException('Your account is not active. Please contact support.');

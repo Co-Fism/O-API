@@ -228,10 +228,8 @@ test('independent service instances serialize concurrent commits through the sha
         const entries = await redisA.xrange(serviceA.monitoringStreamKey, '-', '+');
         assert.equal(entries.length, 2, JSON.stringify(serviceErrors));
         // Each replica catches up its own local projection on a history read.
-        await Promise.all([
-            serviceA.getMonitoringEvidence(10, '24h', '1h', true),
-            serviceB.getMonitoringEvidence(10, '24h', '1h', true),
-        ]);
+        await serviceA.getMonitoringEvidence(10, '24h', '1h', true);
+        await serviceB.getMonitoringEvidence(10, '24h', '1h', true);
         const evidencePath = path.join(tempDirectory, 'logs', 'monitoring-evidence.jsonl');
         const replicaAEvidence = (await readFile(evidencePath, 'utf8')).trim().split(/\r?\n/).map((line) => JSON.parse(line));
         const replicaBEvidence = (await readFile(serviceB.monitoringEvidencePath, 'utf8')).trim().split(/\r?\n/).map((line) => JSON.parse(line));

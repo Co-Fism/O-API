@@ -16,6 +16,7 @@ const envSchema = z.object({
     }),
     JWT_EXPIRES_IN: z.string().default('1d'),
     SENTRY_DSN: z.string().optional(),
+    SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).optional(),
     REDIS_HOST: z.string().default('localhost'),
     REDIS_PORT: z.coerce.number().default(6379),
 

@@ -20,11 +20,22 @@ function redactSensitiveData(value: unknown): unknown {
 }
 
 // Initialize before importing the NestJS application.
+// Development captures all transactions; production defaults to 10% to control volume.
+const configuredTraceRate = Number(process.env.SENTRY_TRACES_SAMPLE_RATE);
+const defaultTraceRate = process.env.NODE_ENV === 'production'
+    ? 0.1
+    : process.env.NODE_ENV === 'test' ? 0 : 1;
+const tracesSampleRate = process.env.SENTRY_TRACES_SAMPLE_RATE?.trim()
+    ? Number.isFinite(configuredTraceRate) && configuredTraceRate >= 0 && configuredTraceRate <= 1
+        ? configuredTraceRate
+        : defaultTraceRate
+    : defaultTraceRate;
+
 Sentry.init({
     dsn: process.env.SENTRY_DSN,
     environment: process.env.NODE_ENV || 'development',
-    // Error tracking only in this stage; performance tracing is configured separately.
-    tracesSampleRate: 0,
+    // Capture HTTP transactions and NestJS lifecycle spans according to the configured sample rate.
+    tracesSampleRate,
     beforeSend(event) {
         if (event.request) {
             if (event.request.headers) {

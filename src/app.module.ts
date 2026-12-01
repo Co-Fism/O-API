@@ -25,9 +25,12 @@ import { ReviewModule } from './Modules/Reviews/Review.module.js';
 import { AddressModule } from './Modules/Address/Address.module.js';
 import { WalletModule } from './Modules/Wallet/Wallet.module.js';
 import { SupportModule } from './Modules/Support/Support.module.js';
+import { SentryModule } from '@sentry/nestjs/setup';
 
 @Module({
     imports: [
+        // Sentry NestJS instrumentation for request lifecycle and application spans
+        SentryModule.forRoot(),
         // config
         ConfigModule.forRoot({
             isGlobal: true,

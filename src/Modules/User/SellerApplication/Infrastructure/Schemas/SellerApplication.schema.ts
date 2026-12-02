@@ -62,7 +62,7 @@ export class SellerApplicationSchema {
   @Prop({ type: String, required: true, enum: Object.values(SellerApplicationStatus), default: SellerApplicationStatus.DRAFT, index: true }) status!: SellerApplicationStatus;
   @Prop({ type: Object, default: {} }) profile!: Partial<SellerApplicationProfile>;
   @Prop({ type: String, enum: SellerBusinessType, default: null, index: true }) businessType?: SellerBusinessType | null;
-  @Prop({ type: [SellerApplicationDocumentRef], default: [] }) documentRefs!: SellerApplicationDocumentRef[];
+  @Prop({ type: [SchemaFactory.createForClass(SellerApplicationDocumentRef)], default: [] }) documentRefs!: SellerApplicationDocumentRef[];
   @Prop({ type: String, enum: ['EMAIL', 'SMS'], default: null }) verifiedChannel?: string | null;
   @Prop({ type: String, default: null }) verifiedContact?: string | null;
   @Prop({ type: String, default: null }) reviewOwnerId?: string | null;

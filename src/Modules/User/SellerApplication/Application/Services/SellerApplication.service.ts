@@ -1550,6 +1550,15 @@ export class SellerApplicationService {
       this.model.find({ documentCleanupOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', lockedAt: { $lte: staleJobLockBefore } }] } } }).select({ documentCleanupOutbox: 1 }).limit(50).lean(),
       this.model.aggregate([{ $match: { documentCleanupOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', lockedAt: { $lte: staleJobLockBefore } }] } } } }, { $unwind: '$documentCleanupOutbox' }, { $match: { $or: [{ 'documentCleanupOutbox.status': 'FAILED' }, { 'documentCleanupOutbox.status': 'PROCESSING', 'documentCleanupOutbox.lockedAt': { $lte: staleJobLockBefore } }] } }, { $count: 'count' }]),
     ]);
+    if (apps.length) {
+      await this.accessAuditModel.insertMany(apps.map((app: any) => ({
+        applicationId: String(app._id),
+        actorId,
+        operation: SellerDocumentAccessOperation.ADMIN_APPLICATION_LIST,
+        outcome: SellerDocumentAccessOutcome.SUCCESS,
+        occurredAt: new Date(),
+      })));
+    }
     const failedJobs = [
       ...failedNotificationApps.flatMap((app: any) => (app.notificationOutbox ?? []).filter((job: any) => job.status === 'FAILED' || (job.status === 'PROCESSING' && job.lockedAt && job.lockedAt <= staleJobLockBefore)).map((job: any) => ({
         applicationId: String(app._id), jobType: 'NOTIFICATION', eventType: job.type, status: job.status,

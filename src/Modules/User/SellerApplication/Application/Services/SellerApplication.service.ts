@@ -187,6 +187,7 @@ export class SellerApplicationService {
   private publicView(app: SellerApplicationDocument) {
     const value = app.toObject();
     delete (value as any).audit;
+    delete (value as any).notificationOutbox;
     if (Array.isArray((value as any).documentRefs)) {
       (value as any).documentRefs = (value as any).documentRefs.map(
         ({ storageKey, ...document }: Record<string, unknown>) => document,
@@ -974,14 +975,18 @@ export class SellerApplicationService {
     );
     const failedCleanupCount = cleanupResults.filter((result) => result.status === 'rejected').length;
     if (failedCleanupCount > 0) {
-      // The application record no longer exposes these keys; surface the storage
-      // cleanup failure so operations can investigate orphaned encrypted files.
-      throw new ConflictException(
-        'The rejection was recorded and applicant data was cleared, but private document cleanup needs operational attention.',
-      );
+      // The decision is already durable. Do not report a failed rejection after
+      // committing it; expose a non-sensitive operational warning instead.
+      this.audit(updated, 'DOCUMENT_CLEANUP_INCOMPLETE', actorId, {
+        failedFileCount: failedCleanupCount,
+      });
+      await updated.save();
     }
 
-    return this.publicView(updated);
+    return {
+      ...this.publicView(updated),
+      documentCleanupPending: failedCleanupCount > 0,
+    };
   }
 
   async activationStatus(userId: string) {
@@ -1169,7 +1174,7 @@ export class SellerApplicationService {
       app.status = expiredAggregate.getStatus();
       this.audit(app, 'ACTIVATION_EXPIRED', userId);
       await app.save();
-      throw new ConflictException('Seller activation has expired. You may submit a new application.');
+      throw new ConflictException('Seller activation has expired. The existing application record must be removed before a new application can be created.');
     }
     if (
       dto.acceptedTerms !== true

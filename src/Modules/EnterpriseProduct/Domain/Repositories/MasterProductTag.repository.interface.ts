@@ -20,7 +20,5 @@ export interface IMasterProductTagRepository {
     findById(id: string): Promise<MasterProductTag | null>;
     findMany(query: MasterProductTagQuery): Promise<MasterProductTagListResult>;
     save(tag: MasterProductTag): Promise<void>;
-    deleteById(id: string): Promise<void>;
-    countProductsUsingTag(id: string): Promise<number>;
     countActiveByIds(ids: string[]): Promise<number>;
 }

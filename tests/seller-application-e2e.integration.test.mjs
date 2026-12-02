@@ -354,12 +354,13 @@ test('E2E negative matrix: authentication, role, ownership, route authorization 
     ['GET', '/users/me/seller-applications/' + applicationId + '/verification'],
     ['POST', '/users/me/seller-applications/' + applicationId + '/contact-otp'],
     ['POST', '/users/me/seller-applications/' + applicationId + '/submit'],
-    ['POST', '/users/me/seller-applications/' + applicationId + '/documents'],
   ];
   for (const [method, route] of wrongOwnerCases) {
     const response = await request(route, { method, token: otherApplicantToken });
     assert.equal(response.status, 404, 'cross-applicant access must be hidden as not found: ' + method + ' ' + route);
   }
+  const crossOwnerUpload = await uploadPdf(otherApplicantToken, applicationId, 'IDENTITY_FRONT', 'cross-owner.pdf');
+  assert.equal(crossOwnerUpload.status, 404, 'a valid multipart body must reach ownership enforcement before storage/scanning');
 
   const malformedId = await request('/users/me/seller-applications/not-an-object-id', { token: applicantToken });
   assert.equal(malformedId.status, 404);

@@ -1858,7 +1858,7 @@ export class SellerApplicationService {
             eventId,
             type: 'REAPPLY_ALLOWED',
             messageReason: 'Your previous rejection reason: ' + sanitizeDecisionReason(
-              (await this.model.findById(applicationId))?.decisionReason || 'Please review the previous application requirements before applying again.',
+              app.decisionReason || 'Please review the previous application requirements before applying again.',
             ),
             status: 'PENDING',
             attempts: 0,
@@ -1868,7 +1868,7 @@ export class SellerApplicationService {
           audit: {
             action: 'REAPPLICATION_RELEASE_REQUESTED',
             actorId,
-            details: { notificationQueued: true },
+            details: { notificationQueued: true, status: SellerApplicationStatus.REJECTED },
             at: now,
           },
         },
@@ -1926,7 +1926,7 @@ export class SellerApplicationService {
               audit: {
                 action: 'ACTIVATION_RECOVERED',
                 actorId: userId,
-                details: { recoveredFromPersistedSellerRole: true },
+                details: { recoveredFromPersistedSellerRole: true, status: SellerApplicationStatus.COMPLETED },
                 at: recoveredAt,
               },
             },
@@ -1960,7 +1960,7 @@ export class SellerApplicationService {
                   audit: {
                     action: 'ACTIVATION_EXPIRED',
                     actorId: userId,
-                    details: { recoveredStaleActivation: true },
+                    details: { recoveredStaleActivation: true, status: SellerApplicationStatus.EXPIRED },
                     at: now,
                   },
                 },
@@ -1978,7 +1978,7 @@ export class SellerApplicationService {
                   audit: {
                     action: 'ACTIVATION_RECOVERABLE_RETRY',
                     actorId: userId,
-                    details: { reason: 'No active processing lock and account is not yet a seller.' },
+                    details: { reason: 'No active processing lock and account is not yet a seller.', status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING },
                     at: now,
                   },
                 },
@@ -2013,7 +2013,7 @@ export class SellerApplicationService {
             audit: {
               action: 'ACTIVATION_EXPIRED',
               actorId: userId,
-              details: {},
+              details: { status: SellerApplicationStatus.EXPIRED },
               at: now,
             },
           },
@@ -2214,10 +2214,11 @@ export class SellerApplicationService {
             audit: {
               action: 'ACTIVATION_EXPIRED',
               actorId: 'system',
-              details: {},
+              details: { status: SellerApplicationStatus.EXPIRED },
               at: now,
             },
           },
+          $inc: { __v: 1 },
         },
       );
     }

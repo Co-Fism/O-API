@@ -18,12 +18,12 @@ export enum SellerDocumentAccessOutcome {
 
 @Schema({ collection: 'seller_document_access_audit', versionKey: false })
 export class SellerDocumentAccessAuditSchema {
-  @Prop({ required: true }) applicationId!: string;
-  @Prop({ required: true }) actorId!: string;
-  @Prop({ required: true, enum: SellerDocumentAccessOperation }) operation!: SellerDocumentAccessOperation;
+  @Prop({ type: String, required: true, index: true }) applicationId!: string;
+  @Prop({ type: String, required: true, index: true }) actorId!: string;
+  @Prop({ type: String, required: true, enum: Object.values(SellerDocumentAccessOperation) }) operation!: SellerDocumentAccessOperation;
   @Prop({ type: String, default: null }) documentId?: string | null;
-  @Prop({ required: true, enum: SellerDocumentAccessOutcome }) outcome!: SellerDocumentAccessOutcome;
-  @Prop({ required: true, default: Date.now }) occurredAt!: Date;
+  @Prop({ type: String, required: true, enum: Object.values(SellerDocumentAccessOutcome) }) outcome!: SellerDocumentAccessOutcome;
+  @Prop({ type: Date, required: true, default: Date.now, index: true }) occurredAt!: Date;
 }
 
 export type SellerDocumentAccessAuditDocument = HydratedDocument<SellerDocumentAccessAuditSchema>;

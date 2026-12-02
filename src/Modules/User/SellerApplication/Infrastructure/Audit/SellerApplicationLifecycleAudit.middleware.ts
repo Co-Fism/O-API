@@ -22,7 +22,7 @@ const STATIC_ROUTE_SEGMENTS = new Set([
 function normalizeLifecycleRoute(request: AuthenticatedRequest): string {
   const routeTemplate = typeof request.route?.path === 'string'
     ? (request.baseUrl ?? '') + request.route.path
-    : request.path;
+    : (request.path ?? '');
   if (typeof routeTemplate !== 'string') return '/unmatched';
 
   const segments = routeTemplate.split('?')[0].split('/').filter(Boolean);
@@ -48,7 +48,7 @@ function requestIdentifier(
     if (pattern.test(supplied)) return supplied;
   }
 
-  const segments = request.path.split('?')[0].split('/').filter(Boolean);
+  const segments = (request.path ?? '').split('?')[0].split('/').filter(Boolean);
   const marker = parameter === 'applicationId' ? 'seller-applications' : 'documents';
   const index = segments.indexOf(marker);
   const candidate = index >= 0 ? segments[index + 1] : undefined;

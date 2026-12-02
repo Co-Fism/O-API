@@ -2462,7 +2462,6 @@ export class SellerApplicationService {
         { status: SellerApplicationStatus.DRAFT },
         { notificationOutbox: { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },
         { status: SellerApplicationStatus.REJECTED, notificationOutbox: { $elemMatch: { type: 'REAPPLY_ALLOWED', status: 'DELIVERED' } } },
-        { status: SellerApplicationStatus.REJECTED, notificationOutbox: { $elemMatch: { type: 'REAPPLY_ALLOWED', status: 'DELIVERED' } } },
       ],
     }).select({ _id: 1 }).lean();
     for (const candidate of readyForRetentionDeletion as any[]) {
@@ -2473,6 +2472,7 @@ export class SellerApplicationService {
         $or: [
           { status: SellerApplicationStatus.DRAFT },
           { notificationOutbox: { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },
+          { status: SellerApplicationStatus.REJECTED, notificationOutbox: { $elemMatch: { type: 'REAPPLY_ALLOWED', status: 'DELIVERED' } } },
         ],
       });
       if (deleted.deletedCount) {

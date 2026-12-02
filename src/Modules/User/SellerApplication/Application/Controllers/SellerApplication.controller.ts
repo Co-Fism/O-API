@@ -20,7 +20,7 @@ export class SellerApplicationController {
   @Post('me/seller-applications')
   @Roles(UserRole.USER, UserRole.CUSTOMER)
   @Throttle({ short: { limit: 5, ttl: 60000 } })
-  @ApiOperation({ summary: 'ایجاد یا بازیابی پیش‌نویس درخواست فروشندگی', description: 'برای کاربر احراز هویت‌شده USER/CUSTOMER یک پیش‌نویس ایجاد می‌کند یا پیش‌نویس قابل ویرایش موجود را به‌روزرسانی می‌کند. وجود هر رکورد غیرقابل‌ویرایش در دیتابیس مانع ایجاد درخواست جدید است؛ ارسال profile اختیاری و تدریجی است.' })
+  @ApiOperation({ summary: 'ایجاد یا بازیابی پیش‌نویس درخواست فروشندگی', description: 'برای کاربر احراز هویت‌شده USER/CUSTOMER یک پیش‌نویس ایجاد می‌کند یا پیش‌نویس قابل ویرایش موجود را به‌روزرسانی می‌کند. وجود درخواست فعال و غیرقابل‌ویرایش مانع ایجاد درخواست جدید است؛ سوابق CANCELLED_BY_APPLICANT حفظ می‌شوند اما مانع درخواست مجدد نیستند. ارسال profile اختیاری و تدریجی است.' })
   @ApiResponse({ status: 201, description: 'پیش‌نویس ایجاد/ذخیره شد.' })
   @ApiResponse({ status: 401, description: 'توکن نامعتبر یا منقضی است.' })
   @ApiResponse({ status: 403, description: 'نقش حساب اجازه درخواست فروشندگی ندارد.' })
@@ -30,7 +30,7 @@ export class SellerApplicationController {
 
   @Get('me/seller-applications')
   @Roles(UserRole.USER, UserRole.CUSTOMER)
-  @ApiOperation({ summary: 'فهرست درخواست‌های فروشندگی من', description: 'درخواست متعلق به کاربر جاری را برمی‌گرداند؛ به‌دلیل محدودیت یک درخواست برای هر کاربر، حداکثر یک رکورد وجود دارد. اطلاعات audit داخلی و کلیدهای ذخیره‌سازی اسناد افشا نمی‌شوند.' })
+  @ApiOperation({ summary: 'فهرست درخواست‌های فروشندگی من', description: 'درخواست متعلق به کاربر جاری را برمی‌گرداند؛ درخواست فعال و سوابق تاریخی کاربر را برمی‌گرداند. رکوردهای CANCELLED_BY_APPLICANT برای نمایش تاریخچه باقی می‌مانند. اطلاعات audit داخلی و کلیدهای ذخیره‌سازی اسناد افشا نمی‌شوند.' })
   @ApiResponse({ status: 200, description: 'فهرست درخواست‌ها.' })
   myApplications(@GetUser('sub') userId: string) {
     return this.service.myApplications(userId);

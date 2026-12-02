@@ -27,7 +27,7 @@ class MasterProductSchema {
     categoryId!: string;
     @Prop({ type: String, default: null, trim: true, maxlength: 120 })
     brand!: string | null;
-    @Prop({ type: String, default: null, lowercase: true, trim: true, index: true })
+    @Prop({ type: String, default: null, lowercase: true, trim: true })
     brandNormalized!: string | null;
     @Prop({ type: String, default: null, trim: true, maxlength: 120 })
     model!: string | null;

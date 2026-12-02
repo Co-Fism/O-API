@@ -1926,7 +1926,7 @@ export class SellerApplicationService {
     const now = new Date();
     const cutoff = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
     const candidates = await this.model.find({
-      status: { $ne: SellerApplicationStatus.COMPLETED },
+      status: { $nin: [SellerApplicationStatus.COMPLETED, SellerApplicationStatus.REJECTED] },
       retentionCleanupQueued: { $ne: true },
       $or: [
         { lastActivityAt: { $lte: cutoff } },

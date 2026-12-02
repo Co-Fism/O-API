@@ -17,8 +17,8 @@ const base = {
     series: ' Galaxy S ',
     manufacturerPartNumber: ' SM-S931 ',
     identifiers: [
-        { type: 'GTIN', value: '0123456789012', issuer: 'GS1' },
-        { type: 'MPN', value: 'SM-S931' },
+        { type: MasterProductIdentifierType.GTIN, value: '0123456789012', issuer: 'GS1' },
+        { type: MasterProductIdentifierType.MPN, value: 'SM-S931' },
     ],
     createdBy: creator,
 };

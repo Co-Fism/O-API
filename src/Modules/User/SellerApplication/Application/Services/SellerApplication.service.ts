@@ -932,31 +932,56 @@ export class SellerApplicationService {
       const currentStatus = app.status;
 
       if (currentStatus === SellerApplicationStatus.DRAFT) {
-        // Drafts have no administrative history: delete encrypted files first,
-        // then remove the complete database record. On storage failure keep the
-        // draft record so the cleanup can be retried safely.
-        const storageKeys = (app.documentRefs ?? [])
-          .map((document: any) => document.storageKey)
-          .filter((key: unknown): key is string => typeof key === 'string' && key.length > 0);
-        try {
-          for (const storageKey of storageKeys) {
-            await this.documentStorage.delete(storageKey);
-          }
-        } catch {
-          throw new ServiceUnavailableException('Draft documents could not be securely deleted. The draft was kept; please retry.');
+        // A draft has no retained business history. Detach it atomically and
+        // queue private-file deletion; the shared finalizer removes the record
+        // only after encrypted storage cleanup succeeds.
+        const cleanupItems = (app.documentRefs ?? [])
+          .filter((document: any) => typeof document.storageKey === 'string' && document.storageKey.length > 0)
+          .map((document: any) => ({
+            cleanupId: randomUUID(),
+            storageKey: document.storageKey,
+            status: 'PENDING',
+            attempts: 0,
+            nextAttemptAt: now,
+            createdAt: now,
+          }));
+        const queued = await this.model.findOneAndUpdate(
+          {
+            _id: app._id,
+            applicantUserId: userId,
+            status: SellerApplicationStatus.DRAFT,
+            __v: app.__v,
+            retentionCleanupQueued: { $ne: true },
+          },
+          {
+            $set: {
+              profile: {},
+              businessType: null,
+              documentRefs: [],
+              verifiedChannel: null,
+              verifiedContact: null,
+              notificationOutbox: [],
+              retentionCleanupQueued: true,
+              lastActivityAt: now,
+              statusChangedAt: now,
+            },
+            $inc: { __v: 1 },
+            ...(cleanupItems.length ? { $push: { documentCleanupOutbox: { $each: cleanupItems } } } : {}),
+          },
+          { new: true },
+        );
+        if (!queued) throw new ConflictException('The draft changed while it was being deleted. Please retry.');
+        if (cleanupItems.length) {
+          return { applicationId: app.id, status: 'DRAFT_DELETION_PENDING', deleted: false, documentCleanupPending: true };
         }
-
         await this.accessAuditModel.deleteMany({ applicationId: app.id });
         const deleted = await this.model.deleteOne({
           _id: app._id,
-          applicantUserId: userId,
           status: SellerApplicationStatus.DRAFT,
-          __v: app.__v,
-          retentionCleanupQueued: { $ne: true },
+          retentionCleanupQueued: true,
+          __v: queued.__v,
         });
-        if (deleted.deletedCount !== 1) {
-          throw new ConflictException('The draft changed while it was being deleted. Please retry.');
-        }
+        if (deleted.deletedCount !== 1) throw new ConflictException('Draft deletion is queued and will be completed by the cleanup worker.');
         return { applicationId: app.id, status: 'DRAFT_DELETED', deleted: true, documentCleanupPending: false };
       }
 

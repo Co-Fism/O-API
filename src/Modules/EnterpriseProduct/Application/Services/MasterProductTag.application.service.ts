@@ -60,7 +60,7 @@ export class MasterProductTagApplicationService {
             this.tagModel.find(filter).sort({ group: 1, name: 1 }).skip((query.page - 1) * query.limit).limit(query.limit).lean().exec(),
             this.tagModel.countDocuments(filter).exec(),
         ]);
-        return { items, total, page: query.page, limit: query.limit, pages: Math.ceil(total / query.limit) };
+        return { items: items.map((tag) => this.toResponse(tag)), total, page: query.page, limit: query.limit, pages: Math.ceil(total / query.limit) };
     }
 
     async update(id: string, input: { name?: string; slug?: string; description?: string; color?: string | null; group?: string; isActive?: boolean }, actor: MasterProductTagActor) {
@@ -73,7 +73,7 @@ export class MasterProductTagApplicationService {
         try {
             const tag = await this.tagModel.findByIdAndUpdate(id, { $set: update }, { new: true, runValidators: true }).lean().exec();
             if (!tag) throw new NotFoundException('Master product tag not found');
-            return tag;
+            return this.toResponse(tag);
         } catch (error) {
             if ((error as { code?: number }).code === 11000) throw new ConflictException('A tag with this slug already exists');
             throw error;

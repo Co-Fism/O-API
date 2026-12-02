@@ -14,7 +14,7 @@ test('Seller activation saga recovers safely after a process crash using MongoDB
   skip: !enabled,
   timeout: 30000,
 }, async (t) => {
-  const databaseName = new URL(mongoUri).pathname.replace(/^\\//, '');
+  const databaseName = new URL(mongoUri).pathname.replace(/^\/+/, '');
   assert.match(databaseName, /(^|_)test($|_)/i, 'refusing to run outside a clearly named test database');
 
   await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000, maxPoolSize: 10 });

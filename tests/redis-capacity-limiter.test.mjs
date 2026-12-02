@@ -17,8 +17,16 @@ function fakeRedis() {
       values.set(key, value);
       return 'OK';
     },
-    async eval(script, keyCount, key, token) {
-      assert.equal(keyCount, 1);
+    async eval(script, keyCount, ...args) {
+      if (script.includes('for i = 1, #KEYS do')) {
+        const keys = args.slice(0, keyCount);
+        const [token] = args.slice(keyCount);
+        const slot = keys.findIndex(key => !values.has(key));
+        if (slot < 0) return 0;
+        values.set(keys[slot], token);
+        return slot + 1;
+      }
+      const [key, token] = args;
       if (values.get(key) !== token) return 0;
       if (script.includes('PEXPIRE')) return 1;
       values.delete(key);
@@ -57,7 +65,7 @@ test('release cannot delete a slot that has been taken over by another lease tok
 
 test('Redis failure is fail-closed and never grants local fallback capacity', async () => {
   const redis = fakeRedis();
-  redis.set = async () => { throw new Error('redis unavailable'); };
+  redis.eval = async () => { throw new Error('redis unavailable'); };
   const limiter = new RedisCapacityLimiter(redis);
   await assert.rejects(
     () => limiter.acquire('test', 1, 3000),

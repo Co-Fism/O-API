@@ -144,57 +144,57 @@ async function startSmtpStub() {
     let dataMode = false;
     let authStep = '';
     let message = '';
-    socket.write('220 e2e-smtp.local ESMTP ready\\r\\n');
+    socket.write('220 e2e-smtp.local ESMTP ready\r\n');
 
     socket.on('data', chunk => {
       buffer += chunk.toString('utf8');
       while (true) {
         if (dataMode) {
-          const terminator = buffer.indexOf('\\r\\n.\\r\\n');
+          const terminator = buffer.indexOf('\r\n.\r\n');
           if (terminator < 0) return;
           message += buffer.slice(0, terminator);
           buffer = buffer.slice(terminator + 5);
           dataMode = false;
           if (smtpMode === 'reject') {
-            socket.write('451 4.3.0 injected temporary SMTP outage\\r\\n');
+            socket.write('451 4.3.0 injected temporary SMTP outage\r\n');
           } else {
             smtpAcceptedMessages.push(message);
-            socket.write('250 2.0.0 message accepted\\r\\n');
+            socket.write('250 2.0.0 message accepted\r\n');
           }
           message = '';
           continue;
         }
 
-        const lineEnd = buffer.indexOf('\\r\\n');
+        const lineEnd = buffer.indexOf('\r\n');
         if (lineEnd < 0) return;
         const line = buffer.slice(0, lineEnd);
         buffer = buffer.slice(lineEnd + 2);
 
         if (line.startsWith('EHLO') || line.startsWith('HELO')) {
-          socket.write('250-e2e-smtp.local\\r\\n250-AUTH PLAIN LOGIN\\r\\n250 SIZE 10485760\\r\\n');
+          socket.write('250-e2e-smtp.local\r\n250-AUTH PLAIN LOGIN\r\n250 SIZE 10485760\r\n');
         } else if (line.startsWith('AUTH PLAIN')) {
-          socket.write('235 2.7.0 authenticated\\r\\n');
+          socket.write('235 2.7.0 authenticated\r\n');
         } else if (line === 'AUTH LOGIN') {
           authStep = 'username';
-          socket.write('334 VXNlcm5hbWU6\\r\\n');
+          socket.write('334 VXNlcm5hbWU6\r\n');
         } else if (authStep === 'username') {
           authStep = 'password';
-          socket.write('334 UGFzc3dvcmQ6\\r\\n');
+          socket.write('334 UGFzc3dvcmQ6\r\n');
         } else if (authStep === 'password') {
           authStep = '';
-          socket.write('235 2.7.0 authenticated\\r\\n');
+          socket.write('235 2.7.0 authenticated\r\n');
         } else if (line.startsWith('MAIL FROM:') || line.startsWith('RCPT TO:')) {
-          socket.write('250 2.1.0 accepted\\r\\n');
+          socket.write('250 2.1.0 accepted\r\n');
         } else if (line === 'DATA') {
           dataMode = true;
-          socket.write('354 End data with <CR><LF>.<CR><LF>\\r\\n');
+          socket.write('354 End data with <CR><LF>.<CR><LF>\r\n');
         } else if (line === 'RSET' || line === 'NOOP') {
-          socket.write('250 2.0.0 ok\\r\\n');
+          socket.write('250 2.0.0 ok\r\n');
         } else if (line === 'QUIT') {
-          socket.write('221 2.0.0 bye\\r\\n');
+          socket.write('221 2.0.0 bye\r\n');
           socket.end();
         } else {
-          socket.write('250 2.0.0 ok\\r\\n');
+          socket.write('250 2.0.0 ok\r\n');
         }
       }
     });

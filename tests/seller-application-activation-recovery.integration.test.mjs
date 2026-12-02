@@ -104,6 +104,7 @@ test('Seller activation saga recovers safely after a process crash using MongoDB
   } finally {
     if (activeLockKey) await redis.del(activeLockKey).catch(() => undefined);
     await Model.deleteMany({ applicantUserId: { $in: Object.values(ids) } });
+    await Model.collection.drop().catch(() => undefined);
     await mongoose.deleteModel(modelName);
     await redis.quit();
     await mongoose.disconnect();

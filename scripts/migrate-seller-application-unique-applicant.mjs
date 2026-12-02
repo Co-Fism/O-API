@@ -137,6 +137,14 @@ try {
     { status: 1, lastActivityAt: 1 },
     { name: 'seller_application_retention_sla_idx' },
   );
+  await collection.createIndex(
+    { 'notificationOutbox.status': 1, 'notificationOutbox.lockedAt': 1 },
+    { name: 'seller_application_notification_lock_idx' },
+  );
+  await collection.createIndex(
+    { 'documentCleanupOutbox.status': 1, 'documentCleanupOutbox.lockedAt': 1 },
+    { name: 'seller_application_cleanup_lock_idx' },
+  );
 
   console.log('Verified active-applicant uniqueness and seller application operations indexes.');
 } catch (error) {

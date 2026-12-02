@@ -987,8 +987,8 @@ export class SellerApplicationService {
           createdAt: now,
         }));
 
-      // Compare-and-set status prevents a concurrent admin decision from being
-      // overwritten. Preserve only a minimal audit event; remove PII and old notes.
+      // Compare-and-set version/status prevents a concurrent decision or retention
+      // cleanup from being overwritten. Preserve redacted operational history.
       const cancelled = await this.model.findOneAndUpdate(
         {
           _id: app._id,

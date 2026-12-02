@@ -919,6 +919,7 @@ export class SellerApplicationService {
         if (deleted.deletedCount !== 1) {
           throw new ConflictException('The draft changed while it was being deleted. Please retry.');
         }
+        await this.accessAuditModel.deleteMany({ applicationId });
         return { applicationId, status: 'DRAFT_DELETED', deleted: true, documentCleanupPending: false };
       }
 

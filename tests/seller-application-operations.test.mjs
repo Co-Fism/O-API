@@ -5,40 +5,42 @@ import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { SellerApplicationService } from '../src/Modules/User/SellerApplication/Application/Services/SellerApplication.service.ts';
 
 function serviceWithoutDependencies() {
-  return Object.create(SellerApplicationService.prototype);
+  const service = Object.create(SellerApplicationService.prototype);
+  service.lifecycleAudit = { record: async () => undefined };
+  return service;
 }
 
-test('OTP dispatch does not extend the 30-day meaningful-activity clock', () => {
+test('OTP dispatch does not extend the 30-day meaningful-activity clock', async () => {
   const service = serviceWithoutDependencies();
   const previous = new Date('2026-01-01T00:00:00.000Z');
   const app = { audit: [], lastActivityAt: previous };
 
-  service.audit(app, 'CONTACT_OTP_SENT', 'applicant', { channel: 'EMAIL' });
+  await service.audit(app, 'CONTACT_OTP_SENT', 'applicant', { channel: 'EMAIL' });
 
   assert.equal(app.lastActivityAt, previous);
   assert.equal(app.audit.length, 1);
 });
 
-test('meaningful applicant and reviewer actions extend the retention clock', () => {
+test('meaningful applicant and reviewer actions extend the retention clock', async () => {
   const service = serviceWithoutDependencies();
   const previous = new Date('2026-01-01T00:00:00.000Z');
   const app = { audit: [], lastActivityAt: previous };
 
-  service.audit(app, 'DRAFT_UPDATED', 'applicant', { revision: 2 });
+  await service.audit(app, 'DRAFT_UPDATED', 'applicant', { revision: 2 });
   const afterApplicantAction = app.lastActivityAt;
   assert.ok(afterApplicantAction instanceof Date);
   assert.ok(afterApplicantAction.getTime() >= previous.getTime());
 
-  service.audit(app, 'DOCUMENT_REVIEWED', 'reviewer', { documentId: 'doc-1' });
+  await service.audit(app, 'DOCUMENT_REVIEWED', 'reviewer', { documentId: 'doc-1' });
   assert.ok(app.lastActivityAt.getTime() >= afterApplicantAction.getTime());
 });
 
-test('background/system audit events do not extend the retention clock', () => {
+test('background/system audit events do not extend the retention clock', async () => {
   const service = serviceWithoutDependencies();
   const previous = new Date('2026-01-01T00:00:00.000Z');
   const app = { audit: [], lastActivityAt: previous };
 
-  service.audit(app, 'APPLICATION_RETENTION_EXPIRED', 'system', { previousStatus: 'PENDING_REVIEW' });
+  await service.audit(app, 'APPLICATION_RETENTION_EXPIRED', 'system', { previousStatus: 'PENDING_REVIEW' });
 
   assert.equal(app.lastActivityAt, previous);
 });

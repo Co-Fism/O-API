@@ -105,8 +105,17 @@ test('independent API replicas share the same capacity slots through real Redis'
   const limiterA = new RedisCapacityLimiter(clientA);
   const limiterB = new RedisCapacityLimiter(clientB);
   try {
+    // Ensure both clients are connected to the same live Redis database before
+    // testing the atomic reservation script.
+    assert.equal(await clientA.ping(), 'PONG');
+    assert.equal(await clientB.ping(), 'PONG');
+
     const first = await limiterA.acquire(resource, 1, 5000);
-    assert.ok(first);
+    if (!first) {
+      const key = `oapi:capacity:${resource}:0`;
+      const [value, ttl] = await Promise.all([clientA.get(key), clientA.pttl(key)]);
+      assert.fail(`Redis returned no capacity for a fresh unique key; key=${key}, value=${String(value)}, ttl=${ttl}`);
+    }
     assert.equal(await limiterB.acquire(resource, 1, 5000), null);
     await first.release();
     const afterRelease = await limiterB.acquire(resource, 1, 5000);

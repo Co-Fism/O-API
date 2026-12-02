@@ -612,7 +612,7 @@ test('E2E negative matrix: authentication, role, ownership, route authorization 
   const rejectedHttpEvents = await auditModel.find({
     applicationId,
     outcome: 'REJECTED',
-    operation: /^seller_application\\.http\\./,
+    operation: /^seller_application\.http\./,
   }).lean();
   assert.ok(
     rejectedHttpEvents.some(event => event.route.includes('seller-applications/:applicationId')),

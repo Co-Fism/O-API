@@ -94,7 +94,7 @@ export class MasterProductTagApplicationService {
     async assertActiveTagIds(ids: string[] = []): Promise<void> {
         const uniqueIds = [...new Set(ids)];
         if (!uniqueIds.length) return;
-        if (uniqueIds.some((id) => !/^[a-f\\d]{24}$/i.test(id))) {
+        if (uniqueIds.some((id) => !/^[a-f\d]{24}$/i.test(id))) {
             throw new ConflictException('One or more tagIds are malformed');
         }
         const validCount = await this.tagModel.countDocuments({ _id: { $in: uniqueIds }, isActive: true }).exec();
@@ -113,7 +113,7 @@ export class MasterProductTagApplicationService {
 
     private slugify(value: string): string {
         const slug = value.trim().normalize('NFKC').toLowerCase()
-            .replace(/[^\\p{L}\\p{N}]+/gu, '-').replace(/^-|-$/g, '');
+            .replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
         if (!slug) throw new ConflictException('Tag slug cannot be empty');
         return slug;
     }

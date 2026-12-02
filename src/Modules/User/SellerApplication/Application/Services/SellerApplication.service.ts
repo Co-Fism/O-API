@@ -145,7 +145,7 @@ export class SellerApplicationService {
     if (!value || typeof value !== 'object') return value;
     const result: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      if (/password|secret|token|otp|storagekey|content.?hash|national.?id|phone|email/i.test(key)) continue;
+      if (/password|secret|token|otp|storagekey|content.?hash|file.?name|original.?name|national.?id|phone|email/i.test(key)) continue;
       result[key] = this.sanitizeAuditDetails(entry);
     }
     return result;

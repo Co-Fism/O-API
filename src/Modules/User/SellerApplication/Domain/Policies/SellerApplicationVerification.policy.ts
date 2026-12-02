@@ -71,6 +71,34 @@ export function validateSellerApplicationProfile(input: unknown): SellerApplicat
   }
   return { ...value } as SellerApplicationProfile;
 }
+export function validateSellerApplicationDraft(input: unknown): Partial<SellerApplicationProfile> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Profile must be an object.');
+  const value = input as Record<string, unknown>;
+  const unknownFields = Object.keys(value).filter(key => !PROFILE_FIELDS.has(key));
+  if (unknownFields.length) throw new Error(`Unsupported profile field: ${unknownFields[0]}.`);
+  if (value.businessType !== undefined && !Object.values(SellerBusinessType).includes(value.businessType as SellerBusinessType)) {
+    throw new Error('A supported businessType is required.');
+  }
+  for (const [key, raw] of Object.entries(value)) {
+    if (key === 'businessType') continue;
+    if (typeof raw !== 'string' || raw.length > (key === 'address' ? 1000 : 200)) {
+      throw new Error(`Profile field "${key}" must be a string within its length limit.`);
+    }
+  }
+  if (value.nationalId !== undefined && value.nationalId !== '' && !/^\\d{10}$/.test(String(value.nationalId))) {
+    throw new Error('A valid 10-digit nationalId is required.');
+  }
+  if (value.representativeNationalId !== undefined && value.representativeNationalId !== '' && !/^\\d{10}$/.test(String(value.representativeNationalId))) {
+    throw new Error('A valid 10-digit representativeNationalId is required.');
+  }
+  return { ...value } as Partial<SellerApplicationProfile>;
+}
+
+export function documentKindsForBusinessType(type: SellerBusinessType): SellerDocumentKind[] {
+  if (!Object.values(SellerBusinessType).includes(type)) throw new Error('A supported businessType is required.');
+  return [...REQUIRED_DOCUMENTS[type]];
+}
+
 export function requiredSellerDocuments(profile: unknown): SellerDocumentKind[] {
   const validated = validateSellerApplicationProfile(profile);
   return [...REQUIRED_DOCUMENTS[validated.businessType]];

@@ -200,8 +200,8 @@ export class SellerApplicationService {
         sequentialRead: true,
       });
       const metadata = await image.metadata();
-      if (!metadata.width || !metadata.height || metadata.width < 300 || metadata.height < 300) {
-        throw new BadRequestException('Image dimensions must be at least 300x300 pixels.');
+      if (!metadata.width || !metadata.height || metadata.width < 64 || metadata.height < 64) {
+        throw new BadRequestException('Image dimensions must be at least 64x64 pixels.');
       }
       if (metadata.width > 8000 || metadata.height > 8000 || metadata.width * metadata.height > 20_000_000) {
         throw new BadRequestException('Image dimensions exceed the safe processing limit.');

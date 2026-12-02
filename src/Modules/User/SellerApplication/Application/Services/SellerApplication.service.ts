@@ -137,7 +137,7 @@ export class SellerApplicationService {
   }
 
   async getAdminDocument(actorId: string, applicationId: string, documentId: string) {
-    const reviewer = await this.assertReviewer(actorId);
+    await this.assertReviewer(actorId);
     const app = await this.model.findById(applicationId);
     if (!app) throw new NotFoundException('Seller application not found.');
     return this.readDocument(app, documentId);
@@ -280,7 +280,7 @@ export class SellerApplicationService {
   }
 
   async requestChanges(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
-    await this.assertReviewer(actorId);
+    const reviewer = await this.assertReviewer(actorId);
     const app = await this.model.findById(applicationId);
     if (!app) throw new NotFoundException('Seller application not found.');
     if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) throw new ConflictException('Application cannot be returned for changes.');
@@ -296,12 +296,11 @@ export class SellerApplicationService {
   }
 
   async approve(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
-    await this.assertReviewer(actorId);
+    const reviewer = await this.assertReviewer(actorId);
     const app = await this.model.findById(applicationId);
     if (!app) throw new NotFoundException('Seller application not found.');
     if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) throw new ConflictException('Application cannot be approved.');
     const activationExpiry = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000);
-    const reviewer = await this.assertReviewer(actorId);
     const actorType = reviewer.getRole().getValue() === UserRole.DEVELOPER ? SellerApplicationActorType.DEVELOPER : SellerApplicationActorType.ADMIN;
     const aggregate = this.toDomain(app); aggregate.approve(actorId, actorType, activationExpiry);
     app.status = aggregate.getStatus();
@@ -322,11 +321,10 @@ export class SellerApplicationService {
   }
 
   async reject(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
-    await this.assertReviewer(actorId);
+    const reviewer = await this.assertReviewer(actorId);
     const app = await this.model.findById(applicationId);
     if (!app) throw new NotFoundException('Seller application not found.');
     if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW, SellerApplicationStatus.CHANGES_REQUESTED].includes(app.status)) throw new ConflictException('Application cannot be rejected.');
-    const reviewer = await this.assertReviewer(actorId);
     const actorType = reviewer.getRole().getValue() === UserRole.DEVELOPER ? SellerApplicationActorType.DEVELOPER : SellerApplicationActorType.ADMIN;
     const aggregate = this.toDomain(app); aggregate.reject(actorId, actorType, dto.reason?.trim() ?? 'Application rejected.');
     app.status = aggregate.getStatus();

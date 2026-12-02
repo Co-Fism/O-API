@@ -112,9 +112,8 @@ export class MasterProductTagApplicationService {
     }
 
     private slugify(value: string): string {
-        const slug = value.trim().toLowerCase()
-            .normalize('NFKD').replace(/[\\u0300-\\u036f]/g, '')
-            .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+        const slug = value.trim().normalize('NFKC').toLowerCase()
+            .replace(/[^\\p{L}\\p{N}]+/gu, '-').replace(/^-|-$/g, '');
         if (!slug) throw new ConflictException('Tag slug cannot be empty');
         return slug;
     }

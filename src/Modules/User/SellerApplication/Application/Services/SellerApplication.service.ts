@@ -33,6 +33,8 @@ import {
 } from '../Dtos/SellerApplication.dto.js';
 import { PrivateSellerDocumentStorage } from '../../Infrastructure/Storage/PrivateSellerDocumentStorage.service.js';
 import { UserSchema, UserDocument } from '../../../Infrastructure/Schemas/User.schema.js';
+import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus, requiredSellerDocuments, validateSellerApplicationProfile } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
+import { SellerDocumentMalwareScanner } from '../../Infrastructure/Security/SellerDocumentMalwareScanner.service.js';
 
 const TERMINAL = [
   SellerApplicationStatus.REJECTED,
@@ -275,7 +277,7 @@ export class SellerApplicationService {
     }
   }
 
-  async uploadDocument(userId: string, applicationId: string, file: Express.Multer.File) {
+  async uploadDocument(userId: string, applicationId: string, file: Express.Multer.File, documentKind: SellerDocumentKind) {
     await this.getApplicant(userId);
     const app = await this.getOwned(applicationId, userId);
     if (
@@ -305,7 +307,7 @@ export class SellerApplicationService {
     if (normalized.buffer.length > 10 * 1024 * 1024) {
       throw new BadRequestException('Processed document exceeds the 10 MB storage limit.');
     }
-    const isImageUpload = normalized.mimeType.startsWith('image/');
+    // Scan the normalized bytes before they enter private storage or become downloadable.\n    const scan = await this.malwareScanner.scan(normalized.buffer);\n    const isImageUpload = normalized.mimeType.startsWith('image/');
     const contentHash = isImageUpload
       ? createHash('sha256').update(normalized.buffer).digest('hex')
       : null;
@@ -372,7 +374,7 @@ export class SellerApplicationService {
     };
   }
 
-  private async readDocument(app: SellerApplicationDocument, documentId: string) {
+  private async readDocument(app: SellerApplicationDocument, documentId: string, actorId: string, operation: 'APPLICANT_DOWNLOAD' | 'ADMIN_DOWNLOAD') {
     const document = app.documentRefs.find(item => item.id === documentId);
     if (
       !document
@@ -591,7 +593,7 @@ export class SellerApplicationService {
     const aggregate = this.toDomain(app);
     aggregate.verifyContact(proof.channel, proof.target);
     aggregate.submitForReview();
-    app.verifiedChannel = proof.channel;
+    app.businessType = app.profile.businessType as SellerBusinessType;\n    app.verifiedChannel = proof.channel;
     app.verifiedContact = proof.target;
     app.decisionActorId = null;
     app.decisionActorType = null;

@@ -13,7 +13,25 @@ import { Redis } from 'ioredis';
                 });
             },
         },
+        {
+            // Upload admission has stricter failure semantics than ordinary
+            // application Redis traffic: never queue or replay a reservation
+            // while Redis is unavailable.
+            provide: 'UPLOAD_CAPACITY_REDIS_CLIENT',
+            useFactory: () => {
+                return new Redis({
+                    host: process.env.REDIS_HOST || 'localhost',
+                    port: parseInt(process.env.REDIS_PORT || '6379'),
+                    enableOfflineQueue: false,
+                    maxRetriesPerRequest: 1,
+                    autoResendUnfulfilledCommands: false,
+                    connectTimeout: 5000,
+                    commandTimeout: 3000,
+                    retryStrategy: (times: number) => Math.min(times * 250, 2000),
+                });
+            },
+        },
     ],
-    exports: ['REDIS_CLIENT'],
+    exports: ['REDIS_CLIENT', 'UPLOAD_CAPACITY_REDIS_CLIENT'],
 })
 export class RedisModule { }

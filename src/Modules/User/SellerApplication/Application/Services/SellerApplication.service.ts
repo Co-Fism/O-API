@@ -657,22 +657,31 @@ export class SellerApplicationService {
       this.model.countDocuments(query),
     ]);
 
-    const items = await Promise.all(applications.map(async (application) => {
-      const applicant = await this.users.findById(UserId.createFromPlain(application.applicantUserId));
+    const applicantIds = [...new Set(applications.map((application) => application.applicantUserId))];
+    const applicantRecords = await this.userModel
+      .find({ _id: { $in: applicantIds } })
+      .select({ _id: 1, fullName: 1, phoneNumber: 1 })
+      .lean();
+    const applicantsById = new Map(
+      applicantRecords.map((applicant) => [String(applicant._id), applicant]),
+    );
+
+    const items = applications.map((application) => {
+      const applicant = applicantsById.get(application.applicantUserId);
       const profile = application.profile ?? {};
       const legalName = typeof profile.legalName === 'string' ? profile.legalName : null;
       const nationalId = typeof profile.nationalId === 'string' ? profile.nationalId : null;
 
       return {
         applicationId: application.id,
-        applicantName: legalName || applicant?.getFullname().getValue() || null,
+        applicantName: legalName || applicant?.fullName || null,
         nationalId,
-        phoneNumber: applicant?.getPhonenumber()?.getValue() ?? null,
+        phoneNumber: applicant?.phoneNumber ?? null,
         status: application.status,
         submittedAt: application.submittedAt ?? null,
         createdAt: application.createdAt,
       };
-    }));
+    });
 
     return {
       items,

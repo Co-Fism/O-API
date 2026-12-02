@@ -73,6 +73,7 @@ class EnvironmentAwareThrottlerGuard extends ThrottlerGuard {
             inject: [ConfigService],
             useFactory: (config: ConfigService) => ({
                 uri: config.getOrThrow<string>('MONGO_URI'),
+                serverSelectionTimeoutMS: config.get<number>('MONGODB_SERVER_SELECTION_TIMEOUT_MS', 5000),
                 // Enable MongoDB driver command events; payloads are never logged.
                 monitorCommands: true,
             }),

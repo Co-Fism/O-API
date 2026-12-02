@@ -2444,8 +2444,8 @@ export class SellerApplicationService {
   }
 
   /**
-   * Delete encrypted files detached from rejected applications. Storage deletion
-   * is idempotent, and failed attempts remain durable for automatic retry.
+   * Delete encrypted files detached by cancellation, rejection or retention.
+   * Storage deletion is idempotent, and failed attempts remain durable for retry.
    */
   @Cron('*/30 * * * * *')
   async dispatchDocumentCleanupOutbox(): Promise<void> {

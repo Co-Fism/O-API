@@ -1,20 +1,25 @@
 # Enterprise Product Catalog — Master Product Base
 
-This module introduces the channel-agnostic canonical **Master Product** identity. It is separate from seller-owned listings and contains no seller price or stock.
+This module introduces the channel-agnostic canonical **Master Product** identity. It is separate from seller-owned product listings and contains no seller price or stock.
 
 ## Domain model
 
 - Canonical identity: title, category, brand, model, series and manufacturer part number (MPN).
 - Optional external identifiers: GTIN, EAN, UPC, ISBN, brand SKU and other issuer-scoped identifiers. They are optional because not every product category has a globally assigned barcode.
-- Lifecycle: ACTIVE, OUT_OF_STOCK, EXPIRED, DISCONTINUED and ARCHIVED.
+- Master lifecycle: ACTIVE, EXPIRED, DISCONTINUED and ARCHIVED.
+- **OUT_OF_STOCK is not a Master Product status.** Availability and stock are owned by the core Products/inventory domain and are derived from seller listings/offers. A catalog product can remain ACTIVE while its current sellable stock is zero.
 - Expiration is represented by `expiresAt`; lifecycle transitions are explicit domain operations.
 - Creation and catalog editing are restricted in the application layer to ADMIN and DEVELOPER actors.
 
-## Application layer
+## Inventory ownership and deletion
 
-`MasterProductApplicationService` implements create, read, update, lifecycle changes and guarded deletion. It derives creator identity from the authenticated actor supplied by the calling application boundary; callers must never accept creator role or actor ID from an untrusted request body.
+The core Products module is the source of truth for seller-level stock. A future inventory integration must calculate aggregate stock across every seller listing/offer linked to the canonical Master Product.
 
-Deletion is intentionally fail-closed. It requires a high-access admin/owner or developer and an injected `IMasterProductDeletionPolicy`. The Offer/Inventory module must implement that policy so it can verify aggregate stock is zero while coordinating with concurrent stock mutations. Until that integration exists, deletion remains disabled.
+Deletion is intentionally fail-closed. It requires a high-access admin/owner or developer and an injected `IMasterProductDeletionPolicy`. The Products/Inventory implementation must verify aggregate stock is exactly zero and coordinate the check with concurrent stock mutations (for example, through a shared transaction/lock or a versioned deletion reservation). A check-then-delete without concurrency protection is not sufficient. Until that integration exists, deletion remains disabled.
+
+## Dynamic category attributes
+
+Attribute definitions are a separate domain module, not hard-coded fields on Master Product or Product. Definitions are scoped to a category and can describe data types, validation constraints, units, allowed values, requiredness and variant participation. Product/variant values reference these definitions by stable IDs. The model is client-agnostic and can be consumed by web, mobile, APIs or other channels without UI-specific metadata.
 
 ## Persistence
 

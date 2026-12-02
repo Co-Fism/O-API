@@ -24,6 +24,7 @@ const privateKey = randomBytes(32).toString('hex');
 let app;
 let baseUrl;
 let userModel;
+let mongoConnection;
 let applicationModel;
 let auditModel;
 let redis;
@@ -208,8 +209,10 @@ async function setup() {
   applicationModel = app.get(getModelToken(SellerApplicationSchema.name));
   auditModel = app.get(getModelToken(SellerApplicationLifecycleAuditSchema.name));
   redis = app.get('REDIS_CLIENT');
+  const { getConnectionToken } = await import('@nestjs/mongoose');
+  mongoConnection = app.get(getConnectionToken());
   await redis.ping();
-  await mongoose.connection.db.admin().ping();
+  await mongoConnection.db.admin().ping();
 
   console.error('[SELLER_E2E] dependencies connected');
   applicantId = await createUser('USER', 'Applicant');

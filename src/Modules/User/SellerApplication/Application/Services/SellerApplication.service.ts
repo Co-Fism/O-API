@@ -1472,7 +1472,7 @@ export class SellerApplicationService {
     const rows = await this.model.aggregate([
       { $match: { audit: { $elemMatch: { at: { $gte: start, $lte: end } } } } },
       { $unwind: '$audit' },
-      { $match: { 'audit.at': { $gte: start, $lte: end }, 'audit.actorId': { $type: 'string' } } },
+      { $match: { 'audit.at': { $gte: start, $lte: end }, 'audit.actorId': { $type: 'string' }, 'audit.action': { $in: ['REVIEW_ASSIGNED', 'REVIEW_REASSIGNED', 'REVIEW_STARTED', 'CHANGES_REQUESTED', 'APPROVED_ACTIVATION_PENDING', 'REJECTED'] } } },
       { $group: {
         _id: { applicationId: '$_id', actorId: '$audit.actorId' },
         assignedAt: { $max: { $cond: [{ $in: ['$audit.action', ['REVIEW_ASSIGNED', 'REVIEW_REASSIGNED', 'REVIEW_STARTED']] }, '$audit.at', null] } },

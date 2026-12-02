@@ -994,6 +994,8 @@ export class SellerApplicationService {
           _id: app._id,
           applicantUserId: userId,
           status: currentStatus,
+          __v: app.__v,
+          retentionCleanupQueued: { $ne: true },
         },
         {
           $set: {

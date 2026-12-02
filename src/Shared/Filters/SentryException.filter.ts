@@ -11,7 +11,7 @@ import { StructuredLogService } from '../Monitoring/StructuredLog.service.js';
  */
 @Catch()
 class SentryExceptionFilter extends BaseExceptionFilter {
-    constructor(httpAdapterHost: HttpAdapterHost, private readonly logs: StructuredLogService) {
+    constructor(private readonly httpAdapterHost: HttpAdapterHost, private readonly logs: StructuredLogService) {
         super(httpAdapterHost.httpAdapter);
     }
 
@@ -19,7 +19,20 @@ class SentryExceptionFilter extends BaseExceptionFilter {
         const request = host.getType() === 'http'
             ? host.switchToHttp().getRequest<Request & { id?: string; traceId?: string }>()
             : undefined;
-        const status = exception instanceof HttpException ? exception.getStatus() : 500;
+        const exceptionContract = typeof exception === 'object' && exception !== null
+            ? exception as { getStatus?: () => number; getResponse?: () => unknown }
+            : null;
+        const contractStatus = typeof exceptionContract?.getStatus === 'function'
+            ? (() => {
+                try {
+                    const value = exceptionContract.getStatus?.();
+                    return Number.isInteger(value) && value >= 400 && value <= 599 ? value : null;
+                } catch {
+                    return null;
+                }
+            })()
+            : null;
+        const status = contractStatus ?? 500;
 
         if (request) {
             const routePath = typeof request.route?.path === 'string'
@@ -34,7 +47,7 @@ class SentryExceptionFilter extends BaseExceptionFilter {
                 exceptionType: exception instanceof Error ? exception.name : 'UnknownException',
             };
 
-            if (exception instanceof ThrottlerException) {
+            if (exception instanceof ThrottlerException || status === 429) {
                 void this.logs.record('throttle', 'warn', 'http.throttled', safeContext, 'Request rate limit exceeded');
             } else if (status >= 500) {
                 void this.logs.record('serverError', 'error', 'http.server_error', safeContext, 'Unhandled server exception');
@@ -43,9 +56,7 @@ class SentryExceptionFilter extends BaseExceptionFilter {
             }
         }
 
-        const isUnexpectedServerError =
-            !(exception instanceof HttpException) ||
-            exception.getStatus() >= 500;
+        const isUnexpectedServerError = contractStatus === null || status >= 500;
 
         if (isUnexpectedServerError) {
             Sentry.withScope((scope) => {
@@ -67,6 +78,20 @@ class SentryExceptionFilter extends BaseExceptionFilter {
 
                 Sentry.captureException(exception);
             });
+        }
+
+        if (!(exception instanceof HttpException) && contractStatus !== null &&
+            typeof exceptionContract?.getResponse === 'function' && host.getType() === 'http') {
+            try {
+                this.httpAdapterHost.httpAdapter.reply(
+                    host.switchToHttp().getResponse(),
+                    exceptionContract.getResponse(),
+                    contractStatus,
+                );
+                return;
+            } catch {
+                // Fall through to Nest's default exception handling.
+            }
         }
 
         super.catch(exception, host);

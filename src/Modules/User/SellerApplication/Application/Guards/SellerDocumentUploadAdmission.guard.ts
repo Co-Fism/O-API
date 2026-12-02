@@ -2,7 +2,6 @@ import { CanActivate, ExecutionContext, Injectable, ServiceUnavailableException 
 import type { Response } from 'express';
 import { RedisCapacityLimiter, type RedisCapacityLease } from '../../../../../Shared/Redis/RedisCapacityLimiter.service.js';
 
-const UPLOAD_CAPACITY = Number.parseInt(process.env.SELLER_DOCUMENT_UPLOAD_CONCURRENCY ?? '4', 10);
 const UPLOAD_LEASE_MS = 120_000;
 
 @Injectable()
@@ -12,7 +11,8 @@ export class SellerDocumentUploadAdmissionGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const response = context.switchToHttp().getResponse<Response>();
     let lease: RedisCapacityLease | null = null;
-    lease = await this.capacity.acquire('seller-document-upload', UPLOAD_CAPACITY, UPLOAD_LEASE_MS, () => {
+    const uploadCapacity = Number.parseInt(process.env.SELLER_DOCUMENT_UPLOAD_CONCURRENCY ?? '4', 10);
+    lease = await this.capacity.acquire('seller-document-upload', uploadCapacity, UPLOAD_LEASE_MS, () => {
       if (response.destroyed || response.writableEnded) return;
       if (!response.headersSent) {
         response.setHeader('Retry-After', '2');

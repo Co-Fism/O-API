@@ -1559,7 +1559,7 @@ export class SellerApplicationService {
       ...failedCleanupApps.flatMap((app: any) => (app.documentCleanupOutbox ?? []).filter((job: any) => job.status === 'FAILED' || (job.status === 'PROCESSING' && job.lockedAt && job.lockedAt <= staleJobLockBefore)).map((job: any) => ({
         applicationId: String(app._id), jobType: 'DOCUMENT_CLEANUP', status: job.status,
         jobId: job.cleanupId, attempts: job.attempts, nextAttemptAt: job.nextAttemptAt, lockedAt: job.lockedAt ?? null,
-        lastError: job.lastError ?? null,
+        lastError: job.lastError ? sanitizeDecisionReason(String(job.lastError)).slice(0, 500) : null,
       }))),
     ];
     return {

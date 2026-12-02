@@ -842,9 +842,9 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   // Route only the upload-admission client through a dedicated TCP proxy.
   // Dropping that proxy's sockets simulates a real network outage without
   // disconnecting the shared authentication Redis client.
-  // Mutate only the UserModule-owned instance injected into the upload controller.
-  const capacityLimiter = userModuleCapacityLimiter;
-  assert.equal(userModuleUploadAdmissionGuard.capacity, capacityLimiter, 'upload route must use the UserModule capacity limiter');
+  // Mutate the one global instance injected into every upload controller.
+  const capacityLimiter = globalCapacityLimiter;
+  assert.equal(globalUploadAdmissionGuard.capacity, capacityLimiter, 'upload guard must use the global capacity limiter');
   const originalCapacityRedis = capacityLimiter.redis;
   const redisProxyPort = await startRedisProxy(redisUrl);
   const isolatedCapacityRedis = new Redis(redisProxyPort, '127.0.0.1', {

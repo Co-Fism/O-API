@@ -16,6 +16,7 @@ export enum MasterProductErrorReason {
     DUPLICATE_IDENTIFIER = 'duplicate-identifier',
     INVALID_AGGREGATE_STOCK = 'invalid-aggregate-stock',
     STATUS_MANAGED_BY_INVENTORY = 'status-managed-by-inventory',
+    INVALID_TAG = 'invalid-tag',
 }
 
 export class MasterProductException extends DomainException {

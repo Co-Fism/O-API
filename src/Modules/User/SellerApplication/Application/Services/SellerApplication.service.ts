@@ -1542,7 +1542,7 @@ export class SellerApplicationService {
     };
   }
 
-  async adminHistory(actorId: string, applicationId: string, limit = 200) {
+  async adminHistory(actorId: string, applicationId: string, limit = 200, offset = 0) {
     const app = await this.model.findById(applicationId);
     if (!app) throw new NotFoundException('Seller application not found.');
     const reviewer = await this.assertReviewer(actorId);
@@ -1551,23 +1551,25 @@ export class SellerApplicationService {
     }
     await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_APPLICATION_DETAIL);
     const safeLimit = Math.min(500, Math.max(1, Number(limit) || 200));
+    const safeOffset = Math.max(0, Number(offset) || 0);
     const [accessHistory, accessHistoryTotal] = await Promise.all([
-      this.accessAuditModel.find({ applicationId }).sort({ occurredAt: -1 }).limit(safeLimit).lean(),
+      this.accessAuditModel.find({ applicationId }).sort({ occurredAt: -1 }).skip(safeOffset).limit(safeLimit).lean(),
       this.accessAuditModel.countDocuments({ applicationId }),
     ]);
     const auditEvents = app.audit ?? [];
     return {
       applicationId,
       totalEvents: auditEvents.length,
-      eventsTruncated: auditEvents.length > safeLimit,
-      events: auditEvents.slice(-safeLimit).reverse().map((event: any) => ({
+      eventsTruncated: safeOffset + safeLimit < auditEvents.length,
+      nextOffset: safeOffset + safeLimit < auditEvents.length || safeOffset + safeLimit < accessHistoryTotal ? safeOffset + safeLimit : null,
+      events: auditEvents.slice(Math.max(0, auditEvents.length - safeOffset - safeLimit), Math.max(0, auditEvents.length - safeOffset)).reverse().map((event: any) => ({
         action: event.action,
         actorId: event.actorId,
         at: event.at,
         details: this.sanitizeAuditDetails(event.details ?? {}),
       })),
       sensitiveAccessTotal: accessHistoryTotal,
-      sensitiveAccessTruncated: accessHistoryTotal > accessHistory.length,
+      sensitiveAccessTruncated: safeOffset + accessHistory.length < accessHistoryTotal,
       sensitiveAccess: accessHistory,
       systemJobs: {
         notifications: (app.notificationOutbox ?? []).map((event: any) => ({

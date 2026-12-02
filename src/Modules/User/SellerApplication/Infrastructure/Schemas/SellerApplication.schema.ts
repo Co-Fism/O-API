@@ -116,5 +116,11 @@ SellerApplicationSchemaFactory.index({ status: 1, submittedAt: -1 });
 SellerApplicationSchemaFactory.index({ 'profile.nationalId': 1 });
 SellerApplicationSchemaFactory.index({ 'notificationOutbox.status': 1, 'notificationOutbox.nextAttemptAt': 1 });
 SellerApplicationSchemaFactory.index({ 'documentCleanupOutbox.status': 1, 'documentCleanupOutbox.nextAttemptAt': 1 });
-SellerApplicationSchemaFactory.index({ 'notificationOutbox.status': 1, 'notificationOutbox.lockedAt': 1 });
-SellerApplicationSchemaFactory.index({ 'documentCleanupOutbox.status': 1, 'documentCleanupOutbox.lockedAt': 1 });
+SellerApplicationSchemaFactory.index(
+  { 'notificationOutbox.status': 1, 'notificationOutbox.lockedAt': 1 },
+  { name: 'seller_application_notification_lock_idx' },
+);
+SellerApplicationSchemaFactory.index(
+  { 'documentCleanupOutbox.status': 1, 'documentCleanupOutbox.lockedAt': 1 },
+  { name: 'seller_application_cleanup_lock_idx' },
+);

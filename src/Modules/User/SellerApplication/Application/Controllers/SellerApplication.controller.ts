@@ -46,6 +46,23 @@ export class SellerApplicationController {
     return this.service.getMyApplication(userId, id);
   }
 
+  @Delete('me/seller-applications/:applicationId')
+  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @Throttle({ short: { limit: 2, ttl: 60000 } })
+  @ApiOperation({
+    summary: 'لغو درخواست فروشندگی توسط متقاضی',
+    description: 'فقط مالک درخواست می‌تواند آن را لغو کند. DRAFT به‌همراه فایل‌های خصوصی به‌طور کامل حذف می‌شود؛ پس از ارسال، اطلاعات حساس و فایل‌ها پاک‌سازی و فقط رکورد حداقلی با وضعیت CANCELLED_BY_APPLICANT برای تاریخچه مدیریتی نگهداری می‌شود. درخواست REJECTED قابل لغو/حذف توسط متقاضی نیست.',
+  })
+  @ApiParam({ name: 'applicationId', description: 'شناسه درخواست متعلق به کاربر جاری' })
+  @ApiResponse({ status: 200, description: 'پیش‌نویس حذف شد یا درخواست ارسال‌شده لغو شد.' })
+  @ApiResponse({ status: 403, description: 'فقط متقاضی مالک و نقش USER/CUSTOMER مجاز است.' })
+  @ApiResponse({ status: 404, description: 'درخواست متعلق به کاربر جاری نیست یا وجود ندارد.' })
+  @ApiResponse({ status: 409, description: 'درخواست ردشده/تکمیل‌شده است یا وضعیت آن هم‌زمان تغییر کرده است.' })
+  @ApiResponse({ status: 429, description: 'تعداد درخواست‌های لغو از حد مجاز بیشتر است.' })
+  cancelMyApplication(@GetUser('sub') userId: string, @Param('applicationId') id: string) {
+    return this.service.cancelMyApplication(userId, id);
+  }
+
   @Patch('me/seller-applications/:applicationId')
   @Roles(UserRole.USER, UserRole.CUSTOMER)
   @ApiOperation({ summary: 'ویرایش پیش‌نویس درخواست', description: 'فقط در وضعیت‌های DRAFT، CONTACT_VERIFICATION_PENDING و CHANGES_REQUESTED قابل استفاده است. profile به‌صورت merge سطح اول ذخیره می‌شود؛ مدارک باید از endpoint مستقل اسناد مدیریت شوند.' })

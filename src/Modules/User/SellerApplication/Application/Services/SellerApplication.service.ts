@@ -1363,7 +1363,7 @@ export class SellerApplicationService {
       { new: true },
     );
     if (!updated) throw new ConflictException('Application assignment changed concurrently. Refresh the queue and retry.');
-    return { ...this.publicView(updated), audit: updated.audit };
+    return { ...this.publicView(updated), audit: (updated.audit ?? []).map((event: any) => ({ ...(typeof event.toObject === 'function' ? event.toObject() : event), details: this.sanitizeAuditDetails(event.details ?? {}) })) };
   }
 
   async eligibleReviewers(actorId: string) {

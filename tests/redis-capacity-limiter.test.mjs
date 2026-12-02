@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { ServiceUnavailableException } from '@nestjs/common';
 import { setTimeout as delay } from 'node:timers/promises';
 import Redis from 'ioredis';
+import { randomUUID } from 'node:crypto';
 import { RedisCapacityLimiter } from '../src/Shared/Redis/RedisCapacityLimiter.service.ts';
 
 function fakeRedis() {
@@ -90,7 +91,7 @@ test('heartbeat detects lease takeover and stops the operation', async () => {
 
 
 test('independent API replicas share the same capacity slots through real Redis', { skip: !process.env.REDIS_URL }, async () => {
-  const resource = 'integration-' + crypto.randomUUID();
+  const resource = 'integration-' + randomUUID();
   const clientA = new Redis(process.env.REDIS_URL);
   const clientB = new Redis(process.env.REDIS_URL);
   const limiterA = new RedisCapacityLimiter(clientA);

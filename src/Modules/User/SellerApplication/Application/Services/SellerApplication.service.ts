@@ -195,7 +195,11 @@ export class SellerApplicationService {
     await this.getApplicant(userId);
     const app = await this.getOwned(applicationId, userId);
     if (
-      ![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED].includes(app.status)
+      ![
+        SellerApplicationStatus.DRAFT,
+        SellerApplicationStatus.CONTACT_VERIFICATION_PENDING,
+        SellerApplicationStatus.CHANGES_REQUESTED,
+      ].includes(app.status)
     ) {
       throw new ConflictException('Documents cannot be changed in the current application state.');
     }
@@ -355,7 +359,6 @@ export class SellerApplicationService {
           'Your seller application verification code is: ' + code,
         );
       }
-      else await this.notifications.sendSmsStrict(target, 'Your seller application verification code is: ' + code);
     } catch (error) {
       await this.redis.del(key);
       throw error;
@@ -370,8 +373,6 @@ export class SellerApplicationService {
       aggregate.requestContactVerification(selectedChannel);
       app.status = aggregate.getStatus();
     }
-    aggregate.requestContactVerification(selectedChannel);
-    app.status = aggregate.getStatus(); }
     this.audit(app, 'CONTACT_OTP_SENT', userId, { channel });
     await app.save();
     return { requestId, channel: selectedChannel, expiresInSeconds: OTP_TTL, message: 'Verification code sent.' };
@@ -421,7 +422,11 @@ export class SellerApplicationService {
   async submit(userId: string, applicationId: string, requestId: string, code: string) {
     const app = await this.getOwned(applicationId, userId);
     if (
-      ![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CHANGES_REQUESTED, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING].includes(app.status)
+      ![
+        SellerApplicationStatus.DRAFT,
+        SellerApplicationStatus.CHANGES_REQUESTED,
+        SellerApplicationStatus.CONTACT_VERIFICATION_PENDING,
+      ].includes(app.status)
     ) {
       throw new ConflictException('Application cannot be submitted in its current state.');
     }
@@ -619,8 +624,18 @@ export class SellerApplicationService {
     const applicant = await this.users.findById(UserId.createFromPlain(app.applicantUserId));
     const email = applicant?.getEmail()?.getValue();
     const phone = applicant?.getPhonenumber()?.getValue();
-    if (email) await this.notifications.sendEmail('' + email, 'Seller activation approved', 'Your seller application is approved. Sign in to your account and complete seller activation within 15 days.');
-    else if (phone) await this.notifications.sendSms(phone, 'Your seller application is approved. Sign in and complete activation within 15 days.');
+    if (email) {
+      await this.notifications.sendEmail(
+        '' + email,
+        'Seller activation approved',
+        'Your seller application is approved. Sign in to your account and complete seller activation within 15 days.',
+      );
+    } else if (phone) {
+      await this.notifications.sendSms(
+        phone,
+        'Your seller application is approved. Sign in and complete activation within 15 days.',
+      );
+    }
     return this.publicView(app);
   }
 
@@ -633,7 +648,11 @@ export class SellerApplicationService {
       throw new NotFoundException('Seller application not found.');
     }
     if (
-      ![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW, SellerApplicationStatus.CHANGES_REQUESTED].includes(app.status)
+      ![
+        SellerApplicationStatus.PENDING_REVIEW,
+        SellerApplicationStatus.IN_REVIEW,
+        SellerApplicationStatus.CHANGES_REQUESTED,
+      ].includes(app.status)
     ) {
       throw new ConflictException('Application cannot be rejected.');
     }
@@ -655,8 +674,18 @@ export class SellerApplicationService {
     const applicant = await this.users.findById(UserId.createFromPlain(app.applicantUserId));
     const email = applicant?.getEmail()?.getValue();
     const phone = applicant?.getPhonenumber()?.getValue();
-    if (email) await this.notifications.sendEmail(email, 'Seller application update', 'Your seller application was rejected. Sign in to view the decision.');
-    else if (phone) await this.notifications.sendSms(phone, 'Your seller application was rejected. Sign in to view the decision.');
+    if (email) {
+      await this.notifications.sendEmail(
+        email,
+        'Seller application update',
+        'Your seller application was rejected. Sign in to view the decision.',
+      );
+    } else if (phone) {
+      await this.notifications.sendSms(
+        phone,
+        'Your seller application was rejected. Sign in to view the decision.',
+      );
+    }
     return this.publicView(app);
   }
 

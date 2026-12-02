@@ -15,7 +15,8 @@ export class SellerApplicationDocumentRef {
 
 export interface SellerApplicationNotificationOutboxItem {
   eventId: string;
-  type: 'APPROVED' | 'REJECTED';
+  type: 'APPROVED' | 'REJECTED' | 'REAPPLY_ALLOWED';
+  messageReason?: string;
   status: 'PENDING' | 'PROCESSING' | 'DELIVERED' | 'FAILED';
   attempts: number;
   nextAttemptAt: Date;

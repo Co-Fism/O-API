@@ -299,19 +299,10 @@ test('E2E negative matrix: authentication, role, ownership, identifiers and DTO 
   await setupPromise;
   assert.ok(applicationId, 'success scenario must create the application first');
 
-  const unauthenticated = await request('/users/me/seller-applications', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({}),
-  });
+  const unauthenticated = await request('/users/me/seller-applications');
   assert.equal(unauthenticated.status, 401);
 
-  const wrongRole = await request('/users/me/seller-applications', {
-    method: 'POST',
-    token: sellerToken,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({}),
-  });
+  const wrongRole = await request('/users/me/seller-applications', { token: sellerToken });
   assert.equal(wrongRole.status, 403);
 
   const nonOwner = await request('/users/me/seller-applications/' + applicationId, { token: otherApplicantToken });

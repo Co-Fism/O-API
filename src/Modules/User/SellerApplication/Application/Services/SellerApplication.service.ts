@@ -563,16 +563,18 @@ export class SellerApplicationService {
     if (previousStorageKey && previousStorageKey !== stored.storageKey) {
       app.documentCleanupOutbox.push({ cleanupId: randomUUID(), storageKey: previousStorageKey, status: 'PENDING', attempts: 0, nextAttemptAt: new Date(), createdAt: new Date() });
     }
-    await this.audit(app, duplicate ? 'DOCUMENT_REPLACED' : 'DOCUMENT_UPLOADED', userId, {
-      documentId: document.id,
-      mimeType: document.mimeType,
-      size: document.size,
-      ...(contentHash ? { contentHash } : {}),
-    });
     try {
+      await this.audit(app, duplicate ? 'DOCUMENT_REPLACED' : 'DOCUMENT_UPLOADED', userId, {
+        documentId: document.id,
+        mimeType: document.mimeType,
+        size: document.size,
+        ...(contentHash ? { contentHash } : {}),
+      });
       lease.assertActive();
       await app.save();
     } catch (error) {
+      // The private blob is created before the Mongo document commit. Any
+      // audit or persistence failure must remove that unreferenced encrypted blob.
       await this.documentStorage.delete(stored.storageKey);
       throw error;
     }
@@ -820,6 +822,27 @@ export class SellerApplicationService {
       await this.redis.del(key).catch(() => undefined);
       throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
     }
+    if (
+      ![
+        SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+        SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+      ].includes(app.status)
+    ) {
+      const aggregate = this.toDomain(app);
+      aggregate.requestContactVerification(selectedChannel);
+      app.status = aggregate.getStatus();
+      app.statusChangedAt = new Date();
+    }
+
+    // Persist the dispatch intent before the external side effect. If audit
+    // persistence fails, invalidate the Redis challenge and do not send an OTP.
+    try {
+      await this.audit(app, 'CONTACT_OTP_DISPATCH_ATTEMPTED', userId, { channel });
+    } catch (error) {
+      await this.redis.del(key).catch(() => undefined);
+      throw error;
+    }
+
     try {
       if (selectedChannel === 'EMAIL') {
         await this.notifications.sendEmailStrict(
@@ -837,18 +860,6 @@ export class SellerApplicationService {
       await this.redis.del(key).catch(() => undefined);
       throw error;
     }
-    if (
-      ![
-        SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
-        SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
-      ].includes(app.status)
-    ) {
-      const aggregate = this.toDomain(app);
-      aggregate.requestContactVerification(selectedChannel);
-      app.status = aggregate.getStatus();
-      app.statusChangedAt = new Date();
-    }
-    await this.audit(app, 'CONTACT_OTP_SENT', userId, { channel });
     await app.save();
     return { requestId, channel: selectedChannel, expiresInSeconds: OTP_TTL, message: 'Verification code sent.' };
   }

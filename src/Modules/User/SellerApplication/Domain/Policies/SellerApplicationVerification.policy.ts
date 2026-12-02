@@ -99,9 +99,14 @@ export function documentKindsForBusinessType(type: SellerBusinessType): SellerDo
   return [...REQUIRED_DOCUMENTS[type], SellerDocumentKind.TAX_REGISTRATION];
 }
 
+export function requiredDocumentKindsForBusinessType(type: SellerBusinessType): SellerDocumentKind[] {
+  if (!Object.values(SellerBusinessType).includes(type)) throw new Error('A supported businessType is required.');
+  return [...REQUIRED_DOCUMENTS[type]];
+}
+
 export function requiredSellerDocuments(profile: unknown): SellerDocumentKind[] {
   const validated = validateSellerApplicationProfile(profile);
-  return [...REQUIRED_DOCUMENTS[validated.businessType]];
+  return requiredDocumentKindsForBusinessType(validated.businessType);
 }
 export function isDocumentKindAllowedForBusiness(profile: unknown, documentKind: SellerDocumentKind): boolean {
   const validated = validateSellerApplicationProfile(profile);

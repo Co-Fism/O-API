@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { SellerApplicationService } from '../src/Modules/User/SellerApplication/Application/Services/SellerApplication.service.ts';
 
 function serviceWithoutDependencies() {
@@ -60,4 +61,26 @@ test('audit history redacts contact fields, storage keys and document fingerprin
   assert.equal(result.storageKey, undefined);
   assert.equal(result.contentHash, undefined);
   assert.equal(result.at, timestamp);
+});
+
+test('an unassigned review-queue application cannot be decided directly', async () => {
+  const service = serviceWithoutDependencies();
+  await assert.rejects(
+    () => service.assertReviewOwnership('admin-1', { status: 'PENDING_REVIEW' }),
+    (error) => error instanceof ConflictException,
+  );
+});
+
+test('only the assigned reviewer or a developer override can act on IN_REVIEW', async () => {
+  const service = serviceWithoutDependencies();
+  await service.assertReviewOwnership('reviewer-1', { status: 'IN_REVIEW', reviewOwnerId: 'reviewer-1' });
+
+  service.assertReviewer = async () => ({ getRole: () => ({ getValue: () => 'ADMIN' }) });
+  await assert.rejects(
+    () => service.assertReviewOwnership('reviewer-2', { status: 'IN_REVIEW', reviewOwnerId: 'reviewer-1' }),
+    (error) => error instanceof ForbiddenException,
+  );
+
+  service.assertReviewer = async () => ({ getRole: () => ({ getValue: () => 'DEVELOPER' }) });
+  await service.assertReviewOwnership('developer-1', { status: 'IN_REVIEW', reviewOwnerId: 'reviewer-1' });
 });

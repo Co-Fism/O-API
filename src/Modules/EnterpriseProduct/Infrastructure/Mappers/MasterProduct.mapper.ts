@@ -11,11 +11,14 @@ class MasterProductMapper {
             categoryId: doc.categoryId,
             brand: doc.brand ?? null,
             model: doc.model ?? null,
+            series: doc.series ?? null,
+            manufacturerPartNumber: doc.manufacturerPartNumber ?? null,
+            identifiers: (doc.identifiers ?? []).map((item) => ({
+                type: item.type, value: item.value, issuer: item.issuer ?? null,
+            })),
+            expiresAt: doc.expiresAt ?? null,
             status: doc.status as MasterProductStatus,
-            createdBy: {
-                actorId: doc.createdByActorId,
-                role: doc.createdByRole,
-            },
+            createdBy: { actorId: doc.createdByActorId, role: doc.createdByRole },
             createdAt: doc.createdAt ?? new Date(),
             updatedAt: doc.updatedAt ?? doc.createdAt ?? new Date(),
         });
@@ -30,6 +33,10 @@ class MasterProductMapper {
             categoryId: product.getCategoryId(),
             brand: product.getBrand(),
             model: product.getModel(),
+            series: product.getSeries(),
+            manufacturerPartNumber: product.getManufacturerPartNumber(),
+            identifiers: product.getIdentifiers(),
+            expiresAt: product.getExpiresAt(),
             status: product.getStatus(),
             createdByActorId: creator.actorId,
             createdByRole: creator.role,
@@ -38,5 +45,4 @@ class MasterProductMapper {
         };
     }
 }
-
 export { MasterProductMapper };

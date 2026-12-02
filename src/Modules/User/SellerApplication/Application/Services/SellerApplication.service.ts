@@ -41,6 +41,7 @@ import type { SellerDocumentMalwareScannerPort } from '../Ports/SellerDocumentMa
 import { SellerDocumentAccessAuditSchema, SellerDocumentAccessOperation, SellerDocumentAccessOutcome } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
 import { RedisCapacityLimiter, type RedisCapacityLease } from '../../../../../Shared/Redis/RedisCapacityLimiter.service.js';
 import type { SellerDocumentAccessAuditDocument } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
+import { SellerApplicationLifecycleAuditService } from '../../Infrastructure/Audit/SellerApplicationLifecycleAudit.service.js';
 
 // Keep libvips from creating a large per-process worker pool under upload load.
 sharp.concurrency(1);
@@ -85,6 +86,7 @@ export class SellerApplicationService {
     private readonly notifications: NotificationService,
     private readonly documentStorage: PrivateSellerDocumentStorage,
     @Inject(SELLER_DOCUMENT_MALWARE_SCANNER) private readonly malwareScanner: SellerDocumentMalwareScannerPort,
+    private readonly lifecycleAudit: SellerApplicationLifecycleAuditService,
   ) {}
 
   private async getApplicant(userId: string) {
@@ -164,6 +166,24 @@ export class SellerApplicationService {
   private audit(app: SellerApplicationDocument, action: string, actorId: string, details: Record<string, unknown> = {}) {
     const at = new Date();
     app.audit.push({ action, actorId, details: { ...details, status: app.status }, at });
+    const lifecycleAudit = this.lifecycleAudit;
+    if (lifecycleAudit) {
+      const documentId = typeof details.documentId === 'string' && /^[0-9a-f-]{36}$/i.test(details.documentId)
+        ? details.documentId
+        : null;
+      void lifecycleAudit.record({
+        operation: 'seller_application.lifecycle.' + action.toLowerCase().replace(/[^a-z0-9_.-]/g, '_'),
+        applicationId: app.id,
+        documentId,
+        actorId,
+        method: 'INTERNAL',
+        route: 'lifecycle/' + action.toLowerCase(),
+        outcome: 'ATTEMPTED',
+        statusCode: 102,
+        durationMs: 0,
+        correlationId: randomUUID(),
+      }).catch(() => undefined);
+    }
     // OTP dispatches, reads, failed proofs and background reconciliation are
     // deliberately excluded: they must not let an abandoned application live forever.
     const meaningfulActions = new Set([

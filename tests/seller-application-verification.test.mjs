@@ -5,6 +5,8 @@ import {
   SellerDocumentKind,
   requiredSellerDocuments,
   validateSellerApplicationProfile,
+  validateSellerApplicationDraft,
+  isDocumentKindAllowedForBusiness,
 } from '../src/Modules/User/SellerApplication/Domain/Policies/SellerApplicationVerification.policy.ts';
 
 const common = { legalName: 'نمونه', storefrontName: 'فروشگاه نمونه', province: 'تهران' };
@@ -32,4 +34,27 @@ test('other legal entity requires establishment and representative authority doc
 test('unsupported business type and invalid identity data are rejected', () => {
   assert.throws(() => validateSellerApplicationProfile({ ...common, businessType: 'UNKNOWN' }), /businessType/);
   assert.throws(() => validateSellerApplicationProfile({ ...common, businessType: SellerBusinessType.INDIVIDUAL, nationalId: '123' }), /nationalId/);
+});
+
+test('profiles reject unknown fields and malformed identifiers', () => {
+  assert.throws(() => validateSellerApplicationProfile({
+    ...common, businessType: SellerBusinessType.INDIVIDUAL, nationalId: '1234567890', unexpected: true,
+  }), /Unsupported profile field/);
+  assert.throws(() => validateSellerApplicationProfile({
+    ...common, businessType: SellerBusinessType.INDIVIDUAL, nationalId: '123',
+  }), /10-digit nationalId/);
+});
+
+test('partial drafts accept incomplete profiles but reject unknown or malformed fields', () => {
+  assert.deepEqual(validateSellerApplicationDraft({ businessType: SellerBusinessType.INDIVIDUAL, storefrontName: 'Shop' }), {
+    businessType: SellerBusinessType.INDIVIDUAL, storefrontName: 'Shop',
+  });
+  assert.throws(() => validateSellerApplicationDraft({ privateData: 'unexpected' }), /Unsupported profile field/);
+  assert.throws(() => validateSellerApplicationDraft({ city: 42 }), /must be a string/);
+});
+
+test('document kinds are restricted to the selected business type', () => {
+  const individual = { ...common, businessType: SellerBusinessType.INDIVIDUAL, nationalId: '0123456789' };
+  assert.equal(isDocumentKindAllowedForBusiness(individual, SellerDocumentKind.IDENTITY_FRONT), true);
+  assert.equal(isDocumentKindAllowedForBusiness(individual, SellerDocumentKind.BUSINESS_LICENSE), false);
 });

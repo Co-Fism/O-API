@@ -35,7 +35,8 @@ import {
 import { PrivateSellerDocumentStorage } from '../../Infrastructure/Storage/PrivateSellerDocumentStorage.service.js';
 import { UserSchema, UserDocument } from '../../../Infrastructure/Schemas/User.schema.js';
 import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus, requiredSellerDocuments, validateSellerApplicationProfile, validateSellerApplicationDraft, documentKindsForBusinessType, requiredDocumentKindsForBusinessType, type SellerApplicationProfile } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
-import { SellerDocumentMalwareScanner } from '../../Infrastructure/Security/SellerDocumentMalwareScanner.service.js';
+import { SELLER_DOCUMENT_MALWARE_SCANNER } from '../Ports/SellerDocumentMalwareScanner.port.js';
+import type { SellerDocumentMalwareScannerPort } from '../Ports/SellerDocumentMalwareScanner.port.js';
 import { SellerDocumentAccessAuditSchema, SellerDocumentAccessOperation, SellerDocumentAccessOutcome } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
 import type { SellerDocumentAccessAuditDocument } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
 
@@ -76,7 +77,7 @@ export class SellerApplicationService {
     private readonly jwt: JwtService,
     private readonly notifications: NotificationService,
     private readonly documentStorage: PrivateSellerDocumentStorage,
-    private readonly malwareScanner: SellerDocumentMalwareScanner,
+    @Inject(SELLER_DOCUMENT_MALWARE_SCANNER) private readonly malwareScanner: SellerDocumentMalwareScannerPort,
   ) {}
 
   private async getApplicant(userId: string) {

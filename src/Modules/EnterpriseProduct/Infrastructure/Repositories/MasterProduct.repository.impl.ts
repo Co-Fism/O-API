@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { FilterQuery, Model } from 'mongoose';
+import { Model, QueryFilter } from 'mongoose';
 import {
     IMasterProductRepository,
     MasterProductListQuery,
@@ -24,7 +24,7 @@ export class MasterProductRepository implements IMasterProductRepository {
     }
 
     async findMany(query: MasterProductListQuery): Promise<MasterProductListResult> {
-        const filter: FilterQuery<MasterProductSchema> = {};
+        const filter: QueryFilter<MasterProductSchema> = {};
         if (query.categoryId) filter.categoryId = query.categoryId;
         if (query.status) filter.status = query.status;
         if (query.brand) filter.brandNormalized = query.brand.trim().toLocaleLowerCase('en');

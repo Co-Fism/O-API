@@ -286,6 +286,25 @@ export class SellerApplicationService {
   }
 
   async uploadDocument(userId: string, applicationId: string, file: Express.Multer.File, documentKind: SellerDocumentKind) {
+    const lockKey = 'seller-application:mutation:' + applicationId;
+    const lockToken = randomUUID();
+    const acquired = await this.redis.set(lockKey, lockToken, 'EX', 120, 'NX');
+    if (acquired !== 'OK') {
+      throw new ConflictException('Another application document operation is in progress.');
+    }
+    try {
+      return await this.performUploadDocument(userId, applicationId, file, documentKind);
+    } finally {
+      await this.redis.eval(
+        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+        1,
+        lockKey,
+        lockToken,
+      );
+    }
+  }
+
+  private async performUploadDocument(userId: string, applicationId: string, file: Express.Multer.File, documentKind: SellerDocumentKind) {
     await this.getApplicant(userId);
     const app = await this.getOwned(applicationId, userId);
     if (
@@ -814,6 +833,160 @@ export class SellerApplicationService {
   async getMyApplication(userId: string, applicationId: string) {
     const app = await this.getOwned(applicationId, userId);
     return this.publicView(app);
+  }
+
+  async cancelMyApplication(userId: string, applicationId: string) {
+    await this.getApplicant(userId);
+
+    // Serialize cancellation against uploads and seller activation. Both locks are
+    // owner-token released, so a failed request cannot release another request's lease.
+    const mutationLockKey = 'seller-application:mutation:' + applicationId;
+    const mutationLockToken = randomUUID();
+    const mutationLock = await this.redis.set(mutationLockKey, mutationLockToken, 'EX', 120, 'NX');
+    if (mutationLock !== 'OK') {
+      throw new ConflictException('Another application operation is in progress. Please retry shortly.');
+    }
+
+    const activationLockKey = 'seller-activation:lock:' + applicationId;
+    const activationLockToken = randomUUID();
+    let activationLockAcquired = false;
+    try {
+      const activationLock = await this.redis.set(activationLockKey, activationLockToken, 'EX', 120, 'NX');
+      if (activationLock !== 'OK') {
+        throw new ConflictException('Seller activation is currently being processed and cannot be cancelled yet.');
+      }
+      activationLockAcquired = true;
+
+      const app = await this.getOwned(applicationId, userId);
+      const currentStatus = app.status;
+
+      if (currentStatus === SellerApplicationStatus.DRAFT) {
+        // Drafts have no administrative history: delete encrypted files first,
+        // then remove the complete database record. On storage failure keep the
+        // draft record so the cleanup can be retried safely.
+        const storageKeys = (app.documentRefs ?? [])
+          .map((document: any) => document.storageKey)
+          .filter((key: unknown): key is string => typeof key === 'string' && key.length > 0);
+        try {
+          for (const storageKey of storageKeys) {
+            await this.documentStorage.delete(storageKey);
+          }
+        } catch {
+          throw new ServiceUnavailableException('Draft documents could not be securely deleted. The draft was kept; please retry.');
+        }
+
+        const deleted = await this.model.deleteOne({
+          _id: app._id,
+          applicantUserId: userId,
+          status: SellerApplicationStatus.DRAFT,
+        });
+        if (deleted.deletedCount !== 1) {
+          throw new ConflictException('The draft changed while it was being deleted. Please retry.');
+        }
+        return { applicationId, status: 'DRAFT_DELETED', deleted: true, documentCleanupPending: false };
+      }
+
+      const cancellableStatuses = [
+        SellerApplicationStatus.CONTACT_VERIFICATION_PENDING,
+        SellerApplicationStatus.PENDING_REVIEW,
+        SellerApplicationStatus.IN_REVIEW,
+        SellerApplicationStatus.CHANGES_REQUESTED,
+        SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+        SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+        SellerApplicationStatus.DECLINED,
+        SellerApplicationStatus.EXPIRED,
+      ];
+      if (!cancellableStatuses.includes(currentStatus)) {
+        if (currentStatus === SellerApplicationStatus.REJECTED) {
+          throw new ConflictException('A rejected application cannot be cancelled or deleted by its applicant.');
+        }
+        throw new ConflictException('This application is already completed, cancelled, or cannot be cancelled in its current state.');
+      }
+
+      const now = new Date();
+      const removedDocuments = [...(app.documentRefs ?? [])];
+      const cleanupItems = removedDocuments
+        .filter((document: any) => typeof document.storageKey === 'string' && document.storageKey.length > 0)
+        .map((document: any) => ({
+          cleanupId: randomUUID(),
+          storageKey: document.storageKey as string,
+          status: 'PENDING',
+          attempts: 0,
+          nextAttemptAt: now,
+          createdAt: now,
+        }));
+
+      // Compare-and-set status prevents a concurrent admin decision from being
+      // overwritten. Preserve only a minimal audit event; remove PII and old notes.
+      const cancelled = await this.model.findOneAndUpdate(
+        {
+          _id: app._id,
+          applicantUserId: userId,
+          status: currentStatus,
+        },
+        {
+          $set: {
+            status: SellerApplicationStatus.CANCELLED_BY_APPLICANT,
+            cancelledAt: now,
+            profile: {},
+            businessType: null,
+            documentRefs: [],
+            verifiedChannel: null,
+            verifiedContact: null,
+            reviewOwnerId: null,
+            decisionActorId: null,
+            decisionActorType: null,
+            decisionReason: null,
+            decidedAt: null,
+            activationExpiresAt: null,
+            activationApprovedBy: null,
+            activatedAt: null,
+            notificationOutbox: [],
+            audit: [{
+              action: 'CANCELLED_BY_APPLICANT',
+              actorId: userId,
+              details: {
+                previousStatus: currentStatus,
+                applicantProfileCleared: true,
+                verifiedContactCleared: true,
+                documentReferencesCleared: true,
+                priorAuditCleared: true,
+              },
+              at: now,
+            }],
+            sensitiveAccessAudit: [],
+          },
+          ...(cleanupItems.length ? { $push: { documentCleanupOutbox: { $each: cleanupItems } } } : {}),
+        },
+        { new: true },
+      );
+
+      if (!cancelled) {
+        throw new ConflictException('The application state changed while cancellation was being recorded. Please refresh and retry.');
+      }
+
+      return {
+        applicationId,
+        status: cancelled.status,
+        cancelledAt: now,
+        documentCleanupPending: cleanupItems.length > 0,
+      };
+    } finally {
+      if (activationLockAcquired) {
+        await this.redis.eval(
+          "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+          1,
+          activationLockKey,
+          activationLockToken,
+        );
+      }
+      await this.redis.eval(
+        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+        1,
+        mutationLockKey,
+        mutationLockToken,
+      );
+    }
   }
 
   async updateDraft(userId: string, applicationId: string, dto: SaveSellerApplicationDto) {

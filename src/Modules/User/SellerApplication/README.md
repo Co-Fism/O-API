@@ -27,6 +27,12 @@ Documents are uploaded with Multer (single file, 10 MiB cap). Images are decoded
 - `DRAFT` records are excluded even when requested as a status filter. The route is for submitted/operational follow-up, not draft or preview access.
 - Full application review routes and administrative document downloads require `ADMIN` level `HIGH_ACCESS` or `OWNER`, or `DEVELOPER`. `DEVELOPER` retains draft visibility; privileged admins do not.
 
+## Rejected application retention and re-application
+
+A rejected application remains in the database for 30 days from `decidedAt`. After the retention period, a scheduled worker queues a re-application notice. A privileged administrator may also request early release through `DELETE /users/admin/seller-applications/:applicationId`; the route is restricted to DEVELOPER or ADMIN with HIGH_ACCESS/OWNER.
+
+The re-application notice includes the previous sanitized rejection reason. The unique applicant record is deleted only after the email/SMS provider accepts the notice, so a failed notification does not silently unlock a new application. Delivery uses the existing durable notification outbox and bounded retry policy; delivery is at-least-once and can duplicate if a provider accepts a message but times out. Once the record is deleted, the applicant can create a new application. The same endpoint cannot release a non-REJECTED application or queue the release twice.
+
 ## One application per applicant
 
 Each applicant may have exactly one record in `seller_applications`, regardless of lifecycle status (including DRAFT, REJECTED, DECLINED, EXPIRED, or COMPLETED). Saving a draft reuses the applicant's existing editable record; any non-editable existing record blocks creation of another one. A new application is allowed only after the previous record has been explicitly removed from this collection.

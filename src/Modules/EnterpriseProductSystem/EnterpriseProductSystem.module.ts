@@ -1,13 +1,14 @@
 import { Module } from '@nestjs/common';
+import { MasterProductModule } from './MasterProduct/MasterProduct.module.js';
 
 /**
- * Composition root for the product-centric commerce bounded contexts.
- * Context modules are added here as their contracts are agreed and implemented.
+ * Composition root for product-centric commerce bounded contexts.
+ * Contexts are registered here as their application contracts are implemented.
  */
 @Module({
-    imports: [],
+    imports: [MasterProductModule],
     controllers: [],
     providers: [],
-    exports: [],
+    exports: [MasterProductModule],
 })
 export class EnterpriseProductSystemModule {}

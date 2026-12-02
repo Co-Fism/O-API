@@ -1,5 +1,5 @@
 import { ObjectId } from 'bson';
-import { AggregateRoot } from '../../../../Shared/Domain/AggregateRoot.js';
+import { AggregateRoot } from '../../../../../Shared/Domain/AggregateRoot.js';
 import { MasterProductStatus } from '../Enums/MasterProductStatus.enum.js';
 import { MasterProductCreatorRole } from '../Enums/MasterProductCreatorRole.enum.js';
 import { MasterProductException, MasterProductErrorReason } from '../Exceptions/MasterProduct.exception.js';

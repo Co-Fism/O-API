@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
-import { AuthSharedModule } from '../../Shared/AuthShared.module.js';
+import { AuthSharedModule } from '../../../Shared/AuthShared.module.js';
 import { MasterProductController } from './Application/Controllers/MasterProduct.controller.js';
 import { MasterProductTagController } from './Application/Controllers/MasterProductTag.controller.js';
 import { MasterProductApplicationService } from './Application/Services/MasterProduct.application.service.js';
@@ -44,4 +44,4 @@ import {
         MongooseModule,
     ],
 })
-export class EnterpriseProductModule {}
+export class MasterProductModule {}

@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MasterProduct } from '../src/Modules/EnterpriseProduct/Domain/Entities/MasterProduct.entity.ts';
-import { MasterProductStatus } from '../src/Modules/EnterpriseProduct/Domain/Enums/MasterProductStatus.enum.ts';
-import { MasterProductCreatorRole } from '../src/Modules/EnterpriseProduct/Domain/Enums/MasterProductCreatorRole.enum.ts';
-import { MasterProductIdentifierType } from '../src/Modules/EnterpriseProduct/Domain/Enums/MasterProductIdentifierType.enum.ts';
-import { MasterProductCreator } from '../src/Modules/EnterpriseProduct/Domain/ValueObjects/MasterProductCreator.value-object.ts';
-import { MasterProductIdentifier } from '../src/Modules/EnterpriseProduct/Domain/ValueObjects/MasterProductIdentifier.value-object.ts';
-import { MasterProductTag } from '../src/Modules/EnterpriseProduct/Domain/Entities/MasterProductTag.entity.ts';
-import { MasterProductTagSlug } from '../src/Modules/EnterpriseProduct/Domain/ValueObjects/MasterProductTagSlug.value-object.ts';
-import { MasterProductApplicationService } from '../src/Modules/EnterpriseProduct/Application/Services/MasterProduct.application.service.ts';
+import { MasterProduct } from '../src/Modules/EnterpriseProductSystem/MasterProduct/Domain/Entities/MasterProduct.entity.ts';
+import { MasterProductStatus } from '../src/Modules/EnterpriseProductSystem/MasterProduct/Domain/Enums/MasterProductStatus.enum.ts';
+import { MasterProductCreatorRole } from '../src/Modules/EnterpriseProductSystem/MasterProduct/Domain/Enums/MasterProductCreatorRole.enum.ts';
+import { MasterProductIdentifierType } from '../src/Modules/EnterpriseProductSystem/MasterProduct/Domain/Enums/MasterProductIdentifierType.enum.ts';
+import { MasterProductCreator } from '../src/Modules/EnterpriseProductSystem/MasterProduct/Domain/ValueObjects/MasterProductCreator.value-object.ts';
+import { MasterProductIdentifier } from '../src/Modules/EnterpriseProductSystem/MasterProduct/Domain/ValueObjects/MasterProductIdentifier.value-object.ts';
+import { MasterProductTag } from '../src/Modules/EnterpriseProductSystem/MasterProduct/Domain/Entities/MasterProductTag.entity.ts';
+import { MasterProductTagSlug } from '../src/Modules/EnterpriseProductSystem/MasterProduct/Domain/ValueObjects/MasterProductTagSlug.value-object.ts';
+import { MasterProductApplicationService } from '../src/Modules/EnterpriseProductSystem/MasterProduct/Application/Services/MasterProduct.application.service.ts';
 import { UserRole } from '../src/Modules/User/Domain/Enums/Role.enum.ts';
 import { AdminLevel } from '../src/Modules/User/Domain/Enums/AdminLevel.enum.ts';
 

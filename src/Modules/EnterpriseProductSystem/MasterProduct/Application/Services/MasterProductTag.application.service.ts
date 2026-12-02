@@ -1,8 +1,8 @@
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { IMasterProductTagRepository, MasterProductTagQuery } from '../../Domain/Repositories/MasterProductTag.repository.interface.js';
 import { MasterProductTag } from '../../Domain/Entities/MasterProductTag.entity.js';
-import { AdminLevel } from '../../../User/Domain/Enums/AdminLevel.enum.js';
-import { UserRole } from '../../../User/Domain/Enums/Role.enum.js';
+import { AdminLevel } from '../../../../User/Domain/Enums/AdminLevel.enum.js';
+import { UserRole } from '../../../../User/Domain/Enums/Role.enum.js';
 
 export interface MasterProductTagActor {
     id: string;

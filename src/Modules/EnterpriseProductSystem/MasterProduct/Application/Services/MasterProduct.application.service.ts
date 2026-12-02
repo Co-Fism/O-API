@@ -12,8 +12,8 @@ import {
 import { MasterProductStatus } from '../../Domain/Enums/MasterProductStatus.enum.js';
 import { MasterProductCreatorRole } from '../../Domain/Enums/MasterProductCreatorRole.enum.js';
 import { IMasterProductDeletionPolicy, MASTER_PRODUCT_DELETION_POLICY } from '../Ports/MasterProductDeletionPolicy.interface.js';
-import { AdminLevel } from '../../../User/Domain/Enums/AdminLevel.enum.js';
-import { UserRole } from '../../../User/Domain/Enums/Role.enum.js';
+import { AdminLevel } from '../../../../User/Domain/Enums/AdminLevel.enum.js';
+import { UserRole } from '../../../../User/Domain/Enums/Role.enum.js';
 import { MasterProductDeletedEvent } from '../../Domain/Events/MasterProductDeleted.event.js';
 import { MasterProductException, MasterProductErrorReason } from '../../Domain/Exceptions/MasterProduct.exception.js';
 import { MasterProductTagApplicationService } from './MasterProductTag.application.service.js';

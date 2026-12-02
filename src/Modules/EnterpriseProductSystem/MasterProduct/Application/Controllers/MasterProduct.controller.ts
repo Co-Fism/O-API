@@ -1,11 +1,11 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { JwtAuthGuard } from '../../../../Shared/Guards/JwtAuth.guard.js';
-import { RolesGuard } from '../../../../Shared/Guards/Roles.guard.js';
-import { Roles } from '../../../../Shared/Decorators/Roles.decorator.js';
-import { GetUser } from '../../../../Shared/Decorators/GetUser.decorator.js';
-import { UserRole } from '../../../User/Domain/Enums/Role.enum.js';
-import { AdminLevel } from '../../../User/Domain/Enums/AdminLevel.enum.js';
+import { JwtAuthGuard } from '../../../../../Shared/Guards/JwtAuth.guard.js';
+import { RolesGuard } from '../../../../../Shared/Guards/Roles.guard.js';
+import { Roles } from '../../../../../Shared/Decorators/Roles.decorator.js';
+import { GetUser } from '../../../../../Shared/Decorators/GetUser.decorator.js';
+import { UserRole } from '../../../../User/Domain/Enums/Role.enum.js';
+import { AdminLevel } from '../../../../User/Domain/Enums/AdminLevel.enum.js';
 import { MasterProductApplicationService, MasterProductActor } from '../Services/MasterProduct.application.service.js';
 import { CreateMasterProductDto } from '../Dtos/CreateMasterProduct.dto.js';
 import { UpdateMasterProductDto } from '../Dtos/UpdateMasterProduct.dto.js';

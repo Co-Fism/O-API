@@ -1,4 +1,8 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
+import type { HydratedDocument } from 'mongoose';
+
+export type SellerProductLinkDocument =
+  HydratedDocument<SellerProductLinkSchema>;
 
 @Schema({
   timestamps: true,

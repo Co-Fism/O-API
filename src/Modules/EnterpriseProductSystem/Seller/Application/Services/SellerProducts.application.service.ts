@@ -3,7 +3,10 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 
 import { UserRole } from '../../../../User/Domain/Enums/Role.enum.js';
-import { SellerProductLinkSchema } from '../../Infrastructure/Schemas/SellerProductLink.schema.js';
+import {
+  SellerProductLinkDocument,
+  SellerProductLinkSchema,
+} from '../../Infrastructure/Schemas/SellerProductLink.schema.js';
 import {
   SellerDocument,
   SellerSchema,
@@ -16,7 +19,7 @@ export class SellerProductsApplicationService {
     @InjectModel(SellerSchema.name)
     private readonly sellers: Model<SellerDocument>,
     @InjectModel(SellerProductLinkSchema.name)
-    private readonly links: Model<SellerProductLinkSchema>,
+    private readonly links: Model<SellerProductLinkDocument>,
   ) {}
 
   async list(
@@ -44,12 +47,10 @@ export class SellerProductsApplicationService {
       throw new NotFoundException('Seller not found');
     }
 
-    // Keep this filter inferred by the installed Mongoose 9 typings.
-    // FilterQuery is not exported by the Mongoose version used in this project.
+    // masterProductId is required by the schema; approval is the read-side gate.
     const filter = {
       sellerId,
       approvalStatus: 'APPROVED',
-      masterProductId: { $type: 'string' },
     };
 
     const [items, total] = await Promise.all([

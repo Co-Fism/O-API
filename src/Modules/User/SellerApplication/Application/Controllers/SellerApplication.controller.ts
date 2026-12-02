@@ -88,6 +88,24 @@ export class SellerApplicationController {
     return this.service.activationStatus(userId);
   }
 
+  @Post('me/seller-activation/request-otp')
+  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @Throttle({ short: { limit: 3, ttl: 60000 } })
+  @ApiOperation({
+    summary: 'درخواست OTP برای فعال‌سازی فروشندگی',
+    description: 'فقط برای درخواست تأییدشده و منقضی‌نشده کد شش‌رقمی یک‌بارمصرف را به کانال تماس ثبت‌شده ارسال می‌کند. applicationId از کاربر دریافت نمی‌شود؛ درخواست فعال‌سازی معتبر از حساب جاری پیدا می‌شود.',
+  })
+  @ApiResponse({ status: 201, description: 'requestId، کانال ارسال و مدت اعتبار challenge.' })
+  @ApiResponse({ status: 404, description: 'درخواست تأییدشده‌ای برای فعال‌سازی وجود ندارد.' })
+  @ApiResponse({ status: 409, description: 'مهلت فعال‌سازی تمام شده یا درخواست قابل فعال‌سازی نیست.' })
+  @ApiResponse({ status: 429, description: 'محدودیت نرخ درخواست OTP.' })
+  requestActivationOtp(
+    @GetUser('sub') userId: string,
+    @Body() dto?: RequestSellerContactOtpDto,
+  ) {
+    return this.service.requestActivationOtp(userId, dto?.channel);
+  }
+
   @Post('me/seller-activation/complete')
   @Roles(UserRole.USER, UserRole.CUSTOMER)
   @Throttle({ short: { limit: 3, ttl: 60000 } })

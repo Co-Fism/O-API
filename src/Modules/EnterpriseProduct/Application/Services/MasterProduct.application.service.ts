@@ -16,6 +16,7 @@ import { AdminLevel } from '../../../User/Domain/Enums/AdminLevel.enum.js';
 import { UserRole } from '../../../User/Domain/Enums/Role.enum.js';
 import { MasterProductDeletedEvent } from '../../Domain/Events/MasterProductDeleted.event.js';
 import { MasterProductException, MasterProductErrorReason } from '../../Domain/Exceptions/MasterProduct.exception.js';
+import { MasterProductTagApplicationService } from './MasterProductTag.application.service.js';
 
 export interface MasterProductActor {
     id: string;
@@ -35,6 +36,7 @@ export class MasterProductApplicationService {
         @Inject('IMasterProductRepository')
         private readonly repository: IMasterProductRepository,
         private readonly eventEmitter: EventEmitter2,
+        private readonly tagService: MasterProductTagApplicationService,
         @Optional()
         @Inject(MASTER_PRODUCT_DELETION_POLICY)
         private readonly deletionPolicy?: IMasterProductDeletionPolicy,
@@ -42,6 +44,7 @@ export class MasterProductApplicationService {
 
     async create(input: Omit<CreateMasterProductProps, 'createdBy'>, actor: MasterProductActor): Promise<MasterProduct> {
         this.assertCatalogManager(actor);
+        await this.tagService.assertActiveTagIds(input.tagIds ?? []);
         const creatorRole = actor.role === UserRole.DEVELOPER
             ? MasterProductCreatorRole.DEVELOPER
             : MasterProductCreatorRole.ADMIN;
@@ -106,6 +109,7 @@ export class MasterProductApplicationService {
             tagIds: input.tagIds ?? product.getTagIds(),
             expiresAt: input.expiresAt === undefined ? product.getExpiresAt() : input.expiresAt,
         };
+        await this.tagService.assertActiveTagIds(merged.tagIds ?? []);
         product.updateDetails(merged);
         await this.repository.save(product);
         this.publishEvents(product);

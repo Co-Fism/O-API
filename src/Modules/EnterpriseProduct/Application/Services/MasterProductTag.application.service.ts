@@ -65,7 +65,7 @@ export class MasterProductTagApplicationService {
 
     async update(id: string, input: { name?: string; slug?: string; description?: string; color?: string | null; group?: string; isActive?: boolean }, actor: MasterProductTagActor) {
         this.assertAccess(actor);
-        const update: Record<string, unknown> = { ...input };
+        const update: Partial<MasterProductTagSchema> = { ...input };
         if (input.name !== undefined) update.name = input.name.trim();
         if (input.slug !== undefined) update.slug = this.slugify(input.slug);
         if (input.group !== undefined) update.group = this.slugify(input.group);

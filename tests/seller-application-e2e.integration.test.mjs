@@ -149,7 +149,7 @@ async function uploadPdf(token, application, kind, filename = 'identity.pdf') {
   });
 }
 
-before(async () => {
+before({ timeout: 30_000 }, async () => {
   if (!enabled) return;
   assert.match(testDatabase, /(^|_)test($|_)/i, 'E2E suite refuses to run outside a clearly named test database');
   testStartedAt = new Date();
@@ -230,7 +230,7 @@ before(async () => {
   adminToken = signToken(adminId, 'ADMIN');
 });
 
-after(async () => {
+after({ timeout: 30_000 }, async () => {
   if (redis) await redis.del(...fixtureIds.flatMap(id => [
     'auth:token-version:' + id,
     'seller-application:contact-otp:rate:' + id,

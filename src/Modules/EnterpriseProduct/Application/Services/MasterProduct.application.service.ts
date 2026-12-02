@@ -1,4 +1,4 @@
-import { ForbiddenException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { MasterProduct } from '../../Domain/Entities/MasterProduct.entity.js';
 import {
@@ -67,6 +67,12 @@ export class MasterProductApplicationService {
 
     async findMany(query: MasterProductListQuery & { fields?: string[] }, actor: MasterProductActor) {
         this.assertCatalogManager(actor);
+        if (query.createdFrom && query.createdTo && query.createdFrom.getTime() > query.createdTo.getTime()) {
+            throw new BadRequestException('createdFrom must be earlier than or equal to createdTo');
+        }
+        if (query.sortBy === 'relevance' && !query.q?.trim()) {
+            throw new BadRequestException('sortBy=relevance requires a non-empty q search term');
+        }
         const result = await this.repository.findMany(query);
         return {
             ...result,

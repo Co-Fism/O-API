@@ -784,60 +784,110 @@ export class SellerApplicationService {
   async requestChanges(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
     const reviewer = await this.assertReviewer(actorId);
     const app = await this.model.findById(applicationId);
-    if (
-      !app
-    ) {
+    if (!app) {
       throw new NotFoundException('Seller application not found.');
     }
-    if (
-      ![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)
-    ) {
-      throw new ConflictException('Application cannot be returned for changes.');
-    }
+
     const actorType =
       reviewer.getRole().getValue() === UserRole.DEVELOPER
         ? SellerApplicationActorType.DEVELOPER
         : SellerApplicationActorType.ADMIN;
+    const reason = dto.reason?.trim() || 'Additional information required.';
     const aggregate = this.toDomain(app);
-    aggregate.requestChanges(actorId, actorType, dto.reason?.trim() ?? 'Additional information required.');
-    app.status = aggregate.getStatus();
-    app.decisionActorId = actorId;
-    app.decisionActorType = actorType;
-    app.decisionReason = dto.reason?.trim() ?? 'Additional information required.';
-    this.audit(app, 'CHANGES_REQUESTED', actorId, { reason: app.decisionReason });
-    await app.save();
-    return this.publicView(app);
+    aggregate.requestChanges(actorId, actorType, reason);
+
+    const now = new Date();
+    const updated = await this.model.findOneAndUpdate(
+      {
+        _id: applicationId,
+        status: {
+          $in: [
+            SellerApplicationStatus.PENDING_REVIEW,
+            SellerApplicationStatus.IN_REVIEW,
+          ],
+        },
+      },
+      {
+        $set: {
+          status: SellerApplicationStatus.CHANGES_REQUESTED,
+          decisionActorId: actorId,
+          decisionActorType: actorType,
+          decisionReason: reason,
+          reviewOwnerId: null,
+        },
+        $push: {
+          audit: {
+            action: 'CHANGES_REQUESTED',
+            actorId,
+            details: { reason },
+            at: now,
+          },
+        },
+      },
+      { new: true },
+    );
+
+    if (!updated) {
+      throw new ConflictException('Application state changed while the review decision was being recorded.');
+    }
+
+    return this.publicView(updated);
   }
 
   async approve(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
     const reviewer = await this.assertReviewer(actorId);
     const app = await this.model.findById(applicationId);
-    if (
-      !app
-    ) {
+    if (!app) {
       throw new NotFoundException('Seller application not found.');
     }
-    if (
-      ![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)
-    ) {
-      throw new ConflictException('Application cannot be approved.');
-    }
+
     const activationExpiry = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000);
     const actorType =
       reviewer.getRole().getValue() === UserRole.DEVELOPER
         ? SellerApplicationActorType.DEVELOPER
         : SellerApplicationActorType.ADMIN;
-    const aggregate = this.toDomain(app); aggregate.approve(actorId, actorType, activationExpiry, dto.reason?.trim() ?? null);
-    app.status = aggregate.getStatus();
-    app.activationApprovedBy = actorId;
-    app.activationExpiresAt = activationExpiry;
-    app.decisionActorId = actorId;
-    app.decisionActorType = actorType;
-    app.decisionReason = dto.reason?.trim() ?? null;
-    app.decidedAt = new Date();
-    this.audit(app, 'APPROVED_ACTIVATION_PENDING', actorId, { expiresAt: app.activationExpiresAt });
-    await app.save();
-    const applicant = await this.users.findById(UserId.createFromPlain(app.applicantUserId));
+    const reason = dto.reason?.trim() || null;
+    const aggregate = this.toDomain(app);
+    aggregate.approve(actorId, actorType, activationExpiry, reason);
+
+    const now = new Date();
+    const updated = await this.model.findOneAndUpdate(
+      {
+        _id: applicationId,
+        status: {
+          $in: [
+            SellerApplicationStatus.PENDING_REVIEW,
+            SellerApplicationStatus.IN_REVIEW,
+          ],
+        },
+      },
+      {
+        $set: {
+          status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+          activationApprovedBy: actorId,
+          activationExpiresAt: activationExpiry,
+          decisionActorId: actorId,
+          decisionActorType: actorType,
+          decisionReason: reason,
+          decidedAt: now,
+        },
+        $push: {
+          audit: {
+            action: 'APPROVED_ACTIVATION_PENDING',
+            actorId,
+            details: { expiresAt: activationExpiry },
+            at: now,
+          },
+        },
+      },
+      { new: true },
+    );
+
+    if (!updated) {
+      throw new ConflictException('Application state changed while approval was being recorded.');
+    }
+
+    const applicant = await this.users.findById(UserId.createFromPlain(updated.applicantUserId));
     const email = applicant?.getEmail()?.getValue();
     const phone = applicant?.getPhonenumber()?.getValue();
     if (email) {
@@ -852,55 +902,85 @@ export class SellerApplicationService {
         'Your seller application is approved. Sign in and complete activation within 15 days.',
       );
     }
-    return this.publicView(app);
+
+    return this.publicView(updated);
   }
 
   async reject(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
     const reviewer = await this.assertReviewer(actorId);
     const app = await this.model.findById(applicationId);
-    if (
-      !app
-    ) {
+    if (!app) {
       throw new NotFoundException('Seller application not found.');
     }
-    if (
-      ![
-        SellerApplicationStatus.PENDING_REVIEW,
-        SellerApplicationStatus.IN_REVIEW,
-        SellerApplicationStatus.CHANGES_REQUESTED,
-      ].includes(app.status)
-    ) {
-      throw new ConflictException('Application cannot be rejected.');
-    }
+
     const actorType =
       reviewer.getRole().getValue() === UserRole.DEVELOPER
         ? SellerApplicationActorType.DEVELOPER
         : SellerApplicationActorType.ADMIN;
-    const aggregate = this.toDomain(app); aggregate.reject(actorId, actorType, dto.reason?.trim() ?? 'Application rejected.');
-    app.status = aggregate.getStatus();
-    app.decisionActorId = actorId;
-    app.decisionActorType = actorType;
-    app.decisionReason = dto.reason?.trim() ?? 'Application rejected.';
-    app.decidedAt = new Date();
+    const reason = dto.reason?.trim() || 'Application rejected.';
+    const aggregate = this.toDomain(app);
+    aggregate.reject(actorId, actorType, reason);
+
     const removedDocuments = [...(app.documentRefs ?? [])];
+    const now = new Date();
+    const updated = await this.model.findOneAndUpdate(
+      {
+        _id: applicationId,
+        status: {
+          $in: [
+            SellerApplicationStatus.PENDING_REVIEW,
+            SellerApplicationStatus.IN_REVIEW,
+            SellerApplicationStatus.CHANGES_REQUESTED,
+          ],
+        },
+      },
+      {
+        $set: {
+          status: SellerApplicationStatus.REJECTED,
+          decisionActorId: actorId,
+          decisionActorType: actorType,
+          decisionReason: reason,
+          decidedAt: now,
+          documentRefs: [],
+          profile: {},
+          verifiedChannel: null,
+          verifiedContact: null,
+          reviewOwnerId: null,
+        },
+        $push: {
+          audit: {
+            action: 'REJECTED',
+            actorId,
+            details: {
+              reason,
+              submittedDocumentRefsCleared: true,
+              applicantProfileCleared: true,
+              verifiedContactCleared: true,
+            },
+            at: now,
+          },
+        },
+      },
+      { new: true },
+    );
 
-    // Keep the minimal application tombstone and decision audit so the unique
-    // applicant constraint remains enforceable, but erase applicant-supplied PII.
-    app.documentRefs = [];
-    app.profile = {};
-    app.verifiedChannel = null;
-    app.verifiedContact = null;
-    app.reviewOwnerId = null;
+    if (!updated) {
+      throw new ConflictException('Application state changed while rejection was being recorded.');
+    }
 
-    this.audit(app, 'REJECTED', actorId, {
-      reason: app.decisionReason,
-      submittedDocumentRefsCleared: true,
-      applicantProfileCleared: true,
-      verifiedContactCleared: true,
-    });
-    await app.save();
-    await Promise.all(removedDocuments.map(document => this.documentStorage.delete(document.storageKey)));
-    const applicant = await this.users.findById(UserId.createFromPlain(app.applicantUserId));
+    const cleanupResults = await Promise.allSettled(
+      removedDocuments.map((document) => this.documentStorage.delete(document.storageKey)),
+    );
+    const failedCleanupCount = cleanupResults.filter((result) => result.status === 'rejected').length;
+    if (failedCleanupCount > 0) {
+      // The application record no longer exposes these keys; surface the storage
+      // cleanup failure so operations can investigate orphaned encrypted files.
+      throw new ConflictException(
+        'The rejection was recorded and applicant data was cleared, but private document cleanup needs operational attention.',
+      );
+    }
+
+    const applicant = await this.users.findById(UserId.createFromPlain(updated.applicantUserId));
     const email = applicant?.getEmail()?.getValue();
     const phone = applicant?.getPhonenumber()?.getValue();
     if (email) {
@@ -915,7 +995,8 @@ export class SellerApplicationService {
         'Your seller application was rejected. Sign in to view the decision.',
       );
     }
-    return this.publicView(app);
+
+    return this.publicView(updated);
   }
 
   async activationStatus(userId: string) {

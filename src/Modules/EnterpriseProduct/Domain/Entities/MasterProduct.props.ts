@@ -22,6 +22,7 @@ export interface CreateMasterProductProps {
     series?: string | null;
     manufacturerPartNumber?: string | null;
     identifiers?: MasterProductIdentifierProps[];
+    tagIds?: string[];
     expiresAt?: Date | null;
     createdBy: MasterProductCreatorProps;
 }
@@ -35,6 +36,7 @@ export interface UpdateMasterProductDetailsProps {
     series?: string | null;
     manufacturerPartNumber?: string | null;
     identifiers?: MasterProductIdentifierProps[];
+    tagIds?: string[];
     expiresAt?: Date | null;
 }
 

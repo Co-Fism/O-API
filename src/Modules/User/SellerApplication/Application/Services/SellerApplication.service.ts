@@ -259,6 +259,27 @@ export class SellerApplicationService {
           'An application record already exists for this account.',
         );
       }
+
+      // Optimistic concurrency is expected under simultaneous draft saves.
+      // Identical writes are idempotent; conflicting writes return 409 rather
+      // than leaking a Mongoose VersionError as HTTP 500 or overwriting data.
+      if (error instanceof Error && error.name === 'VersionError' && !app.isNew) {
+        const latest = await this.model.findById(app._id);
+        const editableStatuses = [
+          SellerApplicationStatus.DRAFT,
+          SellerApplicationStatus.CONTACT_VERIFICATION_PENDING,
+          SellerApplicationStatus.CHANGES_REQUESTED,
+        ];
+        if (
+          latest &&
+          !latest.retentionCleanupQueued &&
+          editableStatuses.includes(latest.status) &&
+          isDeepStrictEqual(latest.toObject().profile ?? {}, app.toObject().profile ?? {})
+        ) {
+          return this.publicView(latest);
+        }
+        throw new ConflictException('Application was updated by another request. Reload and retry.');
+      }
       throw error;
     }
 

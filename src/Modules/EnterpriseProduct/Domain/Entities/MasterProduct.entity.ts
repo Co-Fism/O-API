@@ -175,7 +175,7 @@ class MasterProduct extends AggregateRoot {
     private static normalizeOptional(value: string | null | undefined, maxLength: number): string | null {
         const normalized = value?.trim() ?? '';
         if (!normalized) return null;
-        if (normalized.length > maxLength) throw new Error(`Master product field must not exceed ${maxLength} characters`);
+        if (normalized.length > maxLength) throw MasterProductException.ex(MasterProductErrorReason.FIELD_TOO_LONG);
         return normalized;
     }
 

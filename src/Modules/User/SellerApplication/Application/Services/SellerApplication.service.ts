@@ -1897,13 +1897,12 @@ export class SellerApplicationService {
     const now = new Date();
     const eventId = randomUUID();
     const updated = await this.model.findOneAndUpdate(
-      ({
-        _id: applicationId,
+      {
+        _id: app._id,
         status: SellerApplicationStatus.REJECTED,
-        decisionReason: app.decisionReason,
-        notificationOutbox: { $not: { $elemMatch: { type: 'REAPPLY_ALLOWED' } } },
+        __v: app.__v,
         retentionCleanupQueued: { $ne: true },
-      } as any),
+      },
       {
         $inc: { __v: 1 },
         $set: { retentionCleanupQueued: true },

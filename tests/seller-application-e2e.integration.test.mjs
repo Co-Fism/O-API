@@ -853,31 +853,38 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   await setupPromise;
   assert.ok(applicationId && contactOtpRequestId && contactOtpCode);
 
-  // Exercise the real Sharp normalization and content-hash duplicate replacement path.
+  // Replace the failed PDF scan with a clean PDF of the same document kind.
   clamavMode = 'clean';
+  const cleanBack = await uploadPdf(applicantToken, applicationId, 'IDENTITY_BACK', 'identity-back.pdf');
+  await expectStatus(cleanBack, 201);
+  const backResult = await cleanBack.json();
+  identityBackId = backResult.id;
+  assert.ok(identityBackId);
+
+  // Exercise the real Sharp normalization and content-hash duplicate replacement path.
   const jpeg = await sharp({
     create: { width: 96, height: 96, channels: 3, background: { r: 80, g: 120, b: 160 } },
   }).jpeg({ quality: 90 }).toBuffer();
   const firstImageUpload = await uploadImage(
-    applicantToken, applicationId, 'IDENTITY_BACK', 'identity-back.jpg', jpeg,
+    applicantToken, applicationId, 'IDENTITY_FRONT', 'identity-front.jpg', jpeg,
   );
   await expectStatus(firstImageUpload, 201);
   const firstImage = await firstImageUpload.json();
   assert.equal(firstImage.imageCount, 1);
 
   const duplicateImageUpload = await uploadImage(
-    applicantToken, applicationId, 'IDENTITY_BACK', 'renamed-duplicate.jpg', jpeg,
+    applicantToken, applicationId, 'IDENTITY_FRONT', 'renamed-duplicate.jpg', jpeg,
   );
   await expectStatus(duplicateImageUpload, 201);
   const duplicateImage = await duplicateImageUpload.json();
   assert.equal(duplicateImage.replacedDuplicate, true, 'same normalized image content must replace rather than duplicate');
   assert.equal(duplicateImage.id, firstImage.id, 'duplicate replacement must preserve the document identity');
   assert.equal(duplicateImage.imageCount, 1, 'duplicate image must not consume another image slot');
-  identityBackId = duplicateImage.id;
-  assert.ok(identityBackId);
+  const identityImageId = duplicateImage.id;
+  assert.ok(identityImageId);
 
   const applicantImageDownload = await request(
-    '/users/me/seller-applications/' + applicationId + '/documents/' + identityBackId,
+    '/users/me/seller-applications/' + applicationId + '/documents/' + identityImageId,
     { token: applicantToken },
   );
   assert.equal(applicantImageDownload.status, 200);
@@ -903,7 +910,7 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   const adminDownload = await request('/users/admin/seller-applications/' + applicationId + '/documents/' + identityFrontId, { token: adminToken });
   assert.equal(adminDownload.status, 200, 'assigned privileged reviewer must be able to access a submitted private document');
 
-  for (const documentId of [identityFrontId, identityBackId]) {
+  for (const documentId of [identityFrontId, identityImageId, identityBackId]) {
     const review = await request('/users/admin/seller-applications/' + applicationId + '/documents/' + documentId + '/review', {
       method: 'POST',
       token: adminToken,

@@ -36,7 +36,7 @@ Variants, seller profiles, offers, tagging, matching/approval queues, public API
 The module is registered in the root application and exposes authenticated REST endpoints:
 
 - `/master-products`: create, list/search, read by ID, partial update, lifecycle status change and guarded delete.
-- `/master-product-tags`: create, search/list, update/deactivate and delete unused tags.
+- `/master-product-tags`: create, search/list, update and reversible deactivation.
 
 All endpoints require an authenticated `ADMIN` or `DEVELOPER` role. Application-level authorization additionally rejects `ADMIN` accounts whose `adminLevel` is `TRAINEE`; other admin levels and developers can use the catalog. The access token now carries the administrator level, so administrators must sign in again to receive the new claim. Deletion retains the stricter HIGH_ACCESS/OWNER or DEVELOPER rule and remains fail-closed until the Products inventory deletion policy is connected.
 
@@ -56,7 +56,7 @@ The list response includes pagination metadata, applied filters and the availabl
 
 ### Tag model
 
-Tags are first-class reusable records backed by a `MasterProductTag` domain entity and a `MasterProductTagSlug` Value Object, persisted in `master_product_tags`, not arbitrary strings embedded in a product. Slugs support Unicode letters and numbers, including Persian names. Each tag has a unique normalized slug, display name, description, optional hex color, group, active flag, creator and timestamps. Products store tag IDs, allowing many-to-many reuse and fast tag filtering. Inactive tags cannot be newly assigned but remain readable on existing products. A tag in use cannot be hard-deleted; deactivate it instead. Tag list and product list queries have text and compound indexes for their supported access patterns.
+Tags are first-class reusable records backed by a `MasterProductTag` domain entity and a `MasterProductTagSlug` Value Object, persisted in `master_product_tags`, not arbitrary strings embedded in a product. Slugs support Unicode letters and numbers, including Persian names. Each tag has a unique normalized slug, display name, description, optional hex color, group, active flag, creator and timestamps. Products store tag IDs, allowing many-to-many reuse and fast tag filtering. Inactive tags cannot be newly assigned but remain readable on existing products. The tag DELETE endpoint performs reversible deactivation rather than hard deletion, preventing dangling references and preserving historical catalog metadata. Tag list and product list queries have text and compound indexes for their supported access patterns.
 
 ### Index strategy
 

@@ -82,7 +82,7 @@ function assertFieldsAllowedForBusinessType(value: Record<string, unknown>, type
 }
 const isNonEmptyString = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
 function assertOptionalString(value: Record<string, unknown>, key: string, max = 500): void {
-  if (value[key] !== undefined && value[key] !== null &&
+  if (value[key] !== undefined &&
       (typeof value[key] !== 'string' || (value[key] as string).length > max)) {
     throw new Error(`Profile field "${key}" must be a string no longer than ${max} characters.`);
   }

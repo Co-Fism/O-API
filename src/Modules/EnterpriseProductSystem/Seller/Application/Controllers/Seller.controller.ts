@@ -12,10 +12,12 @@ import {
   SellerStatus, SellerVerificationStatus,
 } from '../../Domain/Enums/SellerStatus.enum.js';
 import { SellerApplicationService } from '../Services/Seller.application.service.js';
-import type {
-  CreateSellerInput, SellerActor, UpdateSellerInput,
-} from '../Services/Seller.application.service.js';
+import type { SellerActor } from '../Services/Seller.application.service.js';
 import { AssignSellerTagDto } from '../Dtos/AssignSellerTag.dto.js';
+import { CreateSellerDto } from '../Dtos/CreateSeller.dto.js';
+import { UpdateSellerDto } from '../Dtos/UpdateSeller.dto.js';
+import { UpdateSellerStatusDto } from '../Dtos/UpdateSellerStatus.dto.js';
+import { UpdateSellerVerificationDto } from '../Dtos/UpdateSellerVerification.dto.js';
 import { SellerListQueryDto } from '../Dtos/SellerListQuery.dto.js';
 
 interface AuthenticatedSellerUser {
@@ -45,10 +47,11 @@ export class SellerController {
   }
 
   @Post()
+  @ApiOperation({ summary: 'Create a storefront for the authenticated user' })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SELLER, UserRole.ADMIN, UserRole.DEVELOPER)
-  create(@Body() input: CreateSellerInput, @GetUser() user: AuthenticatedSellerUser) {
+  create(@Body() input: CreateSellerDto, @GetUser() user: AuthenticatedSellerUser) {
     return this.sellerService.create(input, this.toActor(user));
   }
 
@@ -82,7 +85,7 @@ export class SellerController {
   @Roles(UserRole.SELLER, UserRole.ADMIN, UserRole.DEVELOPER)
   update(
     @Param('sellerId') sellerId: string,
-    @Body() input: UpdateSellerInput,
+    @Body() input: UpdateSellerDto,
     @GetUser() user: AuthenticatedSellerUser,
   ) {
     return this.sellerService.update(sellerId, input, this.toActor(user));
@@ -94,10 +97,10 @@ export class SellerController {
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT)
   updateStatus(
     @Param('sellerId') sellerId: string,
-    @Body('status') status: SellerStatus,
+    @Body() input: UpdateSellerStatusDto,
     @GetUser() user: AuthenticatedSellerUser,
   ) {
-    return this.sellerService.status(sellerId, status, this.toActor(user));
+    return this.sellerService.status(sellerId, input.status, this.toActor(user));
   }
 
   @Post(':sellerId/tags')
@@ -130,10 +133,10 @@ export class SellerController {
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT)
   updateVerification(
     @Param('sellerId') sellerId: string,
-    @Body('status') status: SellerVerificationStatus,
+    @Body() input: UpdateSellerVerificationDto,
     @GetUser() user: AuthenticatedSellerUser,
   ) {
-    return this.sellerService.verification(sellerId, status, this.toActor(user));
+    return this.sellerService.verification(sellerId, input.status, this.toActor(user));
   }
 
   private toActor(user: AuthenticatedSellerUser): SellerActor {

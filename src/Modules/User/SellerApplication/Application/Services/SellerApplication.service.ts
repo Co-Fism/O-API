@@ -145,7 +145,7 @@ export class SellerApplicationService {
     if (!value || typeof value !== 'object') return value;
     const result: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      if (/password|secret|token|otp|storagekey|national.?id|phone|email/i.test(key)) continue;
+      if (/password|secret|token|otp|storagekey|content.?hash|national.?id|phone|email/i.test(key)) continue;
       result[key] = this.sanitizeAuditDetails(entry);
     }
     return result;
@@ -1533,15 +1533,23 @@ export class SellerApplicationService {
     }
     await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_APPLICATION_DETAIL);
     const safeLimit = Math.min(500, Math.max(1, Number(limit) || 200));
-    const accessHistory = await this.accessAuditModel.find({ applicationId }).sort({ occurredAt: -1 }).limit(safeLimit).lean();
+    const [accessHistory, accessHistoryTotal] = await Promise.all([
+      this.accessAuditModel.find({ applicationId }).sort({ occurredAt: -1 }).limit(safeLimit).lean(),
+      this.accessAuditModel.countDocuments({ applicationId }),
+    ]);
+    const auditEvents = app.audit ?? [];
     return {
       applicationId,
-      events: (app.audit ?? []).slice(-safeLimit).reverse().map((event: any) => ({
+      totalEvents: auditEvents.length,
+      eventsTruncated: auditEvents.length > safeLimit,
+      events: auditEvents.slice(-safeLimit).reverse().map((event: any) => ({
         action: event.action,
         actorId: event.actorId,
         at: event.at,
         details: this.sanitizeAuditDetails(event.details ?? {}),
       })),
+      sensitiveAccessTotal: accessHistoryTotal,
+      sensitiveAccessTruncated: accessHistoryTotal > accessHistory.length,
       sensitiveAccess: accessHistory,
       systemJobs: {
         notifications: (app.notificationOutbox ?? []).map((event: any) => ({

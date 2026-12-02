@@ -1229,10 +1229,10 @@ export class SellerApplicationService {
 
   private async assertReviewer(actorId: string) {
     const actor = await this.users.findById(UserId.createFromPlain(actorId));
-    if (
-      !actor
-    ) {
-      throw new ForbiddenException();
+    if (!actor) throw new ForbiddenException();
+    const activeAccount = await this.userModel.findById(actorId).select({ status: 1 }).lean();
+    if (!activeAccount || activeAccount.status !== UserStatus.ACTIVE) {
+      throw new ForbiddenException('Reviewer account must be ACTIVE.');
     }
     const role = actor.getRole().getValue();
     const isDeveloper = role === UserRole.DEVELOPER;

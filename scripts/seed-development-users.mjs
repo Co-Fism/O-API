@@ -16,7 +16,7 @@ if (!mongoUri) {
 }
 if (!plainPassword || plainPassword.length < 12 ||
     !/[a-z]/.test(plainPassword) || !/[A-Z]/.test(plainPassword) ||
-    !/\\d/.test(plainPassword) || !/[!@#$%^&*()_+\\-=\\[\\]{}|;:,.<>?]/.test(plainPassword)) {
+    !/[0-9]/.test(plainPassword) || !/[^A-Za-z0-9]/.test(plainPassword)) {
     throw new Error('[dev-seed] Set DEV_SEED_PASSWORD to a 12+ character password containing upper/lowercase letters, a number, and a symbol.');
 }
 

@@ -173,7 +173,7 @@ export class SellerApplicationService {
     if (dto.profile) {
       const partialProfile = validateSellerApplicationDraft(dto.profile);
       const aggregate = this.toDomain(app);
-      aggregate.updateProfile(partialProfile);
+      aggregate.updateProfile(partialProfile as Record<string, unknown>);
       app.profile = aggregate.getProfile();
     }
 
@@ -760,7 +760,7 @@ export class SellerApplicationService {
     if (dto.profile) {
       const partialProfile = validateSellerApplicationDraft(dto.profile);
       const aggregate = this.toDomain(app);
-      aggregate.updateProfile(partialProfile);
+      aggregate.updateProfile(partialProfile as Record<string, unknown>);
       app.profile = aggregate.getProfile();
     }
     app.revision += 1;

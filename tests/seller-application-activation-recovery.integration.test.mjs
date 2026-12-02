@@ -63,6 +63,8 @@ test('Seller activation saga recovers safely after a process crash using MongoDB
 
     const activeRecord = await Model.findOne({ applicantUserId: ids.active });
     const activeLockKey = 'seller-activation:lock:' + activeRecord.id;
+    const activeRecord = await Model.findOne({ applicantUserId: ids.active });
+    activeLockKey = 'seller-activation:lock:' + activeRecord.id;
     await redis.set(activeLockKey, 'live-owner', 'EX', 120, 'NX');
 
     await t.test('promoted account is reconciled to COMPLETED after crash', async () => {
@@ -100,7 +102,7 @@ test('Seller activation saga recovers safely after a process crash using MongoDB
       assert.equal(after.__v, version);
     });
   } finally {
-    await redis.del('seller-activation:lock:' + activeRecordId(Model, ids.active)).catch(() => undefined);
+    if (activeLockKey) await redis.del(activeLockKey).catch(() => undefined);
     await Model.deleteMany({ applicantUserId: { $in: Object.values(ids) } });
     await mongoose.deleteModel(modelName);
     await redis.quit();
@@ -108,7 +110,3 @@ test('Seller activation saga recovers safely after a process crash using MongoDB
   }
 });
 
-async function activeRecordId(Model, applicantUserId) {
-  const record = await Model.findOne({ applicantUserId });
-  return record?.id ?? 'missing';
-}

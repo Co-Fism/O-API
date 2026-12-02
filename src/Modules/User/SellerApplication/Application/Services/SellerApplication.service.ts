@@ -98,6 +98,11 @@ export class SellerApplicationService {
   }
 
   private async getOwned(applicationId: string, userId: string) {
+    // Reject malformed identifiers before Mongoose casts them. Besides returning
+    // a stable 404, this prevents attacker-controlled cast failures reaching logs.
+    if (!isValidObjectId(applicationId)) {
+      throw new NotFoundException('Seller application not found.');
+    }
     const app = await this.model.findOne({ _id: applicationId, applicantUserId: userId });
     if (
       !app
@@ -314,6 +319,11 @@ export class SellerApplicationService {
   }
 
   async uploadDocument(userId: string, applicationId: string, file: Express.Multer.File, documentKind: SellerDocumentKind) {
+    // Authorize ownership before touching a shared application-scoped lock.
+    // Otherwise an authenticated user could briefly contend for another
+    // applicant's lock using a guessed applicationId (cross-tenant DoS).
+    await this.getApplicant(userId);
+    await this.getOwned(applicationId, userId);
     const lockKey = 'seller-application:mutation:' + applicationId;
     const lockToken = randomUUID();
     const acquired = await this.redis.set(lockKey, lockToken, 'EX', 120, 'NX');

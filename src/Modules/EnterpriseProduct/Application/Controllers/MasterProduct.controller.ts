@@ -35,8 +35,8 @@ export class MasterProductController {
     findMany(@Query() query: MasterProductListQueryDto, @GetUser() user: any) {
         return this.service.findMany({
             ...query,
-            createdFrom: query.createdFrom ? new Date(query.createdFrom) : undefined,
-            createdTo: query.createdTo ? new Date(query.createdTo) : undefined,
+            ...(query.createdFrom ? { createdFrom: new Date(query.createdFrom) } : {}),
+            ...(query.createdTo ? { createdTo: new Date(query.createdTo) } : {}),
         }, this.actor(user));
     }
 
@@ -51,7 +51,7 @@ export class MasterProductController {
     update(@Param('id') id: string, @Body() dto: UpdateMasterProductDto, @GetUser() user: any) {
         return this.service.update(id, {
             ...dto,
-            expiresAt: dto.expiresAt === undefined ? undefined : dto.expiresAt ? new Date(dto.expiresAt) : null,
+            ...(dto.expiresAt === undefined ? {} : { expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null }),
         }, this.actor(user));
     }
 

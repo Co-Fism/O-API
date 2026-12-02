@@ -124,6 +124,23 @@ export class SellerApplicationService {
     return this.publicView(app);
   }
 
+  async getMyApplication(userId: string, applicationId: string) {
+    const app = await this.getOwned(applicationId, userId);
+    return this.publicView(app);
+  }
+
+  async updateDraft(userId: string, applicationId: string, dto: SaveSellerApplicationDto) {
+    await this.getApplicant(userId);
+    const app = await this.getOwned(applicationId, userId);
+    if (![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CHANGES_REQUESTED, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING].includes(app.status)) throw new ConflictException('Application cannot be edited in its current state.');
+    if (dto.profile) app.profile = { ...(app.profile ?? {}), ...dto.profile };
+    if (dto.documentRefs) app.documentRefs = [...new Set([...(app.documentRefs ?? []), ...dto.documentRefs])];
+    app.revision += 1;
+    this.audit(app, 'DRAFT_UPDATED', userId, { revision: app.revision });
+    await app.save();
+    return this.publicView(app);
+  }
+
   async myApplications(userId: string) {
     await this.getApplicant(userId);
     const apps = await this.model.find({ applicantUserId: userId }).sort({ createdAt: -1 }).limit(50);

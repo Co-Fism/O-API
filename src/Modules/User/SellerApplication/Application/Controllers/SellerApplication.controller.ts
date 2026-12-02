@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Param, ParseIntPipe, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Inject, Param, ParseIntPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../../../../Shared/Guards/JwtAuth.guard.js';
@@ -22,6 +22,14 @@ export class SellerApplicationController {
   @Throttle({ short: { limit: 5, ttl: 60000 } })
   @ApiOperation({ summary: 'Create or update a seller application draft' })
   saveDraft(@GetUser('sub') userId: string, @Body() dto: SaveSellerApplicationDto) { return this.service.saveDraft(userId, dto); }
+
+  @Get('me/seller-applications/:applicationId')
+  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  getMyApplication(@GetUser('sub') userId: string, @Param('applicationId') id: string) { return this.service.getMyApplication(userId, id); }
+
+  @Patch('me/seller-applications/:applicationId')
+  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  updateDraft(@GetUser('sub') userId: string, @Param('applicationId') id: string, @Body() dto: SaveSellerApplicationDto) { return this.service.updateDraft(userId, id, dto); }
 
   @Get('me/seller-applications')
   @Roles(UserRole.USER, UserRole.CUSTOMER)

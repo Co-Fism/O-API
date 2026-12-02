@@ -42,7 +42,7 @@ export class MasterProductApplicationService {
         private readonly deletionPolicy?: IMasterProductDeletionPolicy,
     ) {}
 
-    async create(input: Omit<CreateMasterProductProps, 'createdBy'>, actor: MasterProductActor): Promise<MasterProduct> {
+    async create(input: Omit<CreateMasterProductProps, 'createdBy'>, actor: MasterProductActor): Promise<Record<string, unknown>> {
         this.assertCatalogManager(actor);
         await this.tagService.assertActiveTagIds(input.tagIds ?? []);
         const creatorRole = actor.role === UserRole.DEVELOPER
@@ -51,7 +51,7 @@ export class MasterProductApplicationService {
         const product = MasterProduct.create({ ...input, createdBy: { actorId: actor.id, role: creatorRole } });
         await this.repository.save(product);
         this.publishEvents(product);
-        return product;
+        return this.toResponse(product);
     }
 
     async findById(id: string): Promise<MasterProduct> {
@@ -93,7 +93,7 @@ export class MasterProductApplicationService {
         id: string,
         input: Partial<UpdateMasterProductDetailsProps>,
         actor: MasterProductActor,
-    ): Promise<MasterProduct> {
+    ): Promise<Record<string, unknown>> {
         this.assertCatalogManager(actor);
         const product = await this.findById(id);
         const merged: UpdateMasterProductDetailsProps = {
@@ -113,10 +113,10 @@ export class MasterProductApplicationService {
         product.updateDetails(merged);
         await this.repository.save(product);
         this.publishEvents(product);
-        return product;
+        return this.toResponse(product);
     }
 
-    async changeStatus(id: string, status: MasterProductStatus, actor: MasterProductActor): Promise<MasterProduct> {
+    async changeStatus(id: string, status: MasterProductStatus, actor: MasterProductActor): Promise<Record<string, unknown>> {
         this.assertCatalogManager(actor);
         const product = await this.findById(id);
         switch (status) {
@@ -137,7 +137,7 @@ export class MasterProductApplicationService {
         }
         await this.repository.save(product);
         this.publishEvents(product);
-        return product;
+        return this.toResponse(product);
     }
 
     async synchronizeInventoryStatus(id: string, aggregateStock: number): Promise<MasterProduct> {

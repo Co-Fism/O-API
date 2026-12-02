@@ -2430,7 +2430,15 @@ export class SellerApplicationService {
           );
         }
       }
-      if (changed) await app.save();
+      if (changed) {
+        try {
+          await app.save();
+        } catch (error) {
+          // A concurrent outbox update increments __v; the next scheduled
+          // scan safely retries these still-quarantined documents.
+          if ((error as any)?.name !== 'VersionError') throw error;
+        }
+      }
     }
   }
 

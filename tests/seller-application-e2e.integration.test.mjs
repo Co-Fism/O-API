@@ -263,10 +263,16 @@ async function cleanup() {
     const apps = await applicationModel.find({ applicantUserId: { $in: fixtureIds } }).select({ _id: 1 }).lean();
     const appIds = apps.map(item => String(item._id));
     await applicationModel.deleteMany({ applicantUserId: { $in: fixtureIds } });
-    if (appIds.length && auditModel) await auditModel.deleteMany({ applicationId: { $in: appIds } });
+    if (auditModel) {
+      await auditModel.deleteMany({
+        $or: [
+          ...(appIds.length ? [{ applicationId: { $in: appIds } }] : []),
+          { actorId: { $in: fixtureIds } },
+        ],
+      });
+    }
   }
   if (userModel && fixtureIds.length) await userModel.deleteMany({ _id: { $in: fixtureIds } });
-  if (auditModel && testStartedAt) await auditModel.deleteMany({ occurredAt: { $gte: testStartedAt } });
   if (app) await app.close();
   // RedisModule owns a raw ioredis client and does not register a shutdown hook.
   if (redis) await redis.quit().catch(() => undefined);

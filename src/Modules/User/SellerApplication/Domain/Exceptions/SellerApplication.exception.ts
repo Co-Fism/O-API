@@ -11,6 +11,7 @@ export enum SellerApplicationErrorReason {
   ACTOR_REQUIRED = 'actor-required',
   REASON_REQUIRED = 'reason-required',
   DOCUMENT_INVALID = 'document-invalid',
+  DOCUMENT_REQUIRED = 'document-required',
   DOCUMENT_LIMIT_EXCEEDED = 'document-limit-exceeded',
   DOCUMENT_NOT_FOUND = 'document-not-found',
   CONTACT_PROOF_REQUIRED = 'contact-proof-required',

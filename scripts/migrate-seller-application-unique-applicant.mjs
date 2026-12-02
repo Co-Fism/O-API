@@ -70,6 +70,8 @@ try {
           $max: [
             { $ifNull: ['$lastActivityAt', { $ifNull: ['$updatedAt', '$createdAt'] }] },
             { $ifNull: ['$decidedAt', '$createdAt'] },
+            { $ifNull: ['$reviewCompletedAt', '$createdAt'] },
+            { $ifNull: ['$reviewAssignedAt', '$createdAt'] },
             { $ifNull: ['$submittedAt', '$createdAt'] },
           ],
         },

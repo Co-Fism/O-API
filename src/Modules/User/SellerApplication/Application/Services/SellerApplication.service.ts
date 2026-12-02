@@ -852,6 +852,7 @@ export class SellerApplicationService {
     const applicantIds = matchingUserIds.map((id) => id.toString());
     const alternatives: Record<string, unknown>[] = [
       { 'profile.nationalId': matcher },
+      { 'profile.representativeNationalId': matcher },
       { 'profile.legalName': matcher },
       { 'profile.storefrontName': matcher },
       { 'profile.registrationNumber': matcher },
@@ -921,7 +922,7 @@ export class SellerApplicationService {
       const applicant = applicantsById.get(application.applicantUserId);
       const profile = application.profile ?? {};
       const legalName = typeof profile.legalName === 'string' ? profile.legalName : null;
-      const nationalId = typeof profile.nationalId === 'string' ? profile.nationalId : null;
+      const nationalId = typeof profile.nationalId === 'string' ? profile.nationalId : typeof profile.representativeNationalId === 'string' ? profile.representativeNationalId : null;
 
       return {
         applicationId: application.id,

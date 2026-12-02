@@ -81,7 +81,7 @@ export class SellerApplicationController {
   }
 
   @Get('me/seller-activation')
-  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @Roles(UserRole.USER, UserRole.CUSTOMER, UserRole.SELLER)
   @ApiOperation({ summary: 'وضعیت فعال‌سازی فروشندگی من', description: 'وضعیت مرحله سوم را نمایش می‌دهد. تأیید مدیر به‌تنهایی نقش کاربر را تغییر نمی‌دهد؛ فعال‌سازی باید حداکثر طی ۱۵ روز تکمیل شود.' })
   @ApiResponse({ status: 200, description: 'وضعیت، زمان انقضا و زمان تأیید؛ یا NOT_AVAILABLE.' })
   activationStatus(@GetUser('sub') userId: string) {

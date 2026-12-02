@@ -74,6 +74,7 @@ export class MasterProductRepository implements IMasterProductRepository {
     }
 
     private escapeRegex(value: string): string {
-        return value.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&');
+        const special = new Set(['.', '*', '+', '?', '^', '$', '{', '}', '(', ')', '|', '[', ']', '\\']);
+        return [...value].map((character) => special.has(character) ? '\\' + character : character).join('');
     }
 }

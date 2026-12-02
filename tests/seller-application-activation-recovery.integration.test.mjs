@@ -65,7 +65,8 @@ test('Seller activation saga recovers safely after a process crash using MongoDB
     const activeRecord = await Model.findOne({ applicantUserId: ids.active });
     assert.ok(activeRecord, 'active-lock fixture must exist before acquiring its lease');
     activeLockKey = 'seller-activation:lock:' + activeRecord.id;
-    await redis.set(activeLockKey, 'live-owner', 'EX', 120, 'NX');
+    const lockResult = await redis.set(activeLockKey, 'live-owner', 'EX', 120, 'NX');
+    assert.equal(lockResult, 'OK', 'test must hold a real Redis lease for the active-activation fixture');
 
     await t.test('promoted account is reconciled to COMPLETED after crash', async () => {
       await service.reconcileStaleActivations();

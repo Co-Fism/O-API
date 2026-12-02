@@ -5,7 +5,9 @@ This module introduces the channel-agnostic canonical **Master Product** identit
 ## Domain model
 
 - Canonical identity: title, category, brand, model, series and manufacturer part number (MPN).
-- Optional external identifiers: GTIN, EAN, UPC, ISBN, brand SKU and other issuer-scoped identifiers. They are optional because not every product category has a globally assigned barcode.
+- Optional external identifiers: GTIN, EAN, UPC, ISBN, brand SKU and other issuer-scoped identifiers. Their type is represented by `MasterProductIdentifierType` enum; each identifier is an immutable `MasterProductIdentifier` Value Object that owns normalization, validation and equality.
+- Creator identity is an immutable `MasterProductCreator` Value Object. Creator roles are represented by `MasterProductCreatorRole` enum; no string-literal union types are used for these domain concepts.
+- Composite domain values are exposed as Value Objects from the aggregate and converted to primitive persistence shapes only inside the mapper.
 - Master lifecycle: ACTIVE, OUT_OF_STOCK, EXPIRED, DISCONTINUED and ARCHIVED.
 - **OUT_OF_STOCK is an inventory-derived status, not a manually editable lifecycle state.** The core Products domain calculates aggregate stock across all linked seller products and calls the Master Product inventory synchronization operation. Zero aggregate stock sets OUT_OF_STOCK; positive stock restores ACTIVE unless the product is EXPIRED, DISCONTINUED or ARCHIVED. Master Product never calculates or mutates seller stock itself.
 - Expiration is represented by `expiresAt`; lifecycle transitions are explicit domain operations.

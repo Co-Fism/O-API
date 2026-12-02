@@ -1,4 +1,5 @@
 import { ForbiddenException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { MasterProduct } from '../../Domain/Entities/MasterProduct.entity.js';
 import {
     CreateMasterProductProps,
@@ -10,6 +11,8 @@ import { MasterProductStatus } from '../../Domain/Enums/MasterProductStatus.enum
 import { IMasterProductDeletionPolicy, MASTER_PRODUCT_DELETION_POLICY } from '../Ports/MasterProductDeletionPolicy.interface.js';
 import { AdminLevel } from '../../../User/Domain/Enums/AdminLevel.enum.js';
 import { UserRole } from '../../../User/Domain/Enums/Role.enum.js';
+import { MasterProductDeletedEvent } from '../../Domain/Events/MasterProductDeleted.event.js';
+import { MasterProductException, MasterProductErrorReason } from '../../Domain/Exceptions/MasterProduct.exception.js';
 
 export interface MasterProductActor {
     id: string;
@@ -22,6 +25,7 @@ export class MasterProductApplicationService {
     constructor(
         @Inject('IMasterProductRepository')
         private readonly repository: IMasterProductRepository,
+        private readonly eventEmitter: EventEmitter2,
         @Optional()
         @Inject(MASTER_PRODUCT_DELETION_POLICY)
         private readonly deletionPolicy?: IMasterProductDeletionPolicy,
@@ -32,6 +36,7 @@ export class MasterProductApplicationService {
         const creatorRole: MasterProductCreatorRole = actor.role === UserRole.DEVELOPER ? 'DEVELOPER' : 'ADMIN';
         const product = MasterProduct.create({ ...input, createdBy: { actorId: actor.id, role: creatorRole } });
         await this.repository.save(product);
+        this.publishEvents(product);
         return product;
     }
 
@@ -50,6 +55,7 @@ export class MasterProductApplicationService {
         const product = await this.findById(id);
         product.updateDetails(input);
         await this.repository.save(product);
+        this.publishEvents(product);
         return product;
     }
 
@@ -69,8 +75,19 @@ export class MasterProductApplicationService {
             case MasterProductStatus.ARCHIVED:
                 product.archive();
                 break;
+            case MasterProductStatus.OUT_OF_STOCK:
+                throw MasterProductException.ex(MasterProductErrorReason.STATUS_MANAGED_BY_INVENTORY);
         }
         await this.repository.save(product);
+        this.publishEvents(product);
+        return product;
+    }
+
+    async synchronizeInventoryStatus(id: string, aggregateStock: number): Promise<MasterProduct> {
+        const product = await this.findById(id);
+        product.synchronizeInventoryStatus(aggregateStock);
+        await this.repository.save(product);
+        this.publishEvents(product);
         return product;
     }
 
@@ -82,6 +99,14 @@ export class MasterProductApplicationService {
         await this.findById(id);
         await this.deletionPolicy.assertCanDeleteMasterProduct(id);
         await this.repository.deleteById(id);
+        this.eventEmitter.emit(MasterProductDeletedEvent.name, new MasterProductDeletedEvent(id));
+    }
+
+    private publishEvents(product: MasterProduct): void {
+        for (const event of product.getDomainEvents()) {
+            this.eventEmitter.emit(event.constructor.name, event);
+        }
+        product.clearEvents();
     }
 
     private assertCatalogManager(actor: MasterProductActor): void {

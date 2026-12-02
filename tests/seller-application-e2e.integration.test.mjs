@@ -145,13 +145,20 @@ async function startSmtpStub() {
     let authStep = '';
     let message = '';
     socket.write('220 e2e-smtp.local ESMTP ready\r\n');
+    socket.on('error', () => undefined);
 
     socket.on('data', chunk => {
       buffer += chunk.toString('utf8');
       while (true) {
         if (dataMode) {
           const terminator = buffer.indexOf('\r\n.\r\n');
-          if (terminator < 0) return;
+          if (terminator < 0) {
+            if (buffer.length > 4) {
+              message += buffer.slice(0, -4);
+              buffer = buffer.slice(-4);
+            }
+            return;
+          }
           message += buffer.slice(0, terminator);
           buffer = buffer.slice(terminator + 5);
           dataMode = false;

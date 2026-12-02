@@ -41,6 +41,8 @@ let sellerId;
 let adminId;
 let adminToken;
 let capturedOtpCodes = [];
+let notificationProvider;
+let wrappedSendEmail;
 let contactOtpRequestId;
 let contactOtpCode;
 let identityFrontId;
@@ -226,13 +228,14 @@ async function setup() {
   sellerId = await createUser('SELLER', 'Seller');
   adminId = await createUser('ADMIN', 'Reviewer', 'OWNER');
   const notificationService = app.get(NotificationService, { strict: false });
-  const provider = notificationService.provider;
-  const originalSendEmail = provider.sendEmail.bind(provider);
-  provider.sendEmail = async (to, subject, body) => {
+  notificationProvider = notificationService.provider;
+  const originalSendEmail = notificationProvider.sendEmail.bind(notificationProvider);
+  wrappedSendEmail = async (to, subject, body) => {
     const match = typeof body === 'string' ? body.match(/code is: (\d{6})/i) : null;
     if (match) capturedOtpCodes.push(match[1]);
     return originalSendEmail(to, subject, body);
   };
+  notificationProvider.sendEmail = wrappedSendEmail;
   applicantToken = signToken(applicantId, 'USER');
   otherApplicantToken = signToken(otherApplicantId, 'USER');
   sellerToken = signToken(sellerId, 'SELLER');
@@ -419,6 +422,20 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   assert.equal((await redis.ping()), 'PONG');
   assert.equal((await mongoConnection.db.admin().ping()).ok, 1);
 
+  // Disconnect the real Redis client used by Nest. Upload admission must fail
+  // closed before Multer buffers the multipart body, then recover after reconnect.
+  const previousOfflineQueue = redis.options.enableOfflineQueue;
+  redis.options.enableOfflineQueue = false;
+  redis.disconnect();
+  try {
+    const redisOutageUpload = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT', 'redis-outage.pdf');
+    assert.equal(redisOutageUpload.status, 503, 'Redis outage must reject uploads before Multer buffers the file');
+  } finally {
+    if (redis.status === 'end') await redis.connect();
+    redis.options.enableOfflineQueue = previousOfflineQueue;
+  }
+  assert.equal(await redis.ping(), 'PONG', 'Redis client must recover after connectivity is restored');
+
   clamavMode = 'clean';
   const cleanUpload = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT');
   await expectStatus(cleanUpload, 201);
@@ -434,6 +451,17 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   assert.equal(download.headers.get('cache-control'), 'private, no-store');
   assert.equal((await download.arrayBuffer()).byteLength > 0, true);
 
+  const crossOwnerDownload = await request('/users/me/seller-applications/' + applicationId + '/documents/' + identityFrontId, { token: otherApplicantToken });
+  assert.equal(crossOwnerDownload.status, 404, 'another applicant must not download a private document');
+  const crossOwnerDelete = await request('/users/me/seller-applications/' + applicationId + '/documents/' + identityFrontId, {
+    method: 'DELETE',
+    token: otherApplicantToken,
+  });
+  assert.equal(crossOwnerDelete.status, 404, 'another applicant must not delete a private document');
+
+  const privilegedDownload = await request('/users/admin/seller-applications/' + applicationId + '/documents/' + identityFrontId, { token: adminToken });
+  assert.equal(privilegedDownload.status, 200, 'authorized reviewer must be able to access the private document');
+
   clamavMode = 'infected';
   const infectedUpload = await uploadPdf(applicantToken, applicationId, 'IDENTITY_BACK', 'infected.pdf');
   assert.equal(infectedUpload.status, 400, 'ClamAV malware verdict must reject the document');
@@ -443,6 +471,23 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   assert.equal(interruptedScan.status, 503, 'scanner connection loss must fail closed');
 
   clamavMode = 'clean';
+  const otpKeysBeforeFailure = (await redis.keys('seller-application:otp:*')).sort();
+  const originalProviderSendEmail = notificationProvider.sendEmail;
+  notificationProvider.sendEmail = async () => { throw new Error('injected notification provider outage'); };
+  try {
+    const failedNotification = await request('/users/me/seller-applications/' + applicationId + '/contact-otp', {
+      method: 'POST',
+      token: applicantToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channel: 'EMAIL' }),
+    });
+    assert.equal(failedNotification.status, 500, 'strict OTP notification failure must be surfaced, not reported as sent');
+  } finally {
+    notificationProvider.sendEmail = wrappedSendEmail ?? originalProviderSendEmail;
+  }
+  const otpKeysAfterFailure = (await redis.keys('seller-application:otp:*')).sort();
+  assert.deepEqual(otpKeysAfterFailure, otpKeysBeforeFailure, 'failed notification must invalidate its Redis OTP challenge');
+
   const otpRequest = await request('/users/me/seller-applications/' + applicationId + '/contact-otp', {
     method: 'POST',
     token: applicantToken,

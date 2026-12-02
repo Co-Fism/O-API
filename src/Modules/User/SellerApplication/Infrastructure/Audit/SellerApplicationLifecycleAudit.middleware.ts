@@ -1,0 +1,65 @@
+import { Injectable, NestMiddleware } from '@nestjs/common';
+import type { NextFunction, Request, Response } from 'express';
+import { randomUUID } from 'node:crypto';
+import { SellerApplicationLifecycleAuditService } from './SellerApplicationLifecycleAudit.service.js';
+
+type AuthenticatedRequest = Request & {
+  user?: { sub?: string; id?: string; role?: string; roles?: string[] };
+  id?: string;
+  route?: { path?: string };
+  params: Record<string, string>;
+};
+
+@Injectable()
+export class SellerApplicationLifecycleAuditMiddleware implements NestMiddleware {
+  constructor(private readonly audit: SellerApplicationLifecycleAuditService) {}
+
+  use(request: AuthenticatedRequest, response: Response, next: NextFunction): void {
+    const startedAt = process.hrtime.bigint();
+    const correlationHeader = request.headers['x-request-id'];
+    const correlationId = typeof correlationHeader === 'string' && /^[a-zA-Z0-9._:-]{1,100}$/.test(correlationHeader)
+      ? correlationHeader
+      : typeof request.id === 'string' && request.id.length <= 100
+        ? request.id
+        : randomUUID();
+
+    response.once('finish', () => {
+      const elapsed = Number((process.hrtime.bigint() - startedAt) / 1_000_000n);
+      const statusCode = response.statusCode;
+      const outcome = statusCode >= 500 ? 'ERROR' : statusCode >= 400 ? 'REJECTED' : 'SUCCESS';
+      const routePath = typeof request.route?.path === 'string'
+        ? request.route.path
+        : request.path.split('/').filter(Boolean).slice(0, 6).join('/');
+      const route = ('/' + routePath).slice(0, 240);
+      const method = request.method.toUpperCase();
+      const actorId = request.user?.sub ?? request.user?.id ?? null;
+      const actorRole = request.user?.role ?? (Array.isArray(request.user?.roles) ? request.user?.roles.join(',').slice(0, 80) : null);
+      const applicationId = /^[a-f0-9]{24}$/i.test(request.params?.applicationId ?? '')
+        ? request.params.applicationId
+        : null;
+      const documentId = /^[0-9a-f-]{36}$/i.test(request.params?.documentId ?? '')
+        ? request.params.documentId
+        : null;
+
+      void this.audit.record({
+        operation: 'seller_application.http.' + method.toLowerCase() + '.' + route.replace(/[^a-zA-Z0-9/:_-]/g, '_'),
+        applicationId,
+        documentId,
+        actorId: typeof actorId === 'string' ? actorId.slice(0, 128) : null,
+        actorRole: typeof actorRole === 'string' ? actorRole.slice(0, 80) : null,
+        method,
+        route,
+        outcome,
+        statusCode,
+        durationMs: elapsed,
+        correlationId,
+      }).catch(() => {
+        // Audit persistence failures are intentionally not sent to Pino and never
+        // include request bodies, credentials, file bytes, or provider responses.
+        process.stderr.write('[SELLER_APPLICATION_AUDIT_FAILURE] event persistence failed\n');
+      });
+    });
+
+    next();
+  }
+}

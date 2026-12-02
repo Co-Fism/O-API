@@ -30,6 +30,7 @@ test('Seller activation saga recovers safely after a process crash using MongoDB
   const stale = new Date(Date.now() - 20 * 60 * 1000);
   const future = new Date(Date.now() + 24 * 60 * 60 * 1000);
   const past = new Date(Date.now() - 60 * 1000);
+  let activeLockKey;
   const ids = {
     seller: new mongoose.Types.ObjectId().toString(),
     active: new mongoose.Types.ObjectId().toString(),
@@ -62,8 +63,7 @@ test('Seller activation saga recovers safely after a process crash using MongoDB
     ]);
 
     const activeRecord = await Model.findOne({ applicantUserId: ids.active });
-    const activeLockKey = 'seller-activation:lock:' + activeRecord.id;
-    const activeRecord = await Model.findOne({ applicantUserId: ids.active });
+    assert.ok(activeRecord, 'active-lock fixture must exist before acquiring its lease');
     activeLockKey = 'seller-activation:lock:' + activeRecord.id;
     await redis.set(activeLockKey, 'live-owner', 'EX', 120, 'NX');
 

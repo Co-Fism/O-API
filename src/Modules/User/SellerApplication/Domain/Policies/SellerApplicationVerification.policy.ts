@@ -96,7 +96,7 @@ export function validateSellerApplicationDraft(input: unknown): Partial<SellerAp
 
 export function documentKindsForBusinessType(type: SellerBusinessType): SellerDocumentKind[] {
   if (!Object.values(SellerBusinessType).includes(type)) throw new Error('A supported businessType is required.');
-  return [...REQUIRED_DOCUMENTS[type]];
+  return [...REQUIRED_DOCUMENTS[type], SellerDocumentKind.TAX_REGISTRATION];
 }
 
 export function requiredSellerDocuments(profile: unknown): SellerDocumentKind[] {

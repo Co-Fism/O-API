@@ -14,28 +14,40 @@ remain in the User module.
 ## Responsibilities
 
 - Store public seller profile information.
-- Manage seller status and verification status.
-- Expose approved seller-to-master-product associations.
+- Expose public storefront discovery and approved storefront products.
+- Manage seller profile, status and verification through protected endpoints.
 - Keep ratings and operational metrics as platform-derived data.
 
-## API
+## Public API (no authentication)
+
+| Method | Route | Description |
+| --- | --- | --- |
+| GET | /sellers | List active public storefronts |
+| GET | /sellers/:sellerIdOrSlug | Get an active public storefront profile |
+| GET | /sellers/:sellerId/products | List approved products of an active storefront |
+
+Public profile responses use an explicit allowlist and do not expose ownerUserId,
+support email/phone, verification internals, or private account data. Only ACTIVE
+storefronts are discoverable publicly. Only APPROVED product links are listed.
+
+## Protected API
 
 | Method | Route | Description |
 | --- | --- | --- |
 | POST | /sellers | Create a storefront |
-| GET | /sellers | List accessible storefronts |
-| GET | /sellers/:sellerId | Get a storefront |
+| GET | /sellers/mine | List storefronts visible to the authenticated operator |
+| GET | /sellers/:sellerId/manage | Get the full managed storefront record |
 | PATCH | /sellers/:sellerId | Update storefront information |
 | PATCH | /sellers/:sellerId/status | Update seller status |
 | PATCH | /sellers/:sellerId/verification | Update verification status |
-| GET | /sellers/:sellerId/products | List approved product links |
+| GET | /sellers/:sellerId/products/manage | List approved products in management context |
 
 ## Product associations
 
 The seller_product_links collection is currently a read-side association.
 The Product Approval workflow must become its authoritative writer when that
-bounded context is implemented. Until then, this endpoint should not be
-considered a complete seller catalog integration.
+bounded context is implemented. Until then, these endpoints are not a complete
+seller catalog integration.
 
 ## Metrics
 

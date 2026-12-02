@@ -37,16 +37,9 @@ export class SellerApplicationService {
 
   async create(input: CreateSellerInput, actor: SellerActor) {
     this.assertCanCreate(actor);
-
     const seller = Seller.create({ ...input, ownerUserId: actor.id });
-    const existing = await this.sellerRepository.findBySlug(
-      seller.toJSON().slug,
-    );
-
-    if (existing) {
-      throw new ConflictException('Slug already exists');
-    }
-
+    const existing = await this.sellerRepository.findBySlug(seller.toJSON().slug);
+    if (existing) throw new ConflictException('Slug already exists');
     await this.sellerRepository.save(seller);
     return seller.toJSON();
   }
@@ -61,8 +54,20 @@ export class SellerApplicationService {
     const ownerUserId =
       actor.role === UserRole.SELLER ? actor.id : undefined;
     const sellers = await this.sellerRepository.findMany(ownerUserId);
-
     return sellers.map((seller) => seller.toJSON());
+  }
+
+  async getPublic(sellerIdOrSlug: string) {
+    const seller = /^[a-f\d]{24}$/i.test(sellerIdOrSlug)
+      ? await this.sellerRepository.findPublicById(sellerIdOrSlug)
+      : await this.sellerRepository.findPublicBySlug(sellerIdOrSlug);
+    if (!seller) throw new NotFoundException('Seller not found');
+    return this.toPublicProfile(seller);
+  }
+
+  async listPublic() {
+    const sellers = await this.sellerRepository.findPublicMany();
+    return sellers.map((seller) => this.toPublicProfile(seller));
   }
 
   async update(
@@ -73,7 +78,6 @@ export class SellerApplicationService {
     const seller = await this.findOrFail(sellerId);
     this.assertCanAccess(seller, actor);
     seller.update(input);
-
     await this.sellerRepository.save(seller);
     return seller.toJSON();
   }
@@ -81,7 +85,6 @@ export class SellerApplicationService {
   async status(sellerId: string, status: SellerStatus, actor: SellerActor) {
     this.assertIsOperator(actor);
     const seller = await this.findOrFail(sellerId);
-
     seller.setStatus(status);
     await this.sellerRepository.save(seller);
     return seller.toJSON();
@@ -94,19 +97,31 @@ export class SellerApplicationService {
   ) {
     this.assertIsOperator(actor);
     const seller = await this.findOrFail(sellerId);
-
     seller.setVerification(status);
     await this.sellerRepository.save(seller);
     return seller.toJSON();
   }
 
+  private toPublicProfile(seller: Seller) {
+    const value = seller.toJSON();
+    return {
+      id: value.id,
+      name: value.name,
+      slug: value.slug,
+      description: value.description,
+      logoUrl: value.logoUrl,
+      coverUrl: value.coverUrl,
+      websiteUrl: value.websiteUrl,
+      address: value.address,
+      rating: value.rating,
+      metrics: value.metrics,
+      createdAt: value.createdAt,
+    };
+  }
+
   private async findOrFail(sellerId: string): Promise<Seller> {
     const seller = await this.sellerRepository.findById(sellerId);
-
-    if (!seller) {
-      throw new NotFoundException('Seller not found');
-    }
-
+    if (!seller) throw new NotFoundException('Seller not found');
     return seller;
   }
 
@@ -114,17 +129,13 @@ export class SellerApplicationService {
     const allowedRoles = [
       UserRole.SELLER, UserRole.ADMIN, UserRole.DEVELOPER,
     ];
-
-    if (!allowedRoles.includes(actor.role)) {
-      throw new ForbiddenException();
-    }
+    if (!allowedRoles.includes(actor.role)) throw new ForbiddenException();
   }
 
   private assertCanAccess(seller: Seller, actor: SellerActor): void {
     const isPrivileged = [
       UserRole.ADMIN, UserRole.DEVELOPER,
     ].includes(actor.role);
-
     if (seller.getOwnerUserId() !== actor.id && !isPrivileged) {
       throw new NotFoundException('Seller not found');
     }
@@ -134,9 +145,6 @@ export class SellerApplicationService {
     const allowedRoles = [
       UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT,
     ];
-
-    if (!allowedRoles.includes(actor.role)) {
-      throw new ForbiddenException();
-    }
+    if (!allowedRoles.includes(actor.role)) throw new ForbiddenException();
   }
 }

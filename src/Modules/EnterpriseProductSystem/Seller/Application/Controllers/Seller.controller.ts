@@ -22,13 +22,23 @@ interface AuthenticatedSellerUser {
 }
 
 @ApiTags('Enterprise Product - Sellers')
-@ApiBearerAuth()
-@UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('sellers')
 export class SellerController {
   constructor(private readonly sellerService: SellerApplicationService) {}
 
+  @Get()
+  listPublic() {
+    return this.sellerService.listPublic();
+  }
+
+  @Get(':sellerIdOrSlug')
+  getPublic(@Param('sellerIdOrSlug') sellerIdOrSlug: string) {
+    return this.sellerService.getPublic(sellerIdOrSlug);
+  }
+
   @Post()
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SELLER, UserRole.ADMIN, UserRole.DEVELOPER)
   create(
     @Body() input: CreateSellerInput,
@@ -37,15 +47,19 @@ export class SellerController {
     return this.sellerService.create(input, this.toActor(user));
   }
 
-  @Get()
+  @Get('mine')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SELLER, UserRole.ADMIN, UserRole.DEVELOPER)
-  list(@GetUser() user: AuthenticatedSellerUser) {
+  listMine(@GetUser() user: AuthenticatedSellerUser) {
     return this.sellerService.list(this.toActor(user));
   }
 
-  @Get(':sellerId')
+  @Get(':sellerId/manage')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SELLER, UserRole.ADMIN, UserRole.DEVELOPER, UserRole.SUPPORT)
-  get(
+  getManaged(
     @Param('sellerId') sellerId: string,
     @GetUser() user: AuthenticatedSellerUser,
   ) {
@@ -53,6 +67,8 @@ export class SellerController {
   }
 
   @Patch(':sellerId')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SELLER, UserRole.ADMIN, UserRole.DEVELOPER)
   update(
     @Param('sellerId') sellerId: string,
@@ -63,6 +79,8 @@ export class SellerController {
   }
 
   @Patch(':sellerId/status')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT)
   updateStatus(
     @Param('sellerId') sellerId: string,
@@ -73,6 +91,8 @@ export class SellerController {
   }
 
   @Patch(':sellerId/verification')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT)
   updateVerification(
     @Param('sellerId') sellerId: string,

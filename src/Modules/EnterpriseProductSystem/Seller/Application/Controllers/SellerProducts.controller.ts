@@ -15,8 +15,6 @@ interface AuthenticatedSellerProductsUser {
 }
 
 @ApiTags('Enterprise Product - Seller Products')
-@ApiBearerAuth()
-@UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('sellers/:sellerId/products')
 export class SellerProductsController {
   constructor(
@@ -24,8 +22,23 @@ export class SellerProductsController {
   ) {}
 
   @Get()
+  listPublic(
+    @Param('sellerId') sellerId: string,
+    @Query('page') page = '1',
+    @Query('limit') limit = '20',
+  ) {
+    const normalizedPage = Math.max(1, Number(page) || 1);
+    const normalizedLimit = Math.min(100, Math.max(1, Number(limit) || 20));
+    return this.sellerProductsService.listPublic(
+      sellerId, normalizedPage, normalizedLimit,
+    );
+  }
+
+  @Get('manage')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SELLER, UserRole.ADMIN, UserRole.DEVELOPER, UserRole.SUPPORT)
-  list(
+  listManaged(
     @Param('sellerId') sellerId: string,
     @Query('page') page = '1',
     @Query('limit') limit = '20',
@@ -34,7 +47,6 @@ export class SellerProductsController {
     const normalizedPage = Math.max(1, Number(page) || 1);
     const normalizedLimit = Math.min(100, Math.max(1, Number(limit) || 20));
     const actor: SellerActor = { id: user.sub, role: user.role };
-
     return this.sellerProductsService.list(
       sellerId, actor, normalizedPage, normalizedLimit,
     );

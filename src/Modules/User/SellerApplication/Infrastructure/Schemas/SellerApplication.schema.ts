@@ -32,6 +32,7 @@ export interface SellerApplicationNotificationOutboxItem {
   nextAttemptAt: Date;
   lockedAt?: Date | null;
   deliveredAt?: Date | null;
+  deliveredChannel?: 'EMAIL' | 'SMS' | null;
   lastError?: string | null;
   createdAt: Date;
 }

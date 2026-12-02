@@ -961,6 +961,7 @@ export class SellerApplicationService {
               profile: {},
               businessType: null,
               documentRefs: [],
+              audit: [],
               verifiedChannel: null,
               verifiedContact: null,
               notificationOutbox: [],
@@ -2273,7 +2274,7 @@ export class SellerApplicationService {
             { lastActivityAt: { $exists: false }, updatedAt: { $exists: false }, createdAt: { $lte: cutoff } },
           ] },
           {
-            $set: { profile: {}, documentRefs: [], verifiedChannel: null, verifiedContact: null, retentionCleanupQueued: true },
+            $set: { profile: {}, documentRefs: [], verifiedChannel: null, verifiedContact: null, audit: [], retentionCleanupQueued: true },
             $inc: { __v: 1 },
             ...(cleanupItems.length ? { $push: { documentCleanupOutbox: { $each: cleanupItems } } } : {}),
           },

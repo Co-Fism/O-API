@@ -1,12 +1,13 @@
 /**
- * One-time, idempotent migration enforcing one SellerApplication per applicant.
+ * Idempotent migration enforcing one active SellerApplication per applicant.
+ * Cancelled applicant history is retained with isCurrent=false and does not block reapplication.
  *
  * Run against the target database before deploying the application version
  * that relies on the unique index:
  *   MONGO_URI="..." pnpm run migrate:seller-application-unique-applicant
  *
- * This migration never deletes or merges application records. It aborts and
- * reports duplicate applicant IDs so an operator can resolve them deliberately.
+ * This migration never deletes or merges application records. Existing records are
+ * marked current; duplicate applicant groups abort before index changes.
  */
 import mongoose from 'mongoose';
 
@@ -31,6 +32,7 @@ try {
 
   const duplicates = await collection
     .aggregate([
+      { $match: { isCurrent: { $ne: false } } },
       {
         $group: {
           _id: '$applicantUserId',
@@ -50,11 +52,22 @@ try {
     );
   }
 
+  // Preserve all existing records as current. This is safe because duplicate
+  // active applicants were checked above and no record is deleted or merged.
+  await collection.updateMany(
+    { isCurrent: { $exists: false } },
+    { $set: { isCurrent: true } },
+  );
+
   const indexes = await collection.listIndexes().toArray();
   const existing = indexes.find((index) => index.name === indexName);
-
-  if (existing && existing.unique !== true) {
-    await collection.dropIndex(indexName);
+  if (existing) {
+    const hasCorrectPartialFilter =
+      existing.unique === true &&
+      JSON.stringify(existing.partialFilterExpression ?? {}) === JSON.stringify({ isCurrent: true });
+    if (!hasCorrectPartialFilter) {
+      await collection.dropIndex(indexName);
+    }
   }
 
   const singleFieldIndexes = indexes.filter(
@@ -71,10 +84,14 @@ try {
 
   await collection.createIndex(
     { applicantUserId: 1 },
-    { unique: true, name: indexName },
+    {
+      unique: true,
+      name: indexName,
+      partialFilterExpression: { isCurrent: true },
+    },
   );
 
-  console.log('Verified unique SellerApplication applicant index.');
+  console.log('Verified unique active SellerApplication applicant index; cancelled history can coexist.');
 } catch (error) {
   console.error('SellerApplication uniqueness migration failed:', error);
   process.exitCode = 1;

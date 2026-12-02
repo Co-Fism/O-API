@@ -825,7 +825,9 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   // disconnecting the shared authentication Redis client.
   const capacityLimiter = app.get(RedisCapacityLimiterClass);
   const originalCapacityRedis = capacityLimiter.redis;
-  const isolatedCapacityRedis = new Redis(await startRedisProxy(redisUrl), {
+  const redisProxyPort = await startRedisProxy(redisUrl);
+  const isolatedCapacityRedis = new Redis(redisProxyPort, '127.0.0.1', {
+    lazyConnect: true,
     maxRetriesPerRequest: 1,
     enableOfflineQueue: false,
     connectTimeout: 5000,
@@ -833,6 +835,9 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   });
   isolatedCapacityRedis.on('error', () => undefined);
   try {
+    // With offline queuing disabled, issuing PING before the TCP handshake
+    // completes is an immediate client-side error, not a Redis health result.
+    await isolatedCapacityRedis.connect();
     assert.equal(await isolatedCapacityRedis.ping(), 'PONG', 'isolated upload-admission Redis path must be healthy before fault injection');
     capacityLimiter.redis = isolatedCapacityRedis;
     setRedisProxyAvailable(false);

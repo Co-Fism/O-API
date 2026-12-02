@@ -420,33 +420,58 @@ export class SellerApplicationService {
     };
   }
 
-  private async readDocument(app: SellerApplicationDocument, documentId: string, actorId: string, operation: 'APPLICANT_DOWNLOAD' | 'ADMIN_DOWNLOAD') {
-    const document = app.documentRefs.find(item => item.id === documentId);
-    if (
-      !document
-    ) {
-      throw new NotFoundException('Document not found.');
+  private async recordSensitiveAccess(
+    app: SellerApplicationDocument,
+    actorId: string,
+    operation: 'APPLICANT_DOWNLOAD' | 'ADMIN_DOWNLOAD',
+    documentId: string,
+    outcome: 'SUCCESS' | 'DENIED' | 'NOT_FOUND' | 'FAILED',
+  ): Promise<void> {
+    app.sensitiveAccessAudit.push({ actorId, operation, documentId, outcome, at: new Date() });
+    if (app.sensitiveAccessAudit.length > 1000) {
+      app.sensitiveAccessAudit.splice(0, app.sensitiveAccessAudit.length - 1000);
     }
-    if (document.reviewStatus === SellerDocumentReviewStatus.PENDING_SCAN || document.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED) {
-      throw new ConflictException('Document is quarantined or has not completed malware scanning.');
-    }
-    if (!document.storageKey) throw new ConflictException('This document has no clean stored copy.');
-    const buffer = await this.documentStorage.get(document.storageKey);
-    app.sensitiveAccessAudit.push({ actorId, operation, documentId, outcome: 'SUCCESS', at: new Date() });
-    if (app.sensitiveAccessAudit.length > 1000) app.sensitiveAccessAudit.splice(0, app.sensitiveAccessAudit.length - 1000);
     await app.save();
-    return { buffer, originalName: document.originalName, mimeType: document.mimeType };
+  }
+
+  private async readDocument(app: SellerApplicationDocument, documentId: string, actorId: string, operation: 'APPLICANT_DOWNLOAD' | 'ADMIN_DOWNLOAD') {
+    try {
+      const document = app.documentRefs.find(item => item.id === documentId);
+      if (!document) throw new NotFoundException('Document not found.');
+      if (document.reviewStatus === SellerDocumentReviewStatus.PENDING_SCAN || document.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED) {
+        throw new ConflictException('Document is quarantined or has not completed malware scanning.');
+      }
+      if (!document.storageKey) throw new ConflictException('This document has no clean stored copy.');
+      const buffer = await this.documentStorage.get(document.storageKey);
+      await this.recordSensitiveAccess(app, actorId, operation, documentId, 'SUCCESS');
+      return { buffer, originalName: document.originalName, mimeType: document.mimeType };
+    } catch (error) {
+      await this.recordSensitiveAccess(app, actorId, operation, documentId, error instanceof NotFoundException ? 'NOT_FOUND' : error instanceof ConflictException ? 'DENIED' : 'FAILED');
+      throw error;
+    }
   }
 
   async getApplicantDocument(userId: string, applicationId: string, documentId: string) {
-    const app = await this.getOwned(applicationId, userId);
+    const app = await this.model.findById(applicationId);
+    if (!app || app.applicantUserId !== userId) {
+      if (app) await this.recordSensitiveAccess(app, userId, 'APPLICANT_DOWNLOAD', documentId, 'DENIED');
+      throw new NotFoundException('Seller application not found.');
+    }
     return this.readDocument(app, documentId, userId, 'APPLICANT_DOWNLOAD');
   }
 
   async getAdminDocument(actorId: string, applicationId: string, documentId: string) {
-    const reviewer = await this.assertReviewer(actorId);
     const app = await this.model.findById(applicationId);
-    if (!app || (app.status === SellerApplicationStatus.DRAFT && reviewer.getRole().getValue() !== UserRole.DEVELOPER)) {
+    if (!app) throw new NotFoundException('Seller application not found.');
+    let reviewer;
+    try {
+      reviewer = await this.assertReviewer(actorId);
+    } catch (error) {
+      await this.recordSensitiveAccess(app, actorId, 'ADMIN_DOWNLOAD', documentId, 'DENIED');
+      throw error;
+    }
+    if (app.status === SellerApplicationStatus.DRAFT && reviewer.getRole().getValue() !== UserRole.DEVELOPER) {
+      await this.recordSensitiveAccess(app, actorId, 'ADMIN_DOWNLOAD', documentId, 'DENIED');
       throw new NotFoundException('Seller application not found.');
     }
     return this.readDocument(app, documentId, actorId, 'ADMIN_DOWNLOAD');
@@ -458,16 +483,27 @@ export class SellerApplicationService {
     if (app.profile?.businessType && Object.values(SellerBusinessType).includes(app.profile.businessType as SellerBusinessType)) {
       required = requiredSellerDocuments(app.profile);
     }
+    const documents = (app.documentRefs ?? []).map((doc: any) => ({
+      id: doc.id,
+      documentKind: doc.documentKind ?? null,
+      reviewStatus: doc.reviewStatus ?? SellerDocumentReviewStatus.PENDING_SCAN,
+      scannedAt: doc.scannedAt ?? null,
+      reviewReason: doc.reviewReason ?? null,
+    }));
+    const missingDocuments = required.filter(kind => !documents.some(doc =>
+      doc.documentKind === kind && doc.reviewStatus !== SellerDocumentReviewStatus.SCAN_FAILED && doc.reviewStatus !== SellerDocumentReviewStatus.REJECTED,
+    ));
+    const unapprovedDocuments = required.filter(kind => !documents.some(doc =>
+      doc.documentKind === kind && doc.reviewStatus === SellerDocumentReviewStatus.APPROVED,
+    ));
     return {
       businessType: app.profile?.businessType ?? null,
       requiredDocuments: required,
-      documents: (app.documentRefs ?? []).map((doc: any) => ({
-        id: doc.id,
-        documentKind: doc.documentKind ?? null,
-        reviewStatus: doc.reviewStatus ?? SellerDocumentReviewStatus.PENDING_SCAN,
-        scannedAt: doc.scannedAt ?? null,
-        reviewReason: doc.reviewReason ?? null,
-      })),
+      missingDocuments,
+      unapprovedDocuments,
+      readyForSubmission: required.length > 0 && missingDocuments.length === 0,
+      readyForApplicationApproval: required.length > 0 && unapprovedDocuments.length === 0,
+      documents,
     };
   }
 
@@ -909,7 +945,7 @@ export class SellerApplicationService {
     if (!app || (app.status === SellerApplicationStatus.DRAFT && reviewer.getRole().getValue() !== UserRole.DEVELOPER)) {
       throw new NotFoundException('Seller application not found.');
     }
-    return { ...this.publicView(app), audit: app.audit };
+    return { ...this.publicView(app), audit: app.audit, sensitiveAccessAudit: app.sensitiveAccessAudit ?? [] };
   }
 
   async assignReview(actorId: string, applicationId: string) {

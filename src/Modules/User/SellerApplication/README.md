@@ -33,14 +33,20 @@ A rejected application remains in the database for 30 days from `decidedAt`. Aft
 
 The re-application notice includes the previous sanitized rejection reason. The unique applicant record is deleted only after the email/SMS provider accepts the notice, so a failed notification does not silently unlock a new application. Delivery uses the existing durable notification outbox and bounded retry policy; delivery is at-least-once and can duplicate if a provider accepts a message but times out. Once the record is deleted, the applicant can create a new application. The same endpoint cannot release a non-REJECTED application or queue the release twice.
 
-## One application per applicant
+## Applicant cancellation and application history
 
-Each applicant may have exactly one record in `seller_applications`, regardless of lifecycle status (including DRAFT, REJECTED, DECLINED, EXPIRED, or COMPLETED). Saving a draft reuses the applicant's existing editable record; any non-editable existing record blocks creation of another one. A new application is allowed only after the previous record has been explicitly removed from this collection.
+The applicant can cancel their own application through `DELETE /users/me/seller-applications/:applicationId`; the endpoint is authenticated, ownership-scoped, limited to USER/CUSTOMER, and throttled to two requests per minute. A DRAFT is hard-deleted together with its private encrypted files. After submission, cancellation clears the profile, verified contact, document references, previous audit details, decision data, and pending notification events; it retains only the minimal `CANCELLED_BY_APPLICANT` history record and queues encrypted-file deletion through the durable cleanup outbox. Administrators can see that history in the regular application list, without the applicant's submitted PII or document contents. The applicant cannot cancel a `REJECTED` or `COMPLETED` application.
 
-The unique MongoDB index is named `uniq_seller_application_per_applicant`. Before deploying this version to an existing database, run:
+Uploads, submission, cancellation, and seller activation use shared Redis locks where needed; MongoDB status compare-and-set prevents cancellation from overwriting a concurrent administrative decision. The cancellation route never accepts an applicant ID from the request body; it always uses the authenticated subject.
+
+## One active application per applicant
+
+An applicant may retain multiple historical records, but at most one record may have `isCurrent=true`. Cancelled submitted applications set `isCurrent=false`, remain visible to administrators, and no longer block a new draft. A DRAFT is physically deleted. REJECTED records continue to block a new application until the existing privileged release/30-day retention workflow has completed and the record is deleted. Other existing terminal statuses keep their current blocking behavior.
+
+The unique MongoDB index is named `uniq_seller_application_per_applicant` and is now a partial unique index on records with `isCurrent=true`. Before deploying this version to an existing database, run:
 
 ```bash
 MONGO_URI="..." pnpm run migrate:seller-application-unique-applicant
 ```
 
-The migration reports duplicate applicant groups and aborts without deleting or merging data. Resolve any duplicates deliberately, then rerun the migration. Rejection clears the applicant profile, verified contact, and document references while retaining the minimal application record and decision audit; encrypted document files are deleted from private storage.
+The migration reports duplicate active applicant groups and aborts without deleting or merging data. Existing records are marked current; resolve any duplicate groups deliberately, then rerun the migration. Rejection clears the applicant profile, verified contact, and document references while retaining the minimal application record and decision audit; encrypted document files are deleted from private storage.

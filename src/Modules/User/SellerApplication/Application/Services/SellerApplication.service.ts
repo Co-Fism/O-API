@@ -2598,7 +2598,7 @@ export class SellerApplicationService {
             .filter((document: any) => typeof document.storageKey === 'string' && document.storageKey.length > 0)
             .map((document: any) => ({ cleanupId: randomUUID(), storageKey: document.storageKey, status: 'PENDING', attempts: 0, nextAttemptAt: now, createdAt: now }));
           await this.model.updateOne(
-            { _id: claimed._id, status: { $ne: SellerApplicationStatus.COMPLETED }, 'notificationOutbox.eventId': event.eventId, 'notificationOutbox.status': 'DELIVERED' },
+            { _id: claimed._id, status: { $ne: SellerApplicationStatus.COMPLETED }, retentionCleanupQueued: true, notificationOutbox: { $elemMatch: { eventId: event.eventId, status: 'DELIVERED' } } },
             {
               $set: { profile: {}, businessType: null, documentRefs: [], verifiedChannel: null, verifiedContact: null, reviewOwnerId: null, decisionActorId: null, decisionActorType: null, decisionReason: null, decidedAt: null, activationExpiresAt: null, activationApprovedBy: null, activatedAt: null, retentionCleanupQueued: true },
               ...(cleanupItems.length ? { $push: { documentCleanupOutbox: { $each: cleanupItems } } } : {}),

@@ -9,6 +9,7 @@ import { NotificationModule } from '../Notification/Notification.module.js';
 import { SellerApplicationController } from './SellerApplication/Application/Controllers/SellerApplication.controller.js';
 import { SellerApplicationDocumentsController } from './SellerApplication/Application/Controllers/SellerApplicationDocuments.controller.js';
 import { PrivateSellerDocumentStorage } from './SellerApplication/Infrastructure/Storage/PrivateSellerDocumentStorage.service.js';
+import { SellerDocumentMalwareScanner } from './SellerApplication/Infrastructure/Security/SellerDocumentMalwareScanner.service.js';
 import { SellerApplicationService } from './SellerApplication/Application/Services/SellerApplication.service.js';
 import { SellerApplicationSchema, SellerApplicationSchemaFactory } from './SellerApplication/Infrastructure/Schemas/SellerApplication.schema.js';
 @Module({
@@ -27,6 +28,7 @@ import { SellerApplicationSchema, SellerApplicationSchemaFactory } from './Selle
         UserService,
         SellerApplicationService,
         PrivateSellerDocumentStorage,
+        SellerDocumentMalwareScanner,
         {
             provide: 'IUserRepository',
             useClass: UserRepositoryImpl,

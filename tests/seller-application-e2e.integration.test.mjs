@@ -169,15 +169,56 @@ before(async () => {
   process.env.CLAMAV_HOST = '127.0.0.1';
   process.env.CLAMAV_PORT = String(clamavPort);
 
-  const [{ AppModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationLifecycleAuditSchema }] = await Promise.all([
-    import('../src/app.module.ts'),
+  const [
+    { Module, Global },
+    { ConfigModule },
+    { MongooseModule },
+    { EventEmitterModule },
+    { ScheduleModule },
+    { RedisModule },
+    { UserModule },
+    { validateEnv },
+    { StructuredLogService },
+    { UserSchema },
+    { SellerApplicationSchema },
+    { SellerApplicationLifecycleAuditSchema },
+  ] = await Promise.all([
+    import('@nestjs/common'),
+    import('@nestjs/config'),
+    import('@nestjs/mongoose'),
+    import('@nestjs/event-emitter'),
+    import('@nestjs/schedule'),
+    import('../src/Shared/Redis/Redis.module.ts'),
+    import('../src/Modules/User/User.module.ts'),
+    import('../src/Shared/Configs/env.validation.ts'),
+    import('../src/Shared/Monitoring/StructuredLog.service.ts'),
     import('../src/Modules/User/Infrastructure/Schemas/User.schema.ts'),
     import('../src/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplication.schema.ts'),
     import('../src/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplicationLifecycleAudit.schema.ts'),
   ]);
 
-  console.error('[SELLER_E2E] application modules imported');
-  app = await NestFactory.create(AppModule, { logger: false });
+  class SellerApplicationE2EStructuredLogModule {}
+  Global()(SellerApplicationE2EStructuredLogModule);
+  Module({
+    providers: [{ provide: StructuredLogService, useValue: { record: async () => undefined } }],
+    exports: [StructuredLogService],
+  })(SellerApplicationE2EStructuredLogModule);
+
+  class SellerApplicationE2EModule {}
+  Module({
+    imports: [
+      ConfigModule.forRoot({ isGlobal: true, envFilePath: [], validate: validateEnv }),
+      MongooseModule.forRoot(mongoUri, { serverSelectionTimeoutMS: 5000 }),
+      RedisModule,
+      EventEmitterModule.forRoot(),
+      ScheduleModule.forRoot(),
+      SellerApplicationE2EStructuredLogModule,
+      UserModule,
+    ],
+  })(SellerApplicationE2EModule);
+
+  console.error('[SELLER_E2E] isolated module graph assembled');
+  app = await NestFactory.create(SellerApplicationE2EModule, { logger: false });
   console.error('[SELLER_E2E] Nest container created');
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
   try {

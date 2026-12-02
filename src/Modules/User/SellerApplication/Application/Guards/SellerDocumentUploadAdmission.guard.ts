@@ -1,8 +1,8 @@
 import { CanActivate, ExecutionContext, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import type { Response } from 'express';
-import { RedisCapacityLimiter, type RedisCapacityLease } from '../../../../Shared/Redis/RedisCapacityLimiter.service.js';
+import { RedisCapacityLimiter, type RedisCapacityLease } from '../../../../../Shared/Redis/RedisCapacityLimiter.service.js';
 
-const UPLOAD_CAPACITY = Number.parseInt(process.env.SELLER_DOCUMENT_UPLOAD_CONCURRENCY ?? '8', 10);
+const UPLOAD_CAPACITY = Number.parseInt(process.env.SELLER_DOCUMENT_UPLOAD_CONCURRENCY ?? '4', 10);
 const UPLOAD_LEASE_MS = 120_000;
 
 @Injectable()

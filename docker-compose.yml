@@ -52,6 +52,10 @@ services:
         condition: service_healthy
       clamav:
         condition: service_started
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     volumes:
       - ./logs:/app/logs
       - ./private/seller-documents:/app/private/seller-documents

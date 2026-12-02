@@ -1,1 +1,6 @@
-export enum SellerApplicationActorType { APPLICANT='APPLICANT', ADMIN='ADMIN', DEVELOPER='DEVELOPER', SYSTEM='SYSTEM' }
+export enum SellerApplicationActorType {
+  APPLICANT = 'APPLICANT',
+  ADMIN = 'ADMIN',
+  DEVELOPER = 'DEVELOPER',
+  SYSTEM = 'SYSTEM',
+}

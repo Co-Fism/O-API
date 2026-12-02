@@ -113,8 +113,8 @@ export class SellerApplicationService {
       applicantUserId: app.applicantUserId,
       status: app.status,
       profile: app.profile ?? {},
-      documentRefs: (app.documentRefs ?? []).map(item => ({
-        id: item.id, storageKey: item.storageKey, originalName: item.originalName,
+      documentRefs: (app.documentRefs ?? []).filter(item => typeof item.storageKey === 'string' && item.storageKey.length > 0).map(item => ({
+        id: item.id, storageKey: item.storageKey as string, originalName: item.originalName,
         mimeType: item.mimeType, size: item.size, uploadedAt: item.uploadedAt,
       })),
       verifiedChannel: app.verifiedChannel === 'EMAIL' || app.verifiedChannel === 'SMS' ? app.verifiedChannel : null,
@@ -367,8 +367,7 @@ export class SellerApplicationService {
     const document = {
       id: duplicate?.id ?? randomUUID(),
       storageKey: stored.storageKey,
-          originalName: file.originalname.replace(/[^\p{L}\p{N}._ -]/gu, '_').slice(0, 180),
-"]/g, '_').slice(0, 180),
+      originalName: file.originalname.replace(/[^\p{L}\p{N}._ -]/gu, '_').slice(0, 180),
       mimeType: normalized.mimeType,
       size: normalized.buffer.length,
       uploadedAt: new Date(),
@@ -539,11 +538,11 @@ export class SellerApplicationService {
     ) {
       throw new NotFoundException('Document not found.');
     }
-    const aggregate = this.toDomain(app); aggregate.removeDocument(documentId);
+    if (document.storageKey) this.toDomain(app).removeDocument(documentId);
     app.documentRefs = app.documentRefs.filter(item => item.id !== documentId);
     this.audit(app, 'DOCUMENT_REMOVED', userId, { documentId });
     await app.save();
-    await this.documentStorage.delete(document.storageKey);
+    if (document.storageKey) await this.documentStorage.delete(document.storageKey);
     return { deleted: true, documentId };
   }
 
@@ -1178,9 +1177,9 @@ export class SellerApplicationService {
             createdAt: now,
           },
           documentCleanupOutbox: {
-            $each: removedDocuments.map((document) => ({
+            $each: removedDocuments.filter((document) => typeof document.storageKey === 'string' && document.storageKey.length > 0).map((document) => ({
               cleanupId: document.id,
-              storageKey: document.storageKey,
+              storageKey: document.storageKey as string,
               status: 'PENDING',
               attempts: 0,
               nextAttemptAt: now,

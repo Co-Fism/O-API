@@ -37,7 +37,7 @@ const envSchema = z.object({
     CLAMAV_HOST: z.string().min(1),
     CLAMAV_PORT: z.coerce.number().int().min(1).max(65535).default(3310),
     // Global Redis-backed limits are shared by every API replica.
-    SELLER_DOCUMENT_UPLOAD_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(4),
+    HTTP_UPLOAD_MAX_CONCURRENT: z.coerce.number().int().min(1).max(64).default(6),
     SELLER_IMAGE_MAX_CONCURRENT: z.coerce.number().int().min(1).max(32).default(2),
     CLAMAV_MAX_CONCURRENT_SCANS: z.coerce.number().int().min(1).max(64).default(2),
     CLAMAV_SCAN_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(12000),

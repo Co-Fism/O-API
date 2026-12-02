@@ -849,6 +849,8 @@ export class SellerApplicationService {
     app.decidedAt = null;
     app.reviewOwnerId = null;
     app.status = aggregate.getStatus();
+    app.statusChangedAt = new Date();
+    app.lastActivityAt = app.statusChangedAt;
     app.submittedAt = aggregate.toPrimitives().submittedAt;
     app.revision = aggregate.toPrimitives().revision;
     this.audit(app, 'SUBMITTED', userId, { revision: app.revision, channel: proof.channel });
@@ -985,22 +987,15 @@ export class SellerApplicationService {
             activationApprovedBy: null,
             activatedAt: null,
             notificationOutbox: [],
-            audit: [{
-              action: 'CANCELLED_BY_APPLICANT',
-              actorId: userId,
-              details: {
-                previousStatus: currentStatus,
-                applicantProfileCleared: true,
-                verifiedContactCleared: true,
-                documentReferencesCleared: true,
-                priorAuditCleared: true,
-              },
-              at: now,
-            }],
+            lastActivityAt: now,
+            statusChangedAt: now,
             sensitiveAccessAudit: [],
           },
           $inc: { __v: 1 },
-          ...(cleanupItems.length ? { $push: { documentCleanupOutbox: { $each: cleanupItems } } } : {}),
+          $push: {
+            audit: { action: 'CANCELLED_BY_APPLICANT', actorId: userId, details: { previousStatus: currentStatus, applicantProfileCleared: true, verifiedContactCleared: true, documentReferencesCleared: true }, at: now },
+            ...(cleanupItems.length ? { documentCleanupOutbox: { $each: cleanupItems } } : {}),
+          },
         },
         { new: true },
       );
@@ -1383,8 +1378,8 @@ export class SellerApplicationService {
       { $match: { 'audit.at': { $gte: start, $lte: end }, 'audit.actorId': { $type: 'string' } } },
       { $group: {
         _id: { applicationId: '$_id', actorId: '$audit.actorId' },
-        assignedAt: { $min: { $cond: [{ $in: ['$audit.action', ['REVIEW_ASSIGNED', 'REVIEW_REASSIGNED', 'REVIEW_STARTED']] }, '$audit.at', null] } },
-        decisionAt: { $min: { $cond: [{ $in: ['$audit.action', ['CHANGES_REQUESTED', 'APPROVED_ACTIVATION_PENDING', 'REJECTED']] }, '$audit.at', null] } },
+        assignedAt: { $max: { $cond: [{ $in: ['$audit.action', ['REVIEW_ASSIGNED', 'REVIEW_REASSIGNED', 'REVIEW_STARTED']] }, '$audit.at', null] } },
+        decisionAt: { $max: { $cond: [{ $in: ['$audit.action', ['CHANGES_REQUESTED', 'APPROVED_ACTIVATION_PENDING', 'REJECTED']] }, '$audit.at', null] } },
         approved: { $max: { $cond: [{ $eq: ['$audit.action', 'APPROVED_ACTIVATION_PENDING'] }, 1, 0] } },
         rejected: { $max: { $cond: [{ $eq: ['$audit.action', 'REJECTED'] }, 1, 0] } },
         changesRequested: { $max: { $cond: [{ $eq: ['$audit.action', 'CHANGES_REQUESTED'] }, 1, 0] } },
@@ -1500,6 +1495,9 @@ export class SellerApplicationService {
           decisionActorType: actorType,
           decisionReason: reason,
           reviewOwnerId: null,
+          lastActivityAt: now,
+          statusChangedAt: now,
+          reviewCompletedAt: now,
         },
         $push: {
           audit: {
@@ -1561,6 +1559,9 @@ export class SellerApplicationService {
           decisionActorType: actorType,
           decisionReason: reason,
           decidedAt: now,
+          lastActivityAt: now,
+          statusChangedAt: now,
+          reviewCompletedAt: now,
         },
         $push: {
           audit: {
@@ -1622,27 +1623,17 @@ export class SellerApplicationService {
           decisionActorType: actorType,
           decisionReason: reason,
           decidedAt: now,
+          lastActivityAt: now,
+          statusChangedAt: now,
+          reviewCompletedAt: now,
           documentRefs: [],
           profile: {},
           verifiedChannel: null,
           verifiedContact: null,
           reviewOwnerId: null,
-          audit: [
-            {
-              action: 'REJECTED',
-              actorId,
-              details: {
-                reason,
-                submittedDocumentRefsCleared: true,
-                applicantProfileCleared: true,
-                verifiedContactCleared: true,
-                priorApplicantAuditCleared: true,
-              },
-              at: now,
-            },
-          ],
         },
         $push: {
+          audit: { action: 'REJECTED', actorId, details: { reason, applicantProfileCleared: true, documentReferencesCleared: true }, at: now },
           notificationOutbox: {
             eventId: randomUUID(),
             type: 'REJECTED',
@@ -2107,7 +2098,7 @@ export class SellerApplicationService {
     const now = new Date();
     const cutoff = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
     const candidates = await this.model.find({
-      status: { $nin: [SellerApplicationStatus.COMPLETED, SellerApplicationStatus.REJECTED] },
+      status: { $ne: SellerApplicationStatus.COMPLETED },
       retentionCleanupQueued: { $ne: true },
       $or: [
         { lastActivityAt: { $lte: cutoff } },
@@ -2156,7 +2147,9 @@ export class SellerApplicationService {
             notificationOutbox: {
               eventId: randomUUID(),
               type: 'EXPIRED',
-              messageReason: 'The application was not updated or acted upon for 30 days.',
+              messageReason: currentStatus === SellerApplicationStatus.REJECTED
+                ? 'The application was rejected because: ' + sanitizeDecisionReason(app.decisionReason || 'the submitted information did not meet the requirements') + '. The 30-day retention period has now elapsed.'
+                : 'The application was not updated or acted upon for 30 days.',
               status: 'PENDING',
               attempts: 0,
               nextAttemptAt: nowForRecord,
@@ -2476,7 +2469,7 @@ export class SellerApplicationService {
         const email = applicant?.getEmail()?.getValue();
         const phone = applicant?.getPhonenumber()?.getValue();
 
-        const expiryMessage = 'Your seller application has expired because there was no meaningful activity for 30 days. Reason: ' + (event.messageReason || 'The application was inactive for 30 days. You may submit a new application if you still wish to become a seller.');
+        const expiryMessage = 'Your seller application record has expired after 30 days without meaningful activity. Reason: ' + (event.messageReason || 'The application was inactive for 30 days. You may submit a new application if you still wish to become a seller.');
         const reapplyMessage = 'You may submit a new seller application now. ' +
           (event.messageReason || 'Please review the previous rejection reason and address it in your new application.');
         const message = event.type === 'APPROVED'

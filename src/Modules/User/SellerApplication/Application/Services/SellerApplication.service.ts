@@ -211,6 +211,11 @@ export class SellerApplicationService {
     const aggregate = this.toDomain(app); aggregate.verifyContact(proof.channel, proof.target); aggregate.submitForReview();
     app.verifiedChannel = proof.channel;
     app.verifiedContact = proof.target;
+    app.decisionActorId = null;
+    app.decisionActorType = null;
+    app.decisionReason = null;
+    app.decidedAt = null;
+    app.reviewOwnerId = null;
     app.status = aggregate.getStatus();
     app.submittedAt = aggregate.toPrimitives().submittedAt;
     app.revision = aggregate.toPrimitives().revision;
@@ -311,7 +316,7 @@ export class SellerApplicationService {
     if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) throw new ConflictException('Application cannot be approved.');
     const activationExpiry = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000);
     const actorType = reviewer.getRole().getValue() === UserRole.DEVELOPER ? SellerApplicationActorType.DEVELOPER : SellerApplicationActorType.ADMIN;
-    const aggregate = this.toDomain(app); aggregate.approve(actorId, actorType, activationExpiry);
+    const aggregate = this.toDomain(app); aggregate.approve(actorId, actorType, activationExpiry, dto.reason?.trim() ?? null);
     app.status = aggregate.getStatus();
     app.activationApprovedBy = actorId;
     app.activationExpiresAt = activationExpiry;

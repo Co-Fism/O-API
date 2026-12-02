@@ -126,6 +126,13 @@ async function createUser(role, label, adminLevel) {
   return id.toString();
 }
 
+async function expectStatus(response, expected) {
+  if (response.status !== expected) {
+    const body = await response.text().catch(() => '');
+    assert.equal(response.status, expected, body);
+  }
+}
+
 async function request(route, options = {}) {
   return fetch(baseUrl + route, {
     ...options,
@@ -270,7 +277,7 @@ test('E2E success: authenticated applicant creates and reads a private seller ap
       },
     }),
   });
-  assert.equal(create.status, 201, await create.text());
+  await expectStatus(create, 201);
   const created = await create.json();
   applicationId = created._id ?? created.id;
   assert.ok(applicationId);
@@ -350,7 +357,7 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
 
   clamavMode = 'clean';
   const cleanUpload = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT');
-  assert.equal(cleanUpload.status, 201, await cleanUpload.text());
+  await expectStatus(cleanUpload, 201);
   const uploaded = await cleanUpload.json();
   identityFrontId = uploaded.document?.id ?? uploaded.id ?? uploaded.documentId;
   assert.ok(identityFrontId, 'upload response must return a document identifier');
@@ -400,7 +407,7 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   // Replace the intentionally infected test document with a clean copy.
   clamavMode = 'clean';
   const cleanBack = await uploadPdf(applicantToken, applicationId, 'IDENTITY_BACK', 'identity-back.pdf');
-  assert.equal(cleanBack.status, 201, await cleanBack.text());
+  await expectStatus(cleanBack, 201);
   const backResult = await cleanBack.json();
   identityBackId = backResult.id;
   assert.ok(identityBackId);
@@ -411,14 +418,14 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ requestId: contactOtpRequestId, code: contactOtpCode }),
   });
-  assert.equal(submit.status, 201, await submit.text());
+  await expectStatus(submit, 201);
   assert.equal((await submit.json()).status, 'PENDING_REVIEW');
 
   const assign = await request('/users/admin/seller-applications/' + applicationId + '/review', {
     method: 'POST',
     token: adminToken,
   });
-  assert.equal(assign.status, 201, await assign.text());
+  await expectStatus(assign, 201);
 
   for (const documentId of [identityFrontId, identityBackId]) {
     const review = await request('/users/admin/seller-applications/' + applicationId + '/documents/' + documentId + '/review', {
@@ -427,7 +434,7 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ decision: 'APPROVED' }),
     });
-    assert.equal(review.status, 201, await review.text());
+    await expectStatus(review, 201);
     assert.equal((await review.json()).reviewStatus, 'APPROVED');
   }
 
@@ -437,7 +444,7 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ reason: 'E2E approval' }),
   });
-  assert.equal(approve.status, 201, await approve.text());
+  await expectStatus(approve, 201);
   assert.equal((await approve.json()).status, 'APPROVED_ACTIVATION_PENDING');
 
   const activationOtp = await request('/users/me/seller-activation/request-otp', {
@@ -446,7 +453,7 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ channel: 'EMAIL' }),
   });
-  assert.equal(activationOtp.status, 201, await activationOtp.text());
+  await expectStatus(activationOtp, 201);
   const activationChallenge = await activationOtp.json();
   const activationCode = capturedOtpCodes.at(-1);
   assert.match(activationCode ?? '', /^\d{6}$/);
@@ -463,7 +470,7 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
       acceptedTerms: true,
     }),
   });
-  assert.equal(complete.status, 201, await complete.text());
+  await expectStatus(complete, 201);
   const completed = await complete.json();
   assert.ok(completed.accessToken);
   assert.equal(completed.application.status, 'COMPLETED');

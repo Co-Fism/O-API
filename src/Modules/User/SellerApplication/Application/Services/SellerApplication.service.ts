@@ -497,8 +497,9 @@ export class SellerApplicationService {
       reviewReason: doc.reviewReason ?? null,
     }));
     const missingDocuments = required.filter(kind => !documents.some(doc =>
-      doc.documentKind === kind && doc.reviewStatus !== SellerDocumentReviewStatus.SCAN_FAILED && doc.reviewStatus !== SellerDocumentReviewStatus.REJECTED,
+      doc.documentKind === kind && [SellerDocumentReviewStatus.PENDING_REVIEW, SellerDocumentReviewStatus.APPROVED].includes(doc.reviewStatus),
     ));
+    const scanProblemDocumentIds = documents.filter(doc => doc.reviewStatus === SellerDocumentReviewStatus.PENDING_SCAN || doc.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED).map(doc => doc.id);
     const missingApprovedKinds = required.filter(kind => !documents.some(doc =>
       doc.documentKind === kind && doc.reviewStatus === SellerDocumentReviewStatus.APPROVED,
     ));
@@ -508,7 +509,8 @@ export class SellerApplicationService {
       requiredDocuments: required,
       missingDocuments,
       unapprovedDocuments,
-      readyForSubmission: required.length > 0 && missingDocuments.length === 0,
+      readyForSubmission: required.length > 0 && missingDocuments.length === 0 && scanProblemDocumentIds.length === 0,
+      scanProblemDocumentIds,
       readyForApplicationApproval: required.length > 0 && missingApprovedKinds.length === 0 && unapprovedDocumentIds.length === 0,
       unapprovedDocumentIds,
       documents,
@@ -726,6 +728,12 @@ export class SellerApplicationService {
     const incompatibleDocuments = (app.documentRefs ?? []).filter((doc: any) => !allowedDocumentKinds.has(doc.documentKind));
     if (incompatibleDocuments.length) {
       throw new BadRequestException({ message: 'Remove documents that do not match the selected business type.', documentIds: incompatibleDocuments.map((doc: any) => doc.id) });
+    }
+    const scanProblemDocuments = (app.documentRefs ?? []).filter((doc: any) =>
+      doc.reviewStatus === SellerDocumentReviewStatus.PENDING_SCAN || doc.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED || !doc.scannedAt,
+    );
+    if (scanProblemDocuments.length) {
+      throw new BadRequestException({ message: 'Every uploaded document must complete a clean malware scan before submission. Remove or replace quarantined documents.', documentIds: scanProblemDocuments.map((doc: any) => doc.id) });
     }
     const cleanDocuments = (app.documentRefs ?? []).filter((doc: any) =>
       doc.scannedAt && [SellerDocumentReviewStatus.PENDING_REVIEW, SellerDocumentReviewStatus.APPROVED].includes(doc.reviewStatus),

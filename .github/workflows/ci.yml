@@ -37,6 +37,7 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 12
+          --setParameter enableTestCommands=1
       redis:
         image: redis:7-alpine
         ports:

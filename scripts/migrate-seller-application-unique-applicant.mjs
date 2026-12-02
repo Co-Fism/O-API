@@ -59,6 +59,24 @@ try {
     { $set: { isCurrent: true } },
   );
 
+  // Backfill operational timestamps for records created before the queue/SLA
+  // fields existed. updatedAt is the safest available approximation; for
+  // statusChangedAt prefer the last recorded decision/submission timestamp.
+  await collection.updateMany(
+    { $or: [{ lastActivityAt: { $exists: false } }, { statusChangedAt: { $exists: false } }] },
+    [{
+      $set: {
+        lastActivityAt: { $ifNull: ['$lastActivityAt', { $ifNull: ['$updatedAt', '$createdAt'] }] },
+        statusChangedAt: {
+          $ifNull: [
+            '$statusChangedAt',
+            { $ifNull: ['$decidedAt', { $ifNull: ['$submittedAt', { $ifNull: ['$updatedAt', '$createdAt'] }] }] },
+          ],
+        },
+      },
+    }],
+  );
+
   const indexes = await collection.listIndexes().toArray();
   const existing = indexes.find((index) => index.name === indexName);
   if (existing) {

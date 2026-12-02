@@ -13,6 +13,18 @@ export class SellerApplicationDocumentRef {
   @Prop({ required: true, default: Date.now }) uploadedAt!: Date;
 }
 
+export interface SellerApplicationNotificationOutboxItem {
+  eventId: string;
+  type: 'APPROVED' | 'REJECTED';
+  status: 'PENDING' | 'PROCESSING' | 'DELIVERED' | 'FAILED';
+  attempts: number;
+  nextAttemptAt: Date;
+  lockedAt?: Date | null;
+  deliveredAt?: Date | null;
+  lastError?: string | null;
+  createdAt: Date;
+}
+
 @Schema({ timestamps: true, collection: 'seller_applications' })
 export class SellerApplicationSchema {
   @Prop({ required: true, index: true }) applicantUserId!: string;
@@ -31,7 +43,7 @@ export class SellerApplicationSchema {
   @Prop({ type: Date, default: null }) activatedAt?: Date | null;
   @Prop({ type: Date, default: null }) submittedAt?: Date | null;
   @Prop({ type: Number, default: 1 }) revision!: number;
-  @Prop({ type: [Object], default: [] }) audit!: Array<Record<string, unknown>>;
+  @Prop({ type: [Object], default: [] }) audit!: Array<Record<string, unknown>>;\n  @Prop({ type: [Object], default: [] }) notificationOutbox!: SellerApplicationNotificationOutboxItem[];
   createdAt!: Date;
   updatedAt!: Date;
 }

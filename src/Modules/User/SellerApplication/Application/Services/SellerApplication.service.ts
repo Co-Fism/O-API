@@ -927,6 +927,7 @@ export class SellerApplicationService {
       }
       activationLockAcquired = true;
 
+      const now = new Date();
       const app = await this.getOwned(applicationId, userId);
       if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
       const currentStatus = app.status;
@@ -1879,12 +1880,18 @@ export class SellerApplicationService {
 
   async releaseRejectedApplication(actorId: string, applicationId: string) {
     await this.assertReviewer(actorId);
+    const app = await this.model.findById(applicationId);
+    if (!app) throw new NotFoundException('Seller application not found.');
+    if (app.status !== SellerApplicationStatus.REJECTED) {
+      throw new ConflictException('Only a rejected application can be released.');
+    }
     const now = new Date();
     const eventId = randomUUID();
     const updated = await this.model.findOneAndUpdate(
       {
         _id: applicationId,
         status: SellerApplicationStatus.REJECTED,
+        decisionReason: app.decisionReason,
         notificationOutbox: { $not: { $elemMatch: { type: 'REAPPLY_ALLOWED' } } },
         retentionCleanupQueued: { $ne: true },
       },

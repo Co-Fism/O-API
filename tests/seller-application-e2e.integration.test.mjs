@@ -835,8 +835,12 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
     lazyConnect: true,
     maxRetriesPerRequest: 1,
     enableOfflineQueue: false,
+    autoResendUnfulfilledCommands: false,
     connectTimeout: 5000,
-    retryStrategy: () => 100,
+    commandTimeout: 3000,
+    // Keep the client in the disconnected window long enough for the HTTP
+    // assertion; production uses a short bounded retry interval.
+    retryStrategy: () => 5000,
   });
   isolatedCapacityRedis.on('error', () => undefined);
   try {
@@ -845,7 +849,13 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
     await isolatedCapacityRedis.connect();
     assert.equal(await isolatedCapacityRedis.ping(), 'PONG', 'isolated upload-admission Redis path must be healthy before fault injection');
     capacityLimiter.redis = isolatedCapacityRedis;
+    const disconnected = new Promise(resolve => isolatedCapacityRedis.once('reconnecting', resolve));
     setRedisProxyAvailable(false);
+    await Promise.race([
+      disconnected,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('isolated capacity Redis did not observe the injected TCP outage')), 5000)),
+    ]);
+    assert.notEqual(isolatedCapacityRedis.status, 'ready', 'outage request must start only after the Redis client has observed disconnection');
     const redisOutageUpload = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT', 'redis-outage.pdf');
     assert.equal(redisOutageUpload.status, 503, 'upload admission Redis network outage must reject before Multer buffers the file');
   } finally {

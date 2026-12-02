@@ -47,8 +47,13 @@ export class UploadAdmissionGuard implements CanActivate {
       }
     }, maxDurationMs);
     timeout.unref();
+    // The deadline protects only the inbound multipart transfer. Once the
+    // body has arrived, keep the lease until image/scanner/storage work ends.
+    const stopReceiveDeadline = () => clearTimeout(timeout);
+    request.once('end', stopReceiveDeadline);
     const release = () => {
       clearTimeout(timeout);
+      request.off('end', stopReceiveDeadline);
       void lease?.release();
     };
     response.once('finish', release);

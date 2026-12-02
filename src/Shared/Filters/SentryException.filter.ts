@@ -19,6 +19,36 @@ class SentryExceptionFilter extends BaseExceptionFilter {
         const request = host.getType() === 'http'
             ? host.switchToHttp().getRequest<Request & { id?: string; traceId?: string }>()
             : undefined;
+
+        if (request && this.isInfrastructureFailure(exception)) {
+            const safeContext = {
+                requestId: request.id,
+                traceId: request.traceId,
+                method: request.method,
+                route: typeof request.route?.path === 'string'
+                    ? `${request.baseUrl ?? ''}${request.route.path}`
+                    : 'unmatched',
+                statusCode: 503,
+                exceptionType: exception instanceof Error ? exception.name : 'UnknownException',
+            };
+            void this.logs.record(
+                'dependencyUnavailable',
+                'warn',
+                'http.dependency_unavailable',
+                safeContext,
+                'A required backend service is temporarily unavailable',
+            );
+            this.httpAdapterHost.httpAdapter.reply(
+                host.switchToHttp().getResponse(),
+                {
+                    statusCode: 503,
+                    error: 'Service Unavailable',
+                    message: 'A required backend service is temporarily unavailable.',
+                },
+                503,
+            );
+            return;
+        }
         const exceptionContract = typeof exception === 'object' && exception !== null
             ? exception as { getStatus?: () => number; getResponse?: () => unknown }
             : null;
@@ -95,6 +125,31 @@ class SentryExceptionFilter extends BaseExceptionFilter {
         }
 
         super.catch(exception, host);
+    }
+
+    private isInfrastructureFailure(exception: unknown): boolean {
+        if (!(exception instanceof Error) || exception instanceof HttpException) return false;
+        const candidate = exception as Error & { code?: string | number };
+        const networkErrorNames = new Set([
+            'MongoNetworkError',
+            'MongoNetworkTimeoutError',
+            'MongoServerSelectionError',
+            'MongooseServerSelectionError',
+            'MongoNotConnectedError',
+            'MongoTopologyClosedError',
+            'MongoPoolClearedError',
+            'RedisConnectionError',
+            'MaxRetriesPerRequestError',
+            'ConnectionTimeoutError',
+        ]);
+        const networkErrorCodes = new Set([
+            'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EHOSTUNREACH',
+            'ENOTFOUND', 'EPIPE',
+        ]);
+        const mongoUnavailableCodes = new Set([91, 11600, 11602, 13435, 13436]);
+        return networkErrorNames.has(candidate.name)
+            || networkErrorCodes.has(String(candidate.code ?? ''))
+            || mongoUnavailableCodes.has(Number(candidate.code));
     }
 }
 

@@ -779,7 +779,9 @@ export class SellerApplicationService {
     ) {
       throw new BadRequestException('Seller terms must be accepted.');
     }
-    const proof = await this.consumeOtp(userId, app.id, dto.requestId, dto.code);
+    // Validate all user-controlled credentials before touching the one-time challenge.
+    await this.userService.validateSellerActivationCredentials(userId, dto.username, dto.password);
+
     const lockKey = 'seller-activation:lock:' + app.id;
     const lock = await this.redis.set(lockKey, randomUUID(), 'EX', 60, 'NX');
     if (
@@ -794,6 +796,8 @@ export class SellerApplicationService {
       ) {
         throw new ConflictException('Activation was already consumed.');
       }
+      // Consume OTP only after validation, lock acquisition and state re-check.
+      const proof = await this.consumeOtp(userId, app.id, dto.requestId, dto.code);
       const operationId = randomUUID();
       const activationAggregate = this.toDomain(current); activationAggregate.startActivation();
       current.status = activationAggregate.getStatus();

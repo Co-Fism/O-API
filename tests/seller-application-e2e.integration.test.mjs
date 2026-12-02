@@ -37,6 +37,13 @@ let sellerToken;
 let applicantId;
 let otherApplicantId;
 let sellerId;
+let adminId;
+let adminToken;
+let capturedOtpCodes = [];
+let contactOtpRequestId;
+let contactOtpCode;
+let identityFrontId;
+let identityBackId;
 let applicationId;
 let testStartedAt;
 
@@ -169,11 +176,12 @@ before(async () => {
   process.env.CLAMAV_HOST = '127.0.0.1';
   process.env.CLAMAV_PORT = String(clamavPort);
 
-  const [{ AppModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationLifecycleAuditSchema }] = await Promise.all([
+  const [{ AppModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }] = await Promise.all([
     import('../dist/app.module.js'),
     import('../dist/Modules/User/Infrastructure/Schemas/User.schema.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplication.schema.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplicationLifecycleAudit.schema.js'),
+    import('../dist/Modules/Notification/Application/Services/Notification.service.js'),
   ]);
 
   console.error('[SELLER_E2E] full application module graph imported');
@@ -207,9 +215,19 @@ before(async () => {
   applicantId = await createUser('USER', 'Applicant');
   otherApplicantId = await createUser('USER', 'OtherApplicant');
   sellerId = await createUser('SELLER', 'Seller');
+  adminId = await createUser('ADMIN', 'Reviewer', 'OWNER');
+  const notificationService = app.get(NotificationService, { strict: false });
+  const provider = notificationService.provider;
+  const originalSendEmail = provider.sendEmail.bind(provider);
+  provider.sendEmail = async (to, subject, body) => {
+    const match = typeof body === 'string' ? body.match(/code is: (\\d{6})/i) : null;
+    if (match) capturedOtpCodes.push(match[1]);
+    return originalSendEmail(to, subject, body);
+  };
   applicantToken = signToken(applicantId, 'USER');
   otherApplicantToken = signToken(otherApplicantId, 'USER');
   sellerToken = signToken(sellerId, 'SELLER');
+  adminToken = signToken(adminId, 'ADMIN');
 });
 
 after(async () => {
@@ -324,13 +342,13 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   const cleanUpload = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT');
   assert.equal(cleanUpload.status, 201, await cleanUpload.text());
   const uploaded = await cleanUpload.json();
-  const documentId = uploaded.document?.id ?? uploaded.id ?? uploaded.documentId;
-  assert.ok(documentId, 'upload response must return a document identifier');
+  identityFrontId = uploaded.document?.id ?? uploaded.id ?? uploaded.documentId;
+  assert.ok(identityFrontId, 'upload response must return a document identifier');
 
   const storedFiles = await readdir(privateRoot);
   assert.ok(storedFiles.some(name => name.endsWith('.enc')), 'document must be stored encrypted outside public assets');
 
-  const download = await request('/users/me/seller-applications/' + applicationId + '/documents/' + documentId, { token: applicantToken });
+  const download = await request('/users/me/seller-applications/' + applicationId + '/documents/' + identityFrontId, { token: applicantToken });
   assert.equal(download.status, 200);
   assert.equal(download.headers.get('cache-control'), 'private, no-store');
   assert.equal((await download.arrayBuffer()).byteLength > 0, true);
@@ -352,6 +370,9 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   });
   assert.equal(otpRequest.status, 201, 'notification adapter and Redis OTP challenge should be reachable');
   const otpResult = await otpRequest.json();
+  contactOtpRequestId = otpResult.requestId;
+  contactOtpCode = capturedOtpCodes.at(-1);
+  assert.match(contactOtpCode ?? '', /^\\d{6}$/, 'test notification adapter must capture the generated OTP');
   const challenge = await redis.hgetall('seller-application:otp:' + otpResult.requestId);
   assert.equal(challenge.userId, applicantId);
   assert.equal(challenge.applicationId, applicationId);
@@ -360,4 +381,91 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   await new Promise(resolve => setTimeout(resolve, 300));
   const auditCount = await auditModel.countDocuments({ applicationId });
   assert.ok(auditCount >= 5, 'HTTP and lifecycle audit events should be written to the dedicated collection');
+});
+
+test('E2E complete lifecycle: document review, approval, activation OTP and SELLER promotion', { skip: !enabled, timeout: 60000 }, async () => {
+  assert.ok(applicationId && contactOtpRequestId && contactOtpCode);
+
+  // Replace the intentionally infected test document with a clean copy.
+  clamavMode = 'clean';
+  const cleanBack = await uploadPdf(applicantToken, applicationId, 'IDENTITY_BACK', 'identity-back.pdf');
+  assert.equal(cleanBack.status, 201, await cleanBack.text());
+  const backResult = await cleanBack.json();
+  identityBackId = backResult.id;
+  assert.ok(identityBackId);
+
+  const submit = await request('/users/me/seller-applications/' + applicationId + '/submit', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestId: contactOtpRequestId, code: contactOtpCode }),
+  });
+  assert.equal(submit.status, 201, await submit.text());
+  assert.equal((await submit.json()).status, 'PENDING_REVIEW');
+
+  const assign = await request('/users/admin/seller-applications/' + applicationId + '/review', {
+    method: 'POST',
+    token: adminToken,
+  });
+  assert.equal(assign.status, 201, await assign.text());
+
+  for (const documentId of [identityFrontId, identityBackId]) {
+    const review = await request('/users/admin/seller-applications/' + applicationId + '/documents/' + documentId + '/review', {
+      method: 'POST',
+      token: adminToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'APPROVED' }),
+    });
+    assert.equal(review.status, 201, await review.text());
+    assert.equal((await review.json()).reviewStatus, 'APPROVED');
+  }
+
+  const approve = await request('/users/admin/seller-applications/' + applicationId + '/approve', {
+    method: 'POST',
+    token: adminToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason: 'E2E approval' }),
+  });
+  assert.equal(approve.status, 201, await approve.text());
+  assert.equal((await approve.json()).status, 'APPROVED_ACTIVATION_PENDING');
+
+  const activationOtp = await request('/users/me/seller-activation/request-otp', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ channel: 'EMAIL' }),
+  });
+  assert.equal(activationOtp.status, 201, await activationOtp.text());
+  const activationChallenge = await activationOtp.json();
+  const activationCode = capturedOtpCodes.at(-1);
+  assert.match(activationCode ?? '', /^\\d{6}$/);
+
+  const complete = await request('/users/me/seller-activation/complete', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      requestId: activationChallenge.requestId,
+      code: activationCode,
+      username: 'e2e_seller_' + applicantId.slice(-6),
+      password: 'Seller#Strong2026Password!',
+      acceptedTerms: true,
+    }),
+  });
+  assert.equal(complete.status, 201, await complete.text());
+  const completed = await complete.json();
+  assert.ok(completed.accessToken);
+  assert.equal(completed.application.status, 'COMPLETED');
+  assert.equal(completed.user.role, 'SELLER');
+
+  const storedUser = await userModel.findById(applicantId).lean();
+  assert.equal(storedUser.role, 'SELLER');
+  assert.ok(storedUser.password);
+
+  const oldToken = await request('/users/me/seller-activation', { token: applicantToken });
+  assert.equal(oldToken.status, 401, 'promotion must revoke the applicant token family');
+
+  const newTokenStatus = await request('/users/me/seller-activation', { token: completed.accessToken });
+  assert.equal(newTokenStatus.status, 200);
+  assert.equal((await newTokenStatus.json()).status, 'COMPLETED');
 });

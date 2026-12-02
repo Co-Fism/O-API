@@ -126,6 +126,26 @@ export class SellerApplicationController {
     return this.service.declineActivation(userId);
   }
 
+  @Get('operations/seller-applications')
+  @Roles(UserRole.ADMIN, UserRole.SUPPORT, UserRole.BOT)
+  @ApiOperation({
+    summary: 'پیگیری وضعیت درخواست فروشندگی',
+    description: 'نمای عملیاتی حداقلی برای ADMIN سطح TRAINEE/STANDARD، SUPPORT و BOT. فقط نام متقاضی، کد ملی، شماره تماس، وضعیت و زمان‌ها برمی‌گردد؛ اطلاعات پروفایل، مدارک، یادداشت‌ها، audit و پیش‌نویس‌ها در این endpoint قابل مشاهده نیستند.',
+  })
+  @ApiQuery({ name: 'status', required: false, enum: SellerApplicationStatus, description: 'فیلتر وضعیت؛ DRAFT هرگز نمایش داده نمی‌شود.' })
+  @ApiQuery({ name: 'page', required: false, type: Number, example: 1 })
+  @ApiQuery({ name: 'limit', required: false, type: Number, example: 25, description: 'حداکثر ۱۰۰ مورد در هر صفحه.' })
+  @ApiResponse({ status: 200, description: 'فهرست حداقلی درخواست‌ها برای پیگیری پشتیبانی.' })
+  @ApiResponse({ status: 403, description: 'سطح دسترسی برای مشاهده این نمای عملیاتی مجاز نیست.' })
+  operationalTrackingList(
+    @GetUser('sub') actorId: string,
+    @Query('status') status?: SellerApplicationStatus,
+    @Query('page', new ParseIntPipe({ optional: true })) page = 1,
+    @Query('limit', new ParseIntPipe({ optional: true })) limit = 25,
+  ) {
+    return this.service.operationalTrackingList(actorId, status, page, limit);
+  }
+
   @Get('admin/seller-applications')
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
   @ApiOperation({ summary: 'فهرست درخواست‌ها برای پنل مدیریت', description: 'ADMIN/DEVELOPER. پیش‌نویس DRAFT فقط برای DEVELOPER قابل مشاهده است؛ ADMIN فقط درخواست‌های غیرپیش‌نویس را می‌بیند. امکان فیلتر وضعیت و صفحه‌بندی دارد.' })

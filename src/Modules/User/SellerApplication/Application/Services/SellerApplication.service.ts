@@ -1747,7 +1747,7 @@ export class SellerApplicationService {
     }
     await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_APPLICATION_DETAIL);
     const safeLimit = Math.min(500, Math.max(1, Number(limit) || 200));
-    const safeOffset = Math.max(0, Number(offset) || 0);
+    const safeOffset = Math.min(10_000, Math.max(0, Math.trunc(Number(offset) || 0)));
     const [accessHistory, accessHistoryTotal, lifecycleAudit] = await Promise.all([
       this.accessAuditModel.find({ applicationId: app.id }).sort({ occurredAt: -1 }).skip(safeOffset).limit(safeLimit).lean(),
       this.accessAuditModel.countDocuments({ applicationId: app.id }),

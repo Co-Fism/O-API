@@ -39,3 +39,4 @@ export type SellerApplicationDocument = HydratedDocument<SellerApplicationSchema
 export const SellerApplicationSchemaFactory = SchemaFactory.createForClass(SellerApplicationSchema);
 SellerApplicationSchemaFactory.index({ applicantUserId: 1, createdAt: -1 });
 SellerApplicationSchemaFactory.index({ status: 1, submittedAt: -1 });
+SellerApplicationSchemaFactory.index({ 'profile.nationalId': 1 });

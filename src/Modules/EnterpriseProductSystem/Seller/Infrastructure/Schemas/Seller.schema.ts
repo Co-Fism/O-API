@@ -5,6 +5,7 @@ import {
   SellerStatus,
   SellerVerificationStatus,
 } from '../../Domain/Enums/SellerStatus.enum.js';
+import { SellerTagSource } from '../../Domain/Enums/SellerTagSource.enum.js';
 
 interface SellerRating {
   average: number;
@@ -16,6 +17,14 @@ interface SellerMetrics {
   cancelledOrders: number;
   responseRate: number | null;
   onTimeFulfillmentRate: number | null;
+}
+
+interface SellerTagDocument {
+  key: string;
+  label: string;
+  source: SellerTagSource;
+  assignedBy: string;
+  assignedAt: Date;
 }
 
 export type SellerDocument = HydratedDocument<SellerSchema>;
@@ -81,8 +90,23 @@ export class SellerSchema {
   })
   verificationStatus!: SellerVerificationStatus;
 
-  @Prop({ type: [Object], default: () => [] })
-  tags!: Array<{ key: string; label: string; source: string; assignedBy: string; assignedAt: Date }>;
+  @Prop({
+    type: [
+      {
+        key: { type: String, required: true },
+        label: { type: String, required: true },
+        source: {
+          type: String,
+          enum: Object.values(SellerTagSource),
+          required: true,
+        },
+        assignedBy: { type: String, required: true },
+        assignedAt: { type: Date, required: true },
+      },
+    ],
+    default: () => [],
+  })
+  tags!: SellerTagDocument[];
 
   @Prop({
     type: Object,

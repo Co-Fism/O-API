@@ -4,6 +4,7 @@ import { Model } from 'mongoose';
 
 import { Seller } from '../../Domain/Entities/Seller.entity.js';
 import { SellerStatus } from '../../Domain/Enums/SellerStatus.enum.js';
+import { SellerTagSource } from '../../Domain/Enums/SellerTagSource.enum.js';
 import { ISellerRepository } from '../../Domain/Repositories/Seller.repository.interface.js';
 import {
   SellerDocument,
@@ -72,9 +73,29 @@ export class SellerRepository implements ISellerRepository {
   }
 
   private restore(document: SellerDocument): Seller {
+    const persistence = document.toObject();
+    const tags = (document.tags ?? []).map((tag) => {
+      const source = Object.values(SellerTagSource).find(
+        (candidate) => candidate === tag.source,
+      );
+
+      if (!source) {
+        throw new Error(`Invalid persisted seller tag source: ${String(tag.source)}`);
+      }
+
+      return {
+        key: tag.key,
+        label: tag.label,
+        source,
+        assignedBy: tag.assignedBy,
+        assignedAt: new Date(tag.assignedAt),
+      };
+    });
+
     return Seller.restore({
-      ...document.toObject(),
+      ...persistence,
       id: document._id.toString(),
+      tags,
     });
   }
 }

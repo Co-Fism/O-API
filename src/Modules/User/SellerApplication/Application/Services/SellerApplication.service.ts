@@ -653,11 +653,14 @@ export class SellerApplicationService {
       throw new ForbiddenException();
     }
     const role = actor.getRole().getValue();
-    const allowed = [UserRole.ADMIN, UserRole.DEVELOPER];
-    if (
-      !allowed.includes(role)
-    ) {
-      throw new ForbiddenException('Insufficient permissions.');
+    const isDeveloper = role === UserRole.DEVELOPER;
+    const adminLevel = actor.getAdminLevel();
+    const isPrivilegedAdmin =
+      role === UserRole.ADMIN &&
+      [AdminLevel.HIGH_ACCESS, AdminLevel.OWNER].includes(adminLevel as AdminLevel);
+
+    if (!isDeveloper && !isPrivilegedAdmin) {
+      throw new ForbiddenException('Full seller application review access requires ADMIN HIGH_ACCESS/OWNER or DEVELOPER.');
     }
     return actor;
   }

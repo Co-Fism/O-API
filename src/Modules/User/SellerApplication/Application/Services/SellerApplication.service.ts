@@ -4,8 +4,9 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  HttpException,
+  HttpStatus,
   NotFoundException,
-  TooManyRequestsException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -421,8 +422,9 @@ export class SellerApplicationService {
       ),
     );
     if (requestCount > 3) {
-      throw new TooManyRequestsException(
+      throw new HttpException(
         'Too many seller application verification requests. Try again later.',
+        HttpStatus.TOO_MANY_REQUESTS,
       );
     }
 

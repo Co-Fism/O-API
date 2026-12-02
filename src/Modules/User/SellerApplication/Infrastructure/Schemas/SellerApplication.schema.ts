@@ -2,6 +2,7 @@ import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
 import { SellerApplicationStatus } from '../../Domain/Enums/SellerApplicationStatus.enum.js';
 import { SellerApplicationActorType } from '../../Domain/Enums/SellerApplicationActorType.enum.js';
+import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
 
 @Schema({ _id: false })
 export class SellerApplicationDocumentRef {
@@ -10,7 +11,14 @@ export class SellerApplicationDocumentRef {
   @Prop({ required: true }) originalName!: string;
   @Prop({ required: true }) mimeType!: string;
   @Prop({ required: true }) size!: number;
-  @Prop({ type: String, default: null, index: true }) contentHash?: string | null;
+  @Prop({ type: String, default: null }) contentHash?: string | null;
+  @Prop({ required: true, enum: SellerDocumentKind }) documentKind!: SellerDocumentKind;
+  @Prop({ required: true, enum: SellerDocumentReviewStatus, default: SellerDocumentReviewStatus.PENDING_SCAN }) reviewStatus!: SellerDocumentReviewStatus;
+  @Prop({ type: String, default: null }) scanEngine?: string | null;
+  @Prop({ type: Date, default: null }) scannedAt?: Date | null;
+  @Prop({ type: String, default: null }) reviewReason?: string | null;
+  @Prop({ type: String, default: null }) reviewedBy?: string | null;
+  @Prop({ type: Date, default: null }) reviewedAt?: Date | null;
   @Prop({ required: true, default: Date.now }) uploadedAt!: Date;
 }
 
@@ -44,6 +52,7 @@ export class SellerApplicationSchema {
   @Prop({ required: true }) applicantUserId!: string;
   @Prop({ required: true, enum: SellerApplicationStatus, default: SellerApplicationStatus.DRAFT, index: true }) status!: SellerApplicationStatus;
   @Prop({ type: Object, default: {} }) profile!: Record<string, unknown>;
+  @Prop({ type: String, enum: SellerBusinessType, default: null, index: true }) businessType?: SellerBusinessType | null;
   @Prop({ type: [SellerApplicationDocumentRef], default: [] }) documentRefs!: SellerApplicationDocumentRef[];
   @Prop({ type: String, enum: ['EMAIL', 'SMS'], default: null }) verifiedChannel?: string | null;
   @Prop({ type: String, default: null }) verifiedContact?: string | null;
@@ -58,6 +67,7 @@ export class SellerApplicationSchema {
   @Prop({ type: Date, default: null }) submittedAt?: Date | null;
   @Prop({ type: Number, default: 1 }) revision!: number;
   @Prop({ type: [Object], default: [] }) audit!: Array<Record<string, unknown>>;
+  @Prop({ type: [Object], default: [] }) sensitiveAccessAudit!: Array<Record<string, unknown>>;
   @Prop({ type: [Object], default: [] }) notificationOutbox!: SellerApplicationNotificationOutboxItem[];
   @Prop({ type: [Object], default: [] }) documentCleanupOutbox!: SellerApplicationDocumentCleanupItem[];
   createdAt!: Date;

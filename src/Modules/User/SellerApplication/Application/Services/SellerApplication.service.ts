@@ -34,7 +34,7 @@ import {
 } from '../Dtos/SellerApplication.dto.js';
 import { PrivateSellerDocumentStorage } from '../../Infrastructure/Storage/PrivateSellerDocumentStorage.service.js';
 import { UserSchema, UserDocument } from '../../../Infrastructure/Schemas/User.schema.js';
-import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus, requiredSellerDocuments, validateSellerApplicationProfile, validateSellerApplicationDraft, documentKindsForBusinessType, type SellerApplicationProfile } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
+import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus, requiredSellerDocuments, validateSellerApplicationProfile, validateSellerApplicationDraft, documentKindsForBusinessType, requiredDocumentKindsForBusinessType, type SellerApplicationProfile } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
 import { SellerDocumentMalwareScanner } from '../../Infrastructure/Security/SellerDocumentMalwareScanner.service.js';
 import { SellerDocumentAccessAuditSchema, SellerDocumentAccessOperation, SellerDocumentAccessOutcome, SellerDocumentAccessAuditDocument } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
 
@@ -487,7 +487,7 @@ export class SellerApplicationService {
     const app = await this.getOwned(applicationId, userId);
     let required: SellerDocumentKind[] = [];
     if (app.profile?.businessType && Object.values(SellerBusinessType).includes(app.profile.businessType as SellerBusinessType)) {
-      required = requiredSellerDocuments(app.profile);
+      required = requiredDocumentKindsForBusinessType(app.profile.businessType as SellerBusinessType);
     }
     const documents = (app.documentRefs ?? []).map((doc: any) => ({
       id: doc.id,

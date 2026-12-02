@@ -325,7 +325,7 @@ export class SellerApplicationService {
         const failedDocument = {
           id: failedScanForKind?.id ?? randomUUID(),
           storageKey: null,
-          originalName: file.originalname.replace(/[\\\\\\/\\r\\n"]/g, '_').slice(0, 180),
+          originalName: file.originalname.replace(/[^\p{L}\p{N}._ -]/gu, '_').slice(0, 180),
           mimeType: normalized.mimeType,
           size: normalized.buffer.length,
           uploadedAt: new Date(),
@@ -358,7 +358,7 @@ export class SellerApplicationService {
       throw new ConflictException('A maximum of 5 images is allowed per seller application.');
     }
     const isPdfUpload = normalized.mimeType === 'application/pdf';
-    const pdfCount = app.documentRefs.filter((item: any) => item.mimeType === 'application/pdf').length;
+    const pdfCount = app.documentRefs.filter((item: any) => item.mimeType === 'application/pdf' && item.id !== failedScanForKind?.id).length;
     if (isPdfUpload && pdfCount >= 2) {
       throw new ConflictException('A maximum of 2 PDF files is allowed per seller application.');
     }
@@ -367,7 +367,7 @@ export class SellerApplicationService {
     const document = {
       id: duplicate?.id ?? randomUUID(),
       storageKey: stored.storageKey,
-      originalName: file.originalname.replace(/[\\\\\\/\\r\
+          originalName: file.originalname.replace(/[^\p{L}\p{N}._ -]/gu, '_').slice(0, 180),
 "]/g, '_').slice(0, 180),
       mimeType: normalized.mimeType,
       size: normalized.buffer.length,
@@ -714,7 +714,7 @@ export class SellerApplicationService {
       throw new BadRequestException(error instanceof Error ? error.message : 'Application profile is incomplete.');
     }
     const cleanDocuments = (app.documentRefs ?? []).filter((doc: any) =>
-      doc.scannedAt && doc.reviewStatus !== SellerDocumentReviewStatus.SCAN_FAILED,
+      doc.scannedAt && [SellerDocumentReviewStatus.PENDING_REVIEW, SellerDocumentReviewStatus.APPROVED].includes(doc.reviewStatus),
     );
     const missingDocuments = requiredDocuments.filter(kind =>
       !cleanDocuments.some((doc: any) => doc.documentKind === kind && doc.reviewStatus !== SellerDocumentReviewStatus.REJECTED),

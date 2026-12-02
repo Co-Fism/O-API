@@ -20,7 +20,7 @@ export class SellerApplicationController {
   @Post('me/seller-applications')
   @Roles(UserRole.USER, UserRole.CUSTOMER)
   @Throttle({ short: { limit: 5, ttl: 60000 } })
-  @ApiOperation({ summary: 'ایجاد یا بازیابی پیش‌نویس درخواست فروشندگی', description: 'برای کاربر احراز هویت‌شده از نوع USER/CUSTOMER یک پیش‌نویس فعال ایجاد می‌کند؛ اگر پیش‌نویس قابل ویرایش وجود داشته باشد همان را به‌روزرسانی می‌کند. ارسال profile اختیاری و تدریجی است.' })
+  @ApiOperation({ summary: 'ایجاد یا بازیابی پیش‌نویس درخواست فروشندگی', description: 'برای کاربر احراز هویت‌شده USER/CUSTOMER یک پیش‌نویس ایجاد می‌کند یا پیش‌نویس قابل ویرایش موجود را به‌روزرسانی می‌کند. وجود هر رکورد غیرقابل‌ویرایش در دیتابیس مانع ایجاد درخواست جدید است؛ ارسال profile اختیاری و تدریجی است.' })
   @ApiResponse({ status: 201, description: 'پیش‌نویس ایجاد/ذخیره شد.' })
   @ApiResponse({ status: 401, description: 'توکن نامعتبر یا منقضی است.' })
   @ApiResponse({ status: 403, description: 'نقش حساب اجازه درخواست فروشندگی ندارد.' })
@@ -193,7 +193,7 @@ export class SellerApplicationController {
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
   @ApiOperation({ summary: 'تأیید درخواست و بازکردن پنجره فعال‌سازی', description: 'درخواست را APPROVED_ACTIVATION_PENDING می‌کند و ۱۵ روز برای تکمیل فعال‌سازی فرصت می‌دهد. نقش کاربر در این مرحله تغییر نمی‌کند.' })
   @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
-  @ApiResponse({ status: 201, description: 'درخواست تأیید شد و اطلاع‌رسانی انجام شد.' })
+  @ApiResponse({ status: 201, description: 'درخواست تأیید شد و رویداد اطلاع‌رسانی به outbox پایدار افزوده شد؛ تحویل توسط worker و با retry انجام می‌شود.' })
   @ApiResponse({ status: 409, description: 'درخواست در وضعیت قابل تأیید نیست.' })
   approve(@GetUser('sub') actorId: string, @Param('applicationId') id: string, @Body() dto: SellerApplicationDecisionDto) {
     return this.service.approve(actorId, id, dto);
@@ -203,7 +203,7 @@ export class SellerApplicationController {
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
   @ApiOperation({ summary: 'رد درخواست فروشندگی', description: 'درخواست را REJECTED می‌کند، اطلاعات پروفایل و تماس تأییدشده و ارجاعات مدارک را پاک می‌کند؛ رکورد حداقلی و audit تصمیم برای جلوگیری از درخواست تکراری باقی می‌ماند. اطلاع‌رسانی از طریق outbox با retry انجام می‌شود.' })
   @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
-  @ApiResponse({ status: 201, description: 'درخواست رد شد.' })
+  @ApiResponse({ status: 201, description: 'درخواست رد شد؛ اطلاعات پروفایل و تماس پاک شد و اطلاع‌رسانی در outbox قرار گرفت.' })
   @ApiResponse({ status: 409, description: 'درخواست در وضعیت قابل رد نیست.' })
   reject(@GetUser('sub') actorId: string, @Param('applicationId') id: string, @Body() dto: SellerApplicationDecisionDto) {
     return this.service.reject(actorId, id, dto);

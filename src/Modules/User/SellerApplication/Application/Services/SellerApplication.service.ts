@@ -1052,12 +1052,16 @@ export class SellerApplicationService {
         const lockExists = await this.redis.exists('seller-activation:lock:' + app.id);
         if (lockExists === 0) {
           const now = new Date();
-          if (app.activationExpiresAt && app.activationExpiresAt.getTime() <= now.getTime()) {
+          if (!app.activationExpiresAt || app.activationExpiresAt.getTime() <= now.getTime()) {
             await this.model.updateOne(
               {
                 _id: app.id,
                 status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
-                activationExpiresAt: { $lte: now },
+                $or: [
+                  { activationExpiresAt: null },
+                  { activationExpiresAt: { $exists: false } },
+                  { activationExpiresAt: { $lte: now } },
+                ],
               },
               {
                 $set: { status: SellerApplicationStatus.EXPIRED },

@@ -153,8 +153,15 @@ export class SellerApplicationService {
   private audit(app: SellerApplicationDocument, action: string, actorId: string, details: Record<string, unknown> = {}) {
     const at = new Date();
     app.audit.push({ action, actorId, details, at });
-    // Only meaningful human/application activity extends the retention window.
-    if (actorId !== 'system') app.lastActivityAt = at;
+    // OTP dispatches, reads, failed proofs and background reconciliation are
+    // deliberately excluded: they must not let an abandoned application live forever.
+    const meaningfulActions = new Set([
+      'DRAFT_CREATED', 'DRAFT_SAVED', 'DRAFT_UPDATED',
+      'DOCUMENT_SCAN_FAILED', 'DOCUMENT_REPLACED', 'DOCUMENT_UPLOADED',
+      'DOCUMENT_REVIEWED', 'DOCUMENT_REMOVED', 'SUBMITTED',
+      'ACTIVATION_STARTED', 'ACTIVATION_COMPLETED', 'ACTIVATION_DECLINED',
+    ]);
+    if (actorId !== 'system' && meaningfulActions.has(action)) app.lastActivityAt = at;
   }
 
   async saveDraft(userId: string, dto: SaveSellerApplicationDto) {
@@ -1474,6 +1481,18 @@ export class SellerApplicationService {
         details: this.sanitizeAuditDetails(event.details ?? {}),
       })),
       sensitiveAccess: accessHistory,
+      systemJobs: {
+        notifications: (app.notificationOutbox ?? []).map((event: any) => ({
+          eventId: event.eventId, type: event.type, status: event.status,
+          attempts: event.attempts, createdAt: event.createdAt,
+          deliveredAt: event.deliveredAt ?? null, lastError: event.lastError ?? null,
+        })),
+        documentCleanup: (app.documentCleanupOutbox ?? []).map((item: any) => ({
+          cleanupId: item.cleanupId, status: item.status, attempts: item.attempts,
+          createdAt: item.createdAt, deliveredAt: item.deliveredAt ?? null,
+          lastError: item.lastError ?? null,
+        })),
+      },
     };
   }
 

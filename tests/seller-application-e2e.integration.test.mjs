@@ -27,6 +27,7 @@ let userModel;
 let mongoConnection;
 let applicationModel;
 let auditModel;
+let lifecycleAuditService;
 let redis;
 let clamavServer;
 let clamavMode = 'clean';
@@ -185,12 +186,13 @@ async function setup() {
   process.env.CLAMAV_HOST = '127.0.0.1';
   process.env.CLAMAV_PORT = String(clamavPort);
 
-  const [{ AppModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }] = await Promise.all([
+  const [{ AppModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }] = await Promise.all([
     import('../dist/app.module.js'),
     import('../dist/Modules/User/Infrastructure/Schemas/User.schema.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplication.schema.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplicationLifecycleAudit.schema.js'),
     import('../dist/Modules/Notification/Application/Services/Notification.service.js'),
+    import('../dist/Modules/User/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleAudit.service.js'),
   ]);
 
   console.error('[SELLER_E2E] full application module graph imported');
@@ -216,6 +218,7 @@ async function setup() {
   userModel = app.get(getModelToken(UserSchema.name));
   applicationModel = app.get(getModelToken(SellerApplicationSchema.name));
   auditModel = app.get(getModelToken(SellerApplicationLifecycleAuditSchema.name));
+  lifecycleAuditService = app.get(SellerApplicationLifecycleAuditService);
   redis = app.get('REDIS_CLIENT');
   const { getConnectionToken } = await import('@nestjs/mongoose');
   mongoConnection = app.get(getConnectionToken());
@@ -399,6 +402,34 @@ test('E2E negative matrix: authentication, role, ownership, route authorization 
   assert.equal(stillDraft.status, 'DRAFT', 'negative route probes must not mutate application state');
   assert.equal(stillDraft.documentRefs.length, 0, 'rejected multipart probes must not persist document references');
 });
+
+test('E2E audit outage: lifecycle mutation fails closed and leaves Mongo state unchanged', { skip: !enabled, timeout: 60000 }, async () => {
+  await setupPromise;
+  assert.ok(applicationId);
+  const before = await applicationModel.findById(applicationId).lean();
+  const originalRecord = lifecycleAuditService.record.bind(lifecycleAuditService);
+  lifecycleAuditService.record = async event => {
+    if (event.operation.startsWith('seller_application.lifecycle.')) {
+      throw new Error('injected dedicated audit sink outage');
+    }
+    return originalRecord(event);
+  };
+  try {
+    const response = await request('/users/me/seller-applications/' + applicationId, {
+      method: 'PATCH',
+      token: applicantToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile: { storefrontName: 'Must Not Persist During Audit Outage' } }),
+    });
+    assert.equal(response.status, 503, 'business mutation must fail closed when lifecycle evidence cannot be persisted');
+  } finally {
+    lifecycleAuditService.record = originalRecord;
+  }
+  const after = await applicationModel.findById(applicationId).lean();
+  assert.equal(after.revision, before.revision, 'audit outage must prevent application revision from committing');
+  assert.notEqual(after.profile.storefrontName, 'Must Not Persist During Audit Outage');
+});
+
 test('E2E uncertain behavior: concurrent first-draft submissions preserve one current record without server errors', { skip: !enabled, timeout: 60000 }, async () => {
   await setupPromise;
   const concurrentUserId = await createUser('USER', 'ConcurrentApplicant');

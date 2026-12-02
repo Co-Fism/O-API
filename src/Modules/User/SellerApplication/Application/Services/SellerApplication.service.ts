@@ -2636,35 +2636,61 @@ export class SellerApplicationService {
           throw new Error('No applicant contact channel is available.');
         }
 
-        await this.model.updateOne(
-          { _id: claimed._id, 'notificationOutbox.eventId': event.eventId },
-          {
-            $set: {
-              'notificationOutbox.$.status': 'DELIVERED',
-              'notificationOutbox.$.deliveredAt': new Date(),
-              'notificationOutbox.$.lockedAt': null,
-              'notificationOutbox.$.lastError': null,
-            },
-          },
-        );
-        if (event.type === 'REAPPLY_ALLOWED') {
-          // The retention finalizer removes the record only after both notice
-          // delivery and every queued encrypted-file deletion have succeeded.
-        } else if (event.type === 'EXPIRED') {
-          // Keep the record until the expiry notice is accepted. Then detach
-          // private data and enqueue idempotent file deletion before final removal.
-          const now = new Date();
+        if (event.type === 'EXPIRED') {
+          // Mark delivery and detach personal data/enqueue file deletion in one
+          // Mongo update. A failed write leaves the event retryable, so the
+          // finalizer can never delete a record before its cleanup jobs exist.
+          const deliveredAt = new Date();
           const cleanupItems = (claimed.documentRefs ?? [])
             .filter((document: any) => typeof document.storageKey === 'string' && document.storageKey.length > 0)
-            .map((document: any) => ({ cleanupId: randomUUID(), storageKey: document.storageKey, status: 'PENDING', attempts: 0, nextAttemptAt: now, createdAt: now }));
-          await this.model.updateOne(
-            { _id: claimed._id, status: { $ne: SellerApplicationStatus.COMPLETED }, retentionCleanupQueued: true, notificationOutbox: { $elemMatch: { eventId: event.eventId, status: 'DELIVERED' } } },
+            .map((document: any) => ({ cleanupId: randomUUID(), storageKey: document.storageKey, status: 'PENDING', attempts: 0, nextAttemptAt: deliveredAt, createdAt: deliveredAt }));
+          const finalized = await this.model.updateOne(
             {
-              $set: { profile: {}, businessType: null, documentRefs: [], verifiedChannel: null, verifiedContact: null, reviewOwnerId: null, decisionActorId: null, decisionActorType: null, decisionReason: null, decidedAt: null, activationExpiresAt: null, activationApprovedBy: null, activatedAt: null, retentionCleanupQueued: true },
+              _id: claimed._id,
+              status: { $ne: SellerApplicationStatus.COMPLETED },
+              retentionCleanupQueued: true,
+              notificationOutbox: { $elemMatch: { eventId: event.eventId, status: 'PROCESSING' } },
+            },
+            {
+              $set: {
+                'notificationOutbox.$.status': 'DELIVERED',
+                'notificationOutbox.$.deliveredAt': deliveredAt,
+                'notificationOutbox.$.lockedAt': null,
+                'notificationOutbox.$.lastError': null,
+                profile: {},
+                businessType: null,
+                documentRefs: [],
+                verifiedChannel: null,
+                verifiedContact: null,
+                reviewOwnerId: null,
+                decisionActorId: null,
+                decisionActorType: null,
+                decisionReason: null,
+                decidedAt: null,
+                activationExpiresAt: null,
+                activationApprovedBy: null,
+                activatedAt: null,
+                retentionCleanupQueued: true,
+              },
               ...(cleanupItems.length ? { $push: { documentCleanupOutbox: { $each: cleanupItems } } } : {}),
             },
           );
+          if (!finalized.matchedCount) throw new Error('Expired application changed before secure cleanup was queued.');
+        } else {
+          await this.model.updateOne(
+            { _id: claimed._id, notificationOutbox: { $elemMatch: { eventId: event.eventId, status: 'PROCESSING' } } },
+            {
+              $set: {
+                'notificationOutbox.$.status': 'DELIVERED',
+                'notificationOutbox.$.deliveredAt': new Date(),
+                'notificationOutbox.$.lockedAt': null,
+                'notificationOutbox.$.lastError': null,
+              },
+            },
+          );
         }
+        // REAPPLY_ALLOWED is finalized by the same retention worker only after
+        // every encrypted-file cleanup job has reached DELIVERED.
       } catch {
         const attempts = event.attempts + 1;
         const permanentlyFailed = attempts >= 8;

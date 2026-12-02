@@ -1,15 +1,14 @@
 import { MasterProductStatus } from '../Enums/MasterProductStatus.enum.js';
+import { MasterProductCreatorRole } from '../Enums/MasterProductCreatorRole.enum.js';
+import { MasterProductIdentifierType } from '../Enums/MasterProductIdentifierType.enum.js';
 
-export type MasterProductCreatorRole = 'ADMIN' | 'DEVELOPER';
-export type MasterProductIdentifierType = 'GTIN' | 'EAN' | 'UPC' | 'ISBN' | 'MPN' | 'BRAND_SKU' | 'OTHER';
-
-export interface MasterProductIdentifier {
+export interface MasterProductIdentifierProps {
     type: MasterProductIdentifierType;
     value: string;
     issuer?: string | null;
 }
 
-export interface MasterProductCreator {
+export interface MasterProductCreatorProps {
     actorId: string;
     role: MasterProductCreatorRole;
 }
@@ -22,9 +21,9 @@ export interface CreateMasterProductProps {
     model?: string | null;
     series?: string | null;
     manufacturerPartNumber?: string | null;
-    identifiers?: MasterProductIdentifier[];
+    identifiers?: MasterProductIdentifierProps[];
     expiresAt?: Date | null;
-    createdBy: MasterProductCreator;
+    createdBy: MasterProductCreatorProps;
 }
 
 export interface UpdateMasterProductDetailsProps {
@@ -35,7 +34,7 @@ export interface UpdateMasterProductDetailsProps {
     model?: string | null;
     series?: string | null;
     manufacturerPartNumber?: string | null;
-    identifiers?: MasterProductIdentifier[];
+    identifiers?: MasterProductIdentifierProps[];
     expiresAt?: Date | null;
 }
 
@@ -48,10 +47,10 @@ export interface RestoreMasterProductProps {
     model: string | null;
     series: string | null;
     manufacturerPartNumber: string | null;
-    identifiers: MasterProductIdentifier[];
+    identifiers: MasterProductIdentifierProps[];
     expiresAt: Date | null;
     status: MasterProductStatus;
-    createdBy: MasterProductCreator;
+    createdBy: MasterProductCreatorProps;
     createdAt: Date;
     updatedAt: Date;
 }

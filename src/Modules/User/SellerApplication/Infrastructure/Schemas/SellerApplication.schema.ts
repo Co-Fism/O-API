@@ -10,6 +10,7 @@ export class SellerApplicationDocumentRef {
   @Prop({ required: true }) originalName!: string;
   @Prop({ required: true }) mimeType!: string;
   @Prop({ required: true }) size!: number;
+  @Prop({ type: String, default: null, index: true }) contentHash?: string | null;
   @Prop({ required: true, default: Date.now }) uploadedAt!: Date;
 }
 

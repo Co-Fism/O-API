@@ -1,12 +1,13 @@
 import { ObjectId } from 'bson';
 import { AggregateRoot } from '../../../../Shared/Domain/AggregateRoot.js';
 import { MasterProductStatus } from '../Enums/MasterProductStatus.enum.js';
+import { MasterProductCreatorRole } from '../Enums/MasterProductCreatorRole.enum.js';
 import { MasterProductException, MasterProductErrorReason } from '../Exceptions/MasterProduct.exception.js';
 import { MasterProductInventoryStatusChangedEvent } from '../Events/MasterProductInventoryStatusChanged.event.js';
+import { MasterProductCreator } from '../ValueObjects/MasterProductCreator.value-object.js';
+import { MasterProductIdentifier } from '../ValueObjects/MasterProductIdentifier.value-object.js';
 import {
     CreateMasterProductProps,
-    MasterProductCreator,
-    MasterProductIdentifier,
     RestoreMasterProductProps,
     UpdateMasterProductDetailsProps,
 } from './MasterProduct.props.js';
@@ -30,9 +31,8 @@ class MasterProduct extends AggregateRoot {
     ) { super(); }
 
     static create(props: CreateMasterProductProps): MasterProduct {
-        const creatorId = props.createdBy.actorId.trim();
-        if (!creatorId) throw MasterProductException.ex(MasterProductErrorReason.CREATOR_REQUIRED);
-        if (props.createdBy.role !== 'ADMIN' && props.createdBy.role !== 'DEVELOPER') {
+        const createdBy = MasterProductCreator.create(props.createdBy.actorId, props.createdBy.role);
+        if (![MasterProductCreatorRole.ADMIN, MasterProductCreatorRole.DEVELOPER].includes(createdBy.role)) {
             throw MasterProductException.ex(MasterProductErrorReason.FORBIDDEN_CREATOR);
         }
         const now = new Date();
@@ -48,13 +48,11 @@ class MasterProduct extends AggregateRoot {
             this.normalizeIdentifiers(props.identifiers ?? []),
             this.normalizeDate(props.expiresAt),
             MasterProductStatus.ACTIVE,
-            { actorId: creatorId, role: props.createdBy.role },
+            createdBy,
             now,
             now,
         );
-        if (product.expiresAt && product.expiresAt.getTime() <= now.getTime()) {
-            product.status = MasterProductStatus.EXPIRED;
-        }
+        if (product.expiresAt && product.expiresAt.getTime() <= now.getTime()) product.status = MasterProductStatus.EXPIRED;
         return product;
     }
 
@@ -72,7 +70,7 @@ class MasterProduct extends AggregateRoot {
             this.normalizeIdentifiers(props.identifiers ?? []),
             this.normalizeDate(props.expiresAt),
             props.status,
-            { ...props.createdBy },
+            MasterProductCreator.create(props.createdBy.actorId, props.createdBy.role),
             props.createdAt,
             props.updatedAt,
         );
@@ -106,25 +104,17 @@ class MasterProduct extends AggregateRoot {
         this.touch();
     }
 
-    /**
-     * Called only with the aggregate stock calculated by the Products domain.
-     * MasterProduct never reads or mutates seller stock itself.
-     */
     synchronizeInventoryStatus(aggregateStock: number): void {
         if (!Number.isSafeInteger(aggregateStock) || aggregateStock < 0) {
             throw MasterProductException.ex(MasterProductErrorReason.INVALID_AGGREGATE_STOCK);
         }
         if ([MasterProductStatus.DISCONTINUED, MasterProductStatus.ARCHIVED, MasterProductStatus.EXPIRED].includes(this.status)) return;
-        const nextStatus = aggregateStock === 0
-            ? MasterProductStatus.OUT_OF_STOCK
-            : MasterProductStatus.ACTIVE;
+        const nextStatus = aggregateStock === 0 ? MasterProductStatus.OUT_OF_STOCK : MasterProductStatus.ACTIVE;
         if (this.status === nextStatus) return;
         const previousStatus = this.status;
         this.status = nextStatus;
         this.touch();
-        this.addEvent(new MasterProductInventoryStatusChangedEvent(
-            this.getId(), previousStatus, nextStatus, aggregateStock,
-        ));
+        this.addEvent(new MasterProductInventoryStatusChangedEvent(this.getId(), previousStatus, nextStatus, aggregateStock));
     }
 
     markExpired(at: Date = new Date()): void {
@@ -186,16 +176,15 @@ class MasterProduct extends AggregateRoot {
         return date;
     }
 
-    private static normalizeIdentifiers(values: MasterProductIdentifier[]): MasterProductIdentifier[] {
+    private static normalizeIdentifiers(values: CreateMasterProductProps['identifiers']): MasterProductIdentifier[] {
         const seen = new Set<string>();
-        return values.map((item) => {
-            const value = item.value?.trim();
-            if (!value || value.length > 128) throw MasterProductException.ex(MasterProductErrorReason.INVALID_IDENTIFIER);
-            const issuer = item.issuer?.trim() || null;
-            const key = `${item.type}:${value.toUpperCase()}`;
-            if (seen.has(key)) throw MasterProductException.ex(MasterProductErrorReason.DUPLICATE_IDENTIFIER, key);
-            seen.add(key);
-            return { type: item.type, value, issuer };
+        return (values ?? []).map((item) => {
+            const identifier = MasterProductIdentifier.create(item.type, item.value, item.issuer);
+            if (seen.has(identifier.uniquenessKey)) {
+                throw MasterProductException.ex(MasterProductErrorReason.DUPLICATE_IDENTIFIER, identifier.uniquenessKey);
+            }
+            seen.add(identifier.uniquenessKey);
+            return identifier;
         });
     }
 
@@ -208,10 +197,10 @@ class MasterProduct extends AggregateRoot {
     getModel(): string | null { return this.model; }
     getSeries(): string | null { return this.series; }
     getManufacturerPartNumber(): string | null { return this.manufacturerPartNumber; }
-    getIdentifiers(): MasterProductIdentifier[] { return this.identifiers.map((item) => ({ ...item })); }
+    getIdentifiers(): MasterProductIdentifier[] { return [...this.identifiers]; }
     getExpiresAt(): Date | null { return this.expiresAt ? new Date(this.expiresAt) : null; }
     getStatus(): MasterProductStatus { return this.status; }
-    getCreatedBy(): MasterProductCreator { return { ...this.createdBy }; }
+    getCreatedBy(): MasterProductCreator { return this.createdBy; }
     getCreatedAt(): Date { return this.createdAt; }
     getUpdatedAt(): Date { return this.updatedAt; }
 }

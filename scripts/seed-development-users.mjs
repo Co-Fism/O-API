@@ -45,7 +45,12 @@ async function connectWithRetry() {
 
 try {
     await connectWithRetry();
-    const users = mongoose.connection.collection('users');
+    const database = mongoose.connection.db;
+    const usersCollectionExists = await database.listCollections({ name: 'users' }, { nameOnly: true }).hasNext();
+    if (!usersCollectionExists) {
+        await database.createCollection('users');
+    }
+    const users = database.collection('users');
 
     // MongoDB does not replace legacy indexes when the Mongoose schema changes.
     // Keep the development database aligned with User.schema.ts so multiple

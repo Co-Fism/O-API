@@ -2197,9 +2197,8 @@ export class SellerApplicationService {
             ...(cleanupItems.length ? { $push: { documentCleanupOutbox: { $each: cleanupItems } } } : {}),
           },
         );
-        if (updated.modifiedCount && cleanupItems.length === 0) {
-          await this.model.deleteOne({ _id: app._id, status: SellerApplicationStatus.DRAFT, retentionCleanupQueued: true, documentCleanupOutbox: { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } } });
-        }
+        // Even when no files exist, the shared finalizer removes the draft
+        // and its sensitive-access audit rows together.
         continue;
       }
 

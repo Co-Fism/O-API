@@ -21,12 +21,12 @@ if (!plainPassword || plainPassword.length < 12 ||
 }
 
 const seedUsers = [
-    { username: 'dev_user', fullName: 'Development User', role: 'USER' },
-    { username: 'dev_customer', fullName: 'Development Customer', role: 'CUSTOMER', customerLevel: 'NORMAL' },
-    { username: 'dev_seller', fullName: 'Development Seller', role: 'SELLER', sellerLevel: 'NEW' },
-    { username: 'dev_admin', fullName: 'Development Admin', role: 'ADMIN', adminLevel: 'STANDARD' },
-    { username: 'dev_support', fullName: 'Development Support', role: 'SUPPORT' },
-    { username: 'dev_bot', fullName: 'Development Bot', role: 'BOT' },
+    { username: 'dev_user', fullName: 'Development User', role: 'USER', email: process.env.DEV_SEED_USER_EMAIL ?? 'dev_user@example.test', phoneNumber: process.env.DEV_SEED_USER_PHONE ?? '09120000001' },
+    { username: 'dev_customer', fullName: 'Development Customer', role: 'CUSTOMER', customerLevel: 'NORMAL', email: process.env.DEV_SEED_CUSTOMER_EMAIL ?? 'dev_customer@example.test', phoneNumber: process.env.DEV_SEED_CUSTOMER_PHONE ?? '09120000002' },
+    { username: 'dev_seller', fullName: 'Development Seller', role: 'SELLER', sellerLevel: 'NEW', email: process.env.DEV_SEED_SELLER_EMAIL ?? 'dev_seller@example.test', phoneNumber: process.env.DEV_SEED_SELLER_PHONE ?? '09120000003' },
+    { username: 'dev_admin', fullName: 'Development Admin', role: 'ADMIN', adminLevel: 'STANDARD', email: process.env.DEV_SEED_ADMIN_EMAIL ?? 'dev_admin@example.test', phoneNumber: process.env.DEV_SEED_ADMIN_PHONE ?? '09120000004' },
+    { username: 'dev_support', fullName: 'Development Support', role: 'SUPPORT', email: process.env.DEV_SEED_SUPPORT_EMAIL ?? 'dev_support@example.test', phoneNumber: process.env.DEV_SEED_SUPPORT_PHONE ?? '09120000005' },
+    { username: 'dev_bot', fullName: 'Development Bot', role: 'BOT', email: process.env.DEV_SEED_BOT_EMAIL ?? 'dev_bot@example.test', phoneNumber: process.env.DEV_SEED_BOT_PHONE ?? '09120000006' },
 ];
 
 async function connectWithRetry() {
@@ -93,31 +93,42 @@ try {
     let existing = 0;
 
     for (const user of seedUsers) {
-        const result = await users.updateOne(
-            { username: user.username },
-            {
-                $setOnInsert: {
-                    ...user,
-                    password: passwordHash,
-                    status: 'ACTIVE',
-                    createdAt: new Date(),
-                    updatedAt: new Date(),
-                },
-            },
-            { upsert: true },
-        );
+        const { username, ...seedData } = user;
+        const existingUser = await users.findOne({ username });
 
-        if (result.upsertedCount === 1) {
+        if (!existingUser) {
+            await users.insertOne({
+                username,
+                ...seedData,
+                password: passwordHash,
+                status: 'ACTIVE',
+                createdAt: new Date(),
+                updatedAt: new Date(),
+            });
             created += 1;
-            console.log(`[dev-seed] Created ${user.role} account: ${user.username}`);
-        } else {
-            const existingUser = await users.findOne({ username: user.username }, { projection: { role: 1 } });
-            if (existingUser?.role !== user.role) {
-                throw new Error(`[dev-seed] Username collision for ${user.username}; expected role ${user.role}.`);
-            }
-            existing += 1;
-            console.log(`[dev-seed] Kept existing ${user.role} account: ${user.username}`);
+            console.log(`[dev-seed] Created ${user.role} account: ${username}`);
+            continue;
         }
+
+        if (existingUser.role !== user.role) {
+            throw new Error(`[dev-seed] Username collision for ${username}; expected role ${user.role}.`);
+        }
+
+        // Backfill only missing contact fields. Never overwrite a developer's
+        // manually configured inbox or phone number on subsequent restarts.
+        const missingContactFields = {};
+        if (!existingUser.email) missingContactFields.email = user.email;
+        if (!existingUser.phoneNumber) missingContactFields.phoneNumber = user.phoneNumber;
+        if (Object.keys(missingContactFields).length > 0) {
+            await users.updateOne(
+                { _id: existingUser._id },
+                { $set: { ...missingContactFields, updatedAt: new Date() } },
+            );
+            console.log(`[dev-seed] Added missing contact details for: ${username}`);
+        }
+
+        existing += 1;
+        console.log(`[dev-seed] Kept existing ${user.role} account: ${username}`);
     }
 
     console.log(`[dev-seed] Finished. Created: ${created}, already present: ${existing}.`);

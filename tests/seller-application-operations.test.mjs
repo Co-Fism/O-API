@@ -52,6 +52,7 @@ test('audit history redacts contact fields, storage keys and document fingerprin
     phoneNumber: '+31612345678',
     storageKey: 'private/object-key',
     contentHash: 'abcdef123456',
+    originalName: 'national-id-scan.pdf',
     at: timestamp,
   });
 
@@ -60,6 +61,7 @@ test('audit history redacts contact fields, storage keys and document fingerprin
   assert.equal(result.phoneNumber, undefined);
   assert.equal(result.storageKey, undefined);
   assert.equal(result.contentHash, undefined);
+  assert.equal(result.originalName, undefined);
   assert.equal(result.at, timestamp);
 });
 

@@ -625,7 +625,7 @@ export class SellerApplicationService {
     document.reviewReason = safeReason;
     document.reviewedBy = actorId;
     document.reviewedAt = new Date();
-    this.audit(app, 'DOCUMENT_REVIEWED', actorId, { documentId, decision });
+    this.audit(app, 'DOCUMENT_REVIEWED', actorId, { documentId, decision, reason: safeReason });
     await app.save();
     return { documentId, reviewStatus: document.reviewStatus };
   }
@@ -1688,7 +1688,7 @@ export class SellerApplicationService {
       reviewer.getRole().getValue() === UserRole.DEVELOPER
         ? SellerApplicationActorType.DEVELOPER
         : SellerApplicationActorType.ADMIN;
-    const reason = dto.reason?.trim() || null;
+    const reason = dto.reason?.trim() ? sanitizeDecisionReason(dto.reason.trim()) : null;
     let requiredKinds: SellerDocumentKind[];
     try { requiredKinds = requiredSellerDocuments(app.profile); }
     catch { throw new ConflictException('Application profile is no longer valid for approval.'); }
@@ -1725,7 +1725,7 @@ export class SellerApplicationService {
           audit: {
             action: 'APPROVED_ACTIVATION_PENDING',
             actorId,
-            details: { expiresAt: activationExpiry },
+            details: { expiresAt: activationExpiry, reason },
             at: now,
           },
           notificationOutbox: {

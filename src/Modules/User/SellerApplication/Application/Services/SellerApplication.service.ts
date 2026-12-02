@@ -304,7 +304,7 @@ export class SellerApplicationService {
     const document = {
       id: randomUUID(),
       storageKey: stored.storageKey,
-      originalName: file.originalname.replace(/[\\\\/\\\\r\\\\n"]/g, '_').slice(0, 180),
+      originalName: file.originalname.replace(/[\\\/\r\n"]/g, '_').slice(0, 180),
       mimeType: normalized.mimeType,
       size: normalized.buffer.length,
       uploadedAt: new Date(),

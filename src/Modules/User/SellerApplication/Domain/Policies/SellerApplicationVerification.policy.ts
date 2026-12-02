@@ -104,5 +104,6 @@ export function requiredSellerDocuments(profile: unknown): SellerDocumentKind[] 
   return [...REQUIRED_DOCUMENTS[validated.businessType]];
 }
 export function isDocumentKindAllowedForBusiness(profile: unknown, documentKind: SellerDocumentKind): boolean {
-  return requiredSellerDocuments(profile).includes(documentKind);
+  const validated = validateSellerApplicationProfile(profile);
+  return documentKindsForBusinessType(validated.businessType).includes(documentKind);
 }

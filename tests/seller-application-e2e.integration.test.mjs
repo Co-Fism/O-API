@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import mongoose from 'mongoose';
 import Redis from 'ioredis';
+import sharp from 'sharp';
 import { HttpAdapterHost, NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
@@ -303,6 +304,17 @@ async function uploadPdf(token, application, kind, filename = 'identity.pdf') {
   form.set('file', new Blob([Buffer.from('%PDF-1.7\nE2E seller application document\n%%EOF')], {
     type: 'application/pdf',
   }), filename);
+  return request('/users/me/seller-applications/' + application + '/documents', {
+    method: 'POST',
+    token,
+    body: form,
+  });
+}
+
+async function uploadImage(token, application, kind, filename, imageBuffer) {
+  const form = new FormData();
+  form.set('documentKind', kind);
+  form.set('file', new Blob([imageBuffer], { type: 'image/jpeg' }), filename);
   return request('/users/me/seller-applications/' + application + '/documents', {
     method: 'POST',
     token,
@@ -841,13 +853,37 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   await setupPromise;
   assert.ok(applicationId && contactOtpRequestId && contactOtpCode);
 
-  // Replace the intentionally infected test document with a clean copy.
+  // Exercise the real Sharp normalization and content-hash duplicate replacement path.
   clamavMode = 'clean';
-  const cleanBack = await uploadPdf(applicantToken, applicationId, 'IDENTITY_BACK', 'identity-back.pdf');
-  await expectStatus(cleanBack, 201);
-  const backResult = await cleanBack.json();
-  identityBackId = backResult.id;
+  const jpeg = await sharp({
+    create: { width: 96, height: 96, channels: 3, background: { r: 80, g: 120, b: 160 } },
+  }).jpeg({ quality: 90 }).toBuffer();
+  const firstImageUpload = await uploadImage(
+    applicantToken, applicationId, 'IDENTITY_BACK', 'identity-back.jpg', jpeg,
+  );
+  await expectStatus(firstImageUpload, 201);
+  const firstImage = await firstImageUpload.json();
+  assert.equal(firstImage.imageCount, 1);
+
+  const duplicateImageUpload = await uploadImage(
+    applicantToken, applicationId, 'IDENTITY_BACK', 'renamed-duplicate.jpg', jpeg,
+  );
+  await expectStatus(duplicateImageUpload, 201);
+  const duplicateImage = await duplicateImageUpload.json();
+  assert.equal(duplicateImage.replacedDuplicate, true, 'same normalized image content must replace rather than duplicate');
+  assert.equal(duplicateImage.id, firstImage.id, 'duplicate replacement must preserve the document identity');
+  assert.equal(duplicateImage.imageCount, 1, 'duplicate image must not consume another image slot');
+  identityBackId = duplicateImage.id;
   assert.ok(identityBackId);
+
+  const applicantImageDownload = await request(
+    '/users/me/seller-applications/' + applicationId + '/documents/' + identityBackId,
+    { token: applicantToken },
+  );
+  assert.equal(applicantImageDownload.status, 200);
+  assert.match(applicantImageDownload.headers.get('content-type') ?? '', /image\\/jpeg/i);
+  assert.equal(applicantImageDownload.headers.get('x-content-type-options'), 'nosniff');
+  assert.match(applicantImageDownload.headers.get('cache-control') ?? '', /no-store/i);
 
   const submit = await request('/users/me/seller-applications/' + applicationId + '/submit', {
     method: 'POST',

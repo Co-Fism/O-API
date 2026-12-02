@@ -13,13 +13,14 @@ import { Redis } from 'ioredis';
 import { createHmac, randomInt, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { JwtService } from '@nestjs/jwt';
+import { Cron } from '@nestjs/schedule';
 import { UserService } from '../../../Application/Services/User.service.js';
 import { IUserRepository } from '../../../Domain/Repositories/User.repository.interface.js';
 import { UserId } from '../../../Domain/ValueObjects/UserId.vo.js';
 import { UserRole } from '../../../Domain/Enums/Role.enum.js';
 import { AdminLevel } from '../../../Domain/Enums/AdminLevel.enum.js';
 import { NotificationService } from '../../../../Notification/Application/Services/Notification.service.js';
-import { SellerApplicationSchema, SellerApplicationDocument } from '../../Infrastructure/Schemas/SellerApplication.schema.js';
+import { SellerApplicationSchema, SellerApplicationDocument, SellerApplicationNotificationOutboxItem } from '../../Infrastructure/Schemas/SellerApplication.schema.js';
 import { SellerApplicationStatus } from '../../Domain/Enums/SellerApplicationStatus.enum.js';
 import { SellerApplication, } from '../../Domain/Entities/SellerApplication.entity.js';
 import { SellerApplicationActorType } from '../../Domain/Enums/SellerApplicationActorType.enum.js';
@@ -878,6 +879,14 @@ export class SellerApplicationService {
             details: { expiresAt: activationExpiry },
             at: now,
           },
+          notificationOutbox: {
+            eventId: randomUUID(),
+            type: 'APPROVED',
+            status: 'PENDING',
+            attempts: 0,
+            nextAttemptAt: now,
+            createdAt: now,
+          },
         },
       },
       { new: true },
@@ -885,22 +894,6 @@ export class SellerApplicationService {
 
     if (!updated) {
       throw new ConflictException('Application state changed while approval was being recorded.');
-    }
-
-    const applicant = await this.users.findById(UserId.createFromPlain(updated.applicantUserId));
-    const email = applicant?.getEmail()?.getValue();
-    const phone = applicant?.getPhonenumber()?.getValue();
-    if (email) {
-      await this.notifications.sendEmail(
-        '' + email,
-        'Seller activation approved',
-        'Your seller application is approved. Sign in to your account and complete seller activation within 15 days.',
-      );
-    } else if (phone) {
-      await this.notifications.sendSms(
-        phone,
-        'Your seller application is approved. Sign in and complete activation within 15 days.',
-      );
     }
 
     return this.publicView(updated);
@@ -959,6 +952,14 @@ export class SellerApplicationService {
             },
             at: now,
           },
+          notificationOutbox: {
+            eventId: randomUUID(),
+            type: 'REJECTED',
+            status: 'PENDING',
+            attempts: 0,
+            nextAttemptAt: now,
+            createdAt: now,
+          },
         },
       },
       { new: true },
@@ -977,22 +978,6 @@ export class SellerApplicationService {
       // cleanup failure so operations can investigate orphaned encrypted files.
       throw new ConflictException(
         'The rejection was recorded and applicant data was cleared, but private document cleanup needs operational attention.',
-      );
-    }
-
-    const applicant = await this.users.findById(UserId.createFromPlain(updated.applicantUserId));
-    const email = applicant?.getEmail()?.getValue();
-    const phone = applicant?.getPhonenumber()?.getValue();
-    if (email) {
-      await this.notifications.sendEmail(
-        email,
-        'Seller application update',
-        'Your seller application was rejected. Sign in to view the decision.',
-      );
-    } else if (phone) {
-      await this.notifications.sendSms(
-        phone,
-        'Your seller application was rejected. Sign in to view the decision.',
       );
     }
 
@@ -1272,6 +1257,132 @@ export class SellerApplicationService {
     this.audit(app, 'ACTIVATION_DECLINED', userId);
     await app.save();
     return { status: app.status };
+  }
+
+  /**
+   * Durable notification delivery. The outbox entry is written in the same
+   * MongoDB update as the business decision, then claimed atomically by one
+   * API replica. Failed deliveries are retried with bounded exponential backoff.
+   */
+  @Cron('*/30 * * * * *')
+  async dispatchNotificationOutbox(): Promise<void> {
+    for (let processed = 0; processed < 20; processed += 1) {
+      const now = new Date();
+      const staleLockBefore = new Date(now.getTime() - 2 * 60 * 1000);
+      const application = await this.model.findOne({
+        notificationOutbox: {
+          $elemMatch: {
+            $or: [
+              { status: 'PENDING', nextAttemptAt: { $lte: now } },
+              { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
+            ],
+          },
+        },
+      }).sort({ createdAt: 1 });
+
+      if (!application) return;
+
+      const candidate = (application.notificationOutbox ?? []).find((item) =>
+        (item.status === 'PENDING' && item.nextAttemptAt <= now) ||
+        (item.status === 'PROCESSING' && !!item.lockedAt && item.lockedAt <= staleLockBefore),
+      );
+      if (!candidate) continue;
+
+      const claimFilter = {
+        _id: application._id,
+        notificationOutbox: {
+          $elemMatch: {
+            eventId: candidate.eventId,
+            $or: [
+              { status: 'PENDING', nextAttemptAt: { $lte: now } },
+              { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
+            ],
+          },
+        },
+      };
+      const claimed = await this.model.findOneAndUpdate(
+        claimFilter,
+        {
+          $set: {
+            'notificationOutbox.$.status': 'PROCESSING',
+            'notificationOutbox.$.lockedAt': now,
+          },
+        },
+        { new: true },
+      );
+      if (!claimed) continue;
+
+      const event = (claimed.notificationOutbox ?? []).find(
+        (item) => item.eventId === candidate.eventId,
+      ) as SellerApplicationNotificationOutboxItem | undefined;
+      if (!event) continue;
+
+      try {
+        const applicant = await this.users.findById(
+          UserId.createFromPlain(claimed.applicantUserId),
+        );
+        const email = applicant?.getEmail()?.getValue();
+        const phone = applicant?.getPhonenumber()?.getValue();
+
+        if (email) {
+          if (event.type === 'APPROVED') {
+            await this.notifications.sendEmail(
+              email,
+              'Seller activation approved',
+              'Your seller application is approved. Sign in to your account and complete seller activation within 15 days.',
+            );
+          } else {
+            await this.notifications.sendEmail(
+              email,
+              'Seller application update',
+              'Your seller application was rejected. Sign in to view the decision.',
+            );
+          }
+        } else if (phone) {
+          if (event.type === 'APPROVED') {
+            await this.notifications.sendSms(
+              phone,
+              'Your seller application is approved. Sign in and complete activation within 15 days.',
+            );
+          } else {
+            await this.notifications.sendSms(
+              phone,
+              'Your seller application was rejected. Sign in to view the decision.',
+            );
+          }
+        } else {
+          throw new Error('No applicant contact channel is available.');
+        }
+
+        await this.model.updateOne(
+          { _id: claimed._id, 'notificationOutbox.eventId': event.eventId },
+          {
+            $set: {
+              'notificationOutbox.$.status': 'DELIVERED',
+              'notificationOutbox.$.deliveredAt': new Date(),
+              'notificationOutbox.$.lockedAt': null,
+              'notificationOutbox.$.lastError': null,
+            },
+          },
+        );
+      } catch {
+        const attempts = event.attempts + 1;
+        const permanentlyFailed = attempts >= 8;
+        const retryDelayMs = Math.min(60 * 60 * 1000, 30 * 1000 * (2 ** Math.min(attempts, 7)));
+        await this.model.updateOne(
+          { _id: claimed._id, 'notificationOutbox.eventId': event.eventId },
+          {
+            $set: {
+              'notificationOutbox.$.status': permanentlyFailed ? 'FAILED' : 'PENDING',
+              'notificationOutbox.$.attempts': attempts,
+              'notificationOutbox.$.nextAttemptAt': new Date(Date.now() + retryDelayMs),
+              'notificationOutbox.$.lockedAt': null,
+              'notificationOutbox.$.lastError': 'DELIVERY_FAILED',
+            },
+          },
+        );
+      }
+    }
   }
 
 }

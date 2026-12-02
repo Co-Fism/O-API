@@ -1465,7 +1465,7 @@ export class SellerApplicationService {
     ]);
     const reviewerIds = rows.map((row: any) => row._id);
     const reviewerUsers = await this.userModel.find({ _id: { $in: reviewerIds } }).select({ fullName: 1, username: 1, role: 1, adminLevel: 1 }).lean();
-    const reviewerById = new Map(reviewerUsers.map((reviewer: any) => [String(reviewer._id), reviewer]));
+    const reviewerById = new Map<string, any>(reviewerUsers.map((reviewer: any): [string, any] => [String(reviewer._id), reviewer]));
     return {
       from: start, to: end,
       items: rows.map((row: any) => ({

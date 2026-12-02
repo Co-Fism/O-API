@@ -188,13 +188,13 @@ before(async () => {
     import('@nestjs/mongoose'),
     import('@nestjs/event-emitter'),
     import('@nestjs/schedule'),
-    import('../src/Shared/Redis/Redis.module.ts'),
-    import('../src/Modules/User/User.module.ts'),
-    import('../src/Shared/Configs/env.validation.ts'),
-    import('../src/Shared/Monitoring/StructuredLog.service.ts'),
-    import('../src/Modules/User/Infrastructure/Schemas/User.schema.ts'),
-    import('../src/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplication.schema.ts'),
-    import('../src/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplicationLifecycleAudit.schema.ts'),
+    import('../dist/Shared/Redis/Redis.module.js'),
+    import('../dist/Modules/User/User.module.js'),
+    import('../dist/Shared/Configs/env.validation.js'),
+    import('../dist/Shared/Monitoring/StructuredLog.service.js'),
+    import('../dist/Modules/User/Infrastructure/Schemas/User.schema.js'),
+    import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplication.schema.js'),
+    import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplicationLifecycleAudit.schema.js'),
   ]);
 
   class SellerApplicationE2EStructuredLogModule {}

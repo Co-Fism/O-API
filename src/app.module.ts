@@ -5,8 +5,9 @@ import { EventEmitterModule } from '@nestjs/event-emitter';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
 import { LoggerModule } from 'nestjs-pino';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
-import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { InjectThrottlerOptions, InjectThrottlerStorage, ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import type { ThrottlerModuleOptions, ThrottlerStorage } from '@nestjs/throttler';
+import { APP_GUARD, APP_INTERCEPTOR, Reflector } from '@nestjs/core';
 
 // config
 import { validateEnv } from './Shared/Configs/env.validation.js';
@@ -35,6 +36,14 @@ import { RequestContextInterceptor } from './Shared/Monitoring/RequestContext.in
  * env.validation.ts rejects the flag in production before the app starts.
  */
 class EnvironmentAwareThrottlerGuard extends ThrottlerGuard {
+    constructor(
+        @InjectThrottlerOptions() options: ThrottlerModuleOptions,
+        @InjectThrottlerStorage() storage: ThrottlerStorage,
+        reflector: Reflector,
+    ) {
+        super(options, storage, reflector);
+    }
+
     async canActivate(context: ExecutionContext): Promise<boolean> {
         if (
             process.env.THROTTLE_DISABLE_FOR_LOADTEST?.toLowerCase() === 'true' &&

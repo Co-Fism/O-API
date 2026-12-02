@@ -3,11 +3,11 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { MasterProduct } from '../../Domain/Entities/MasterProduct.entity.js';
 import {
     CreateMasterProductProps,
-    MasterProductCreatorRole,
     UpdateMasterProductDetailsProps,
 } from '../../Domain/Entities/MasterProduct.props.js';
 import { IMasterProductRepository } from '../../Domain/Repositories/MasterProduct.repository.interface.js';
 import { MasterProductStatus } from '../../Domain/Enums/MasterProductStatus.enum.js';
+import { MasterProductCreatorRole } from '../../Domain/Enums/MasterProductCreatorRole.enum.js';
 import { IMasterProductDeletionPolicy, MASTER_PRODUCT_DELETION_POLICY } from '../Ports/MasterProductDeletionPolicy.interface.js';
 import { AdminLevel } from '../../../User/Domain/Enums/AdminLevel.enum.js';
 import { UserRole } from '../../../User/Domain/Enums/Role.enum.js';
@@ -33,7 +33,9 @@ export class MasterProductApplicationService {
 
     async create(input: Omit<CreateMasterProductProps, 'createdBy'>, actor: MasterProductActor): Promise<MasterProduct> {
         this.assertCatalogManager(actor);
-        const creatorRole: MasterProductCreatorRole = actor.role === UserRole.DEVELOPER ? 'DEVELOPER' : 'ADMIN';
+        const creatorRole = actor.role === UserRole.DEVELOPER
+            ? MasterProductCreatorRole.DEVELOPER
+            : MasterProductCreatorRole.ADMIN;
         const product = MasterProduct.create({ ...input, createdBy: { actorId: actor.id, role: creatorRole } });
         await this.repository.save(product);
         this.publishEvents(product);

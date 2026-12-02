@@ -2452,24 +2452,31 @@ export class SellerApplicationService {
       }
     }
 
-    // Finalize retention deletions only after every queued private-file cleanup
-    // has succeeded. Failed items remain visible for operational recovery.
-    await this.model.deleteMany({
+    // Delete expired application rows only after every private-file cleanup
+    // has succeeded; remove their access-audit rows in the same worker cycle.
+    const readyForRetentionDeletion = await this.model.find({
       retentionCleanupQueued: true,
-      'documentCleanupOutbox.0': { $exists: false },
+      documentCleanupOutbox: { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } },
       $or: [
         { status: SellerApplicationStatus.DRAFT },
-        { 'notificationOutbox': { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },
+        { notificationOutbox: { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },
       ],
-    });
-    await this.model.deleteMany({
-      retentionCleanupQueued: true,
-      'documentCleanupOutbox': { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } },
-      $or: [
-        { status: SellerApplicationStatus.DRAFT },
-        { 'notificationOutbox': { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },
-      ],
-    });
+    }).select({ _id: 1 }).lean();
+    if (readyForRetentionDeletion.length) {
+      const applicationIds = readyForRetentionDeletion.map((item: any) => item._id);
+      const deleted = await this.model.deleteMany({
+        _id: { $in: applicationIds },
+        retentionCleanupQueued: true,
+        documentCleanupOutbox: { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } },
+        $or: [
+          { status: SellerApplicationStatus.DRAFT },
+          { notificationOutbox: { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },
+        ],
+      });
+      if (deleted.deletedCount) {
+        await this.accessAuditModel.deleteMany({ applicationId: { $in: applicationIds.map((id: any) => String(id)) } });
+      }
+    }
   }
 
   /**
@@ -2576,12 +2583,14 @@ export class SellerApplicationService {
         if (event.type === 'REAPPLY_ALLOWED') {
           // The message must be accepted by the provider before the unique
           // applicant record is removed and a new application becomes possible.
-          await this.model.deleteOne({
+          const deleted = await this.model.deleteOne({
             _id: claimed._id,
             status: SellerApplicationStatus.REJECTED,
-            'notificationOutbox.eventId': event.eventId,
-            'notificationOutbox.status': 'DELIVERED',
+            notificationOutbox: { $elemMatch: { eventId: event.eventId, status: 'DELIVERED' } },
           });
+          if (deleted.deletedCount) {
+            await this.accessAuditModel.deleteMany({ applicationId: String(claimed._id) });
+          }
         } else if (event.type === 'EXPIRED') {
           // Keep the record until the expiry notice is accepted. Then detach
           // private data and enqueue idempotent file deletion before final removal.

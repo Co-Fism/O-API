@@ -1374,8 +1374,10 @@ export class SellerApplicationService {
         $push: {
           audit: {
             action: previousReviewerId && previousReviewerId !== reviewerId ? 'REVIEW_REASSIGNED' : 'REVIEW_ASSIGNED',
-            actorId: reviewerId,
-            details: { assignedBy: actorId, previousReviewerId, reviewerId, status: SellerApplicationStatus.IN_REVIEW },
+            // actorId is the human/system actor who performed the assignment.
+            // reviewerId is the workload owner and is deliberately stored separately.
+            actorId,
+            details: { assignedBy: actorId, previousReviewerId, reviewerId, assignedReviewerId: reviewerId, status: SellerApplicationStatus.IN_REVIEW },
             at: now,
           },
         },
@@ -1493,8 +1495,21 @@ export class SellerApplicationService {
       { $match: { audit: { $elemMatch: { at: { $gte: start, $lte: end } } } } },
       { $unwind: '$audit' },
       { $match: { 'audit.at': { $gte: start, $lte: end }, 'audit.actorId': { $type: 'string' }, 'audit.action': { $in: ['REVIEW_ASSIGNED', 'REVIEW_REASSIGNED', 'REVIEW_STARTED', 'CHANGES_REQUESTED', 'APPROVED_ACTIVATION_PENDING', 'REJECTED', 'DOCUMENT_REVIEWED'] } } },
+      // Assignment workload belongs to the reviewer receiving the work;
+      // decisions and document reviews belong to the actor performing them.
+      // Legacy assignment events stored the target reviewer in actorId, so
+      // details.reviewerId is the compatible fallback for those records.
+      { $addFields: {
+        performanceReviewerId: {
+          $cond: [
+            { $in: ['$audit.action', ['REVIEW_ASSIGNED', 'REVIEW_REASSIGNED']] },
+            { $ifNull: ['$audit.details.assignedReviewerId', { $ifNull: ['$audit.details.reviewerId', '$audit.actorId'] }] },
+            '$audit.actorId',
+          ],
+        },
+      } },
       { $group: {
-        _id: { applicationId: '$_id', actorId: '$audit.actorId' },
+        _id: { applicationId: '$_id', reviewerId: '$performanceReviewerId' },
         assignedAt: { $max: { $cond: [{ $in: ['$audit.action', ['REVIEW_ASSIGNED', 'REVIEW_REASSIGNED', 'REVIEW_STARTED']] }, '$audit.at', null] } },
         decisionAt: { $max: { $cond: [{ $in: ['$audit.action', ['CHANGES_REQUESTED', 'APPROVED_ACTIVATION_PENDING', 'REJECTED']] }, '$audit.at', null] } },
         assignedCount: { $sum: { $cond: [{ $in: ['$audit.action', ['REVIEW_ASSIGNED', 'REVIEW_REASSIGNED', 'REVIEW_STARTED']] }, 1, 0] } },

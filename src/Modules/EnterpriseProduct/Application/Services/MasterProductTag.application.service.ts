@@ -1,6 +1,6 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { FilterQuery, Model } from 'mongoose';
 import { AdminLevel } from '../../../User/Domain/Enums/AdminLevel.enum.js';
 import { UserRole } from '../../../User/Domain/Enums/Role.enum.js';
 import { MasterProductSchema } from '../../Infrastructure/Schemas/MasterProduct.schema.js';
@@ -52,7 +52,7 @@ export class MasterProductTagApplicationService {
 
     async findMany(query: MasterProductTagQuery, actor: MasterProductTagActor) {
         this.assertAccess(actor);
-        const filter: Record<string, unknown> = {};
+        const filter: FilterQuery<MasterProductTagSchema> = {};
         if (query.group) filter.group = this.slugify(query.group);
         if (query.isActive !== undefined) filter.isActive = query.isActive;
         if (query.q?.trim()) filter.$text = { $search: query.q.trim() };

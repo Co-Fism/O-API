@@ -46,6 +46,43 @@ async function connectWithRetry() {
 try {
     await connectWithRetry();
     const users = mongoose.connection.collection('users');
+
+    // MongoDB does not replace legacy indexes when the Mongoose schema changes.
+    // Keep the development database aligned with User.schema.ts so multiple
+    // users without optional identifiers (email/phoneNumber) can coexist.
+    const optionalUniqueIndexes = [
+        { field: 'username', name: 'username_1' },
+        { field: 'email', name: 'email_1' },
+        { field: 'phoneNumber', name: 'phoneNumber_1' },
+    ];
+
+    const existingIndexes = await users.indexes();
+    for (const { field, name } of optionalUniqueIndexes) {
+        const existing = existingIndexes.find((index) =>
+            index.name === name || (Object.keys(index.key ?? {}).length === 1 && index.key[field] === 1),
+        );
+
+        const hasExpectedPartialFilter =
+            existing?.unique === true &&
+            existing.partialFilterExpression?.[field]?.$type === 'string';
+
+        if (existing && !hasExpectedPartialFilter) {
+            console.warn(`[dev-seed] Replacing legacy unique index: ${existing.name}`);
+            await users.dropIndex(existing.name);
+        }
+
+        if (!hasExpectedPartialFilter) {
+            await users.createIndex(
+                { [field]: 1 },
+                {
+                    name,
+                    unique: true,
+                    partialFilterExpression: { [field]: { $type: 'string' } },
+                },
+            );
+            console.log(`[dev-seed] Ensured partial unique index: ${name}`);
+        }
+    }
     const passwordHash = await bcrypt.hash(plainPassword, 8);
     let created = 0;
     let existing = 0;

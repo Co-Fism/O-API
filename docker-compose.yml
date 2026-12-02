@@ -1,26 +1,36 @@
 services:
   mongodb:
-    image: mongo:latest
+    image: mongo:7
     container_name: shop-mongodb
     ports:
-      - "27018:27017"
+      - "127.0.0.1:27018:27017"
     volumes:
       - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand({ ping: 1 }).ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
     restart: always
   redis:
-    image: redis:alpine
+    image: redis:7-alpine
     container_name: shop-redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction"]
     volumes:
       - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
     restart: always
   clamav:
     image: clamav/clamav:stable
     container_name: shop-clamav
     ports:
-      - "3310:3310"
+      - "127.0.0.1:3310:3310"
     volumes:
       - clamav-data:/var/lib/clamav
     restart: always
@@ -36,9 +46,12 @@ services:
       CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
       CLAMAV_PORT: ${CLAMAV_PORT:-3310}
     depends_on:
-      - mongodb
-      - redis
-      - clamav
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      clamav:
+        condition: service_started
     volumes:
       - ./logs:/app/logs
       - ./private/seller-documents:/app/private/seller-documents

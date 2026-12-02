@@ -4,7 +4,7 @@ import { BaseExceptionFilter, HttpAdapterHost } from '@nestjs/core';
 @Catch()
 @Injectable()
 export class InfrastructureUnavailableFilter extends BaseExceptionFilter implements ExceptionFilter {
-  constructor(adapterHost: HttpAdapterHost) {
+  constructor(private readonly adapterHost: HttpAdapterHost) {
     super(adapterHost.httpAdapter);
   }
 
@@ -19,7 +19,29 @@ export class InfrastructureUnavailableFilter extends BaseExceptionFilter impleme
       return;
     }
 
+    if (this.replyHttpException(exception, host)) return;
     super.catch(exception, host);
+  }
+
+  /**
+   * Some third-party Nest guards can provide the HttpException contract while
+   * crossing package boundaries where instanceof is unreliable. Preserve the
+   * intended 4xx/5xx status instead of accidentally turning it into HTTP 500.
+   */
+  private replyHttpException(exception: unknown, host: ArgumentsHost): boolean {
+    if (typeof exception !== 'object' || exception === null) return false;
+    const candidate = exception as { getStatus?: () => number; getResponse?: () => unknown };
+    if (typeof candidate.getStatus !== 'function' || typeof candidate.getResponse !== 'function') return false;
+
+    try {
+      const status = candidate.getStatus();
+      if (!Number.isInteger(status) || status < 400 || status > 599) return false;
+      const body = candidate.getResponse();
+      this.adapterHost.httpAdapter.reply(host.switchToHttp().getResponse(), body, status);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private isInfrastructureFailure(exception: unknown): boolean {

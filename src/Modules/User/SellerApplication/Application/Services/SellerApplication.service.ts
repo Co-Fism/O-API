@@ -490,6 +490,8 @@ export class SellerApplicationService {
     if (app.profile?.businessType && Object.values(SellerBusinessType).includes(app.profile.businessType as SellerBusinessType)) {
       required = requiredDocumentKindsForBusinessType(app.profile.businessType as SellerBusinessType);
     }
+    let profileValid = false;
+    try { validateSellerApplicationProfile(app.profile); profileValid = true; } catch { profileValid = false; }
     const documents = (app.documentRefs ?? []).map((doc: any) => ({
       id: doc.id,
       documentKind: doc.documentKind ?? null,
@@ -500,7 +502,7 @@ export class SellerApplicationService {
     const missingDocuments = required.filter(kind => !documents.some(doc =>
       doc.documentKind === kind && [SellerDocumentReviewStatus.PENDING_REVIEW, SellerDocumentReviewStatus.APPROVED].includes(doc.reviewStatus),
     ));
-    const scanProblemDocumentIds = documents.filter(doc => doc.reviewStatus === SellerDocumentReviewStatus.PENDING_SCAN || doc.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED).map(doc => doc.id);
+    const scanProblemDocumentIds = documents.filter(doc => !doc.scannedAt || doc.reviewStatus === SellerDocumentReviewStatus.PENDING_SCAN || doc.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED).map(doc => doc.id);
     const missingApprovedKinds = required.filter(kind => !documents.some(doc =>
       doc.documentKind === kind && doc.reviewStatus === SellerDocumentReviewStatus.APPROVED,
     ));
@@ -510,9 +512,10 @@ export class SellerApplicationService {
       requiredDocuments: required,
       missingDocuments,
       unapprovedDocuments,
-      readyForSubmission: required.length > 0 && missingDocuments.length === 0 && scanProblemDocumentIds.length === 0,
+      profileValid,
+      readyForSubmission: profileValid && required.length > 0 && missingDocuments.length === 0 && scanProblemDocumentIds.length === 0,
       scanProblemDocumentIds,
-      readyForApplicationApproval: required.length > 0 && missingApprovedKinds.length === 0 && unapprovedDocumentIds.length === 0,
+      readyForApplicationApproval: profileValid && required.length > 0 && missingApprovedKinds.length === 0 && unapprovedDocumentIds.length === 0,
       unapprovedDocumentIds,
       documents,
     };
@@ -1759,7 +1762,7 @@ export class SellerApplicationService {
             const storageKey = document.storageKey;
             document.reviewStatus = SellerDocumentReviewStatus.SCAN_FAILED;
             document.storageKey = null;
-            document.scanEngine = 'CLAMAV';
+            document.scanEngine = reason === 'MALWARE_DETECTED' ? 'CLAMAV' : null;
             document.scannedAt = new Date();
             document.reviewReason = reason;
             app.documentCleanupOutbox.push({

@@ -33,7 +33,7 @@ import {
 } from '../Dtos/SellerApplication.dto.js';
 import { PrivateSellerDocumentStorage } from '../../Infrastructure/Storage/PrivateSellerDocumentStorage.service.js';
 import { UserSchema, UserDocument } from '../../../Infrastructure/Schemas/User.schema.js';
-import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus, requiredSellerDocuments, validateSellerApplicationProfile } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
+import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus, requiredSellerDocuments, validateSellerApplicationProfile, validateSellerApplicationDraft, documentKindsForBusinessType } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
 import { SellerDocumentMalwareScanner } from '../../Infrastructure/Security/SellerDocumentMalwareScanner.service.js';
 
 const TERMINAL = [
@@ -171,8 +171,9 @@ export class SellerApplicationService {
     }
 
     if (dto.profile) {
+      const partialProfile = validateSellerApplicationDraft(dto.profile);
       const aggregate = this.toDomain(app);
-      aggregate.updateProfile(dto.profile);
+      aggregate.updateProfile(partialProfile);
       app.profile = aggregate.getProfile();
     }
 
@@ -308,11 +309,40 @@ export class SellerApplicationService {
     if (normalized.buffer.length > 10 * 1024 * 1024) {
       throw new BadRequestException('Processed document exceeds the 10 MB storage limit.');
     }
-    if (!Object.values(SellerDocumentKind).includes(documentKind)) {
-      throw new BadRequestException('A valid documentKind is required.');
+    if (!Object.values(SellerDocumentKind).includes(documentKind)) throw new BadRequestException('A valid documentKind is required.');
+    const businessType = app.profile?.businessType as SellerBusinessType | undefined;
+    if (!businessType || !documentKindsForBusinessType(businessType).includes(documentKind)) {
+      throw new BadRequestException('documentKind is not applicable to the selected business type.');
     }
-    // Scan the normalized bytes before they enter private storage or become downloadable.
-    const scan = await this.malwareScanner.scan(normalized.buffer);
+    const failedScanForKind = app.documentRefs.find((item: any) =>
+      item.documentKind === documentKind && item.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED,
+    );
+    let scan: { clean: true; engine: 'CLAMAV' };
+    try {
+      scan = await this.malwareScanner.scan(normalized.buffer);
+    } catch (error) {
+      if (error instanceof BadRequestException) {
+        const failedDocument = {
+          id: failedScanForKind?.id ?? randomUUID(),
+          storageKey: null,
+          originalName: file.originalname.replace(/[\\\\\\/\\r\\n"]/g, '_').slice(0, 180),
+          mimeType: normalized.mimeType,
+          size: normalized.buffer.length,
+          uploadedAt: new Date(),
+          documentKind,
+          reviewStatus: SellerDocumentReviewStatus.SCAN_FAILED,
+          scanEngine: 'CLAMAV',
+          scannedAt: new Date(),
+          reviewReason: 'MALWARE_DETECTED',
+        };
+        if (failedScanForKind) {
+          app.documentRefs = app.documentRefs.map((item: any) => item.id === failedScanForKind.id ? failedDocument as any : item);
+        } else app.documentRefs.push(failedDocument as any);
+        this.audit(app, 'DOCUMENT_SCAN_FAILED', userId, { documentId: failedDocument.id, documentKind, reason: 'MALWARE_DETECTED' });
+        await app.save();
+      }
+      throw error;
+    }
     const isImageUpload = normalized.mimeType.startsWith('image/');
     const contentHash = isImageUpload
       ? createHash('sha256').update(normalized.buffer).digest('hex')
@@ -320,9 +350,9 @@ export class SellerApplicationService {
 
     // Identical normalized images replace the existing image instead of
     // consuming another slot. PDFs remain separate documents.
-    const duplicate = contentHash
-      ? app.documentRefs.find((item: any) => item.contentHash === contentHash)
-      : undefined;
+    const duplicate = (contentHash
+      ? app.documentRefs.find((item: any) => item.contentHash === contentHash && item.documentKind === documentKind)
+      : undefined) ?? failedScanForKind;
     const imageCount = app.documentRefs.filter((item: any) => item.mimeType?.startsWith('image/')).length;
     if (isImageUpload && !duplicate && imageCount >= 5) {
       throw new ConflictException('A maximum of 5 images is allowed per seller application.');
@@ -354,8 +384,10 @@ export class SellerApplicationService {
         item.id === duplicate.id ? document as any : item,
       );
     } else {
-      const aggregate = this.toDomain(app);
-      aggregate.addDocument(document);
+      if (document.reviewStatus === SellerDocumentReviewStatus.PENDING_REVIEW) {
+        const aggregate = this.toDomain(app);
+        aggregate.addDocument(document);
+      }
       app.documentRefs.push(document as any);
     }
     this.audit(app, duplicate ? 'DOCUMENT_REPLACED' : 'DOCUMENT_UPLOADED', userId, {
@@ -398,6 +430,7 @@ export class SellerApplicationService {
     if (document.reviewStatus === SellerDocumentReviewStatus.PENDING_SCAN || document.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED) {
       throw new ConflictException('Document is quarantined or has not completed malware scanning.');
     }
+    if (!document.storageKey) throw new ConflictException('This document has no clean stored copy.');
     const buffer = await this.documentStorage.get(document.storageKey);
     app.sensitiveAccessAudit.push({ actorId, operation, documentId, outcome: 'SUCCESS', at: new Date() });
     if (app.sensitiveAccessAudit.length > 1000) app.sensitiveAccessAudit.splice(0, app.sensitiveAccessAudit.length - 1000);
@@ -443,6 +476,7 @@ export class SellerApplicationService {
     if (!['APPROVED', 'REJECTED'].includes(decision)) throw new BadRequestException('Invalid document review decision.');
     const app = await this.model.findById(applicationId);
     if (!app) throw new NotFoundException('Seller application not found.');
+    if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) throw new ConflictException('Documents can only be reviewed after the application is submitted.');
     const document = app.documentRefs.find((item: any) => item.id === documentId) as any;
     if (!document) throw new NotFoundException('Document not found.');
     if (document.reviewStatus !== SellerDocumentReviewStatus.PENDING_REVIEW) throw new ConflictException('Document is not awaiting review.');
@@ -687,8 +721,9 @@ export class SellerApplicationService {
       throw new ConflictException('Application cannot be edited in its current state.');
     }
     if (dto.profile) {
+      const partialProfile = validateSellerApplicationDraft(dto.profile);
       const aggregate = this.toDomain(app);
-      aggregate.updateProfile(dto.profile);
+      aggregate.updateProfile(partialProfile);
       app.profile = aggregate.getProfile();
     }
     app.revision += 1;
@@ -986,6 +1021,11 @@ export class SellerApplicationService {
         ? SellerApplicationActorType.DEVELOPER
         : SellerApplicationActorType.ADMIN;
     const reason = dto.reason?.trim() || null;
+    let requiredKinds: SellerDocumentKind[];
+    try { requiredKinds = requiredSellerDocuments(app.profile); }
+    catch { throw new ConflictException('Application profile is no longer valid for approval.'); }
+    const notApproved = requiredKinds.filter(kind => !app.documentRefs.some((doc: any) => doc.documentKind === kind && doc.reviewStatus === SellerDocumentReviewStatus.APPROVED));
+    if (notApproved.length) throw new ConflictException({ message: 'All required documents must be approved before application approval.', pendingOrRejectedDocuments: notApproved });
     const aggregate = this.toDomain(app);
     aggregate.approve(actorId, actorType, activationExpiry, reason);
 

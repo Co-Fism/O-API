@@ -1,7 +1,2 @@
 # Seller
-
-Owns public storefront data, not account credentials or private identity.
-
-Seller references User with userId and has its own sellerId. Public fields include storefront name, public address, description, logo/media, public status and derived reputation/rating. Ratings and performance metrics must be calculated from trusted platform activity, not freely supplied by the seller.
-
-The model should not assume one User can own only one storefront unless a later business rule explicitly requires it.
+Independent public storefront module. User remains the source of truth for credentials and private identity. One user may own multiple stores. New stores are PENDING_REVIEW and UNVERIFIED. Ratings and performance metrics are platform-derived. API endpoints: POST /sellers, GET /sellers, GET /sellers/:sellerId, PATCH /sellers/:sellerId, PATCH /sellers/:sellerId/status, PATCH /sellers/:sellerId/verification. Approved product associations will be exposed through SellerProduct after that bounded context is implemented.

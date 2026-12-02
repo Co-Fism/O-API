@@ -6,6 +6,7 @@ import { MasterProductTagController } from './Application/Controllers/MasterProd
 import { MasterProductApplicationService } from './Application/Services/MasterProduct.application.service.js';
 import { MasterProductTagApplicationService } from './Application/Services/MasterProductTag.application.service.js';
 import { MasterProductRepository } from './Infrastructure/Repositories/MasterProduct.repository.impl.js';
+import { MasterProductTagRepository } from './Infrastructure/Repositories/MasterProductTag.repository.impl.js';
 import {
     MasterProductSchema,
     MasterProductSchemaFactory,
@@ -30,6 +31,10 @@ import {
         {
             provide: 'IMasterProductRepository',
             useClass: MasterProductRepository,
+        },
+        {
+            provide: 'IMasterProductTagRepository',
+            useClass: MasterProductTagRepository,
         },
     ],
     exports: [

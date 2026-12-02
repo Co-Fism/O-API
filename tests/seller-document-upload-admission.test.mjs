@@ -5,8 +5,8 @@ import { EventEmitter } from 'node:events';
 import { ServiceUnavailableException } from '@nestjs/common';
 import { UploadAdmissionGuard } from '../src/Shared/Guards/UploadAdmission.guard.ts';
 
-function contextFor(response) {
-  return { switchToHttp: () => ({ getResponse: () => response }) };
+function contextFor(response, request = { destroyed: false, destroy() { this.destroyed = true; } }) {
+  return { switchToHttp: () => ({ getResponse: () => response, getRequest: () => request }) };
 }
 
 test('upload admission rejects overload before multipart parsing can start', async () => {
@@ -57,8 +57,11 @@ test('lost upload admission lease terminates the response instead of continuing 
       return { assertActive() {}, async release() {} };
     },
   });
-  await guard.canActivate(contextFor(response));
+  const request = { destroyed: false, destroy() { this.destroyed = true; } };
+  await guard.canActivate(contextFor(response, request));
   onLost();
   assert.equal(response.statusCode, 503);
   assert.equal(response.body.statusCode, 503);
+  response.emit('finish');
+  assert.equal(request.destroyed, true);
 });

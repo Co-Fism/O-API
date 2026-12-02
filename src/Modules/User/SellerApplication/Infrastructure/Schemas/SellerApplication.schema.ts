@@ -95,8 +95,22 @@ SellerApplicationSchemaFactory.index(
   },
 );
 SellerApplicationSchemaFactory.index({ applicantUserId: 1, createdAt: -1 });
-SellerApplicationSchemaFactory.index({ status: 1, statusChangedAt: 1, reviewOwnerId: 1 });
-SellerApplicationSchemaFactory.index({ reviewOwnerId: 1, reviewAssignedAt: -1 });
+SellerApplicationSchemaFactory.index(
+  { status: 1, statusChangedAt: 1, reviewOwnerId: 1 },
+  { name: 'seller_application_review_queue_idx' },
+);
+SellerApplicationSchemaFactory.index(
+  { reviewOwnerId: 1, reviewAssignedAt: -1 },
+  { name: 'seller_application_reviewer_assignment_idx' },
+);
+SellerApplicationSchemaFactory.index(
+  { 'audit.at': 1, 'audit.actorId': 1 },
+  { name: 'seller_application_audit_actor_time_idx' },
+);
+SellerApplicationSchemaFactory.index(
+  { status: 1, lastActivityAt: 1 },
+  { name: 'seller_application_retention_sla_idx' },
+);
 SellerApplicationSchemaFactory.index({ status: 1, submittedAt: -1 });
 SellerApplicationSchemaFactory.index({ 'profile.nationalId': 1 });
 SellerApplicationSchemaFactory.index({ 'notificationOutbox.status': 1, 'notificationOutbox.nextAttemptAt': 1 });

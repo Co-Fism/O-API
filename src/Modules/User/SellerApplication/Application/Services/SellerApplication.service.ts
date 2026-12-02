@@ -1380,8 +1380,8 @@ export class SellerApplicationService {
       const now = Date.now();
       query.$and = [
         { $or: [
-          { status: SellerApplicationStatus.PENDING_REVIEW, statusChangedAt: { $lte: new Date(now - 24 * 60 * 60 * 1000) } },
-          { status: SellerApplicationStatus.IN_REVIEW, statusChangedAt: { $lte: new Date(now - 48 * 60 * 60 * 1000) } },
+          { status: SellerApplicationStatus.PENDING_REVIEW, lastActivityAt: { $lte: new Date(now - 24 * 60 * 60 * 1000) } },
+          { status: SellerApplicationStatus.IN_REVIEW, lastActivityAt: { $lte: new Date(now - 48 * 60 * 60 * 1000) } },
         ] },
       ];
     }
@@ -1404,10 +1404,11 @@ export class SellerApplicationService {
         lastActivityAt: app.lastActivityAt ?? app.updatedAt ?? app.createdAt,
         reviewerId: app.reviewOwnerId ?? null,
         assignedAt: app.reviewAssignedAt ?? null,
-        waitingHours: Math.max(0, Math.round((now - new Date(app.statusChangedAt ?? app.updatedAt ?? app.createdAt).getTime()) / 360000) / 10),
+        stageAgeHours: Math.max(0, Math.round((now - new Date(app.statusChangedAt ?? app.updatedAt ?? app.createdAt).getTime()) / 360000) / 10),
+        inactiveHours: Math.max(0, Math.round((now - new Date(app.lastActivityAt ?? app.updatedAt ?? app.createdAt).getTime()) / 360000) / 10),
         overdue: app.status === SellerApplicationStatus.PENDING_REVIEW
-          ? now - new Date(app.statusChangedAt ?? app.createdAt).getTime() >= 24 * 3600000
-          : now - new Date(app.statusChangedAt ?? app.createdAt).getTime() >= 48 * 3600000,
+          ? now - new Date(app.lastActivityAt ?? app.updatedAt ?? app.createdAt).getTime() >= 24 * 3600000
+          : now - new Date(app.lastActivityAt ?? app.updatedAt ?? app.createdAt).getTime() >= 48 * 3600000,
       })),
       total, page, limit, pages: Math.ceil(total / limit),
     };
@@ -1472,9 +1473,9 @@ export class SellerApplicationService {
     const now = Date.now();
     const query = {
       $or: [
-        { status: SellerApplicationStatus.PENDING_REVIEW, statusChangedAt: { $lte: new Date(now - pendingHours * 3600000) } },
-        { status: SellerApplicationStatus.IN_REVIEW, statusChangedAt: { $lte: new Date(now - inReviewHours * 3600000) } },
-        { status: SellerApplicationStatus.CHANGES_REQUESTED, statusChangedAt: { $lte: new Date(now - changesRequestedHours * 3600000) } },
+        { status: SellerApplicationStatus.PENDING_REVIEW, lastActivityAt: { $lte: new Date(now - pendingHours * 3600000) } },
+        { status: SellerApplicationStatus.IN_REVIEW, lastActivityAt: { $lte: new Date(now - inReviewHours * 3600000) } },
+        { status: SellerApplicationStatus.CHANGES_REQUESTED, lastActivityAt: { $lte: new Date(now - changesRequestedHours * 3600000) } },
       ],
     };
     const safeLimit = Math.min(200, Math.max(1, Number(limit) || 100));
@@ -1492,7 +1493,8 @@ export class SellerApplicationService {
         reviewerId: app.reviewOwnerId ?? null,
         businessType: app.businessType ?? app.profile?.businessType ?? null,
         statusChangedAt: app.statusChangedAt ?? app.submittedAt ?? app.createdAt,
-        waitingHours: Math.max(0, Math.round((now - new Date(app.statusChangedAt ?? app.submittedAt ?? app.createdAt).getTime()) / 360000) / 10),
+        inactiveHours: Math.max(0, Math.round((now - new Date(app.lastActivityAt ?? app.statusChangedAt ?? app.submittedAt ?? app.createdAt).getTime()) / 360000) / 10),
+        stageAgeHours: Math.max(0, Math.round((now - new Date(app.statusChangedAt ?? app.submittedAt ?? app.createdAt).getTime()) / 360000) / 10),
       })),
     };
   }

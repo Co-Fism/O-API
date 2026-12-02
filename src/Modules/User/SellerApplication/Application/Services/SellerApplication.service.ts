@@ -544,7 +544,6 @@ export class SellerApplicationService {
     if (!term) return null;
 
     const escaped = term.split('').map((character) => '.*+?^${}()|[]\\'.includes(character) ? '\\' + character : character).join('');
-   * Minimal operational tracking view for support staff, bots and low-level admins.');');
     const matcher = new RegExp(escaped, 'i');
     const matchingUserIds = await this.userModel.distinct('_id', {
       $or: [

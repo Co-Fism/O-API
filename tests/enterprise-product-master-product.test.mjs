@@ -6,6 +6,8 @@ import { MasterProductCreatorRole } from '../src/Modules/EnterpriseProduct/Domai
 import { MasterProductIdentifierType } from '../src/Modules/EnterpriseProduct/Domain/Enums/MasterProductIdentifierType.enum.ts';
 import { MasterProductCreator } from '../src/Modules/EnterpriseProduct/Domain/ValueObjects/MasterProductCreator.value-object.ts';
 import { MasterProductIdentifier } from '../src/Modules/EnterpriseProduct/Domain/ValueObjects/MasterProductIdentifier.value-object.ts';
+import { MasterProductTag } from '../src/Modules/EnterpriseProduct/Domain/Entities/MasterProductTag.entity.ts';
+import { MasterProductTagSlug } from '../src/Modules/EnterpriseProduct/Domain/ValueObjects/MasterProductTagSlug.value-object.ts';
 
 const creator = { actorId: 'admin-1', role: MasterProductCreatorRole.ADMIN };
 const base = {
@@ -110,4 +112,18 @@ test('normalizes and deduplicates master product tag references', () => {
         ...base,
         tagIds: ['not-an-object-id'],
     }), /MASTER_PRODUCT_INVALID_TAG/);
+});
+
+test('master product tags are domain entities with normalized Unicode slugs', () => {
+    const tag = MasterProductTag.create({
+        name: '  گوشی هوشمند ',
+        group: ' دسته بندی موبایل ',
+        createdBy: 'admin-1',
+    });
+    assert.equal(tag.getSlug(), 'گوشی-هوشمند');
+    assert.equal(tag.getGroup(), 'دسته-بندی-موبایل');
+    assert.equal(tag.getIsActive(), true);
+    assert.equal(MasterProductTagSlug.create('Premium / New').value, 'premium-new');
+    tag.update({ isActive: false });
+    assert.equal(tag.getIsActive(), false);
 });

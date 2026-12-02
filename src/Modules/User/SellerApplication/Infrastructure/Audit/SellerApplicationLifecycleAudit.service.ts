@@ -15,7 +15,7 @@ export interface SellerApplicationLifecycleAuditEvent {
   actorRole?: string | null;
   method: string;
   route: string;
-  outcome: 'SUCCESS' | 'REJECTED' | 'ERROR';
+  outcome: 'ATTEMPTED' | 'SUCCESS' | 'REJECTED' | 'ERROR';
   statusCode: number;
   durationMs: number;
   correlationId: string;

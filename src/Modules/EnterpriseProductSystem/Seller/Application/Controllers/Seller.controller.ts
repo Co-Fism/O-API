@@ -1,1 +1,90 @@
-import{Body,Controller,Get,Param,Patch,Post,UseGuards}from'@nestjs/common';import{ApiBearerAuth,ApiTags}from'@nestjs/swagger';import{JwtAuthGuard}from'../../../../../Shared/Guards/JwtAuth.guard.js';import{RolesGuard}from'../../../../../Shared/Guards/Roles.guard.js';import{Roles}from'../../../../../Shared/Decorators/Roles.decorator.js';import{GetUser}from'../../../../../Shared/Decorators/GetUser.decorator.js';import{UserRole}from'../../../../User/Domain/Enums/Role.enum.js';import{SellerApplicationService,SellerActor}from'../Services/Seller.application.service.js';import{SellerStatus,SellerVerificationStatus}from'../../Domain/Enums/SellerStatus.enum.js';@ApiTags('Enterprise Product - Sellers')@ApiBearerAuth()@UseGuards(JwtAuthGuard,RolesGuard)@Controller('sellers')export class SellerController{constructor(private readonly s:SellerApplicationService){}@Post()@Roles(UserRole.SELLER,UserRole.ADMIN,UserRole.DEVELOPER)create(@Body()d:any,@GetUser()u:any){return this.s.create(d,this.actor(u));}@Get()@Roles(UserRole.SELLER,UserRole.ADMIN,UserRole.DEVELOPER)list(@GetUser()u:any){return this.s.list(this.actor(u));}@Get(':sellerId')@Roles(UserRole.SELLER,UserRole.ADMIN,UserRole.DEVELOPER,UserRole.SUPPORT)one(@Param('sellerId')id:string,@GetUser()u:any){return this.s.get(id,this.actor(u));}@Patch(':sellerId')@Roles(UserRole.SELLER,UserRole.ADMIN,UserRole.DEVELOPER)update(@Param('sellerId')id:string,@Body()d:any,@GetUser()u:any){return this.s.update(id,d,this.actor(u));}@Patch(':sellerId/status')@Roles(UserRole.ADMIN,UserRole.DEVELOPER,UserRole.BOT)status(@Param('sellerId')id:string,@Body('status')v:SellerStatus,@GetUser()u:any){return this.s.status(id,v,this.actor(u));}@Patch(':sellerId/verification')@Roles(UserRole.ADMIN,UserRole.DEVELOPER,UserRole.BOT)verification(@Param('sellerId')id:string,@Body('status')v:SellerVerificationStatus,@GetUser()u:any){return this.s.verification(id,v,this.actor(u));}private actor(u:any):SellerActor{return{id:u.sub,role:u.role};}}
+import {
+  Body, Controller, Get, Param, Patch, Post, UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+
+import { GetUser } from '../../../../../Shared/Decorators/GetUser.decorator.js';
+import { Roles } from '../../../../../Shared/Decorators/Roles.decorator.js';
+import { JwtAuthGuard } from '../../../../../Shared/Guards/JwtAuth.guard.js';
+import { RolesGuard } from '../../../../../Shared/Guards/Roles.guard.js';
+import { UserRole } from '../../../../User/Domain/Enums/Role.enum.js';
+import {
+  SellerStatus, SellerVerificationStatus,
+} from '../../Domain/Enums/SellerStatus.enum.js';
+import { SellerApplicationService } from '../Services/Seller.application.service.js';
+import type {
+  CreateSellerInput, SellerActor, UpdateSellerInput,
+} from '../Services/Seller.application.service.js';
+
+interface AuthenticatedSellerUser {
+  sub: string;
+  role: UserRole;
+}
+
+@ApiTags('Enterprise Product - Sellers')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Controller('sellers')
+export class SellerController {
+  constructor(private readonly sellerService: SellerApplicationService) {}
+
+  @Post()
+  @Roles(UserRole.SELLER, UserRole.ADMIN, UserRole.DEVELOPER)
+  create(
+    @Body() input: CreateSellerInput,
+    @GetUser() user: AuthenticatedSellerUser,
+  ) {
+    return this.sellerService.create(input, this.toActor(user));
+  }
+
+  @Get()
+  @Roles(UserRole.SELLER, UserRole.ADMIN, UserRole.DEVELOPER)
+  list(@GetUser() user: AuthenticatedSellerUser) {
+    return this.sellerService.list(this.toActor(user));
+  }
+
+  @Get(':sellerId')
+  @Roles(UserRole.SELLER, UserRole.ADMIN, UserRole.DEVELOPER, UserRole.SUPPORT)
+  get(
+    @Param('sellerId') sellerId: string,
+    @GetUser() user: AuthenticatedSellerUser,
+  ) {
+    return this.sellerService.get(sellerId, this.toActor(user));
+  }
+
+  @Patch(':sellerId')
+  @Roles(UserRole.SELLER, UserRole.ADMIN, UserRole.DEVELOPER)
+  update(
+    @Param('sellerId') sellerId: string,
+    @Body() input: UpdateSellerInput,
+    @GetUser() user: AuthenticatedSellerUser,
+  ) {
+    return this.sellerService.update(sellerId, input, this.toActor(user));
+  }
+
+  @Patch(':sellerId/status')
+  @Roles(UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT)
+  updateStatus(
+    @Param('sellerId') sellerId: string,
+    @Body('status') status: SellerStatus,
+    @GetUser() user: AuthenticatedSellerUser,
+  ) {
+    return this.sellerService.status(sellerId, status, this.toActor(user));
+  }
+
+  @Patch(':sellerId/verification')
+  @Roles(UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT)
+  updateVerification(
+    @Param('sellerId') sellerId: string,
+    @Body('status') status: SellerVerificationStatus,
+    @GetUser() user: AuthenticatedSellerUser,
+  ) {
+    return this.sellerService.verification(
+      sellerId, status, this.toActor(user),
+    );
+  }
+
+  private toActor(user: AuthenticatedSellerUser): SellerActor {
+    return { id: user.sub, role: user.role };
+  }
+}

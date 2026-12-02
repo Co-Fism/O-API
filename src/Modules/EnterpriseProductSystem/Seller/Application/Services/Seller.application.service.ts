@@ -1,1 +1,142 @@
-import{ConflictException,ForbiddenException,Inject,Injectable,NotFoundException}from'@nestjs/common';import{ISellerRepository}from'../../Domain/Repositories/Seller.repository.interface.js';import{Seller}from'../../Domain/Entities/Seller.entity.js';import{SellerStatus,SellerVerificationStatus}from'../../Domain/Enums/SellerStatus.enum.js';import{UserRole}from'../../../../User/Domain/Enums/Role.enum.js';export interface SellerActor{id:string;role:UserRole;}@Injectable()export class SellerApplicationService{constructor(@Inject('ISellerRepository')private readonly r:ISellerRepository){}async create(p:any,a:SellerActor){if(![UserRole.SELLER,UserRole.ADMIN,UserRole.DEVELOPER].includes(a.role))throw new ForbiddenException();const s=Seller.create({...p,ownerUserId:a.id});if(await this.r.findBySlug(s.toJSON().slug))throw new ConflictException('Slug already exists');await this.r.save(s);return s.toJSON();}async get(id:string,a:SellerActor){const s=await this.find(id);this.access(s,a);return s.toJSON();}async list(a:SellerActor){return(await this.r.findMany(a.role===UserRole.SELLER?a.id:undefined)).map(s=>s.toJSON());}async update(id:string,p:any,a:SellerActor){const s=await this.find(id);this.access(s,a,true);s.update(p);await this.r.save(s);return s.toJSON();}async status(id:string,v:SellerStatus,a:SellerActor){this.operator(a);const s=await this.find(id);s.setStatus(v);await this.r.save(s);return s.toJSON();}async verification(id:string,v:SellerVerificationStatus,a:SellerActor){this.operator(a);const s=await this.find(id);s.setVerification(v);await this.r.save(s);return s.toJSON();}private async find(id:string){const s=await this.r.findById(id);if(!s)throw new NotFoundException('Seller not found');return s;}private access(s:Seller,a:SellerActor,write=false){if(s.getOwnerUserId()!==a.id&&![UserRole.ADMIN,UserRole.DEVELOPER].includes(a.role))throw new NotFoundException('Seller not found');if(write&&a.role!==UserRole.ADMIN&&a.role!==UserRole.DEVELOPER&&s.getOwnerUserId()!==a.id)throw new ForbiddenException();}private operator(a:SellerActor){if(![UserRole.ADMIN,UserRole.DEVELOPER,UserRole.BOT].includes(a.role))throw new ForbiddenException();}}
+import {
+  ConflictException, ForbiddenException, Inject, Injectable, NotFoundException,
+} from '@nestjs/common';
+
+import { UserRole } from '../../../../User/Domain/Enums/Role.enum.js';
+import { Seller } from '../../Domain/Entities/Seller.entity.js';
+import {
+  SellerStatus, SellerVerificationStatus,
+} from '../../Domain/Enums/SellerStatus.enum.js';
+import { ISellerRepository } from '../../Domain/Repositories/Seller.repository.interface.js';
+
+export interface SellerActor {
+  id: string;
+  role: UserRole;
+}
+
+export interface CreateSellerInput {
+  name: string;
+  slug?: string;
+  description?: string;
+  logoUrl?: string | null;
+  coverUrl?: string | null;
+  websiteUrl?: string | null;
+  supportEmail?: string | null;
+  supportPhone?: string | null;
+  address?: Record<string, unknown>;
+}
+
+export type UpdateSellerInput = Partial<CreateSellerInput>;
+
+@Injectable()
+export class SellerApplicationService {
+  constructor(
+    @Inject('ISellerRepository')
+    private readonly sellerRepository: ISellerRepository,
+  ) {}
+
+  async create(input: CreateSellerInput, actor: SellerActor) {
+    this.assertCanCreate(actor);
+
+    const seller = Seller.create({ ...input, ownerUserId: actor.id });
+    const existing = await this.sellerRepository.findBySlug(
+      seller.toJSON().slug,
+    );
+
+    if (existing) {
+      throw new ConflictException('Slug already exists');
+    }
+
+    await this.sellerRepository.save(seller);
+    return seller.toJSON();
+  }
+
+  async get(sellerId: string, actor: SellerActor) {
+    const seller = await this.findOrFail(sellerId);
+    this.assertCanAccess(seller, actor);
+    return seller.toJSON();
+  }
+
+  async list(actor: SellerActor) {
+    const ownerUserId =
+      actor.role === UserRole.SELLER ? actor.id : undefined;
+    const sellers = await this.sellerRepository.findMany(ownerUserId);
+
+    return sellers.map((seller) => seller.toJSON());
+  }
+
+  async update(
+    sellerId: string,
+    input: UpdateSellerInput,
+    actor: SellerActor,
+  ) {
+    const seller = await this.findOrFail(sellerId);
+    this.assertCanAccess(seller, actor);
+    seller.update(input);
+
+    await this.sellerRepository.save(seller);
+    return seller.toJSON();
+  }
+
+  async status(sellerId: string, status: SellerStatus, actor: SellerActor) {
+    this.assertIsOperator(actor);
+    const seller = await this.findOrFail(sellerId);
+
+    seller.setStatus(status);
+    await this.sellerRepository.save(seller);
+    return seller.toJSON();
+  }
+
+  async verification(
+    sellerId: string,
+    status: SellerVerificationStatus,
+    actor: SellerActor,
+  ) {
+    this.assertIsOperator(actor);
+    const seller = await this.findOrFail(sellerId);
+
+    seller.setVerification(status);
+    await this.sellerRepository.save(seller);
+    return seller.toJSON();
+  }
+
+  private async findOrFail(sellerId: string): Promise<Seller> {
+    const seller = await this.sellerRepository.findById(sellerId);
+
+    if (!seller) {
+      throw new NotFoundException('Seller not found');
+    }
+
+    return seller;
+  }
+
+  private assertCanCreate(actor: SellerActor): void {
+    const allowedRoles = [
+      UserRole.SELLER, UserRole.ADMIN, UserRole.DEVELOPER,
+    ];
+
+    if (!allowedRoles.includes(actor.role)) {
+      throw new ForbiddenException();
+    }
+  }
+
+  private assertCanAccess(seller: Seller, actor: SellerActor): void {
+    const isPrivileged = [
+      UserRole.ADMIN, UserRole.DEVELOPER,
+    ].includes(actor.role);
+
+    if (seller.getOwnerUserId() !== actor.id && !isPrivileged) {
+      throw new NotFoundException('Seller not found');
+    }
+  }
+
+  private assertIsOperator(actor: SellerActor): void {
+    const allowedRoles = [
+      UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT,
+    ];
+
+    if (!allowedRoles.includes(actor.role)) {
+      throw new ForbiddenException();
+    }
+  }
+}

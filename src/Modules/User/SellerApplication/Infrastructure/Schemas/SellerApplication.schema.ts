@@ -53,6 +53,10 @@ export class SellerApplicationSchema {
   @Prop({ required: true }) applicantUserId!: string;
   @Prop({ type: Boolean, default: true, index: true }) isCurrent!: boolean;
   @Prop({ type: Date, default: Date.now, index: true }) lastActivityAt!: Date;
+  @Prop({ type: Date, default: Date.now, index: true }) statusChangedAt!: Date;
+  @Prop({ type: Date, default: null, index: true }) reviewAssignedAt?: Date | null;
+  @Prop({ type: Date, default: null }) reviewStartedAt?: Date | null;
+  @Prop({ type: Date, default: null }) reviewCompletedAt?: Date | null;
   @Prop({ type: Boolean, default: false, index: true }) retentionCleanupQueued!: boolean;
   @Prop({ required: true, enum: SellerApplicationStatus, default: SellerApplicationStatus.DRAFT, index: true }) status!: SellerApplicationStatus;
   @Prop({ type: Object, default: {} }) profile!: Partial<SellerApplicationProfile>;
@@ -91,6 +95,8 @@ SellerApplicationSchemaFactory.index(
   },
 );
 SellerApplicationSchemaFactory.index({ applicantUserId: 1, createdAt: -1 });
+SellerApplicationSchemaFactory.index({ status: 1, statusChangedAt: 1, reviewOwnerId: 1 });
+SellerApplicationSchemaFactory.index({ reviewOwnerId: 1, reviewAssignedAt: -1 });
 SellerApplicationSchemaFactory.index({ status: 1, submittedAt: -1 });
 SellerApplicationSchemaFactory.index({ 'profile.nationalId': 1 });
 SellerApplicationSchemaFactory.index({ 'notificationOutbox.status': 1, 'notificationOutbox.nextAttemptAt': 1 });

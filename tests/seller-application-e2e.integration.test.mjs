@@ -253,6 +253,7 @@ async function cleanup() {
 }
 
 test('E2E success: authenticated applicant creates and reads a private seller application draft', { skip: !enabled, timeout: 60000 }, async () => {
+  await setupPromise;
   const create = await request('/users/me/seller-applications', {
     method: 'POST',
     token: applicantToken,
@@ -286,6 +287,7 @@ test('E2E success: authenticated applicant creates and reads a private seller ap
 });
 
 test('E2E negative matrix: authentication, role, ownership, identifiers and DTO validation', { skip: !enabled, timeout: 60000 }, async () => {
+  await setupPromise;
   assert.ok(applicationId, 'success scenario must create the application first');
 
   const unauthenticated = await request('/users/me/seller-applications', {
@@ -322,6 +324,7 @@ test('E2E negative matrix: authentication, role, ownership, identifiers and DTO 
 });
 
 test('E2E uncertain behavior: concurrent first-draft submissions preserve one current record without server errors', { skip: !enabled, timeout: 60000 }, async () => {
+  await setupPromise;
   const concurrentUserId = await createUser('USER', 'ConcurrentApplicant');
   const token = signToken(concurrentUserId, 'USER');
   const requests = await Promise.all(Array.from({ length: 5 }, () => request('/users/me/seller-applications', {
@@ -338,6 +341,7 @@ test('E2E uncertain behavior: concurrent first-draft submissions preserve one cu
 });
 
 test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notification adapter and audit collection', { skip: !enabled, timeout: 60000 }, async () => {
+  await setupPromise;
   assert.ok(applicationId);
   assert.equal((await redis.ping()), 'PONG');
   assert.equal((await mongoose.connection.db.admin().ping()).ok, 1);
@@ -388,6 +392,7 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
 });
 
 test('E2E complete lifecycle: document review, approval, activation OTP and SELLER promotion', { skip: !enabled, timeout: 60000 }, async () => {
+  await setupPromise;
   assert.ok(applicationId && contactOtpRequestId && contactOtpCode);
 
   // Replace the intentionally infected test document with a clean copy.
@@ -472,4 +477,10 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   const newTokenStatus = await request('/users/me/seller-activation', { token: completed.accessToken });
   assert.equal(newTokenStatus.status, 200);
   assert.equal((await newTokenStatus.json()).status, 'COMPLETED');
+});
+
+
+test('E2E teardown closes app, Redis, ClamAV and private test storage', { skip: !enabled, timeout: 30_000 }, async () => {
+  await setupPromise.catch(() => undefined);
+  await cleanup();
 });

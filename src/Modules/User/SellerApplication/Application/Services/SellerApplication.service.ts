@@ -331,19 +331,23 @@ export class SellerApplicationService {
     const duplicateImage = contentHash
       ? app.documentRefs.find((item: any) => item.contentHash === contentHash && item.documentKind === documentKind)
       : undefined;
+    const failedScanSameCategory = !!failedScanForKind && (
+      (isImageUpload && failedScanForKind.mimeType?.startsWith('image/')) ||
+      (isPdfUpload && failedScanForKind.mimeType === 'application/pdf')
+    );
     const imageCount = app.documentRefs.filter((item: any) =>
-      item.mimeType?.startsWith('image/') && item.id !== failedScanForKind?.id,
+      item.mimeType?.startsWith('image/') && !(isImageUpload && item.id === failedScanForKind?.id),
     ).length;
     const pdfCount = app.documentRefs.filter((item: any) =>
-      item.mimeType === 'application/pdf' && item.id !== failedScanForKind?.id,
+      item.mimeType === 'application/pdf' && !(isPdfUpload && item.id === failedScanForKind?.id),
     ).length;
 
     // Enforce quotas before sending bytes to the scanner. An identical image
-    // may replace its prior clean copy; a failed-scan entry may be replaced.
-    if (isImageUpload && !duplicateImage && !failedScanForKind && imageCount >= 5) {
+    // or a failed scan of the same file category may be replaced in-place.
+    if (isImageUpload && !duplicateImage && !failedScanSameCategory && imageCount >= 5) {
       throw new ConflictException('A maximum of 5 images is allowed per seller application.');
     }
-    if (isPdfUpload && !failedScanForKind && pdfCount >= 2) {
+    if (isPdfUpload && !failedScanSameCategory && pdfCount >= 2) {
       throw new ConflictException('A maximum of 2 PDF files is allowed per seller application.');
     }
 
@@ -356,7 +360,7 @@ export class SellerApplicationService {
           app.documentRefs = app.documentRefs.filter((item: any) => item.id !== failedScanForKind.id);
         }
         const failedTarget = duplicateImage ?? failedScanForKind;
-        const hasFailureSlot = !!failedTarget || (isImageUpload ? imageCount < 5 : pdfCount < 2);
+        const hasFailureSlot = !!duplicateImage || failedScanSameCategory || (isImageUpload ? imageCount < 5 : pdfCount < 2);
         if (!hasFailureSlot) {
           throw new ConflictException(isImageUpload
             ? 'A maximum of 5 images is allowed per seller application.'

@@ -412,11 +412,9 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   await expectStatus(submit, 201);
   assert.equal((await submit.json()).status, 'PENDING_REVIEW');
 
-  const assign = await request('/users/admin/seller-applications/' + applicationId + '/assign', {
+  const assign = await request('/users/admin/seller-applications/' + applicationId + '/review', {
     method: 'POST',
     token: adminToken,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ reviewerId: adminId }),
   });
   await expectStatus(assign, 201);
 

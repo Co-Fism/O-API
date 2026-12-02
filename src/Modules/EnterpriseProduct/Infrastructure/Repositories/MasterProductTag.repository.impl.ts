@@ -3,6 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { FilterQuery, Model } from 'mongoose';
 import { IMasterProductTagRepository, MasterProductTagQuery, MasterProductTagListResult } from '../../Domain/Repositories/MasterProductTag.repository.interface.js';
 import { MasterProductTag } from '../../Domain/Entities/MasterProductTag.entity.js';
+import { MasterProductTagSlug } from '../../Domain/ValueObjects/MasterProductTagSlug.value-object.js';
 import { MasterProductTagSchema, MasterProductTagDocument } from '../Schemas/MasterProductTag.schema.js';
 import { MasterProductSchema } from '../Schemas/MasterProduct.schema.js';
 import { MasterProductTagMapper } from '../Mappers/MasterProductTag.mapper.js';
@@ -22,7 +23,7 @@ export class MasterProductTagRepository implements IMasterProductTagRepository {
 
     async findMany(query: MasterProductTagQuery): Promise<MasterProductTagListResult> {
         const filter: FilterQuery<MasterProductTagSchema> = {};
-        if (query.group) filter.group = query.group.trim().toLowerCase();
+        if (query.group) filter.group = MasterProductTagSlug.create(query.group).value;
         if (query.isActive !== undefined) filter.isActive = query.isActive;
         if (query.q?.trim()) filter.$text = { $search: query.q.trim() };
         const [docs, total] = await Promise.all([

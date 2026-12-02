@@ -12,7 +12,7 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Redis } from 'ioredis';
-import { createHmac, randomInt, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomInt, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { JwtService } from '@nestjs/jwt';
 import { Cron } from '@nestjs/schedule';
@@ -305,24 +305,65 @@ export class SellerApplicationService {
     if (normalized.buffer.length > 10 * 1024 * 1024) {
       throw new BadRequestException('Processed document exceeds the 10 MB storage limit.');
     }
+    const isImageUpload = normalized.mimeType.startsWith('image/');
+    const contentHash = isImageUpload
+      ? createHash('sha256').update(normalized.buffer).digest('hex')
+      : null;
+
+    // Identical normalized images replace the existing image instead of
+    // consuming another slot. PDFs remain separate documents.
+    const duplicate = contentHash
+      ? app.documentRefs.find((item: any) => item.contentHash === contentHash)
+      : undefined;
+    const imageCount = app.documentRefs.filter((item: any) => item.mimeType?.startsWith('image/')).length;
+    if (isImageUpload && !duplicate && imageCount >= 5) {
+      throw new ConflictException('A maximum of 5 images is allowed per seller application.');
+    }
+
     const stored = await this.documentStorage.put(normalized.buffer);
     const document = {
-      id: randomUUID(),
+      id: duplicate?.id ?? randomUUID(),
       storageKey: stored.storageKey,
-      originalName: file.originalname.replace(/[\\\/\r\n"]/g, '_').slice(0, 180),
+      originalName: file.originalname.replace(/[\\\\\\/\\r\\n"]/g, '_').slice(0, 180),
       mimeType: normalized.mimeType,
       size: normalized.buffer.length,
       uploadedAt: new Date(),
+      ...(contentHash ? { contentHash } : {}),
     };
-    const aggregate = this.toDomain(app); aggregate.addDocument(document); app.documentRefs.push(document as any);
-    this.audit(app, 'DOCUMENT_UPLOADED', userId, { documentId: document.id, mimeType: document.mimeType, size: document.size });
-    try { await app.save(); } catch (error) { await this.documentStorage.delete(stored.storageKey); throw error; }
+    const previousStorageKey = duplicate?.storageKey;
+    if (duplicate) {
+      app.documentRefs = app.documentRefs.map((item: any) =>
+        item.id === duplicate.id ? document as any : item,
+      );
+    } else {
+      const aggregate = this.toDomain(app);
+      aggregate.addDocument(document);
+      app.documentRefs.push(document as any);
+    }
+    this.audit(app, duplicate ? 'DOCUMENT_REPLACED' : 'DOCUMENT_UPLOADED', userId, {
+      documentId: document.id,
+      mimeType: document.mimeType,
+      size: document.size,
+      ...(contentHash ? { contentHash } : {}),
+    });
+    try {
+      await app.save();
+    } catch (error) {
+      await this.documentStorage.delete(stored.storageKey);
+      throw error;
+    }
+    if (previousStorageKey && previousStorageKey !== stored.storageKey) {
+      await this.documentStorage.delete(previousStorageKey);
+    }
     return {
       id: document.id,
       originalName: document.originalName,
       mimeType: document.mimeType,
       size: document.size,
       uploadedAt: document.uploadedAt,
+      replacedDuplicate: Boolean(duplicate),
+      imageCount: app.documentRefs.filter((item: any) => item.mimeType?.startsWith('image/')).length,
+      imageLimit: 5,
     };
   }
 

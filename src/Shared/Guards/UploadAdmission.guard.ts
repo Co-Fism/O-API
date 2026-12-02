@@ -15,7 +15,7 @@ export class UploadAdmissionGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const response = context.switchToHttp().getResponse<Response>();
-    const capacity = Number.parseInt(process.env.HTTP_UPLOAD_MAX_CONCURRENT ?? '6', 10);
+    const capacity = Number.parseInt(process.env.HTTP_UPLOAD_MAX_CONCURRENT ?? '4', 10);
     let lease: RedisCapacityLease | null = null;
     lease = await this.capacity.acquire('http-file-upload', capacity, UPLOAD_LEASE_MS, () => {
       if (response.destroyed || response.writableEnded) return;

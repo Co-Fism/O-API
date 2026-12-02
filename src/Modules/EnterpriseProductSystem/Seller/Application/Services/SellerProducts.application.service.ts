@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { FilterQuery, Model } from 'mongoose';
+import { Model } from 'mongoose';
 
 import { UserRole } from '../../../../User/Domain/Enums/Role.enum.js';
 import { SellerProductLinkSchema } from '../../Infrastructure/Schemas/SellerProductLink.schema.js';
@@ -44,7 +44,9 @@ export class SellerProductsApplicationService {
       throw new NotFoundException('Seller not found');
     }
 
-    const filter: FilterQuery<SellerProductLinkSchema> = {
+    // Keep this filter inferred by the installed Mongoose 9 typings.
+    // FilterQuery is not exported by the Mongoose version used in this project.
+    const filter = {
       sellerId,
       approvalStatus: 'APPROVED',
       masterProductId: { $type: 'string' },

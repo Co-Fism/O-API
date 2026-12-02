@@ -32,8 +32,8 @@ interface SellerRestoreProps extends SellerCreateProps {
     responseRate: number | null;
     onTimeFulfillmentRate: number | null;
   };
-  createdAt: Date;
-  updatedAt: Date;
+  createdAt?: Date;
+  updatedAt?: Date;
 }
 
 export class Seller extends AggregateRoot {
@@ -100,6 +100,11 @@ export class Seller extends AggregateRoot {
       throw new SellerException('Invalid seller id');
     }
 
+    // Mongoose timestamps are optional in the document type. Older or
+    // manually-created records may also lack them, so restore safely.
+    const createdAt = props.createdAt ?? props.updatedAt ?? new Date();
+    const updatedAt = props.updatedAt ?? createdAt;
+
     return new Seller(
       new ObjectId(props.id),
       props.ownerUserId,
@@ -121,8 +126,8 @@ export class Seller extends AggregateRoot {
         responseRate: null,
         onTimeFulfillmentRate: null,
       },
-      props.createdAt,
-      props.updatedAt,
+      createdAt,
+      updatedAt,
     );
   }
 

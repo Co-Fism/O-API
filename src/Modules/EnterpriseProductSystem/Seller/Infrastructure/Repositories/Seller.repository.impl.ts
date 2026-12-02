@@ -1,1 +1,73 @@
-import{Injectable}from'@nestjs/common';import{InjectModel}from'@nestjs/mongoose';import{Model}from'mongoose';import{ISellerRepository}from'../../Domain/Repositories/Seller.repository.interface.js';import{Seller}from'../../Domain/Entities/Seller.entity.js';import{SellerSchema,SellerDocument}from'../Schemas/Seller.schema.js';@Injectable()export class SellerRepository implements ISellerRepository{constructor(@InjectModel(SellerSchema.name)private readonly m:Model<SellerDocument>){}async findById(id:string){if(!/^[a-f\d]{24}$/i.test(id))return null;const d=await this.m.findById(id).exec();return d?Seller.restore({...d.toObject(),id:d._id.toString()}):null;}async findBySlug(slug:string){const d=await this.m.findOne({slug}).exec();return d?Seller.restore({...d.toObject(),id:d._id.toString()}):null;}async findMany(ownerUserId?:string){const d=await this.m.find(ownerUserId?{ownerUserId}:{}).sort({createdAt:-1}).limit(100).exec();return d.map(x=>Seller.restore({...x.toObject(),id:x._id.toString()}));}async save(s:Seller){await this.m.replaceOne({_id:s.getId()},s.toJSON(),{upsert:true,runValidators:true}).exec();}}
+import { Injectable } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+
+import { Seller } from '../../Domain/Entities/Seller.entity.js';
+import { ISellerRepository } from '../../Domain/Repositories/Seller.repository.interface.js';
+import {
+  SellerDocument,
+  SellerSchema,
+} from '../Schemas/Seller.schema.js';
+
+@Injectable()
+export class SellerRepository implements ISellerRepository {
+  constructor(
+    @InjectModel(SellerSchema.name)
+    private readonly model: Model<SellerDocument>,
+  ) {}
+
+  async findById(id: string): Promise<Seller | null> {
+    if (!/^[a-f\d]{24}$/i.test(id)) {
+      return null;
+    }
+
+    const document = await this.model.findById(id).exec();
+
+    if (!document) {
+      return null;
+    }
+
+    return Seller.restore({
+      ...document.toObject(),
+      id: document._id.toString(),
+    });
+  }
+
+  async findBySlug(slug: string): Promise<Seller | null> {
+    const document = await this.model.findOne({ slug }).exec();
+
+    if (!document) {
+      return null;
+    }
+
+    return Seller.restore({
+      ...document.toObject(),
+      id: document._id.toString(),
+    });
+  }
+
+  async findMany(ownerUserId?: string): Promise<Seller[]> {
+    const documents = await this.model
+      .find(ownerUserId ? { ownerUserId } : {})
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .exec();
+
+    return documents.map((document) =>
+      Seller.restore({
+        ...document.toObject(),
+        id: document._id.toString(),
+      }),
+    );
+  }
+
+  async save(seller: Seller): Promise<void> {
+    await this.model
+      .replaceOne(
+        { _id: seller.getId() },
+        seller.toJSON(),
+        { upsert: true, runValidators: true },
+      )
+      .exec();
+  }
+}

@@ -38,15 +38,20 @@ class SentryExceptionFilter extends BaseExceptionFilter {
                 safeContext,
                 'A required backend service is temporarily unavailable',
             );
-            this.adapterHost.httpAdapter.reply(
-                host.switchToHttp().getResponse(),
-                {
-                    statusCode: 503,
-                    error: 'Service Unavailable',
-                    message: 'A required backend service is temporarily unavailable.',
-                },
-                503,
-            );
+            const httpAdapter = this.adapterHost.httpAdapter;
+            if (httpAdapter) {
+                httpAdapter.reply(
+                    host.switchToHttp().getResponse(),
+                    {
+                        statusCode: 503,
+                        error: 'Service Unavailable',
+                        message: 'A required backend service is temporarily unavailable.',
+                    },
+                    503,
+                );
+                return;
+            }
+            super.catch(exception, host);
             return;
         }
         const exceptionContract = typeof exception === 'object' && exception !== null

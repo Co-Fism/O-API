@@ -214,6 +214,7 @@ export class SellerApplicationService {
           fit: 'inside',
           withoutEnlargement: true,
         })
+        .flatten({ background: '#ffffff' })
         .jpeg({ quality: 90, mozjpeg: true })
         .toBuffer({ resolveWithObject: true });
       if (!result.data.length || result.info.width < 1 || result.info.height < 1) {

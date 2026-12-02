@@ -33,6 +33,7 @@ const envSchema = z.object({
     REDIS_HOST: z.string().default('localhost'),
     REDIS_PORT: z.coerce.number().default(6379),
     PRIVATE_SELLER_DOCUMENT_KEY: z.string().regex(/^[a-fA-F0-9]{64}$/, 'PRIVATE_SELLER_DOCUMENT_KEY must be 64 hexadecimal characters'),
+    SELLER_APPLICATION_AUDIT_HMAC_KEY: z.string().min(32).optional(),
     PRIVATE_SELLER_DOCUMENT_DIR: z.string().min(1).optional(),
     SELLER_APPLICATION_AUDIT_HMAC_KEY: z.string().min(32).optional(),
     CLAMAV_HOST: z.string().min(1),
@@ -84,6 +85,14 @@ const envSchema = z.object({
             code: 'custom',
             path: ['SELLER_APPLICATION_AUDIT_HMAC_KEY'],
             message: 'Production requires a dedicated Seller Application audit HMAC key of at least 32 characters.',
+        });
+    }
+
+    if (config.NODE_ENV === 'production' && !config.SELLER_APPLICATION_AUDIT_HMAC_KEY) {
+        ctx.addIssue({
+            code: 'custom',
+            path: ['SELLER_APPLICATION_AUDIT_HMAC_KEY'],
+            message: 'Production requires a dedicated SELLER_APPLICATION_AUDIT_HMAC_KEY of at least 32 characters.',
         });
     }
 

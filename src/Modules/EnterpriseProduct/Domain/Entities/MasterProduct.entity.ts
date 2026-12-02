@@ -1,6 +1,8 @@
 import { ObjectId } from 'bson';
 import { AggregateRoot } from '../../../../Shared/Domain/AggregateRoot.js';
 import { MasterProductStatus } from '../Enums/MasterProductStatus.enum.js';
+import { MasterProductException, MasterProductErrorReason } from '../Exceptions/MasterProduct.exception.js';
+import { MasterProductInventoryStatusChangedEvent } from '../Events/MasterProductInventoryStatusChanged.event.js';
 import {
     CreateMasterProductProps,
     MasterProductCreator,
@@ -29,9 +31,9 @@ class MasterProduct extends AggregateRoot {
 
     static create(props: CreateMasterProductProps): MasterProduct {
         const creatorId = props.createdBy.actorId.trim();
-        if (!creatorId) throw new Error('Master product creator is required');
+        if (!creatorId) throw MasterProductException.ex(MasterProductErrorReason.CREATOR_REQUIRED);
         if (props.createdBy.role !== 'ADMIN' && props.createdBy.role !== 'DEVELOPER') {
-            throw new Error('Only ADMIN or DEVELOPER can create a master product');
+            throw MasterProductException.ex(MasterProductErrorReason.FORBIDDEN_CREATOR);
         }
         const now = new Date();
         const product = new MasterProduct(
@@ -57,7 +59,7 @@ class MasterProduct extends AggregateRoot {
     }
 
     static restore(props: RestoreMasterProductProps): MasterProduct {
-        if (!ObjectId.isValid(props.id)) throw new Error('Invalid master product id');
+        if (!ObjectId.isValid(props.id)) throw MasterProductException.ex(MasterProductErrorReason.INVALID_ID);
         return new MasterProduct(
             new ObjectId(props.id),
             this.normalizeRequired(props.title, 'title', 200),
@@ -87,7 +89,7 @@ class MasterProduct extends AggregateRoot {
         const identifiers = MasterProduct.normalizeIdentifiers(props.identifiers ?? []);
         const expiresAt = MasterProduct.normalizeDate(props.expiresAt);
         if (this.status === MasterProductStatus.DISCONTINUED || this.status === MasterProductStatus.ARCHIVED) {
-            throw new Error('Discontinued or archived master products cannot be edited');
+            throw MasterProductException.ex(MasterProductErrorReason.IMMUTABLE_LIFECYCLE);
         }
         this.title = title;
         this.description = description;
@@ -104,17 +106,38 @@ class MasterProduct extends AggregateRoot {
         this.touch();
     }
 
+    /**
+     * Called only with the aggregate stock calculated by the Products domain.
+     * MasterProduct never reads or mutates seller stock itself.
+     */
+    synchronizeInventoryStatus(aggregateStock: number): void {
+        if (!Number.isSafeInteger(aggregateStock) || aggregateStock < 0) {
+            throw MasterProductException.ex(MasterProductErrorReason.INVALID_AGGREGATE_STOCK);
+        }
+        if ([MasterProductStatus.DISCONTINUED, MasterProductStatus.ARCHIVED, MasterProductStatus.EXPIRED].includes(this.status)) return;
+        const nextStatus = aggregateStock === 0
+            ? MasterProductStatus.OUT_OF_STOCK
+            : MasterProductStatus.ACTIVE;
+        if (this.status === nextStatus) return;
+        const previousStatus = this.status;
+        this.status = nextStatus;
+        this.touch();
+        this.addEvent(new MasterProductInventoryStatusChangedEvent(
+            this.getId(), previousStatus, nextStatus, aggregateStock,
+        ));
+    }
+
     markExpired(at: Date = new Date()): void {
         if ([MasterProductStatus.DISCONTINUED, MasterProductStatus.ARCHIVED].includes(this.status)) return;
         if (this.expiresAt && this.expiresAt.getTime() > at.getTime()) {
-            throw new Error('Master product expiration date has not been reached');
+            throw MasterProductException.ex(MasterProductErrorReason.EXPIRATION_NOT_REACHED);
         }
         this.status = MasterProductStatus.EXPIRED;
         this.touch();
     }
 
     discontinue(): void {
-        if (this.status === MasterProductStatus.ARCHIVED) throw new Error('Archived product cannot be discontinued');
+        if (this.status === MasterProductStatus.ARCHIVED) throw MasterProductException.ex(MasterProductErrorReason.ARCHIVED_CANNOT_DISCONTINUE);
         if (this.status === MasterProductStatus.DISCONTINUED) return;
         this.status = MasterProductStatus.DISCONTINUED;
         this.touch();
@@ -128,24 +151,24 @@ class MasterProduct extends AggregateRoot {
 
     reactivate(): void {
         if ([MasterProductStatus.DISCONTINUED, MasterProductStatus.ARCHIVED].includes(this.status)) {
-            throw new Error('Discontinued or archived product requires an explicit administrative workflow');
+            throw MasterProductException.ex(MasterProductErrorReason.REQUIRES_ADMIN_REACTIVATION);
         }
         this.status = this.expiresAt && this.expiresAt.getTime() <= Date.now()
             ? MasterProductStatus.EXPIRED
-            : MasterProductStatus.ACTIVE;
+            : this.status === MasterProductStatus.OUT_OF_STOCK ? MasterProductStatus.OUT_OF_STOCK : MasterProductStatus.ACTIVE;
         this.touch();
     }
 
     private static normalizeRequired(value: string, field: string, maxLength: number): string {
         const normalized = value?.trim();
-        if (!normalized) throw new Error(`Master product ${field} is required`);
-        if (normalized.length > maxLength) throw new Error(`Master product ${field} must not exceed ${maxLength} characters`);
+        if (!normalized) throw MasterProductException.ex(MasterProductErrorReason.REQUIRED_FIELD, field);
+        if (normalized.length > maxLength) throw MasterProductException.ex(MasterProductErrorReason.FIELD_TOO_LONG, field);
         return normalized;
     }
 
     private static normalizeDescription(value: string): string {
         const normalized = value?.trim() ?? '';
-        if (normalized.length > 10000) throw new Error('Master product description must not exceed 10000 characters');
+        if (normalized.length > 10000) throw MasterProductException.ex(MasterProductErrorReason.DESCRIPTION_TOO_LONG);
         return normalized;
     }
 
@@ -159,7 +182,7 @@ class MasterProduct extends AggregateRoot {
     private static normalizeDate(value: Date | null | undefined): Date | null {
         if (value == null) return null;
         const date = new Date(value);
-        if (Number.isNaN(date.getTime())) throw new Error('Invalid master product expiration date');
+        if (Number.isNaN(date.getTime())) throw MasterProductException.ex(MasterProductErrorReason.INVALID_EXPIRATION_DATE);
         return date;
     }
 
@@ -167,10 +190,10 @@ class MasterProduct extends AggregateRoot {
         const seen = new Set<string>();
         return values.map((item) => {
             const value = item.value?.trim();
-            if (!value || value.length > 128) throw new Error('Product identifier must contain 1-128 characters');
+            if (!value || value.length > 128) throw MasterProductException.ex(MasterProductErrorReason.INVALID_IDENTIFIER);
             const issuer = item.issuer?.trim() || null;
             const key = `${item.type}:${value.toUpperCase()}`;
-            if (seen.has(key)) throw new Error(`Duplicate product identifier: ${key}`);
+            if (seen.has(key)) throw MasterProductException.ex(MasterProductErrorReason.DUPLICATE_IDENTIFIER, key);
             seen.add(key);
             return { type: item.type, value, issuer };
         });

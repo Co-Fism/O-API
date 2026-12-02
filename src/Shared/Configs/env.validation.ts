@@ -88,14 +88,6 @@ const envSchema = z.object({
         });
     }
 
-    if (config.NODE_ENV === 'production' && !config.SELLER_APPLICATION_AUDIT_HMAC_KEY) {
-        ctx.addIssue({
-            code: 'custom',
-            path: ['SELLER_APPLICATION_AUDIT_HMAC_KEY'],
-            message: 'Production requires a dedicated SELLER_APPLICATION_AUDIT_HMAC_KEY of at least 32 characters.',
-        });
-    }
-
     if (config.NODE_ENV === 'production' && !['smtp', 'brevo-smtp'].includes(config.NOTIFICATION_PROVIDER)) {
         ctx.addIssue({
             code: 'custom',

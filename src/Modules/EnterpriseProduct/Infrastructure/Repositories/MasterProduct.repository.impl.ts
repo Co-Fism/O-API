@@ -27,9 +27,9 @@ export class MasterProductRepository implements IMasterProductRepository {
         const filter: FilterQuery<MasterProductSchema> = {};
         if (query.categoryId) filter.categoryId = query.categoryId;
         if (query.status) filter.status = query.status;
-        if (query.brand) filter.brand = new RegExp('^' + this.escapeRegex(query.brand), 'i');
-        if (query.model) filter.model = new RegExp('^' + this.escapeRegex(query.model), 'i');
-        if (query.series) filter.series = new RegExp('^' + this.escapeRegex(query.series), 'i');
+        if (query.brand) filter.brandNormalized = query.brand.trim().toLocaleLowerCase('en');
+        if (query.model) filter.modelNormalized = query.model.trim().toLocaleLowerCase('en');
+        if (query.series) filter.seriesNormalized = query.series.trim().toLocaleLowerCase('en');
         if (query.tagIds?.length) {
             filter.tagIds = query.tagMatch === 'all' ? { $all: query.tagIds } : { $in: query.tagIds };
         }
@@ -76,8 +76,4 @@ export class MasterProductRepository implements IMasterProductRepository {
         await this.model.deleteOne({ _id: id }).exec();
     }
 
-    private escapeRegex(value: string): string {
-        const special = new Set(['.', '*', '+', '?', '^', '$', '{', '}', '(', ')', '|', '[', ']', '\\']);
-        return [...value].map((character) => special.has(character) ? '\\' + character : character).join('');
-    }
 }

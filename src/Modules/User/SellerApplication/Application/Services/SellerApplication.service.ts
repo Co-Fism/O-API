@@ -1479,12 +1479,37 @@ export class SellerApplicationService {
       ],
     };
     const safeLimit = Math.min(200, Math.max(1, Number(limit) || 100));
-    const [apps, total] = await Promise.all([
+    const [
+      apps, total,
+      failedNotificationApps, failedNotificationCount,
+      failedCleanupApps, failedCleanupCount,
+    ] = await Promise.all([
       this.model.find(query).select({ status: 1, lastActivityAt: 1, statusChangedAt: 1, submittedAt: 1, reviewOwnerId: 1, businessType: 1, profile: 1, createdAt: 1, updatedAt: 1 }).sort({ lastActivityAt: 1, statusChangedAt: 1 }).limit(safeLimit).lean(),
       this.model.countDocuments(query),
+      this.model.find({ notificationOutbox: { $elemMatch: { status: 'FAILED' } } }).select({ notificationOutbox: 1 }).limit(50).lean(),
+      this.model.countDocuments({ notificationOutbox: { $elemMatch: { status: 'FAILED' } } }),
+      this.model.find({ documentCleanupOutbox: { $elemMatch: { status: 'FAILED' } } }).select({ documentCleanupOutbox: 1 }).limit(50).lean(),
+      this.model.countDocuments({ documentCleanupOutbox: { $elemMatch: { status: 'FAILED' } } }),
     ]);
+    const failedJobs = [
+      ...failedNotificationApps.flatMap((app: any) => (app.notificationOutbox ?? []).filter((job: any) => job.status === 'FAILED').map((job: any) => ({
+        applicationId: String(app._id), jobType: 'NOTIFICATION', eventType: job.type,
+        jobId: job.eventId, attempts: job.attempts, nextAttemptAt: job.nextAttemptAt,
+        lastError: job.lastError ?? null,
+      }))),
+      ...failedCleanupApps.flatMap((app: any) => (app.documentCleanupOutbox ?? []).filter((job: any) => job.status === 'FAILED').map((job: any) => ({
+        applicationId: String(app._id), jobType: 'DOCUMENT_CLEANUP',
+        jobId: job.cleanupId, attempts: job.attempts, nextAttemptAt: job.nextAttemptAt,
+        lastError: job.lastError ?? null,
+      }))),
+    ];
     return {
       thresholds: { pendingReviewHours: pendingHours, inReviewHours, changesRequestedHours },
+      deliveryFailures: {
+        notificationJobs: failedNotificationCount,
+        documentCleanupJobs: failedCleanupCount,
+        items: failedJobs.slice(0, 100),
+      },
       total,
       truncated: total > apps.length,
       items: apps.map((app: any) => ({

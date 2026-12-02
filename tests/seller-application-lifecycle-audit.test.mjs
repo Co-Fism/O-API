@@ -1,0 +1,126 @@
+import 'reflect-metadata';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { SellerApplicationLifecycleAuditService } from '../src/Modules/User/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleAudit.service.ts';
+import { SellerApplicationLifecycleAuditMiddleware } from '../src/Modules/User/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleAudit.middleware.ts';
+
+const SECRET = 'seller-application-audit-test-secret-32-characters';
+process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY = SECRET;
+
+test('lifecycle audit persists a bounded immutable event with a verifiable HMAC and no request payload', async () => {
+  let persisted;
+  const model = {
+    create: async (document) => { persisted = document; return document; },
+  };
+  const audit = new SellerApplicationLifecycleAuditService(model);
+  await audit.record({
+    operation: 'seller_application.lifecycle.document_uploaded',
+    applicationId: '64b000000000000000000001',
+    documentId: '11111111-1111-4111-8111-111111111111',
+    actorId: 'user-1',
+    actorRole: 'CUSTOMER',
+    method: 'INTERNAL',
+    route: 'lifecycle/document_uploaded',
+    outcome: 'ATTEMPTED',
+    statusCode: 102,
+    durationMs: 0,
+    correlationId: 'correlation-1',
+  });
+
+  assert.ok(persisted.eventId);
+  assert.equal(persisted.applicationId, '64b000000000000000000001');
+  assert.equal(persisted.outcome, 'ATTEMPTED');
+  assert.equal(persisted.statusCode, 102);
+  const { integrityHmac, ...immutableEvent } = persisted;
+  const expected = createHmac('sha256', SECRET).update(JSON.stringify(immutableEvent)).digest('hex');
+  assert.equal(integrityHmac, expected);
+  assert.equal('body' in persisted, false);
+  assert.equal('otp' in persisted, false);
+  assert.equal('file' in persisted, false);
+  assert.equal(typeof audit.record, 'function');
+  assert.equal('update' in audit, false);
+  assert.equal('delete' in audit, false);
+});
+
+test('lifecycle audit rejects weak integrity keys instead of writing unverifiable events', async () => {
+  const previous = process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY;
+  process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY = 'weak';
+  let writes = 0;
+  const audit = new SellerApplicationLifecycleAuditService({ create: async () => { writes += 1; } });
+  try {
+    await assert.rejects(() => audit.record({
+      operation: 'test',
+      method: 'GET',
+      route: '/test',
+      outcome: 'SUCCESS',
+      statusCode: 200,
+      durationMs: 1,
+      correlationId: 'test',
+    }), /integrity key is not configured/);
+    assert.equal(writes, 0);
+  } finally {
+    if (previous === undefined) delete process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY;
+    else process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY = previous;
+  }
+});
+
+test('HTTP lifecycle middleware records denied routes without capturing query strings or request bodies', async () => {
+  const events = [];
+  const middleware = new SellerApplicationLifecycleAuditMiddleware({
+    record: async event => { events.push(event); },
+  });
+  const response = new EventEmitter();
+  response.statusCode = 403;
+  response.writableFinished = false;
+  const request = {
+    method: 'POST',
+    path: '/users/admin/seller-applications/64b000000000000000000001/review',
+    originalUrl: '/users/admin/seller-applications/64b000000000000000000001/review?secret=query-secret',
+    headers: { 'x-request-id': 'audit-test-1' },
+    params: { applicationId: '64b000000000000000000001' },
+    user: { sub: 'admin-1', role: 'ADMIN' },
+    body: { otp: '123456', password: 'must-never-be-logged' },
+    route: { path: '/admin/seller-applications/:applicationId/review' },
+  };
+  middleware.use(request, response, () => undefined);
+  response.emit('finish');
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(events.length, 1);
+  assert.equal(events[0].outcome, 'REJECTED');
+  assert.equal(events[0].statusCode, 403);
+  assert.equal(events[0].applicationId, '64b000000000000000000001');
+  assert.equal(events[0].correlationId, 'audit-test-1');
+  assert.equal(events[0].route, '/admin/seller-applications/:applicationId/review');
+  assert.equal(JSON.stringify(events).includes('query-secret'), false);
+  assert.equal(JSON.stringify(events).includes('123456'), false);
+  assert.equal(JSON.stringify(events).includes('must-never-be-logged'), false);
+});
+
+test('HTTP lifecycle middleware records an aborted multipart connection once', async () => {
+  const events = [];
+  const middleware = new SellerApplicationLifecycleAuditMiddleware({
+    record: async event => { events.push(event); },
+  });
+  const response = new EventEmitter();
+  response.statusCode = 200;
+  response.writableFinished = false;
+  const request = {
+    method: 'POST',
+    path: '/users/me/seller-applications/64b000000000000000000001/documents',
+    headers: {},
+    params: { applicationId: '64b000000000000000000001' },
+    user: undefined,
+    route: { path: '/me/seller-applications/:applicationId/documents' },
+  };
+  middleware.use(request, response, () => undefined);
+  response.emit('close');
+  response.emit('finish');
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(events.length, 1);
+  assert.equal(events[0].statusCode, 499);
+  assert.equal(events[0].outcome, 'ERROR');
+});

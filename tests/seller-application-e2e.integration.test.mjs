@@ -54,6 +54,8 @@ let adminToken;
 let standardAdminToken;
 let RedisCapacityLimiterClass;
 let UploadAdmissionGuardClass;
+let userModuleUploadAdmissionGuard;
+let userModuleCapacityLimiter;
 let capturedOtpCodes = [];
 let notificationProvider;
 let wrappedSendEmail;
@@ -421,8 +423,9 @@ async function setup() {
   process.env.CLAMAV_HOST = '127.0.0.1';
   process.env.CLAMAV_PORT = String(clamavPort);
 
-  const [{ AppModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }] = await Promise.all([
+  const [{ AppModule }, { UserModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }] = await Promise.all([
     import('../dist/app.module.js'),
+    import('../dist/Modules/User/User.module.js'),
     import('../dist/Modules/User/Infrastructure/Schemas/User.schema.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplication.schema.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplicationLifecycleAudit.schema.js'),
@@ -465,6 +468,10 @@ async function setup() {
     throw error;
   }
   console.error('[SELLER_E2E] Nest application initialized');
+  // Resolve the exact provider instances owned by the module declaring the upload controller.
+  const userModuleRef = app.select(UserModule);
+  userModuleUploadAdmissionGuard = userModuleRef.get(UploadAdmissionGuardClass, { strict: true });
+  userModuleCapacityLimiter = userModuleRef.get(RedisCapacityLimiterClass, { strict: true });
   await app.listen(0, '127.0.0.1');
   console.error('[SELLER_E2E] HTTP listener ready');
   const address = app.getHttpServer().address();
@@ -797,6 +804,15 @@ test('E2E uncertain behavior: concurrent first-draft submissions preserve one cu
   assert.equal(currentCount, 1);
 });
 
+test('E2E upload admission provider scope: app.get resolves the UserModule instances used by the upload controller', { skip: !enabled, timeout: 30000 }, async () => {
+  await setupPromise;
+  const appResolvedGuard = app.get(UploadAdmissionGuardClass);
+  const appResolvedLimiter = app.get(RedisCapacityLimiterClass);
+  assert.equal(userModuleUploadAdmissionGuard.capacity, userModuleCapacityLimiter, 'UserModule upload guard must inject its UserModule capacity limiter');
+  assert.equal(appResolvedGuard, userModuleUploadAdmissionGuard, 'app.get(UploadAdmissionGuard) must resolve the exact guard used by SellerApplicationDocumentsController');
+  assert.equal(appResolvedLimiter, userModuleCapacityLimiter, 'app.get(RedisCapacityLimiter) must resolve the exact limiter used by SellerApplicationDocumentsController');
+});
+
 test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notification adapter and audit collection', { skip: !enabled, timeout: 60000 }, async () => {
   await setupPromise;
   assert.ok(applicationId);
@@ -826,9 +842,9 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   // Route only the upload-admission client through a dedicated TCP proxy.
   // Dropping that proxy's sockets simulates a real network outage without
   // disconnecting the shared authentication Redis client.
-  const uploadAdmissionGuard = app.get(UploadAdmissionGuardClass);
-  const capacityLimiter = uploadAdmissionGuard.capacity;
-  assert.equal(capacityLimiter, app.get(RedisCapacityLimiterClass), 'HTTP upload guard must use the registered shared capacity limiter instance');
+  // Mutate only the UserModule-owned instance injected into the upload controller.
+  const capacityLimiter = userModuleCapacityLimiter;
+  assert.equal(userModuleUploadAdmissionGuard.capacity, capacityLimiter, 'upload route must use the UserModule capacity limiter');
   const originalCapacityRedis = capacityLimiter.redis;
   const redisProxyPort = await startRedisProxy(redisUrl);
   const isolatedCapacityRedis = new Redis(redisProxyPort, '127.0.0.1', {
@@ -856,8 +872,14 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
       new Promise((_, reject) => setTimeout(() => reject(new Error('isolated capacity Redis did not observe the injected TCP outage')), 5000)),
     ]);
     assert.notEqual(isolatedCapacityRedis.status, 'ready', 'outage request must start only after the Redis client has observed disconnection');
+    const documentsBeforeOutage = await applicationModel.findById(applicationId).select('documents').lean();
+    const filesBeforeOutage = await readdir(privateRoot);
     const redisOutageUpload = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT', 'redis-outage.pdf');
     assert.equal(redisOutageUpload.status, 503, 'upload admission Redis network outage must reject before Multer buffers the file');
+    const documentsAfterOutage = await applicationModel.findById(applicationId).select('documents').lean();
+    const filesAfterOutage = await readdir(privateRoot);
+    assert.deepEqual(documentsAfterOutage?.documents ?? [], documentsBeforeOutage?.documents ?? [], 'a rejected admission must not reach document persistence');
+    assert.deepEqual(filesAfterOutage.sort(), filesBeforeOutage.sort(), 'a rejected admission must not create private-storage files');
   } finally {
     capacityLimiter.redis = originalCapacityRedis;
     setRedisProxyAvailable(true);

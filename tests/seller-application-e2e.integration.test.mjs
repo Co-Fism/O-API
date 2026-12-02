@@ -920,6 +920,17 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   assert.equal(storedUser.role, 'SELLER');
   assert.ok(storedUser.password);
 
+  const historyResponse = await request('/users/admin/seller-applications/' + applicationId + '/history', {
+    token: adminToken,
+  });
+  await expectStatus(historyResponse, 200);
+  const history = await historyResponse.json();
+  assert.ok(history.lifecycleAuditTotal >= 1);
+  assert.ok(history.lifecycleAudit.some(event =>
+    event.operation.startsWith('seller_application.lifecycle.') && event.integrityValid === true,
+  ), 'authorized admin history must expose verified lifecycle audit events');
+  assert.equal('integrityHmac' in history.lifecycleAudit[0], false, 'audit HMAC must not be exposed through the API');
+
   const oldToken = await request('/users/me/seller-activation', { token: applicantToken });
   assert.equal(oldToken.status, 401, 'promotion must revoke the applicant token family');
 

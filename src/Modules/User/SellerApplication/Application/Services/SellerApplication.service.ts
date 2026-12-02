@@ -1006,8 +1006,21 @@ export class SellerApplicationService {
         throw new ConflictException('This application is already completed, cancelled, or cannot be cancelled in its current state.');
       }
 
+      if ((app.notificationOutbox ?? []).some((event: any) => event.status === 'PROCESSING')) {
+        throw new ConflictException('A notification is currently being delivered. Retry cancellation shortly.');
+      }
       const now = new Date();
       const removedDocuments = [...(app.documentRefs ?? [])];
+      const cancelledNotificationCount = (app.notificationOutbox ?? []).filter((event: any) => event.status !== 'DELIVERED' && event.status !== 'CANCELLED').length;
+      const notificationHistory = (app.notificationOutbox ?? []).map((event: any) => {
+        const plain = typeof event.toObject === 'function' ? event.toObject() : { ...event };
+        return plain.status === 'DELIVERED' || plain.status === 'CANCELLED'
+          ? plain
+          : { ...plain, status: 'CANCELLED', lockedAt: null, lastError: 'CANCELLED_BY_APPLICANT' };
+      });
+      const hasPendingCleanup = (app.documentCleanupOutbox ?? []).some((item: any) =>
+        ['PENDING', 'PROCESSING', 'FAILED'].includes(item.status),
+      );
       const cleanupItems = removedDocuments
         .filter((document: any) => typeof document.storageKey === 'string' && document.storageKey.length > 0)
         .map((document: any) => ({
@@ -1047,14 +1060,14 @@ export class SellerApplicationService {
             activationExpiresAt: null,
             activationApprovedBy: null,
             activatedAt: null,
-            notificationOutbox: [],
+            notificationOutbox: notificationHistory,
             lastActivityAt: now,
             statusChangedAt: now,
             sensitiveAccessAudit: [],
           },
           $inc: { __v: 1 },
           $push: {
-            audit: { action: 'CANCELLED_BY_APPLICANT', actorId: userId, details: { previousStatus: currentStatus, status: SellerApplicationStatus.CANCELLED_BY_APPLICANT, applicantProfileCleared: true, verifiedContactCleared: true, documentReferencesCleared: true }, at: now },
+            audit: { action: 'CANCELLED_BY_APPLICANT', actorId: userId, details: { previousStatus: currentStatus, status: SellerApplicationStatus.CANCELLED_BY_APPLICANT, cancelledNotificationCount, applicantProfileCleared: true, verifiedContactCleared: true, documentReferencesCleared: true }, at: now },
             ...(cleanupItems.length ? { documentCleanupOutbox: { $each: cleanupItems } } : {}),
           },
         },
@@ -1069,7 +1082,7 @@ export class SellerApplicationService {
         applicationId,
         status: cancelled.status,
         cancelledAt: now,
-        documentCleanupPending: cleanupItems.length > 0,
+        documentCleanupPending: cleanupItems.length > 0 || hasPendingCleanup,
       };
     } finally {
       if (activationLockAcquired) {

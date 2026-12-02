@@ -4,7 +4,7 @@ export class UpdateMasterProductTagDto {
     @IsOptional() @IsString() @MaxLength(80)
     name?: string;
 
-    @IsOptional() @IsString() @MaxLength(96) @Matches(/^[\\p{L}\\p{N}]+(?:-[\\p{L}\\p{N}]+)*$/u)
+    @IsOptional() @IsString() @MaxLength(96) @Matches(/^[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*$/u)
     slug?: string;
 
     @IsOptional() @IsString() @MaxLength(500)

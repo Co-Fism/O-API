@@ -1114,15 +1114,18 @@ export class SellerApplicationService {
 
     if (
       app.status === SellerApplicationStatus.APPROVED_ACTIVATION_PENDING &&
-      app.activationExpiresAt &&
-      app.activationExpiresAt.getTime() <= Date.now()
+      (!app.activationExpiresAt || app.activationExpiresAt.getTime() <= Date.now())
     ) {
       const now = new Date();
       await this.model.updateOne(
         {
           _id: app.id,
           status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
-          activationExpiresAt: { $lte: now },
+          $or: [
+            { activationExpiresAt: null },
+            { activationExpiresAt: { $exists: false } },
+            { activationExpiresAt: { $lte: now } },
+          ],
         },
         {
           $set: { status: SellerApplicationStatus.EXPIRED },
@@ -1301,17 +1304,23 @@ export class SellerApplicationService {
     const now = new Date();
     const expiredApplications = await this.model.find({
       status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
-      activationExpiresAt: { $lte: now },
+      $or: [
+        { activationExpiresAt: null },
+        { activationExpiresAt: { $exists: false } },
+        { activationExpiresAt: { $lte: now } },
+      ],
     }).limit(100);
 
     for (const application of expiredApplications) {
-      const aggregate = this.toDomain(application);
-      aggregate.expire();
       await this.model.updateOne(
         {
           _id: application._id,
           status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
-          activationExpiresAt: { $lte: now },
+          $or: [
+            { activationExpiresAt: null },
+            { activationExpiresAt: { $exists: false } },
+            { activationExpiresAt: { $lte: now } },
+          ],
         },
         {
           $set: { status: SellerApplicationStatus.EXPIRED },

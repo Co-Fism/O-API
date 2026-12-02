@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsIn, IsObject, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import { IsBoolean, IsIn, IsObject, IsOptional, IsString, IsUUID, IsMongoId, MaxLength, MinLength } from 'class-validator';
 
 export class SaveSellerApplicationDto {
   @ApiPropertyOptional({
@@ -30,6 +30,13 @@ export class VerifySellerContactDto {
   @MinLength(6)
   @MaxLength(6)
   code!: string;
+}
+
+export class AssignSellerApplicationReviewerDto {
+  @ApiProperty({ example: '665f1a2b3c4d5e6f708192a3', description: 'شناسه حساب ADMIN با سطح HIGH_ACCESS/OWNER یا DEVELOPER که مسئول بررسی می‌شود.' })
+  @IsString()
+  @IsMongoId()
+  reviewerId!: string;
 }
 
 export class SellerApplicationDecisionDto {

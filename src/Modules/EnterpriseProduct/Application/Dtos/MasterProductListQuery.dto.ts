@@ -1,5 +1,5 @@
 import { Transform, Type } from 'class-transformer';
-import { IsDateString, IsEnum, IsIn, IsInt, IsOptional, IsString, IsArray, Max, Min } from 'class-validator';
+import { ArrayMaxSize, IsDateString, IsEnum, IsIn, IsInt, IsOptional, IsString, IsArray, Max, Min, MaxLength } from 'class-validator';
 import { MasterProductStatus } from '../../Domain/Enums/MasterProductStatus.enum.js';
 
 export class MasterProductListQueryDto {
@@ -9,14 +9,14 @@ export class MasterProductListQueryDto {
     @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100)
     limit = 25;
 
-    @IsOptional() @IsString() q?: string;
+    @IsOptional() @IsString() @MaxLength(256) q?: string;
     @IsOptional() @IsString() categoryId?: string;
     @IsOptional() @IsEnum(MasterProductStatus) status?: MasterProductStatus;
     @IsOptional() @IsString() brand?: string;
     @IsOptional() @IsString() model?: string;
     @IsOptional() @IsString() series?: string;
 
-    @IsOptional() @IsArray() @IsString({ each: true })
+    @IsOptional() @IsArray() @ArrayMaxSize(50) @IsString({ each: true })
     @Transform(({ value }) => typeof value === 'string' ? value.split(',').map((item) => item.trim()).filter(Boolean) : value)
     tagIds?: string[];
 
@@ -32,7 +32,7 @@ export class MasterProductListQueryDto {
     @IsOptional() @IsIn(['asc', 'desc'])
     sortOrder: 'asc' | 'desc' = 'desc';
 
-    @IsOptional() @IsArray() @IsString({ each: true })
+    @IsOptional() @IsArray() @ArrayMaxSize(16) @IsString({ each: true })
     @Transform(({ value }) => typeof value === 'string' ? value.split(',').map((item) => item.trim()).filter(Boolean) : value)
     fields?: string[];
 }

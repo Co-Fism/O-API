@@ -178,6 +178,14 @@ export class SellerApplicationController {
     return this.service.adminList(actorId, status, Math.max(1, page), Math.max(1, limit), search);
   }
 
+  @Get('admin/seller-applications/reviewers')
+  @Throttle({ short: { limit: 20, ttl: 60000 } })
+  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @ApiOperation({ summary: 'فهرست بررسی‌کنندگان مجاز', description: 'فقط حساب‌های ACTIVE با نقش DEVELOPER یا ADMIN سطح HIGH_ACCESS/OWNER را برای انتخاب در تخصیص نمایش می‌دهد.' })
+  eligibleReviewers(@GetUser('sub') actorId: string) {
+    return this.service.eligibleReviewers(actorId);
+  }
+
   @Get('admin/seller-applications/queue')
   @Throttle({ short: { limit: 30, ttl: 60000 } })
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)

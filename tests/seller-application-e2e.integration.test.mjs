@@ -48,6 +48,7 @@ let sellerId;
 let adminId;
 let adminToken;
 let standardAdminToken;
+let RedisCapacityLimiterClass;
 let capturedOtpCodes = [];
 let notificationProvider;
 let wrappedSendEmail;
@@ -332,7 +333,7 @@ async function setup() {
   process.env.SMTP_PASS = 'e2e-password';
   process.env.SMTP_FROM_EMAIL = 'no-reply@example.test';
   process.env.SMTP_FROM_NAME = 'Seller Application E2E';
-  process.env.THROTTLE_DISABLE_FOR_LOADTEST = 'false';
+  process.env.THROTTLE_DISABLE_FOR_LOADTEST = 'true';
   const redisAddress = new URL(redisUrl);
   process.env.REDIS_HOST = redisAddress.hostname;
   process.env.REDIS_PORT = redisAddress.port || '6379';
@@ -354,6 +355,7 @@ async function setup() {
     import('../dist/Modules/User/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleAudit.service.js'),
     import('../dist/Shared/Redis/RedisCapacityLimiter.service.js'),
   ]);
+  RedisCapacityLimiterClass = RedisCapacityLimiter;
 
   console.error('[SELLER_E2E] full application module graph imported');
   try {
@@ -652,6 +654,22 @@ test('E2E audit outage: lifecycle mutation fails closed and leaves Mongo state u
   assert.notEqual(after.profile.storefrontName, 'Must Not Persist During Audit Outage');
 });
 
+test('E2E rate limit: a burst is rejected with HTTP 429 rather than converted to HTTP 500', { skip: !enabled, timeout: 30000 }, async () => {
+  await setupPromise;
+  process.env.THROTTLE_DISABLE_FOR_LOADTEST = 'false';
+  try {
+    const responses = await Promise.all(Array.from({ length: 11 }, () =>
+      request('/users/me/seller-applications', { token: applicantToken }),
+    ));
+    const statuses = responses.map(response => response.status);
+    assert.equal(statuses.filter(status => status === 200).length, 10);
+    assert.equal(statuses.filter(status => status === 429).length, 1);
+    assert.equal(statuses.some(status => status >= 500), false, 'throttling must not become an internal server error');
+  } finally {
+    process.env.THROTTLE_DISABLE_FOR_LOADTEST = 'true';
+  }
+});
+
 test('E2E uncertain behavior: concurrent first-draft submissions preserve one current record without server errors', { skip: !enabled, timeout: 60000 }, async () => {
   await setupPromise;
   const concurrentUserId = await createUser('USER', 'ConcurrentApplicant');
@@ -698,7 +716,7 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   // Isolate the upload-admission Redis connection from the authentication
   // connection. This preserves a valid authenticated request while proving that
   // a Redis outage in the capacity limiter fails closed before Multer buffers.
-  const capacityLimiter = app.get(RedisCapacityLimiter);
+  const capacityLimiter = app.get(RedisCapacityLimiterClass);
   const originalCapacityRedis = capacityLimiter.redis;
   const isolatedCapacityRedis = new Redis(redisUrl, {
     maxRetriesPerRequest: 1,

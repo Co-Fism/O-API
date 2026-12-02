@@ -2444,7 +2444,7 @@ export class SellerApplicationService {
 
   /**
    * Delete encrypted files detached from rejected applications. Storage deletion
-   * is idempotent, and failed attempts remain durable for bounded retries.
+   * is idempotent, and failed attempts remain durable for automatic retry.
    */
   @Cron('*/30 * * * * *')
   async dispatchDocumentCleanupOutbox(): Promise<void> {
@@ -2515,13 +2515,13 @@ export class SellerApplicationService {
         );
       } catch {
         const attempts = item.attempts + 1;
-        const permanentlyFailed = attempts >= 8;
+        const markedFailed = attempts >= 8;
         const retryDelayMs = Math.min(60 * 60 * 1000, 30 * 1000 * (2 ** Math.min(attempts, 7)));
         await this.model.updateOne(
           { _id: claimed._id, 'documentCleanupOutbox.cleanupId': item.cleanupId },
           {
             $set: {
-              'documentCleanupOutbox.$.status': permanentlyFailed ? 'FAILED' : 'PENDING',
+              'documentCleanupOutbox.$.status': markedFailed ? 'FAILED' : 'PENDING',
               'documentCleanupOutbox.$.attempts': attempts,
               'documentCleanupOutbox.$.nextAttemptAt': new Date(Date.now() + retryDelayMs),
               'documentCleanupOutbox.$.lockedAt': null,
@@ -2569,7 +2569,7 @@ export class SellerApplicationService {
   /**
    * Durable notification delivery. The outbox entry is written in the same
    * MongoDB update as the business decision, then claimed atomically by one
-   * API replica. Failed deliveries are retried with bounded exponential backoff.
+   * API replica. Failed deliveries are retried with capped exponential backoff.
    */
   @Cron('*/30 * * * * *')
   async dispatchNotificationOutbox(): Promise<void> {

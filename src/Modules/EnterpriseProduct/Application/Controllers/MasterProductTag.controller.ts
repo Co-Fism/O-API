@@ -41,7 +41,7 @@ export class MasterProductTagController {
     @ApiOperation({ summary: 'Delete an unused tag; assigned tags must be deactivated instead' })
     async delete(@Param('id') id: string, @GetUser() user: any) {
         await this.service.delete(id, this.actor(user));
-        return { deleted: true, id };
+        return { deactivated: true, id };
     }
 
     private actor(user: any): MasterProductTagActor {

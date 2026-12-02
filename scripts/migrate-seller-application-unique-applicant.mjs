@@ -87,6 +87,19 @@ try {
     { $set: { retentionCleanupQueued: true } },
   );
 
+  // Completed applications are contract records and must never be affected by
+  // a legacy expiry outbox item. Cancel stale expiry notices on those records.
+  await collection.updateMany(
+    { status: 'COMPLETED' },
+    { $set: { retentionCleanupQueued: false }, $pull: { notificationOutbox: { type: 'EXPIRED' } } },
+  );
+  // Legacy expiry jobs did not always change the lifecycle status. Lock those
+  // applications as EXPIRED so activation cannot race with their finalization.
+  await collection.updateMany(
+    { status: { $ne: 'COMPLETED' }, retentionCleanupQueued: true, notificationOutbox: { $elemMatch: { type: 'EXPIRED' } } },
+    { $set: { status: 'EXPIRED' } },
+  );
+
   const indexes = await collection.listIndexes().toArray();
   const existing = indexes.find((index) => index.name === indexName);
   if (existing) {

@@ -99,3 +99,15 @@ test('creator and identifier values are immutable value objects with enum-backed
     ), true);
     assert.throws(() => MasterProductCreator.create('', MasterProductCreatorRole.ADMIN), /MASTER_PRODUCT_CREATOR_REQUIRED/);
 });
+
+test('normalizes and deduplicates master product tag references', () => {
+    const product = MasterProduct.create({
+        ...base,
+        tagIds: ['65a000000000000000000001', '65a000000000000000000001'],
+    });
+    assert.deepEqual(product.getTagIds(), ['65a000000000000000000001']);
+    assert.throws(() => MasterProduct.create({
+        ...base,
+        tagIds: ['not-an-object-id'],
+    }), /MASTER_PRODUCT_INVALID_TAG/);
+});

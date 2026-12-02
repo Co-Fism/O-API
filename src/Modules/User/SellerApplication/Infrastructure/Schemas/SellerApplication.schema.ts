@@ -51,7 +51,7 @@ export interface SellerApplicationDocumentCleanupItem {
 
 @Schema({ timestamps: true, collection: 'seller_applications', optimisticConcurrency: true })
 export class SellerApplicationSchema {
-  @Prop({ required: true }) applicantUserId!: string;
+  @Prop({ type: String, required: true }) applicantUserId!: string;
   @Prop({ type: Boolean, default: true, index: true }) isCurrent!: boolean;
   @Prop({ type: Date, default: Date.now, index: true }) lastActivityAt!: Date;
   @Prop({ type: Date, default: Date.now, index: true }) statusChangedAt!: Date;
@@ -59,7 +59,7 @@ export class SellerApplicationSchema {
   @Prop({ type: Date, default: null }) reviewStartedAt?: Date | null;
   @Prop({ type: Date, default: null }) reviewCompletedAt?: Date | null;
   @Prop({ type: Boolean, default: false, index: true }) retentionCleanupQueued!: boolean;
-  @Prop({ required: true, enum: SellerApplicationStatus, default: SellerApplicationStatus.DRAFT, index: true }) status!: SellerApplicationStatus;
+  @Prop({ type: String, required: true, enum: Object.values(SellerApplicationStatus), default: SellerApplicationStatus.DRAFT, index: true }) status!: SellerApplicationStatus;
   @Prop({ type: Object, default: {} }) profile!: Partial<SellerApplicationProfile>;
   @Prop({ type: String, enum: SellerBusinessType, default: null, index: true }) businessType?: SellerBusinessType | null;
   @Prop({ type: [SellerApplicationDocumentRef], default: [] }) documentRefs!: SellerApplicationDocumentRef[];

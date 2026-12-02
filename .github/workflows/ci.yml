@@ -20,7 +20,17 @@ jobs:
     timeout-minutes: 5
     env:
       REDIS_URL: redis://127.0.0.1:6379
+      SELLER_APPLICATION_TEST_MONGO_URI: mongodb://127.0.0.1:27017/seller_application_test
     services:
+      mongodb:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
       redis:
         image: redis:7-alpine
         ports:
@@ -62,5 +72,5 @@ jobs:
         run: pnpm run test:monitoring-reliability
       - name: Test staged API load runner
         run: pnpm run test:api-load
-      - name: Test Seller Application domain
+      - name: Test Seller Application domain and MongoDB concurrency integration
         run: pnpm run test:seller-application

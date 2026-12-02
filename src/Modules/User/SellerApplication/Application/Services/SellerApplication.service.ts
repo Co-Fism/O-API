@@ -543,8 +543,8 @@ export class SellerApplicationService {
     const term = typeof search === 'string' ? search.trim().slice(0, 100) : '';
     if (!term) return null;
 
-    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\  /**
-   * Minimal operational tracking view for support staff, bots and low-level admins.');
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\  /**
+   * Minimal operational tracking view for support staff, bots and low-level admins.');');
     const matcher = new RegExp(escaped, 'i');
     const matchingUserIds = await this.userModel.distinct('_id', {
       $or: [

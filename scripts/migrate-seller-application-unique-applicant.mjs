@@ -117,7 +117,26 @@ try {
     },
   );
 
-  console.log('Verified unique active SellerApplication applicant index; cancelled history can coexist.');
+  // Explicit operational indexes are created here because production may
+  // disable Mongoose autoIndex. createIndex is idempotent for matching specs.
+  await collection.createIndex(
+    { status: 1, statusChangedAt: 1, reviewOwnerId: 1 },
+    { name: 'seller_application_review_queue_idx' },
+  );
+  await collection.createIndex(
+    { reviewOwnerId: 1, reviewAssignedAt: -1 },
+    { name: 'seller_application_reviewer_assignment_idx' },
+  );
+  await collection.createIndex(
+    { 'audit.at': 1, 'audit.actorId': 1 },
+    { name: 'seller_application_audit_actor_time_idx' },
+  );
+  await collection.createIndex(
+    { status: 1, lastActivityAt: 1 },
+    { name: 'seller_application_retention_sla_idx' },
+  );
+
+  console.log('Verified active-applicant uniqueness and seller application operations indexes.');
 } catch (error) {
   console.error('SellerApplication uniqueness migration failed:', error);
   process.exitCode = 1;

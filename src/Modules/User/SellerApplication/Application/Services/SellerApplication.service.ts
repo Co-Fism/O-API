@@ -754,6 +754,7 @@ export class SellerApplicationService {
       const aggregate = this.toDomain(app);
       aggregate.requestContactVerification(selectedChannel);
       app.status = aggregate.getStatus();
+      app.statusChangedAt = new Date();
     }
     this.audit(app, 'CONTACT_OTP_SENT', userId, { channel });
     await app.save();
@@ -1855,6 +1856,7 @@ export class SellerApplicationService {
           {
             $set: {
               status: SellerApplicationStatus.COMPLETED,
+              statusChangedAt: recoveredAt,
               activatedAt: recoveredAt,
             },
             $push: {
@@ -1984,6 +1986,7 @@ export class SellerApplicationService {
         const aggregate = this.toDomain(app);
         aggregate.expire();
         app.status = aggregate.getStatus();
+        app.statusChangedAt = new Date();
         this.audit(app, 'ACTIVATION_EXPIRED', userId);
         await app.save();
       }
@@ -2080,6 +2083,7 @@ export class SellerApplicationService {
           {
             $set: {
               status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+              statusChangedAt: new Date(),
             },
           },
         );
@@ -2142,7 +2146,7 @@ export class SellerApplicationService {
           ],
         },
         {
-          $set: { status: SellerApplicationStatus.EXPIRED },
+          $set: { status: SellerApplicationStatus.EXPIRED, statusChangedAt: now },
           $push: {
             audit: {
               action: 'ACTIVATION_EXPIRED',

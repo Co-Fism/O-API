@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Param, ParseIntPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Inject, Param, ParseIntPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../../../../../Shared/Guards/JwtAuth.guard.js';
@@ -197,6 +197,19 @@ export class SellerApplicationController {
   @ApiResponse({ status: 409, description: 'درخواست در وضعیت قابل تأیید نیست.' })
   approve(@GetUser('sub') actorId: string, @Param('applicationId') id: string, @Body() dto: SellerApplicationDecisionDto) {
     return this.service.approve(actorId, id, dto);
+  }
+
+  @Delete('admin/seller-applications/:applicationId')
+  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @ApiOperation({
+    summary: 'درخواست مجدد فروشندگی را برای متقاضی آزاد کن',
+    description: 'فقط ADMIN سطح HIGH_ACCESS/OWNER یا DEVELOPER. فقط درخواست REJECTED قابل حذف است. ابتدا پیام امکان ثبت مجدد همراه دلیل رد قبلی در outbox پایدار قرار می‌گیرد؛ پس از تحویل پیام، رکورد حذف می‌شود تا کاربر بتواند دوباره درخواست دهد.',
+  })
+  @ApiParam({ name: 'applicationId', description: 'شناسه درخواست ردشده' })
+  @ApiResponse({ status: 202, description: 'پیام ثبت شد؛ پس از تحویل پیام، رکورد حذف خواهد شد.' })
+  @ApiResponse({ status: 409, description: 'درخواست ردشده نیست یا آزادسازی قبلاً آغاز شده است.' })
+  releaseRejectedApplication(@GetUser('sub') actorId: string, @Param('applicationId') id: string) {
+    return this.service.releaseRejectedApplication(actorId, id);
   }
 
   @Post('admin/seller-applications/:applicationId/reject')

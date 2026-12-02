@@ -17,6 +17,7 @@ import { UserService } from '../../../Application/Services/User.service.js';
 import { IUserRepository } from '../../../Domain/Repositories/User.repository.interface.js';
 import { UserId } from '../../../Domain/ValueObjects/UserId.vo.js';
 import { UserRole } from '../../../Domain/Enums/Role.enum.js';
+import { AdminLevel } from '../../../Domain/Enums/AdminLevel.enum.js';
 import { NotificationService } from '../../../../Notification/Application/Services/Notification.service.js';
 import { SellerApplicationSchema, SellerApplicationDocument } from '../../Infrastructure/Schemas/SellerApplication.schema.js';
 import { SellerApplicationStatus } from '../../Domain/Enums/SellerApplicationStatus.enum.js';
@@ -530,6 +531,73 @@ export class SellerApplicationService {
     await this.getApplicant(userId);
     const apps = await this.model.find({ applicantUserId: userId }).sort({ createdAt: -1 }).limit(50);
     return apps.map(app => this.publicView(app));
+  }
+
+  /**
+   * Minimal operational tracking view for support staff, bots and low-level admins.
+   * This endpoint intentionally never returns drafts or private application payloads.
+   */
+  async operationalTrackingList(actorId: string, status?: SellerApplicationStatus, page = 1, limit = 25) {
+    const actor = await this.users.findById(UserId.createFromPlain(actorId));
+    if (!actor) {
+      throw new ForbiddenException('Insufficient permissions.');
+    }
+
+    const role = actor.getRole().getValue();
+    const isAllowedRole =
+      role === UserRole.SUPPORT ||
+      role === UserRole.BOT ||
+      (role === UserRole.ADMIN &&
+        [AdminLevel.TRAINEE, AdminLevel.STANDARD].includes(actor.getAdminLevel() as AdminLevel));
+
+    if (!isAllowedRole) {
+      throw new ForbiddenException('This operational tracking endpoint is not available for this account.');
+    }
+
+    const safeLimit = Math.min(Math.max(limit, 1), 100);
+    const safePage = Math.max(page, 1);
+    const query: Record<string, unknown> = {
+      status: status
+        ? status === SellerApplicationStatus.DRAFT
+          ? { $in: [] }
+          : status
+        : { $ne: SellerApplicationStatus.DRAFT },
+    };
+
+    const [applications, total] = await Promise.all([
+      this.model
+        .find(query)
+        .select({ applicantUserId: 1, profile: 1, status: 1, submittedAt: 1, createdAt: 1 })
+        .sort({ submittedAt: -1, createdAt: -1 })
+        .skip((safePage - 1) * safeLimit)
+        .limit(safeLimit),
+      this.model.countDocuments(query),
+    ]);
+
+    const items = await Promise.all(applications.map(async (application) => {
+      const applicant = await this.users.findById(UserId.createFromPlain(application.applicantUserId));
+      const profile = application.profile ?? {};
+      const legalName = typeof profile.legalName === 'string' ? profile.legalName : null;
+      const nationalId = typeof profile.nationalId === 'string' ? profile.nationalId : null;
+
+      return {
+        applicationId: application.id,
+        applicantName: legalName || applicant?.getFullname().getValue() || null,
+        nationalId,
+        phoneNumber: applicant?.getPhonenumber()?.getValue() ?? null,
+        status: application.status,
+        submittedAt: application.submittedAt ?? null,
+        createdAt: application.createdAt,
+      };
+    }));
+
+    return {
+      items,
+      total,
+      page: safePage,
+      limit: safeLimit,
+      pages: Math.ceil(total / safeLimit),
+    };
   }
 
   async adminList(actorId: string, status?: SellerApplicationStatus, page = 1, limit = 25) {

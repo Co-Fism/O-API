@@ -81,7 +81,7 @@ export class PrivateSellerDocumentStorage {
   }
 
   async get(storageKey: string): Promise<Buffer> {
-    this.ensurePrivateRoot();
+    await this.ensurePrivateRoot();
 
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(storageKey)) {
       throw new NotFoundException('Document not found.');
@@ -125,9 +125,9 @@ export class PrivateSellerDocumentStorage {
   }
 
   async delete(storageKey: string): Promise<void> {
-    this.ensurePrivateRoot();
+    await this.ensurePrivateRoot();
 
-    if (!/^[0-9a-f-]{36}$/i.test(storageKey)) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(storageKey)) {
       return;
     }
 

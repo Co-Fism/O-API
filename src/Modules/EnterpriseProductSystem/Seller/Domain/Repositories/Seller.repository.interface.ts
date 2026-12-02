@@ -14,6 +14,7 @@ export interface SellerListQuery {
   minCompletedOrders?: number;
   maxCompletedOrders?: number;
   tags?: string[];
+  fields?: string[];
   createdFrom?: Date;
   createdTo?: Date;
   sortBy?: 'createdAt' | 'updatedAt' | 'name' | 'rating' | 'productsCount' | 'activity';

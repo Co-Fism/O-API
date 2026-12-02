@@ -401,6 +401,16 @@ test('E2E negative matrix: authentication, role, ownership, route authorization 
   });
   assert.equal(invalidDto.status, 400);
 
+  const spoofedPdfForm = new FormData();
+  spoofedPdfForm.set('documentKind', 'IDENTITY_FRONT');
+  spoofedPdfForm.set('file', new Blob(['this is not a PDF'], { type: 'application/pdf' }), 'spoofed.pdf');
+  const spoofedPdf = await request('/users/me/seller-applications/' + applicationId + '/documents', {
+    method: 'POST',
+    token: applicantToken,
+    body: spoofedPdfForm,
+  });
+  assert.equal(spoofedPdf.status, 400, 'a forged PDF MIME type must not bypass magic-byte validation');
+
   const invalidMimeForm = new FormData();
   invalidMimeForm.set('documentKind', 'IDENTITY_FRONT');
   invalidMimeForm.set('file', new Blob(['not a PDF'], { type: 'text/plain' }), 'payload.txt');
@@ -474,6 +484,32 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   assert.ok(applicationId);
   assert.equal((await redis.ping()), 'PONG');
   assert.equal((await mongoConnection.db.admin().ping()).ok, 1);
+
+  // Inject a real MongoDB command failure, not a mocked repository error.
+  // The failpoint is enabled only on the dedicated CI test mongod.
+  const beforeMongoFailure = await applicationModel.findById(applicationId).lean();
+  await mongoConnection.db.admin().command({
+    configureFailPoint: 'failCommand',
+    mode: { times: 100 },
+    data: { failCommands: ['update'], errorCode: 91 },
+  });
+  try {
+    const mongoFailure = await request('/users/me/seller-applications/' + applicationId, {
+      method: 'PATCH',
+      token: applicantToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile: { storefrontName: 'Must Not Persist During Mongo Failure' } }),
+    });
+    assert.equal(mongoFailure.status, 503, 'MongoDB write outage must surface as Service Unavailable');
+  } finally {
+    await mongoConnection.db.admin().command({
+      configureFailPoint: 'failCommand',
+      mode: 'off',
+    });
+  }
+  const afterMongoFailure = await applicationModel.findById(applicationId).lean();
+  assert.equal(afterMongoFailure.revision, beforeMongoFailure.revision, 'MongoDB write failure must not partially commit the draft');
+  assert.notEqual(afterMongoFailure.profile.storefrontName, 'Must Not Persist During Mongo Failure');
 
   // Disconnect the real Redis client used by Nest. Upload admission must fail
   // closed before Multer buffers the multipart body, then recover after reconnect.
@@ -554,7 +590,7 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ channel: 'EMAIL' }),
     });
-    assert.equal(failedNotification.status, 500, 'strict OTP notification failure must be surfaced, not reported as sent');
+    assert.equal(failedNotification.status, 503, 'strict OTP notification failure must be surfaced as dependency unavailability, not reported as sent');
   } finally {
     notificationProvider.sendEmail = wrappedSendEmail ?? originalProviderSendEmail;
   }

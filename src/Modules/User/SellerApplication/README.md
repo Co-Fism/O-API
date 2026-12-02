@@ -33,6 +33,17 @@ A rejected application remains in the database for 30 days from `decidedAt`. Aft
 
 The re-application notice includes the previous sanitized rejection reason. The unique applicant record is deleted only after the email/SMS provider accepts the notice, so a failed notification does not silently unlock a new application. Delivery uses the existing durable notification outbox and bounded retry policy; delivery is at-least-once and can duplicate if a provider accepts a message but times out. Once the record is deleted, the applicant can create a new application. The same endpoint cannot release a non-REJECTED application or queue the release twice.
 
+## Application retention policy
+
+All application records except `COMPLETED` are retained for 30 days from the last meaningful applicant or reviewer action. Saving/editing a draft, uploading or replacing a document, submitting, responding to requested changes, and a human review/decision reset the retention clock. Page views, failed OTP attempts, notification retries, and scheduled jobs do not reset it.
+
+- `DRAFT`: silently removed after 30 inactive days; no expiry message is sent.
+- Other non-completed statuses: an expiry notice is queued to the applicant's available contact channel (email first, SMS fallback) with the reason. The notice must be accepted by the provider before personal data is detached and the application record is removed.
+- `REJECTED`: remains on the existing re-application workflow, which sends the previous sanitized rejection reason before releasing the record.
+- `COMPLETED`: retained as a permanent contract-like record.
+
+Private documents are deleted through the durable cleanup outbox. The application record is removed only after all queued file deletions succeed. Failed delivery or file cleanup leaves the record for retry/operational recovery; it is not silently discarded. Expiry workers use compare-and-set conditions so a concurrent meaningful update is not overwritten.
+
 ## Applicant cancellation and application history
 
 The applicant can cancel their own application through `DELETE /users/me/seller-applications/:applicationId`; the endpoint is authenticated, ownership-scoped, limited to USER/CUSTOMER, and throttled to two requests per minute. A DRAFT is hard-deleted together with its private encrypted files. After submission, cancellation clears the profile, verified contact, document references, previous audit details, decision data, and pending notification events; it retains only the minimal `CANCELLED_BY_APPLICANT` history record and queues encrypted-file deletion through the durable cleanup outbox. Administrators can see that history in the regular application list, without the applicant's submitted PII or document contents. The applicant cannot cancel a `REJECTED` or `COMPLETED` application.

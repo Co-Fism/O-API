@@ -39,7 +39,7 @@ export interface SellerApplicationDocumentCleanupItem {
 
 @Schema({ timestamps: true, collection: 'seller_applications' })
 export class SellerApplicationSchema {
-  @Prop({ required: true, index: true }) applicantUserId!: string;
+  @Prop({ required: true }) applicantUserId!: string;
   @Prop({ required: true, enum: SellerApplicationStatus, default: SellerApplicationStatus.DRAFT, index: true }) status!: SellerApplicationStatus;
   @Prop({ type: Object, default: {} }) profile!: Record<string, unknown>;
   @Prop({ type: [SellerApplicationDocumentRef], default: [] }) documentRefs!: SellerApplicationDocumentRef[];

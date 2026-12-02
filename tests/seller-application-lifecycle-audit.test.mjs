@@ -175,6 +175,31 @@ test('JWT signing secret is never accepted as a substitute for the dedicated aud
   }
 });
 
+test('middleware captures safe lifecycle route templates before Express populates route params', async () => {
+  const events = [];
+  const middleware = new SellerApplicationLifecycleAuditMiddleware({
+    record: async event => { events.push(event); },
+  });
+  const response = new EventEmitter();
+  response.statusCode = 200;
+  response.writableFinished = false;
+  const request = {
+    method: 'GET',
+    path: '/users/me/seller-applications/64b000000000000000000001/documents/11111111-1111-4111-8111-111111111111',
+    headers: {},
+    params: {},
+    user: { sub: 'applicant-1', role: 'CUSTOMER' },
+  };
+  middleware.use(request, response, () => undefined);
+  response.emit('finish');
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(events.length, 1);
+  assert.equal(events[0].route, '/users/me/seller-applications/:applicationId/documents/:documentId');
+  assert.equal(events[0].applicationId, '64b000000000000000000001');
+  assert.equal(events[0].documentId, '11111111-1111-4111-8111-111111111111');
+});
+
 test('unmatched URL paths are normalized and never persist attacker-controlled path fragments', async () => {
   const events = [];
   const middleware = new SellerApplicationLifecycleAuditMiddleware({
@@ -194,7 +219,7 @@ test('unmatched URL paths are normalized and never persist attacker-controlled p
   await new Promise(resolve => setImmediate(resolve));
 
   assert.equal(events.length, 1);
-  assert.equal(events[0].route, '/unmatched');
+  assert.equal(events[0].route, '/users/me/seller-applications/:segment/:segment');
   assert.equal(JSON.stringify(events).includes('private@example.test'), false);
   assert.equal(JSON.stringify(events).includes('secret-fragment'), false);
 });

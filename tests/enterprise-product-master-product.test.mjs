@@ -35,7 +35,7 @@ test('rejects creation by seller and invalid duplicate identifiers', () => {
     assert.throws(() => MasterProduct.create({
         ...base,
         createdBy: { actorId: 'seller-1', role: 'SELLER' },
-    }), /Only ADMIN or DEVELOPER/);
+    }), /MASTER_PRODUCT_FORBIDDEN_CREATOR/);
 
     assert.throws(() => MasterProduct.create({
         ...base,
@@ -43,7 +43,7 @@ test('rejects creation by seller and invalid duplicate identifiers', () => {
             { type: 'GTIN', value: 'same' },
             { type: 'GTIN', value: ' SAME ' },
         ],
-    }), /Duplicate product identifier/);
+    }), /MASTER_PRODUCT_DUPLICATE_IDENTIFIER/);
 });
 
 test('inventory status is synchronized only from aggregate stock supplied by Products and emits domain events', () => {
@@ -63,7 +63,7 @@ test('master product lifecycle preserves explicit terminal statuses', () => {
     const product = MasterProduct.create(base);
     product.discontinue();
     assert.equal(product.getStatus(), MasterProductStatus.DISCONTINUED);
-    assert.throws(() => product.reactivate(), /cannot be changed/);
+    assert.throws(() => product.reactivate(), /MASTER_PRODUCT_REQUIRES_ADMIN_REACTIVATION/);
 });
 
 test('marks products expired when their expiration date has passed', () => {
@@ -81,5 +81,5 @@ test('prevents editing discontinued and archived catalog identities', () => {
         title: 'New title',
         description: '',
         categoryId: 'smartphones',
-    }), /cannot be edited/);
+    }), /MASTER_PRODUCT_IMMUTABLE_LIFECYCLE/);
 });

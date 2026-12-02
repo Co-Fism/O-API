@@ -184,7 +184,7 @@ export class SellerApplicationService {
     app.reviewOwnerId = actorId;
     this.audit(app, 'REVIEW_STARTED', actorId);
     await app.save();
-    return this.publicView(app);
+    return { ...this.publicView(app), audit: app.audit };
   }
 
   async requestChanges(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
@@ -319,7 +319,7 @@ export class SellerApplicationService {
   async sendMessage(actorId: string, applicationId: string, dto: SellerApplicationMessageDto, actorType: 'APPLICANT' | 'ADMIN' | 'SUPPORT') {
     const app = actorType === 'APPLICANT' ? await this.getOwned(applicationId, actorId) : await this.model.findById(applicationId);
     if (!app) throw new NotFoundException('Seller application not found.');
-    if (TERMINAL.includes(app.status)) throw new ConflictException('Conversation is closed.');
+    // Support conversations remain available after decisions so applicants can ask follow-up questions.
     if (dto.body.trim().length === 0) throw new BadRequestException('Message cannot be empty.');
     app.messages.push({ id: randomUUID(), senderType: actorType, senderId: actorId, body: dto.body.trim(), createdAt: new Date(), internal: false } as any);
     this.audit(app, 'MESSAGE_SENT', actorId, { actorType });

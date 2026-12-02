@@ -1,6 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
 import { SellerApplicationStatus } from '../../Domain/Enums/SellerApplicationStatus.enum.js';
+import { SellerApplicationActorType } from '../../Domain/Enums/SellerApplicationActorType.enum.js';
 
 @Schema({ _id: false })
 export class SellerApplicationDocumentRef {
@@ -22,6 +23,7 @@ export class SellerApplicationSchema {
   @Prop({ type: String, default: null }) verifiedContact?: string | null;
   @Prop({ type: String, default: null }) reviewOwnerId?: string | null;
   @Prop({ type: String, default: null }) decisionActorId?: string | null;
+  @Prop({ type: String, enum: SellerApplicationActorType, default: null }) decisionActorType?: SellerApplicationActorType | null;
   @Prop({ type: String, default: null }) decisionReason?: string | null;
   @Prop({ type: Date, default: null }) decidedAt?: Date | null;
   @Prop({ type: Date, default: null, index: true }) activationExpiresAt?: Date | null;

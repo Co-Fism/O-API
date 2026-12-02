@@ -53,7 +53,7 @@ export class SellerApplicationService {
   private toDomain(app: SellerApplicationDocument): SellerApplication {
     const decision = app.decisionActorId ? {
       actorId: app.decisionActorId,
-      actorType: SellerApplicationActorType.ADMIN,
+      actorType: app.decisionActorType ?? SellerApplicationActorType.ADMIN,
       reason: app.decisionReason ?? null,
       decidedAt: app.decidedAt ?? new Date(),
     } : null;
@@ -180,7 +180,7 @@ export class SellerApplicationService {
       await this.redis.del(key);
       throw error;
     }
-    if (![SellerApplicationStatus.APPROVED_ACTIVATION_PENDING, SellerApplicationStatus.ACTIVATION_IN_PROGRESS].includes(app.status)) { const aggregate = this.toDomain(app); aggregate.markContactVerified(selectedChannel, target); app.status = aggregate.getStatus(); app.verifiedChannel = selectedChannel; app.verifiedContact = target; }
+    if (![SellerApplicationStatus.APPROVED_ACTIVATION_PENDING, SellerApplicationStatus.ACTIVATION_IN_PROGRESS].includes(app.status)) { const aggregate = this.toDomain(app); aggregate.requestContactVerification(selectedChannel); app.status = aggregate.getStatus(); }
     this.audit(app, 'CONTACT_OTP_SENT', userId, { channel });
     await app.save();
     return { requestId, channel: selectedChannel, expiresInSeconds: OTP_TTL, message: 'Verification code sent.' };
@@ -205,9 +205,9 @@ export class SellerApplicationService {
     if (![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CHANGES_REQUESTED, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING].includes(app.status)) throw new ConflictException('Application cannot be submitted in its current state.');
     const proof = await this.consumeOtp(userId, applicationId, requestId, code);
     if (!app.profile || Object.keys(app.profile).length === 0) throw new BadRequestException('Complete at least the required application profile before submission.');
+    const aggregate = this.toDomain(app); aggregate.verifyContact(proof.channel, proof.target); aggregate.submitForReview();
     app.verifiedChannel = proof.channel;
     app.verifiedContact = proof.target;
-    const aggregate = this.toDomain(app); aggregate.submitForReview();
     app.status = aggregate.getStatus();
     app.submittedAt = aggregate.toPrimitives().submittedAt;
     app.revision = aggregate.toPrimitives().revision;
@@ -270,7 +270,7 @@ export class SellerApplicationService {
     await this.assertReviewer(actorId);
     const app = await this.model.findById(applicationId);
     if (!app) throw new NotFoundException('Seller application not found.');
-    if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW, SellerApplicationStatus.CHANGES_REQUESTED].includes(app.status)) throw new ConflictException('Application cannot enter review.');
+    if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) throw new ConflictException('Application must be resubmitted before review can begin.');
     const aggregate = this.toDomain(app); aggregate.beginReview(actorId);
     app.status = aggregate.getStatus();
     app.reviewOwnerId = actorId;
@@ -284,9 +284,12 @@ export class SellerApplicationService {
     const app = await this.model.findById(applicationId);
     if (!app) throw new NotFoundException('Seller application not found.');
     if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) throw new ConflictException('Application cannot be returned for changes.');
+    const reviewer = await this.assertReviewer(actorId);
+    const actorType = reviewer.getRole().getValue() === UserRole.DEVELOPER ? SellerApplicationActorType.DEVELOPER : SellerApplicationActorType.ADMIN;
     const aggregate = this.toDomain(app); aggregate.requestChanges(actorId, dto.reason?.trim() ?? 'Additional information required.');
     app.status = aggregate.getStatus();
     app.decisionActorId = actorId;
+    app.decisionActorType = actorType;
     app.decisionReason = dto.reason?.trim() ?? 'Additional information required.';
     this.audit(app, 'CHANGES_REQUESTED', actorId, { reason: app.decisionReason });
     await app.save();
@@ -299,11 +302,14 @@ export class SellerApplicationService {
     if (!app) throw new NotFoundException('Seller application not found.');
     if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) throw new ConflictException('Application cannot be approved.');
     const activationExpiry = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000);
-    const aggregate = this.toDomain(app); aggregate.approve(actorId, SellerApplicationActorType.ADMIN, activationExpiry);
+    const reviewer = await this.assertReviewer(actorId);
+    const actorType = reviewer.getRole().getValue() === UserRole.DEVELOPER ? SellerApplicationActorType.DEVELOPER : SellerApplicationActorType.ADMIN;
+    const aggregate = this.toDomain(app); aggregate.approve(actorId, actorType, activationExpiry);
     app.status = aggregate.getStatus();
     app.activationApprovedBy = actorId;
     app.activationExpiresAt = activationExpiry;
     app.decisionActorId = actorId;
+    app.decisionActorType = actorType;
     app.decisionReason = dto.reason?.trim() ?? null;
     app.decidedAt = new Date();
     this.audit(app, 'APPROVED_ACTIVATION_PENDING', actorId, { expiresAt: app.activationExpiresAt });
@@ -321,9 +327,12 @@ export class SellerApplicationService {
     const app = await this.model.findById(applicationId);
     if (!app) throw new NotFoundException('Seller application not found.');
     if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW, SellerApplicationStatus.CHANGES_REQUESTED].includes(app.status)) throw new ConflictException('Application cannot be rejected.');
-    const aggregate = this.toDomain(app); aggregate.reject(actorId, SellerApplicationActorType.ADMIN, dto.reason?.trim() ?? 'Application rejected.');
+    const reviewer = await this.assertReviewer(actorId);
+    const actorType = reviewer.getRole().getValue() === UserRole.DEVELOPER ? SellerApplicationActorType.DEVELOPER : SellerApplicationActorType.ADMIN;
+    const aggregate = this.toDomain(app); aggregate.reject(actorId, actorType, dto.reason?.trim() ?? 'Application rejected.');
     app.status = aggregate.getStatus();
     app.decisionActorId = actorId;
+    app.decisionActorType = actorType;
     app.decisionReason = dto.reason?.trim() ?? 'Application rejected.';
     app.decidedAt = new Date();
     const removedDocuments = [...(app.documentRefs ?? [])];

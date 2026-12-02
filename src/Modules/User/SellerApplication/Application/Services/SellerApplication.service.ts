@@ -1501,7 +1501,7 @@ export class SellerApplicationService {
       ...failedNotificationApps.flatMap((app: any) => (app.notificationOutbox ?? []).filter((job: any) => job.status === 'FAILED').map((job: any) => ({
         applicationId: String(app._id), jobType: 'NOTIFICATION', eventType: job.type,
         jobId: job.eventId, attempts: job.attempts, nextAttemptAt: job.nextAttemptAt,
-        lastError: job.lastError ?? null,
+        lastError: job.lastError ? sanitizeDecisionReason(String(job.lastError)).slice(0, 500) : null,
       }))),
       ...failedCleanupApps.flatMap((app: any) => (app.documentCleanupOutbox ?? []).filter((job: any) => job.status === 'FAILED').map((job: any) => ({
         applicationId: String(app._id), jobType: 'DOCUMENT_CLEANUP',
@@ -1562,7 +1562,7 @@ export class SellerApplicationService {
         notifications: (app.notificationOutbox ?? []).map((event: any) => ({
           eventId: event.eventId, type: event.type, status: event.status,
           attempts: event.attempts, createdAt: event.createdAt,
-          deliveredAt: event.deliveredAt ?? null, lastError: event.lastError ?? null,
+          deliveredAt: event.deliveredAt ?? null, lastError: event.lastError ? sanitizeDecisionReason(String(event.lastError)).slice(0, 500) : null,
         })),
         documentCleanup: (app.documentCleanupOutbox ?? []).map((item: any) => ({
           cleanupId: item.cleanupId, status: item.status, attempts: item.attempts,

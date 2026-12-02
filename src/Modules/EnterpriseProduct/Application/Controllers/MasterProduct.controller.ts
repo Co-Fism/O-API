@@ -33,10 +33,11 @@ export class MasterProductController {
     @Get()
     @ApiOperation({ summary: 'Search and list master products with indexed filters, pagination and field selection' })
     findMany(@Query() query: MasterProductListQueryDto, @GetUser() user: any) {
+        const { createdFrom, createdTo, ...filters } = query;
         return this.service.findMany({
-            ...query,
-            ...(query.createdFrom ? { createdFrom: new Date(query.createdFrom) } : {}),
-            ...(query.createdTo ? { createdTo: new Date(query.createdTo) } : {}),
+            ...filters,
+            ...(createdFrom ? { createdFrom: new Date(createdFrom) } : {}),
+            ...(createdTo ? { createdTo: new Date(createdTo) } : {}),
         }, this.actor(user));
     }
 
@@ -49,9 +50,10 @@ export class MasterProductController {
     @Patch(':id')
     @ApiOperation({ summary: 'Update master product details and tag associations' })
     update(@Param('id') id: string, @Body() dto: UpdateMasterProductDto, @GetUser() user: any) {
+        const { expiresAt, ...details } = dto;
         return this.service.update(id, {
-            ...dto,
-            ...(dto.expiresAt === undefined ? {} : { expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null }),
+            ...details,
+            ...(expiresAt === undefined ? {} : { expiresAt: expiresAt ? new Date(expiresAt) : null }),
         }, this.actor(user));
     }
 

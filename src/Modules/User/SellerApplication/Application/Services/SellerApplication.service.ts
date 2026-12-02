@@ -1452,7 +1452,6 @@ export class SellerApplicationService {
           {
             $set: {
               'documentCleanupOutbox.$.status': 'DELIVERED',
-              'documentCleanupOutbox.$.storageKey': null,
               'documentCleanupOutbox.$.deliveredAt': new Date(),
               'documentCleanupOutbox.$.lockedAt': null,
               'documentCleanupOutbox.$.lastError': null,

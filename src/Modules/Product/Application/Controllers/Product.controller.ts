@@ -13,6 +13,7 @@ import { log } from 'console';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { ImageDimensionValidator } from '../../../../Shared/Validators/ImageDimension.validator.js';
+import { UploadAdmissionGuard } from '../../../../Shared/Guards/UploadAdmission.guard.js';
 @ApiTags('Products')
 @ApiBearerAuth()
 @Controller('products')
@@ -100,10 +101,10 @@ class ProductController {
     ) {
         return this.productService.changeProductCategory(id, categoryId, userId, userRole);
     }
-    @UseGuards(JwtAuthGuard, RolesGuard)
+    @UseGuards(JwtAuthGuard, RolesGuard, UploadAdmissionGuard)
     @Roles(UserRole.ADMIN, UserRole.SELLER)
     @Post(':id/images')
-    @UseInterceptors(FileInterceptor('image'))
+    @UseInterceptors(FileInterceptor('image', { limits: { fileSize: 2 * 1024 * 1024, files: 1, fields: 1, parts: 2, fieldSize: 16 * 1024, fieldNameSize: 100, headerPairs: 100 } }))
     async uploadImage(
         @Param('id') id: string,
         @UploadedFile(

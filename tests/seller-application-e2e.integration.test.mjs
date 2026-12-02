@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import test, { before, after } from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { createServer as createTcpServer } from 'node:net';
@@ -149,7 +149,7 @@ async function uploadPdf(token, application, kind, filename = 'identity.pdf') {
   });
 }
 
-before({ timeout: 30_000 }, async () => {
+async function setup() {
   if (!enabled) return;
   assert.match(testDatabase, /(^|_)test($|_)/i, 'E2E suite refuses to run outside a clearly named test database');
   testStartedAt = new Date();
@@ -230,7 +230,7 @@ before({ timeout: 30_000 }, async () => {
   adminToken = signToken(adminId, 'ADMIN');
 });
 
-after({ timeout: 30_000 }, async () => {
+async function cleanup() {
   if (redis) await redis.del(...fixtureIds.flatMap(id => [
     'auth:token-version:' + id,
     'seller-application:contact-otp:rate:' + id,

@@ -58,21 +58,27 @@ export class ProductSubmission extends AggregateRoot {
     }
 
     static restore(props: RestoreProductSubmissionProps): ProductSubmission {
-        const submission = ProductSubmission.create({
-            id: props.id,
-            sellerId: props.sellerId,
-            submittedByUserId: props.submittedByUserId,
-            kind: props.kind,
-            payload: props.payload,
-            targetMasterProductId: props.targetMasterProductId,
-            revision: props.revision,
-            supersedesSubmissionId: props.supersedesSubmissionId,
-        });
-        submission.status = props.status;
-        submission.decision = props.decision ?? null;
-        submission.updatedAt = props.updatedAt;
-        submission.clearEvents();
-        return submission;
+        if (props.kind === ProductSubmissionKind.UPDATE && !props.targetMasterProductId?.trim()) {
+            throw ProductSubmissionException.ex(ProductSubmissionErrorReason.MASTER_PRODUCT_REQUIRED_FOR_UPDATE);
+        }
+        const revision = props.revision ?? 1;
+        if (!Number.isSafeInteger(revision) || revision < 1) {
+            throw ProductSubmissionException.ex(ProductSubmissionErrorReason.INVALID_REVISION);
+        }
+        return new ProductSubmission(
+            this.required(props.id, ProductSubmissionErrorReason.INVALID_ID),
+            this.required(props.sellerId, ProductSubmissionErrorReason.SELLER_REQUIRED),
+            this.required(props.submittedByUserId, ProductSubmissionErrorReason.SUBMITTER_REQUIRED),
+            props.kind,
+            ProductSubmissionPayload.create(props.payload),
+            props.targetMasterProductId?.trim() || null,
+            revision,
+            props.supersedesSubmissionId?.trim() || null,
+            props.status,
+            props.decision ?? null,
+            props.createdAt,
+            props.updatedAt,
+        );
     }
 
     submitForReview(): void {
@@ -121,16 +127,8 @@ export class ProductSubmission extends AggregateRoot {
         this.recordDecision(ProductSubmissionStatus.NEEDS_CHANGES, actorId, actorType, reason.trim());
     }
 
-    resubmit(): void {
-        this.ensureStatus(ProductSubmissionStatus.NEEDS_CHANGES);
-        this.status = ProductSubmissionStatus.PENDING_REVIEW;
-        this.decision = null;
-        this.touch();
-        this.addEvent(new ProductSubmissionSubmittedEvent(this.id, this.sellerId, this.submittedByUserId, this.revision));
-    }
-
     cancel(requestedByUserId: string): void {
-        if (requestedByUserId !== this.submittedByUserId && requestedByUserId !== this.sellerId) {
+        if (requestedByUserId !== this.submittedByUserId) {
             throw ProductSubmissionException.ex(ProductSubmissionErrorReason.ACTOR_REQUIRED);
         }
         if (![ProductSubmissionStatus.DRAFT, ProductSubmissionStatus.PENDING_REVIEW, ProductSubmissionStatus.NEEDS_CHANGES].includes(this.status)) {

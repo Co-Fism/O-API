@@ -887,7 +887,7 @@ export class SellerApplicationService {
       throw new UnauthorizedException('Verification challenge is invalid or expired.');
     }
     const supplied = otpHash(applicationId, userId, raw.target, code);
-    let result: number | string;
+    let result: unknown;
     try {
       result = await this.redis.eval(`local h=redis.call('HGET',KEYS[1],'hash'); if not h then return -1 end
       local a=tonumber(redis.call('HGET',KEYS[1],'attempts') or '0'); if a>=5 then redis.call('DEL',KEYS[1]); return 0 end

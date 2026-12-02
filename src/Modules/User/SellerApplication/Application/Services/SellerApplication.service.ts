@@ -1010,7 +1010,6 @@ export class SellerApplicationService {
       if ((app.notificationOutbox ?? []).some((event: any) => event.status === 'PROCESSING')) {
         throw new ConflictException('A notification is currently being delivered. Retry cancellation shortly.');
       }
-      const now = new Date();
       const removedDocuments = [...(app.documentRefs ?? [])];
       const cancelledNotificationCount = (app.notificationOutbox ?? []).filter((event: any) => event.status !== 'DELIVERED' && event.status !== 'CANCELLED').length;
       const notificationHistory = (app.notificationOutbox ?? []).map((event: any) => {
@@ -1888,13 +1887,13 @@ export class SellerApplicationService {
     const now = new Date();
     const eventId = randomUUID();
     const updated = await this.model.findOneAndUpdate(
-      {
+      ({
         _id: applicationId,
         status: SellerApplicationStatus.REJECTED,
         decisionReason: app.decisionReason,
         notificationOutbox: { $not: { $elemMatch: { type: 'REAPPLY_ALLOWED' } } },
         retentionCleanupQueued: { $ne: true },
-      },
+      } as any),
       {
         $inc: { __v: 1 },
         $set: { retentionCleanupQueued: true },

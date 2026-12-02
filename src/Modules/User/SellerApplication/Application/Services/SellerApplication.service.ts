@@ -409,10 +409,13 @@ export class SellerApplicationService {
       throw new BadRequestException('No verified contact method is available for the selected channel.');
     }
     const rateLimitKey = 'seller-application:contact-otp:rate:' + userId;
-    const requestCount = await this.redis.incr(rateLimitKey);
-    if (requestCount === 1) {
-      await this.redis.expire(rateLimitKey, 60);
-    }
+    const requestCount = Number(
+      await this.redis.eval(
+        "local count = redis.call('INCR', KEYS[1]); if count == 1 then redis.call('EXPIRE', KEYS[1], 60) end; return count",
+        1,
+        rateLimitKey,
+      ),
+    );
     if (requestCount > 3) {
       throw new TooManyRequestsException(
         'Too many seller application verification requests. Try again later.',

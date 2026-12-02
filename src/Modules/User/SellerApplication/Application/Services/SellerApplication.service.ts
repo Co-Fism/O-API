@@ -33,7 +33,7 @@ import {
 } from '../Dtos/SellerApplication.dto.js';
 import { PrivateSellerDocumentStorage } from '../../Infrastructure/Storage/PrivateSellerDocumentStorage.service.js';
 import { UserSchema, UserDocument } from '../../../Infrastructure/Schemas/User.schema.js';
-import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus, requiredSellerDocuments, validateSellerApplicationProfile, validateSellerApplicationDraft, documentKindsForBusinessType } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
+import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus, requiredSellerDocuments, validateSellerApplicationProfile, validateSellerApplicationDraft, documentKindsForBusinessType, type SellerApplicationProfile } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
 import { SellerDocumentMalwareScanner } from '../../Infrastructure/Security/SellerDocumentMalwareScanner.service.js';
 
 const TERMINAL = [
@@ -112,7 +112,7 @@ export class SellerApplicationService {
       id: app.id,
       applicantUserId: app.applicantUserId,
       status: app.status,
-      profile: app.profile ?? {},
+      profile: (app.profile ?? {}) as Record<string, unknown>,
       documentRefs: (app.documentRefs ?? []).filter(item => typeof item.storageKey === 'string' && item.storageKey.length > 0).map(item => ({
         id: item.id, storageKey: item.storageKey as string, originalName: item.originalName,
         mimeType: item.mimeType, size: item.size, uploadedAt: item.uploadedAt,
@@ -174,7 +174,7 @@ export class SellerApplicationService {
       const partialProfile = validateSellerApplicationDraft(dto.profile);
       const aggregate = this.toDomain(app);
       aggregate.updateProfile(partialProfile as Record<string, unknown>);
-      app.profile = aggregate.getProfile();
+      app.profile = aggregate.getProfile() as Partial<SellerApplicationProfile>;
     }
 
     app.revision += 1;
@@ -761,7 +761,7 @@ export class SellerApplicationService {
       const partialProfile = validateSellerApplicationDraft(dto.profile);
       const aggregate = this.toDomain(app);
       aggregate.updateProfile(partialProfile as Record<string, unknown>);
-      app.profile = aggregate.getProfile();
+      app.profile = aggregate.getProfile() as Partial<SellerApplicationProfile>;
     }
     app.revision += 1;
     this.audit(app, 'DRAFT_UPDATED', userId, { revision: app.revision });

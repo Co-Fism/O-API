@@ -5,7 +5,7 @@ export class MasterProductCreator {
     private constructor(
         public readonly actorId: string,
         public readonly role: MasterProductCreatorRole,
-    ) {}
+    ) { Object.freeze(this); }
 
     static create(actorId: string, role: MasterProductCreatorRole): MasterProductCreator {
         const normalizedActorId = actorId?.trim();

@@ -861,8 +861,21 @@ export class SellerApplicationService {
     app.decisionReason = dto.reason?.trim() ?? 'Application rejected.';
     app.decidedAt = new Date();
     const removedDocuments = [...(app.documentRefs ?? [])];
+
+    // Keep the minimal application tombstone and decision audit so the unique
+    // applicant constraint remains enforceable, but erase applicant-supplied PII.
     app.documentRefs = [];
-    this.audit(app, 'REJECTED', actorId, { reason: app.decisionReason, submittedDocumentRefsCleared: true });
+    app.profile = {};
+    app.verifiedChannel = null;
+    app.verifiedContact = null;
+    app.reviewOwnerId = null;
+
+    this.audit(app, 'REJECTED', actorId, {
+      reason: app.decisionReason,
+      submittedDocumentRefsCleared: true,
+      applicantProfileCleared: true,
+      verifiedContactCleared: true,
+    });
     await app.save();
     await Promise.all(removedDocuments.map(document => this.documentStorage.delete(document.storageKey)));
     const applicant = await this.users.findById(UserId.createFromPlain(app.applicantUserId));

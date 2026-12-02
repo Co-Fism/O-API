@@ -36,7 +36,8 @@ import { PrivateSellerDocumentStorage } from '../../Infrastructure/Storage/Priva
 import { UserSchema, UserDocument } from '../../../Infrastructure/Schemas/User.schema.js';
 import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus, requiredSellerDocuments, validateSellerApplicationProfile, validateSellerApplicationDraft, documentKindsForBusinessType, requiredDocumentKindsForBusinessType, type SellerApplicationProfile } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
 import { SellerDocumentMalwareScanner } from '../../Infrastructure/Security/SellerDocumentMalwareScanner.service.js';
-import { SellerDocumentAccessAuditSchema, SellerDocumentAccessOperation, SellerDocumentAccessOutcome, SellerDocumentAccessAuditDocument } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
+import { SellerDocumentAccessAuditSchema, SellerDocumentAccessOperation, SellerDocumentAccessOutcome } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
+import type { SellerDocumentAccessAuditDocument } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
 
 const TERMINAL = [
   SellerApplicationStatus.REJECTED,
@@ -966,13 +967,10 @@ export class SellerApplicationService {
   async adminDetail(actorId: string, applicationId: string) {
     const app = await this.model.findById(applicationId);
     if (!app) throw new NotFoundException('Seller application not found.');
-    let reviewer;
-    try {
-      reviewer = await this.assertReviewer(actorId);
-    } catch (error) {
+    const reviewer = await this.assertReviewer(actorId).catch(async (error: unknown) => {
       await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_APPLICATION_DETAIL, null, SellerDocumentAccessOutcome.DENIED);
       throw error;
-    }
+    });
     if (app.status === SellerApplicationStatus.DRAFT && reviewer.getRole().getValue() !== UserRole.DEVELOPER) {
       await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_APPLICATION_DETAIL, null, SellerDocumentAccessOutcome.DENIED);
       throw new NotFoundException('Seller application not found.');

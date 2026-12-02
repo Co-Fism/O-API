@@ -2541,7 +2541,7 @@ export class SellerApplicationService {
       documentCleanupOutbox: { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } },
       $or: [
         { status: SellerApplicationStatus.DRAFT },
-        { notificationOutbox: { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },
+        { status: { $ne: SellerApplicationStatus.COMPLETED }, notificationOutbox: { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },
         { status: SellerApplicationStatus.REJECTED, notificationOutbox: { $elemMatch: { type: 'REAPPLY_ALLOWED', status: 'DELIVERED' } } },
       ],
     }).select({ _id: 1 }).limit(100).lean();
@@ -2555,7 +2555,7 @@ export class SellerApplicationService {
         documentCleanupOutbox: { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } },
         $or: [
           { status: SellerApplicationStatus.DRAFT },
-          { notificationOutbox: { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },
+          { status: { $ne: SellerApplicationStatus.COMPLETED }, notificationOutbox: { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },
           { status: SellerApplicationStatus.REJECTED, notificationOutbox: { $elemMatch: { type: 'REAPPLY_ALLOWED', status: 'DELIVERED' } } },
         ],
       });

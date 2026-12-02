@@ -68,6 +68,18 @@ const REQUIRED_DOCUMENTS: Record<SellerBusinessType, readonly SellerDocumentKind
   [SellerBusinessType.OTHER_LEGAL_ENTITY]: [SellerDocumentKind.REPRESENTATIVE_IDENTITY, SellerDocumentKind.LEGAL_ESTABLISHMENT, SellerDocumentKind.REPRESENTATIVE_AUTHORITY],
 };
 const COMMON_REQUIRED = ['legalName','storefrontName','province'] as const;
+const COMMON_OPTIONAL = ['city', 'address', 'taxNumber'] as const;
+const TYPE_SPECIFIC_FIELDS: Record<SellerBusinessType, readonly string[]> = {
+  [SellerBusinessType.INDIVIDUAL]: ['nationalId'],
+  [SellerBusinessType.SOLE_PROPRIETOR]: ['nationalId', 'licenseNumber'],
+  [SellerBusinessType.REGISTERED_COMPANY]: ['nationalId', 'registrationNumber', 'representativeName', 'representativeNationalId'],
+  [SellerBusinessType.OTHER_LEGAL_ENTITY]: ['nationalId', 'registrationNumber', 'representativeName', 'representativeNationalId'],
+};
+function assertFieldsAllowedForBusinessType(value: Record<string, unknown>, type: SellerBusinessType): void {
+  const allowed = new Set<string>(['businessType', ...COMMON_REQUIRED, ...COMMON_OPTIONAL, ...TYPE_SPECIFIC_FIELDS[type]]);
+  const invalid = Object.keys(value).find(key => !allowed.has(key) && value[key] !== undefined && value[key] !== '');
+  if (invalid) throw new Error(`Profile field "${invalid}" is not allowed for business type ${type}.`);
+}
 const isNonEmptyString = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
 function assertOptionalString(value: Record<string, unknown>, key: string, max = 500): void {
   if (value[key] !== undefined && value[key] !== null &&
@@ -84,6 +96,7 @@ export function validateSellerApplicationProfile(input: unknown): SellerApplicat
   const unknownFields = Object.keys(value).filter(key => !PROFILE_FIELDS.has(key));
   if (unknownFields.length) throw new Error(`Unsupported profile field: ${unknownFields[0]}.`);
   if (!Object.values(SellerBusinessType).includes(value.businessType as SellerBusinessType)) throw new Error('A supported businessType is required.');
+  assertFieldsAllowedForBusinessType(value, value.businessType as SellerBusinessType);
   for (const key of COMMON_REQUIRED) {
     if (!isNonEmptyString(value[key]) || value[key].trim().length > 200) throw new Error(`Profile field "${key}" is required and must not exceed 200 characters.`);
   }
@@ -109,6 +122,7 @@ export function validateSellerApplicationDraft(input: unknown): Partial<SellerAp
   if (value.businessType !== undefined && !Object.values(SellerBusinessType).includes(value.businessType as SellerBusinessType)) {
     throw new Error('A supported businessType is required.');
   }
+  if (value.businessType !== undefined) assertFieldsAllowedForBusinessType(value, value.businessType as SellerBusinessType);
   for (const [key, raw] of Object.entries(value)) {
     if (key === 'businessType') continue;
     if (typeof raw !== 'string' || raw.length > (key === 'address' ? 1000 : 200)) {

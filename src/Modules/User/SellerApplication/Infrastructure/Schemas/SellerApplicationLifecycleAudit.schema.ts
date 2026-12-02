@@ -30,8 +30,8 @@ export class SellerApplicationLifecycleAuditSchema {
   @Prop({ type: String, required: true, immutable: true })
   route!: string;
 
-  @Prop({ type: String, required: true, enum: ['SUCCESS', 'REJECTED', 'ERROR'], immutable: true })
-  outcome!: 'SUCCESS' | 'REJECTED' | 'ERROR';
+  @Prop({ type: String, required: true, enum: ['ATTEMPTED', 'SUCCESS', 'REJECTED', 'ERROR'], immutable: true })
+  outcome!: 'ATTEMPTED' | 'SUCCESS' | 'REJECTED' | 'ERROR';
 
   @Prop({ type: Number, required: true, immutable: true })
   statusCode!: number;

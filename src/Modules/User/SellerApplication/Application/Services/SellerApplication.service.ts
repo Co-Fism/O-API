@@ -1284,7 +1284,13 @@ export class SellerApplicationService {
   }
 
   private async assertReviewOwnership(actorId: string, app: SellerApplicationDocument): Promise<void> {
-    if (app.status !== SellerApplicationStatus.IN_REVIEW || !app.reviewOwnerId || app.reviewOwnerId === actorId) return;
+    if (app.status === SellerApplicationStatus.PENDING_REVIEW) {
+      throw new ConflictException('Assign or claim this application before reviewing documents or making a decision.');
+    }
+    if (app.status === SellerApplicationStatus.IN_REVIEW && !app.reviewOwnerId) {
+      throw new ConflictException('This application has no assigned reviewer. Assign or claim it again before continuing.');
+    }
+    if (app.status !== SellerApplicationStatus.IN_REVIEW || app.reviewOwnerId === actorId) return;
     const actor = await this.assertReviewer(actorId);
     if (actor.getRole().getValue() !== UserRole.DEVELOPER) {
       throw new ForbiddenException('Only the assigned reviewer or a DEVELOPER may make decisions on this application.');

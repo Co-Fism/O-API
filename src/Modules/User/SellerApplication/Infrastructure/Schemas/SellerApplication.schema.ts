@@ -7,7 +7,7 @@ import type { SellerApplicationProfile } from '../../Domain/Policies/SellerAppli
 
 @Schema({ _id: false })
 export class SellerApplicationDocumentRef {
-  @Prop({ required: true }) id!: string;
+  @Prop({ type: String, required: true }) id!: string;
   @Prop({ type: String, default: null }) storageKey?: string | null;
   @Prop({ required: true }) originalName!: string;
   @Prop({ required: true }) mimeType!: string;

@@ -36,7 +36,6 @@ const envSchema = z.object({
     PRIVATE_SELLER_DOCUMENT_KEY: z.string().regex(/^[a-fA-F0-9]{64}$/, 'PRIVATE_SELLER_DOCUMENT_KEY must be 64 hexadecimal characters'),
     SELLER_APPLICATION_AUDIT_HMAC_KEY: z.string().min(32).optional(),
     PRIVATE_SELLER_DOCUMENT_DIR: z.string().min(1).optional(),
-    SELLER_APPLICATION_AUDIT_HMAC_KEY: z.string().min(32).optional(),
     CLAMAV_HOST: z.string().min(1),
     CLAMAV_PORT: z.coerce.number().int().min(1).max(65535).default(3310),
     // Global Redis-backed limits are shared by every API replica.

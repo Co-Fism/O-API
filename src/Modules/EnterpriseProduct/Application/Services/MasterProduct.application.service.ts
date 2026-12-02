@@ -60,9 +60,6 @@ export class MasterProductApplicationService {
             case MasterProductStatus.ACTIVE:
                 product.reactivate();
                 break;
-            case MasterProductStatus.OUT_OF_STOCK:
-                product.markOutOfStock();
-                break;
             case MasterProductStatus.EXPIRED:
                 product.markExpired();
                 break;
@@ -80,7 +77,7 @@ export class MasterProductApplicationService {
     async delete(id: string, actor: MasterProductActor): Promise<void> {
         this.assertDeletionAuthority(actor);
         if (!this.deletionPolicy) {
-            throw new ForbiddenException('Master product deletion is disabled until the Offer inventory policy is connected');
+            throw new ForbiddenException('Master product deletion is disabled until the Products inventory policy is connected');
         }
         await this.findById(id);
         await this.deletionPolicy.assertCanDeleteMasterProduct(id);

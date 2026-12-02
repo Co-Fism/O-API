@@ -656,6 +656,7 @@ export class SellerApplicationService {
   async requestContactOtp(userId: string, applicationId: string, requestedChannel?: 'EMAIL' | 'SMS') {
     const user = await this.getApplicant(userId);
     const app = await this.getOwned(applicationId, userId);
+    if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
     if (
       TERMINAL.includes(app.status) || app.status === SellerApplicationStatus.PENDING_REVIEW
     ) {
@@ -823,6 +824,7 @@ export class SellerApplicationService {
 
   private async performSubmit(userId: string, applicationId: string, requestId: string, code: string) {
     const app = await this.getOwned(applicationId, userId);
+    if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
     if (
       ![
         SellerApplicationStatus.DRAFT,

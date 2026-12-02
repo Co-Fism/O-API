@@ -993,6 +993,7 @@ export class SellerApplicationService {
             }],
             sensitiveAccessAudit: [],
           },
+          $inc: { __v: 1 },
           ...(cleanupItems.length ? { $push: { documentCleanupOutbox: { $each: cleanupItems } } } : {}),
         },
         { new: true },

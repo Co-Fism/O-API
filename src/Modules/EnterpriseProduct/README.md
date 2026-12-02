@@ -25,7 +25,7 @@ Attribute definitions are a separate domain module, not hard-coded fields on Mas
 
 ## Persistence
 
-MongoDB collections: `master_products` and `master_product_tags`. Product indexes cover full-text search, category/status/date filtering, normalized brand/model/series facets, tag filtering, supported sort orders and identifier lookup. Tag indexes cover unique slug, group/active/name browsing and full-text search. Identifier uniqueness across different master products will be enforced by the matching/approval workflow rather than a naïve multikey unique index. Domain validation uses the shared `DomainException` hierarchy. Inventory synchronization raises a typed domain event through the existing AggregateRoot event collection; the application service publishes it with Nest EventEmitter2 after persistence.
+MongoDB collections: `master_products` and `master_product_tags`. Product indexes cover full-text search, category/status/date filtering, normalized brand/model/series facet keys, tag filtering, supported sort orders and identifier lookup. Tag indexes cover unique slug, group/active/name browsing and full-text search. Identifier uniqueness across different master products will be enforced by the matching/approval workflow rather than a naïve multikey unique index. Domain validation uses the shared `DomainException` hierarchy. Inventory synchronization raises a typed domain event through the existing AggregateRoot event collection; the application service publishes it with Nest EventEmitter2 after persistence.
 
 ## Deliberately deferred
 
@@ -52,7 +52,7 @@ All endpoints require an authenticated `ADMIN` or `DEVELOPER` role. Application-
 - `sortBy=createdAt|updatedAt|title|brand|status|relevance`, `sortOrder=asc|desc` (relevance requires `q`)
 - `fields=id,title,status,brand,tagIds` to shape each returned product for a frontend view
 
-The list response includes pagination metadata, applied filters and the available response-field list. Single-item reads accept the same comma-separated `fields` selector. Unknown field names are ignored and `id` is always retained.
+Brand/model/series facet filters use persisted normalized keys for case-insensitive indexed equality. The list response includes pagination metadata, applied filters and the available response-field list; `fields` shapes the response without exposing raw MongoDB projection or sort expressions. Single-item reads accept the same comma-separated `fields` selector. Unknown field names are ignored and `id` is always retained.
 
 ### Tag model
 

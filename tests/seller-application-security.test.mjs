@@ -114,7 +114,7 @@ test('inactive or low-level ADMIN accounts cannot use full-review authorization'
   };
 
   await assert.rejects(
-    () => service.assertReviewer('admin-standard'),
+    () => service.assertReviewer('64b000000000000000000011'),
     error => error instanceof ForbiddenException,
   );
 
@@ -125,7 +125,7 @@ test('inactive or low-level ADMIN accounts cannot use full-review authorization'
   service.userModel.findById = () => ({ select: () => ({ lean: async () => ({ status: 'SUSPENDED' }) }) });
 
   await assert.rejects(
-    () => service.assertReviewer('admin-owner-suspended'),
+    () => service.assertReviewer('64b000000000000000000012'),
     error => error instanceof ForbiddenException,
   );
 });

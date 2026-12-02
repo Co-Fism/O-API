@@ -11,8 +11,8 @@ import { StructuredLogService } from '../Monitoring/StructuredLog.service.js';
  */
 @Catch()
 class SentryExceptionFilter extends BaseExceptionFilter {
-    constructor(private readonly httpAdapterHost: HttpAdapterHost, private readonly logs: StructuredLogService) {
-        super(httpAdapterHost.httpAdapter);
+    constructor(private readonly adapterHost: HttpAdapterHost, private readonly logs: StructuredLogService) {
+        super(adapterHost.httpAdapter);
     }
 
     catch(exception: unknown, host: ArgumentsHost): void {
@@ -32,13 +32,13 @@ class SentryExceptionFilter extends BaseExceptionFilter {
                 exceptionType: exception instanceof Error ? exception.name : 'UnknownException',
             };
             void this.logs.record(
-                'dependencyUnavailable',
+                'incident',
                 'warn',
                 'http.dependency_unavailable',
                 safeContext,
                 'A required backend service is temporarily unavailable',
             );
-            this.httpAdapterHost.httpAdapter.reply(
+            this.adapterHost.httpAdapter.reply(
                 host.switchToHttp().getResponse(),
                 {
                     statusCode: 503,

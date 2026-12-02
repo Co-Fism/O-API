@@ -9,18 +9,18 @@ import type { SellerApplicationProfile } from '../../Domain/Policies/SellerAppli
 export class SellerApplicationDocumentRef {
   @Prop({ type: String, required: true }) id!: string;
   @Prop({ type: String, default: null }) storageKey?: string | null;
-  @Prop({ required: true }) originalName!: string;
-  @Prop({ required: true }) mimeType!: string;
-  @Prop({ required: true }) size!: number;
+  @Prop({ type: String, required: true }) originalName!: string;
+  @Prop({ type: String, required: true }) mimeType!: string;
+  @Prop({ type: Number, required: true }) size!: number;
   @Prop({ type: String, default: null }) contentHash?: string | null;
   @Prop({ type: String, enum: SellerDocumentKind, default: null }) documentKind?: SellerDocumentKind | null;
-  @Prop({ required: true, enum: SellerDocumentReviewStatus, default: SellerDocumentReviewStatus.PENDING_SCAN }) reviewStatus!: SellerDocumentReviewStatus;
+  @Prop({ type: String, required: true, enum: Object.values(SellerDocumentReviewStatus), default: SellerDocumentReviewStatus.PENDING_SCAN }) reviewStatus!: SellerDocumentReviewStatus;
   @Prop({ type: String, default: null }) scanEngine?: string | null;
   @Prop({ type: Date, default: null }) scannedAt?: Date | null;
   @Prop({ type: String, default: null }) reviewReason?: string | null;
   @Prop({ type: String, default: null }) reviewedBy?: string | null;
   @Prop({ type: Date, default: null }) reviewedAt?: Date | null;
-  @Prop({ required: true, default: Date.now }) uploadedAt!: Date;
+  @Prop({ type: Date, required: true, default: Date.now }) uploadedAt!: Date;
 }
 
 export interface SellerApplicationNotificationOutboxItem {

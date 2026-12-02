@@ -182,12 +182,27 @@ function setRedisProxyAvailable(available) {
   }
 }
 
-async function closeTcpServer(server) {
+async function closeTcpServer(server, sockets = []) {
   if (!server?.listening) return;
+  for (const socket of sockets) socket.destroy();
   server.closeAllConnections?.();
   await new Promise((resolve, reject) => {
     server.close(error => error ? reject(error) : resolve());
   });
+}
+
+async function withTimeout(operation, timeoutMs, label) {
+  let timer;
+  try {
+    return await Promise.race([
+      Promise.resolve().then(operation),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(label + ' timed out after ' + timeoutMs + 'ms')), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 async function waitForMongoRecovery(timeoutMs = 15000) {
@@ -520,13 +535,15 @@ async function setup() {
   standardAdminToken = signToken(standardAdminId, 'ADMIN');
 }
 
-const setupPromise = setup();
+// Bound the shared bootstrap itself: per-test timeouts alone cannot release
+// later tests when they all await one unresolved setup promise.
+const setupPromise = withTimeout(() => setup(), 90_000, 'Seller Application E2E setup');
 
 async function cleanup() {
   const failures = [];
   const attempt = async (label, operation) => {
     try {
-      await operation();
+      await withTimeout(operation, 10_000, 'cleanup ' + label);
     } catch (error) {
       failures.push(new Error(`E2E cleanup failed at ${label}: ${error instanceof Error ? error.message : String(error)}`, { cause: error }));
     }
@@ -560,16 +577,21 @@ async function cleanup() {
     await attempt('user fixture deletion', () => userModel.deleteMany({ _id: { $in: fixtureIds } }));
   }
 
+  // RedisModule creates two raw ioredis clients; neither is owned by Nest's
+  // shutdown lifecycle. Disconnect both explicitly so reconnect timers/sockets
+  // cannot keep the Node test process alive.
+  const capacityRedis = globalCapacityLimiter?.redis;
+  if (redis) await attempt('authentication Redis client disconnect', () => redis.disconnect());
+  if (capacityRedis && capacityRedis !== redis) {
+    await attempt('upload capacity Redis client disconnect', () => capacityRedis.disconnect());
+  }
   if (app) await attempt('Nest application close', () => app.close());
-  // RedisModule owns a raw ioredis client and does not register a shutdown hook.
-  if (redis) await attempt('Redis client close', () => redis.quit());
   if (clamavServer) await attempt('ClamAV stub close', () => closeTcpServer(clamavServer));
   if (smtpServer) await attempt('SMTP stub close', () => closeTcpServer(smtpServer));
   setMongoProxyAvailable(false);
-  if (mongoProxyServer) await attempt('Mongo proxy close', () => closeTcpServer(mongoProxyServer));
+  if (mongoProxyServer) await attempt('Mongo proxy close', () => closeTcpServer(mongoProxyServer, mongoProxySockets));
   setRedisProxyAvailable(false);
-  for (const socket of redisProxySockets) socket.destroy();
-  if (redisProxyServer) await attempt('Redis proxy close', () => closeTcpServer(redisProxyServer));
+  if (redisProxyServer) await attempt('Redis proxy close', () => closeTcpServer(redisProxyServer, redisProxySockets));
   if (privateRoot) await attempt('private test storage removal', () => rm(privateRoot, { recursive: true, force: true }));
 
   if (failures.length) throw new AggregateError(failures, 'Seller Application E2E teardown was incomplete.');
@@ -1128,6 +1150,8 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
 
 
 test('E2E teardown closes app, Redis, ClamAV and private test storage', { skip: !enabled, timeout: 30_000 }, async () => {
-  await setupPromise.catch(() => undefined);
+  await setupPromise.catch(error => {
+    console.error('[SELLER_E2E] setup did not complete successfully:', error);
+  });
   await cleanup();
 });

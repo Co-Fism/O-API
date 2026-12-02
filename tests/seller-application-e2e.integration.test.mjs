@@ -423,9 +423,12 @@ async function setup() {
   process.env.CLAMAV_HOST = '127.0.0.1';
   process.env.CLAMAV_PORT = String(clamavPort);
 
-  const [{ AppModule }, { RedisModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }] = await Promise.all([
+  const [{ AppModule }, { RedisModule }, { UserModule }, { ProductModule }, { ReviewModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }] = await Promise.all([
     import('../dist/app.module.js'),
     import('../dist/Shared/Redis/Redis.module.js'),
+    import('../dist/Modules/User/User.module.js'),
+    import('../dist/Modules/Product/Product.module.js'),
+    import('../dist/Modules/Reviews/Review.module.js'),
     import('../dist/Modules/User/Infrastructure/Schemas/User.schema.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplication.schema.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplicationLifecycleAudit.schema.js'),
@@ -472,6 +475,14 @@ async function setup() {
   const redisModuleRef = app.select(RedisModule);
   globalUploadAdmissionGuard = redisModuleRef.get(UploadAdmissionGuardClass, { strict: true });
   globalCapacityLimiter = redisModuleRef.get(RedisCapacityLimiterClass, { strict: true });
+  // Resolve from each module context to prove no endpoint has a private copy.
+  for (const moduleType of [UserModule, ProductModule, ReviewModule]) {
+    const moduleRef = app.select(moduleType);
+    assert.equal(moduleRef.get(UploadAdmissionGuardClass, { strict: false }), globalUploadAdmissionGuard,
+      `${moduleType.name} must resolve the shared upload admission guard`);
+    assert.equal(moduleRef.get(RedisCapacityLimiterClass, { strict: false }), globalCapacityLimiter,
+      `${moduleType.name} must resolve the shared Redis capacity limiter`);
+  }
   await app.listen(0, '127.0.0.1');
   console.error('[SELLER_E2E] HTTP listener ready');
   const address = app.getHttpServer().address();

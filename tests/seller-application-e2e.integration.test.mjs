@@ -295,24 +295,74 @@ test('E2E success: authenticated applicant creates and reads a private seller ap
   assert.ok(items.some(item => String(item._id ?? item.id) === applicationId));
 });
 
-test('E2E negative matrix: authentication, role, ownership, identifiers and DTO validation', { skip: !enabled, timeout: 60000 }, async () => {
+test('E2E negative matrix: authentication, role, ownership, route authorization and hostile inputs', { skip: !enabled, timeout: 60000 }, async () => {
   await setupPromise;
   assert.ok(applicationId, 'success scenario must create the application first');
 
-  const unauthenticated = await request('/users/me/seller-applications');
-  assert.equal(unauthenticated.status, 401);
+  const unauthenticatedCases = [
+    ['GET', '/users/me/seller-applications'],
+    ['POST', '/users/me/seller-applications'],
+    ['POST', '/users/me/seller-applications/' + applicationId + '/documents'],
+    ['GET', '/users/admin/seller-applications/queue'],
+    ['GET', '/users/operations/seller-applications'],
+  ];
+  for (const [method, route] of unauthenticatedCases) {
+    const response = await request(route, { method });
+    assert.equal(response.status, 401, 'unauthenticated route must reject: ' + method + ' ' + route);
+  }
 
-  const wrongRole = await request('/users/me/seller-applications', { token: sellerToken });
-  assert.equal(wrongRole.status, 403);
+  const sellerForbiddenCases = [
+    ['PATCH', '/users/me/seller-applications/' + applicationId],
+    ['DELETE', '/users/me/seller-applications/' + applicationId],
+    ['POST', '/users/me/seller-applications/' + applicationId + '/contact-otp'],
+    ['POST', '/users/me/seller-applications/' + applicationId + '/submit'],
+    ['POST', '/users/me/seller-activation/request-otp'],
+    ['POST', '/users/me/seller-activation/complete'],
+    ['POST', '/users/me/seller-activation/decline'],
+    ['POST', '/users/me/seller-applications/' + applicationId + '/documents'],
+  ];
+  for (const [method, route] of sellerForbiddenCases) {
+    const response = await request(route, { method, token: sellerToken });
+    assert.equal(response.status, 403, 'SELLER role must not use applicant route: ' + method + ' ' + route);
+  }
 
-  const nonOwner = await request('/users/me/seller-applications/' + applicationId, { token: otherApplicantToken });
-  assert.equal(nonOwner.status, 404);
+  const adminOnlyCases = [
+    ['GET', '/users/admin/seller-applications'],
+    ['GET', '/users/admin/seller-applications/queue'],
+    ['GET', '/users/admin/seller-applications/reviewers'],
+    ['GET', '/users/admin/seller-applications/reviewer-performance'],
+    ['GET', '/users/admin/seller-applications/alerts'],
+    ['GET', '/users/admin/seller-applications/' + applicationId],
+    ['GET', '/users/admin/seller-applications/' + applicationId + '/history'],
+    ['POST', '/users/admin/seller-applications/' + applicationId + '/review'],
+    ['POST', '/users/admin/seller-applications/' + applicationId + '/assign'],
+    ['POST', '/users/admin/seller-applications/' + applicationId + '/request-changes'],
+    ['POST', '/users/admin/seller-applications/' + applicationId + '/approve'],
+    ['POST', '/users/admin/seller-applications/' + applicationId + '/reject'],
+    ['DELETE', '/users/admin/seller-applications/' + applicationId],
+    ['POST', '/users/admin/seller-applications/' + applicationId + '/documents/' + randomUUID() + '/review'],
+    ['GET', '/users/admin/seller-applications/' + applicationId + '/documents/' + randomUUID()],
+    ['GET', '/users/operations/seller-applications'],
+  ];
+  for (const [method, route] of adminOnlyCases) {
+    const response = await request(route, { method, token: applicantToken });
+    assert.equal(response.status, 403, 'applicant must not use administrative route: ' + method + ' ' + route);
+  }
+
+  const wrongOwnerCases = [
+    ['GET', '/users/me/seller-applications/' + applicationId],
+    ['GET', '/users/me/seller-applications/' + applicationId + '/verification'],
+    ['POST', '/users/me/seller-applications/' + applicationId + '/contact-otp'],
+    ['POST', '/users/me/seller-applications/' + applicationId + '/submit'],
+    ['POST', '/users/me/seller-applications/' + applicationId + '/documents'],
+  ];
+  for (const [method, route] of wrongOwnerCases) {
+    const response = await request(route, { method, token: otherApplicantToken });
+    assert.equal(response.status, 404, 'cross-applicant access must be hidden as not found: ' + method + ' ' + route);
+  }
 
   const malformedId = await request('/users/me/seller-applications/not-an-object-id', { token: applicantToken });
   assert.equal(malformedId.status, 404);
-
-  const forbiddenAdmin = await request('/users/admin/seller-applications', { token: applicantToken });
-  assert.equal(forbiddenAdmin.status, 403);
 
   const invalidDto = await request('/users/me/seller-applications', {
     method: 'POST',
@@ -321,8 +371,30 @@ test('E2E negative matrix: authentication, role, ownership, identifiers and DTO 
     body: JSON.stringify({ profile: 'not-an-object' }),
   });
   assert.equal(invalidDto.status, 400);
-});
 
+  const invalidMimeForm = new FormData();
+  invalidMimeForm.set('documentKind', 'IDENTITY_FRONT');
+  invalidMimeForm.set('file', new Blob(['not a PDF'], { type: 'text/plain' }), 'payload.txt');
+  const invalidMime = await request('/users/me/seller-applications/' + applicationId + '/documents', {
+    method: 'POST',
+    token: applicantToken,
+    body: invalidMimeForm,
+  });
+  assert.equal(invalidMime.status, 400, 'unsupported MIME must be rejected before document persistence');
+
+  const missingFileForm = new FormData();
+  missingFileForm.set('documentKind', 'IDENTITY_FRONT');
+  const missingFile = await request('/users/me/seller-applications/' + applicationId + '/documents', {
+    method: 'POST',
+    token: applicantToken,
+    body: missingFileForm,
+  });
+  assert.equal(missingFile.status, 400, 'multipart request without a file must be rejected');
+
+  const stillDraft = await applicationModel.findById(applicationId).lean();
+  assert.equal(stillDraft.status, 'DRAFT', 'negative route probes must not mutate application state');
+  assert.equal(stillDraft.documentRefs.length, 0, 'rejected multipart probes must not persist document references');
+});
 test('E2E uncertain behavior: concurrent first-draft submissions preserve one current record without server errors', { skip: !enabled, timeout: 60000 }, async () => {
   await setupPromise;
   const concurrentUserId = await createUser('USER', 'ConcurrentApplicant');

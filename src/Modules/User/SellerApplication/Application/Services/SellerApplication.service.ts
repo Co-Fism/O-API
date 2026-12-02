@@ -137,7 +137,7 @@ export class SellerApplicationService {
   }
 
   async getAdminDocument(actorId: string, applicationId: string, documentId: string) {
-    await this.assertReviewer(actorId);
+    const reviewer = await this.assertReviewer(actorId);
     const app = await this.model.findById(applicationId);
     if (!app) throw new NotFoundException('Seller application not found.');
     return this.readDocument(app, documentId);
@@ -284,9 +284,8 @@ export class SellerApplicationService {
     const app = await this.model.findById(applicationId);
     if (!app) throw new NotFoundException('Seller application not found.');
     if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) throw new ConflictException('Application cannot be returned for changes.');
-    const reviewer = await this.assertReviewer(actorId);
     const actorType = reviewer.getRole().getValue() === UserRole.DEVELOPER ? SellerApplicationActorType.DEVELOPER : SellerApplicationActorType.ADMIN;
-    const aggregate = this.toDomain(app); aggregate.requestChanges(actorId, dto.reason?.trim() ?? 'Additional information required.');
+    const aggregate = this.toDomain(app); aggregate.requestChanges(actorId, actorType, dto.reason?.trim() ?? 'Additional information required.');
     app.status = aggregate.getStatus();
     app.decisionActorId = actorId;
     app.decisionActorType = actorType;

@@ -29,7 +29,7 @@ import { RolesGuard } from '../../../../../Shared/Guards/Roles.guard.js';
 import { GetUser } from '../../../../../Shared/Decorators/GetUser.decorator.js';
 import { Roles } from '../../../../../Shared/Decorators/Roles.decorator.js';
 import { UserRole } from '../../../Domain/Enums/Role.enum.js';
-import { SellerApplicationService } from '../Services/SellerApplication.service.js';
+import { SellerApplicationService } from '../Services/SellerApplication.service.js';\nimport { SellerDocumentKind } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const ALLOWED = new Set([
@@ -113,7 +113,26 @@ export class SellerApplicationDocumentsController {
       throw new BadRequestException('A document file is required.');
     }
 
-    return this.service.uploadDocument(userId, applicationId, file);
+    return this.service.uploadDocument(userId, applicationId, file, documentKind);
+  }
+
+  @Get('me/seller-applications/:applicationId/verification')
+  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @ApiOperation({ summary: 'وضعیت مدارک و الزامات احراز هویت', description: 'مدارک موردنیاز براساس نوع کسب‌وکار و وضعیت اسکن/بررسی هر مدرک را نمایش می‌دهد.' })
+  verificationRequirements(@GetUser('sub') userId: string, @Param('applicationId') applicationId: string) {
+    return this.service.getVerificationRequirements(userId, applicationId);
+  }
+
+  @Post('admin/seller-applications/:applicationId/documents/:documentId/review')
+  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @ApiOperation({ summary: 'بررسی مستقل یک مدرک', description: 'هر مدرک جداگانه تأیید یا رد می‌شود؛ برای رد، reason الزامی است. این تصمیم به‌تنهایی وضعیت کل درخواست را تغییر نمی‌دهد.' })
+  reviewDocument(
+    @GetUser('sub') actorId: string,
+    @Param('applicationId') applicationId: string,
+    @Param('documentId') documentId: string,
+    @Body() body: { decision: 'APPROVED' | 'REJECTED'; reason?: string },
+  ) {
+    return this.service.reviewDocument(actorId, applicationId, documentId, body?.decision, body?.reason);
   }
 
   @Get('me/seller-applications/:applicationId/documents/:documentId')

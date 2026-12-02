@@ -12,6 +12,8 @@ type AuthenticatedRequest = Request & {
 
 @Injectable()
 export class SellerApplicationLifecycleAuditMiddleware implements NestMiddleware {
+  private static lastPersistenceWarningAt = 0;
+
   constructor(private readonly audit: SellerApplicationLifecycleAuditService) {}
 
   use(request: AuthenticatedRequest, response: Response, next: NextFunction): void {
@@ -22,18 +24,21 @@ export class SellerApplicationLifecycleAuditMiddleware implements NestMiddleware
       : typeof request.id === 'string' && request.id.length <= 100
         ? request.id
         : randomUUID();
+    let recorded = false;
 
-    response.once('finish', () => {
+    const record = (aborted: boolean): void => {
+      if (recorded) return;
+      recorded = true;
       const elapsed = Number((process.hrtime.bigint() - startedAt) / 1_000_000n);
-      const statusCode = response.statusCode;
-      const outcome = statusCode >= 500 ? 'ERROR' : statusCode >= 400 ? 'REJECTED' : 'SUCCESS';
+      const statusCode = aborted ? 499 : response.statusCode;
+      const outcome = statusCode >= 500 || aborted ? 'ERROR' : statusCode >= 400 ? 'REJECTED' : 'SUCCESS';
       const routePath = typeof request.route?.path === 'string'
         ? request.route.path
         : request.path.split('/').filter(Boolean).slice(0, 6).join('/');
       const route = ('/' + routePath).slice(0, 240);
       const method = request.method.toUpperCase();
       const actorId = request.user?.sub ?? request.user?.id ?? null;
-      const actorRole = request.user?.role ?? (Array.isArray(request.user?.roles) ? request.user?.roles.join(',').slice(0, 80) : null);
+      const actorRole = request.user?.role ?? (Array.isArray(request.user?.roles) ? request.user.roles.join(',').slice(0, 80) : null);
       const applicationId = /^[a-f0-9]{24}$/i.test(request.params?.applicationId ?? '')
         ? request.params.applicationId
         : null;
@@ -54,12 +59,20 @@ export class SellerApplicationLifecycleAuditMiddleware implements NestMiddleware
         durationMs: elapsed,
         correlationId,
       }).catch(() => {
-        // Audit persistence failures are intentionally not sent to Pino and never
-        // include request bodies, credentials, file bytes, or provider responses.
-        process.stderr.write('[SELLER_APPLICATION_AUDIT_FAILURE] event persistence failed\n');
+        // Keep the emergency signal bounded during a MongoDB outage; never echo
+        // attacker-controlled values or send these events through the Pino logger.
+        const now = Date.now();
+        if (now - SellerApplicationLifecycleAuditMiddleware.lastPersistenceWarningAt >= 30_000) {
+          SellerApplicationLifecycleAuditMiddleware.lastPersistenceWarningAt = now;
+          process.stderr.write('[SELLER_APPLICATION_AUDIT_FAILURE] persistence unavailable\\n');
+        }
       });
-    });
+    };
 
+    response.once('finish', () => record(false));
+    response.once('close', () => {
+      if (!response.writableFinished) record(true);
+    });
     next();
   }
 }

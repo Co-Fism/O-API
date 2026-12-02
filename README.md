@@ -153,6 +153,24 @@ Shared infrastructure under src/Shared contains cross-cutting authentication, co
 
 The Compose file injects the API environment through env_file: .env. Inside Docker, use the Compose service hostnames mongodb and redis in connection settings; do not use localhost for those services.
 
+### Development test accounts
+
+When `NODE_ENV=development`, the container runs `scripts/seed-development-users.mjs` before starting NestJS. It creates these accounts once (it never resets an existing account's password):
+
+| Role | Username |
+|---|---|
+| USER | `dev_user` |
+| CUSTOMER | `dev_customer` |
+| SELLER | `dev_seller` |
+| ADMIN | `dev_admin` |
+| SUPPORT | `dev_support` |
+| BOT | `dev_bot` |
+
+Set `DEV_SEED_PASSWORD` in the local `.env` file. It must contain at least 12 characters, including uppercase and lowercase letters, a number, and a symbol. All six local accounts share this password. Change the example value before using it. Existing accounts are left untouched, making repeated container starts safe.
+
+The seeder is skipped unless `NODE_ENV=development`; set `NODE_ENV=production` for production deployments. Never use the development seed password outside a local environment.
+
+
 ### Option 2: Local Development
 
 1. Install dependencies:
@@ -263,7 +281,7 @@ The root .env.example documents the supported configuration, including:
 
 | Variable | Purpose |
 |---|---|
-| NODE_ENV, PORT | Runtime environment and HTTP port |
+| NODE_ENV, PORT | Runtime environment and HTTP port |\n| DEV_SEED_PASSWORD | Shared password for development-only seeded test accounts |
 | MONGO_URI | MongoDB connection string |
 | REDIS_HOST, REDIS_PORT | Redis connection |
 | JWT_SECRET, JWT_EXPIRES_IN | JWT signing and lifetime |

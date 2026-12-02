@@ -29,7 +29,7 @@ export class SellerApplicationLifecycleAuditService {
   ) {}
 
   private integrityKey(): string {
-    const key = process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY ?? process.env.JWT_SECRET;
+    const key = process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY;
     if (!key || key.length < 32) {
       throw new Error('Seller Application audit integrity key is not configured.');
     }

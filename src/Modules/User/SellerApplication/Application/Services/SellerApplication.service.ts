@@ -1946,7 +1946,11 @@ export class SellerApplicationService {
 
       if (isDraft) {
         const updated = await this.model.updateOne(
-          { _id: app._id, status: SellerApplicationStatus.DRAFT, retentionCleanupQueued: { $ne: true }, lastActivityAt: app.lastActivityAt ?? { $exists: false } },
+          { _id: app._id, status: SellerApplicationStatus.DRAFT, retentionCleanupQueued: { $ne: true }, $or: [
+            { lastActivityAt: { $lte: cutoff } },
+            { lastActivityAt: { $exists: false }, updatedAt: { $lte: cutoff } },
+            { lastActivityAt: { $exists: false }, updatedAt: { $exists: false }, createdAt: { $lte: cutoff } },
+          ] },
           {
             $set: { profile: {}, documentRefs: [], verifiedChannel: null, verifiedContact: null, retentionCleanupQueued: true },
             ...(cleanupItems.length ? { $push: { documentCleanupOutbox: { $each: cleanupItems } } } : {}),
@@ -1961,7 +1965,11 @@ export class SellerApplicationService {
       const alreadyQueued = (app.notificationOutbox ?? []).some((event: any) => event.type === 'EXPIRED');
       if (alreadyQueued) continue;
       await this.model.updateOne(
-        { _id: app._id, status: currentStatus, retentionCleanupQueued: { $ne: true }, lastActivityAt: app.lastActivityAt ?? { $exists: false }, notificationOutbox: { $not: { $elemMatch: { type: 'EXPIRED' } } } },
+        { _id: app._id, status: currentStatus, retentionCleanupQueued: { $ne: true }, $or: [
+            { lastActivityAt: { $lte: cutoff } },
+            { lastActivityAt: { $exists: false }, updatedAt: { $lte: cutoff } },
+            { lastActivityAt: { $exists: false }, updatedAt: { $exists: false }, createdAt: { $lte: cutoff } },
+          ], notificationOutbox: { $not: { $elemMatch: { type: 'EXPIRED' } } } },
         {
           $push: {
             notificationOutbox: {

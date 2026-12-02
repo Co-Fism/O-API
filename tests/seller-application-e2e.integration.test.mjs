@@ -47,6 +47,7 @@ let otherApplicantId;
 let sellerId;
 let adminId;
 let adminToken;
+let standardAdminToken;
 let capturedOtpCodes = [];
 let notificationProvider;
 let wrappedSendEmail;
@@ -57,11 +58,11 @@ let identityBackId;
 let applicationId;
 let testStartedAt;
 
-function signToken(sub, role) {
+function signToken(sub, role, ttlSeconds = 3600) {
   const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
   const now = Math.floor(Date.now() / 1000);
   const header = encode({ alg: 'HS256', typ: 'JWT' });
-  const payload = encode({ sub, role, ver: 0, jti: randomUUID(), iat: now, exp: now + 3600 });
+  const payload = encode({ sub, role, ver: 0, jti: randomUUID(), iat: now, exp: now + ttlSeconds });
   const unsigned = header + '.' + payload;
   const signature = createHmac('sha256', jwtSecret).update(unsigned).digest('base64url');
   return unsigned + '.' + signature;
@@ -395,6 +396,7 @@ async function setup() {
   otherApplicantId = await createUser('USER', 'OtherApplicant');
   sellerId = await createUser('SELLER', 'Seller');
   adminId = await createUser('ADMIN', 'Reviewer', 'OWNER');
+  const standardAdminId = await createUser('ADMIN', 'StandardAdmin', 'STANDARD');
   const notificationService = app.get(NotificationService, { strict: false });
   notificationProvider = notificationService.provider;
   const originalSendEmail = notificationProvider.sendEmail.bind(notificationProvider);
@@ -408,6 +410,7 @@ async function setup() {
   otherApplicantToken = signToken(otherApplicantId, 'USER');
   sellerToken = signToken(sellerId, 'SELLER');
   adminToken = signToken(adminId, 'ADMIN');
+  standardAdminToken = signToken(standardAdminId, 'ADMIN');
 }
 
 const setupPromise = setup();
@@ -490,6 +493,20 @@ test('E2E negative matrix: authentication, role, ownership, route authorization 
     const response = await request(route, { method });
     assert.equal(response.status, 401, 'unauthenticated route must reject: ' + method + ' ' + route);
   }
+
+  const malformedJwt = await request('/users/me/seller-applications', {
+    headers: { Authorization: 'Bearer not.a.valid.jwt' },
+  });
+  assert.equal(malformedJwt.status, 401, 'malformed JWT must be rejected');
+  const expiredJwt = await request('/users/me/seller-applications', {
+    token: signToken(applicantId, 'USER', -1),
+  });
+  assert.equal(expiredJwt.status, 401, 'expired JWT must be rejected');
+
+  const lowAccessAdmin = await request('/users/admin/seller-applications/queue', {
+    token: standardAdminToken,
+  });
+  assert.equal(lowAccessAdmin.status, 403, 'STANDARD admin must not gain high-access reviewer privileges');
 
   const sellerForbiddenCases = [
     ['PATCH', '/users/me/seller-applications/' + applicationId],
@@ -590,6 +607,17 @@ test('E2E negative matrix: authentication, role, ownership, route authorization 
     body: missingFileForm,
   });
   assert.equal(missingFile.status, 400, 'multipart request without a file must be rejected');
+
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const rejectedHttpEvents = await auditModel.find({
+    applicationId,
+    outcome: 'REJECTED',
+    operation: /^seller_application\\.http\\./,
+  }).lean();
+  assert.ok(
+    rejectedHttpEvents.some(event => event.route.includes('seller-applications/:applicationId')),
+    'rejected HTTP authorization attempts must be captured with a normalized route in the dedicated audit collection',
+  );
 
   const stillDraft = await applicationModel.findById(applicationId).lean();
   assert.equal(stillDraft.status, 'DRAFT', 'negative route probes must not mutate application state');

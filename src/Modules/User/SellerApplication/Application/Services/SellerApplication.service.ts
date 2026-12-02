@@ -207,6 +207,7 @@ export class SellerApplicationService {
     delete (value as any).audit;
     delete (value as any).notificationOutbox;
     delete (value as any).documentCleanupOutbox;
+    delete (value as any).sensitiveAccessAudit;
     if (Array.isArray((value as any).documentRefs)) {
       (value as any).documentRefs = (value as any).documentRefs.map(
         ({ storageKey, ...document }: Record<string, unknown>) => document,
@@ -353,7 +354,7 @@ export class SellerApplicationService {
     const duplicate = (contentHash
       ? app.documentRefs.find((item: any) => item.contentHash === contentHash && item.documentKind === documentKind)
       : undefined) ?? failedScanForKind;
-    const imageCount = app.documentRefs.filter((item: any) => item.mimeType?.startsWith('image/')).length;
+    const imageCount = app.documentRefs.filter((item: any) => item.mimeType?.startsWith('image/') && item.id !== failedScanForKind?.id).length;
     if (isImageUpload && !duplicate && imageCount >= 5) {
       throw new ConflictException('A maximum of 5 images is allowed per seller application.');
     }
@@ -426,11 +427,11 @@ export class SellerApplicationService {
     documentId: string,
     outcome: 'SUCCESS' | 'DENIED' | 'NOT_FOUND' | 'FAILED',
   ): Promise<void> {
-    app.sensitiveAccessAudit.push({ actorId, operation, documentId, outcome, at: new Date() });
-    if (app.sensitiveAccessAudit.length > 1000) {
-      app.sensitiveAccessAudit.splice(0, app.sensitiveAccessAudit.length - 1000);
-    }
-    await app.save();
+    // Audit writes are atomic and bounded, independent from the loaded Mongoose version.
+    await this.model.updateOne(
+      { _id: app._id },
+      { $push: { sensitiveAccessAudit: { $each: [{ actorId, operation, applicationId: app.id, documentId, outcome, at: new Date() }], $slice: -1000 } } },
+    );
   }
 
   private async readDocument(app: SellerApplicationDocument, documentId: string, actorId: string, operation: 'APPLICANT_DOWNLOAD' | 'ADMIN_DOWNLOAD') {
@@ -515,6 +516,7 @@ export class SellerApplicationService {
     const document = app.documentRefs.find((item: any) => item.id === documentId) as any;
     if (!document) throw new NotFoundException('Document not found.');
     if (document.reviewStatus !== SellerDocumentReviewStatus.PENDING_REVIEW) throw new ConflictException('Document is not awaiting review.');
+    if (reason !== undefined && typeof reason !== 'string') throw new BadRequestException('Document review reason must be a string.');
     if (decision === 'REJECTED' && !reason?.trim()) throw new BadRequestException('A rejection reason is required.');
     document.reviewStatus = decision === 'APPROVED' ? SellerDocumentReviewStatus.APPROVED : SellerDocumentReviewStatus.REJECTED;
     document.reviewReason = reason?.trim().slice(0, 1000) ?? null;
@@ -1069,13 +1071,12 @@ export class SellerApplicationService {
       {
         _id: applicationId,
         status: {
-          $in: [
-            SellerApplicationStatus.PENDING_REVIEW,
-            SellerApplicationStatus.IN_REVIEW,
-          ],
+          $in: [SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW],
         },
+        __v: app.__v,
       },
       {
+        $inc: { __v: 1 },
         $set: {
           status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
           activationApprovedBy: actorId,

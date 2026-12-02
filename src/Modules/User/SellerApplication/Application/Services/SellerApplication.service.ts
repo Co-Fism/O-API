@@ -955,9 +955,17 @@ export class SellerApplicationService {
   }
 
   async adminDetail(actorId: string, applicationId: string) {
-    const reviewer = await this.assertReviewer(actorId);
     const app = await this.model.findById(applicationId);
-    if (!app || (app.status === SellerApplicationStatus.DRAFT && reviewer.getRole().getValue() !== UserRole.DEVELOPER)) {
+    if (!app) throw new NotFoundException('Seller application not found.');
+    let reviewer;
+    try {
+      reviewer = await this.assertReviewer(actorId);
+    } catch (error) {
+      await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_APPLICATION_DETAIL, null, SellerDocumentAccessOutcome.DENIED);
+      throw error;
+    }
+    if (app.status === SellerApplicationStatus.DRAFT && reviewer.getRole().getValue() !== UserRole.DEVELOPER) {
+      await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_APPLICATION_DETAIL, null, SellerDocumentAccessOutcome.DENIED);
       throw new NotFoundException('Seller application not found.');
     }
     await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_APPLICATION_DETAIL);
@@ -1701,6 +1709,76 @@ export class SellerApplicationService {
 
       // On retry the applicant must request a fresh OTP; any old challenge is
       // bound to its requestId and will expire naturally within five minutes.
+    }
+  }
+
+  /**
+   * Re-scan legacy documents created before mandatory malware scanning was
+   * introduced. PENDING_SCAN documents stay quarantined until ClamAV returns
+   * a definitive clean result; scanner outages leave them pending for retry.
+   */
+  @Cron('0 * * * * *')
+  async rescanLegacyPendingDocuments(): Promise<void> {
+    const candidates = await this.model.find({
+      documentRefs: { $elemMatch: { reviewStatus: SellerDocumentReviewStatus.PENDING_SCAN, storageKey: { $type: 'string' } } },
+    }).limit(25);
+
+    for (const app of candidates) {
+      let changed = false;
+      for (const document of app.documentRefs as any[]) {
+        if (document.reviewStatus !== SellerDocumentReviewStatus.PENDING_SCAN || !document.storageKey) continue;
+        const lockKey = 'seller-document-rescan:' + app.id + ':' + document.id;
+        const lockToken = randomUUID();
+        const acquired = await this.redis.set(lockKey, lockToken, 'EX', 120, 'NX');
+        if (acquired !== 'OK') continue;
+        try {
+          let reason: string | null = null;
+          try {
+            const bytes = await this.documentStorage.get(document.storageKey);
+            const scan = await this.malwareScanner.scan(bytes);
+            document.reviewStatus = SellerDocumentReviewStatus.PENDING_REVIEW;
+            document.scanEngine = scan.engine;
+            document.scannedAt = new Date();
+            document.reviewReason = null;
+          } catch (error) {
+            if (error instanceof BadRequestException) {
+              reason = 'MALWARE_DETECTED';
+            } else if (error instanceof NotFoundException || error instanceof ConflictException) {
+              reason = 'PRIVATE_STORAGE_READ_FAILED';
+            } else {
+              // Scanner outage/timeout is not a clean verdict; keep quarantine.
+              continue;
+            }
+            const storageKey = document.storageKey;
+            document.reviewStatus = SellerDocumentReviewStatus.SCAN_FAILED;
+            document.storageKey = null;
+            document.scanEngine = 'CLAMAV';
+            document.scannedAt = new Date();
+            document.reviewReason = reason;
+            app.documentCleanupOutbox.push({
+              cleanupId: randomUUID(),
+              storageKey,
+              status: 'PENDING',
+              attempts: 0,
+              nextAttemptAt: new Date(),
+              createdAt: new Date(),
+            });
+          }
+          this.audit(app, reason ? 'LEGACY_DOCUMENT_SCAN_FAILED' : 'LEGACY_DOCUMENT_RESCAN_CLEAN', 'system', {
+            documentId: document.id,
+            reason,
+          });
+          changed = true;
+        } finally {
+          await this.redis.eval(
+            "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+            1,
+            lockKey,
+            lockToken,
+          );
+        }
+      }
+      if (changed) await app.save();
     }
   }
 

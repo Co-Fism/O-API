@@ -1462,10 +1462,12 @@ export class SellerApplicationService {
 
   async reviewerPerformance(actorId: string, from?: string, to?: string) {
     await this.assertReviewer(actorId);
-    const start = from ? new Date(from) : new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-    const end = to ? new Date(to) : new Date();
-    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) {
-      throw new BadRequestException('Invalid performance report date range.');
+    const now = new Date();
+    const retentionCutoff = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const start = from ? new Date(from) : retentionCutoff;
+    const end = to ? new Date(to) : now;
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end || start < retentionCutoff || end > now) {
+      throw new BadRequestException('Reviewer performance reports are complete only for date ranges within the last 30 days.');
     }
     const rows = await this.model.aggregate([
       { $match: { audit: { $elemMatch: { at: { $gte: start, $lte: end } } } } },
@@ -1497,7 +1499,7 @@ export class SellerApplicationService {
     const reviewerUsers = await this.userModel.find({ _id: { $in: reviewerIds } }).select({ fullName: 1, username: 1, role: 1, adminLevel: 1 }).lean();
     const reviewerById = new Map<string, any>(reviewerUsers.map((reviewer: any): [string, any] => [String(reviewer._id), reviewer]));
     return {
-      from: start, to: end,
+      from: start, to: end, coverageWindowDays: 30,
       items: rows.map((row: any) => ({
         reviewerId: row._id,
         reviewer: reviewerById.has(row._id) ? { fullName: (reviewerById.get(row._id) as any).fullName, username: (reviewerById.get(row._id) as any).username ?? null, role: (reviewerById.get(row._id) as any).role, adminLevel: (reviewerById.get(row._id) as any).adminLevel ?? null } : null,

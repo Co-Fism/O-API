@@ -727,6 +727,31 @@ export class SellerApplicationService {
     return { status: app.status, expiresAt: app.activationExpiresAt, approvedAt: app.decidedAt };
   }
 
+  async requestActivationOtp(userId: string, requestedChannel?: 'EMAIL' | 'SMS') {
+    await this.getApplicant(userId);
+    const app = await this.model.findOne({
+      applicantUserId: userId,
+      status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+    }).sort({ decidedAt: -1 });
+
+    if (!app) {
+      throw new NotFoundException('Approved seller activation not found.');
+    }
+
+    if (!app.activationExpiresAt || app.activationExpiresAt.getTime() <= Date.now()) {
+      if (app.activationExpiresAt) {
+        const aggregate = this.toDomain(app);
+        aggregate.expire();
+        app.status = aggregate.getStatus();
+        this.audit(app, 'ACTIVATION_EXPIRED', userId);
+        await app.save();
+      }
+      throw new ConflictException('Seller activation is expired or unavailable.');
+    }
+
+    return this.requestContactOtp(userId, app.id, requestedChannel);
+  }
+
   async completeActivation(userId: string, dto: CompleteSellerActivationDto) {
     const app = await this.model.findOne({
       applicantUserId: userId,

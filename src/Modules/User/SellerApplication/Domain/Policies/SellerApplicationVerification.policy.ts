@@ -112,7 +112,7 @@ export function validateSellerApplicationProfile(input: unknown): SellerApplicat
     if (!isNonEmptyString(value.representativeName)) throw new Error('representativeName is required for legal entities.');
     assertIranianNationalId(value.representativeNationalId, 'representativeNationalId');
   }
-  return { ...value } as SellerApplicationProfile;
+  return { ...value } as unknown as SellerApplicationProfile;
 }
 export function validateSellerApplicationDraft(input: unknown): Partial<SellerApplicationProfile> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Profile must be an object.');

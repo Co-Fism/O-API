@@ -77,3 +77,12 @@ MONGO_URI="..." pnpm run migrate:seller-application-unique-applicant
 ```
 
 The migration reports duplicate active applicant groups and aborts without deleting or merging data. Existing records are marked current; resolve any duplicate groups deliberately, then rerun the migration. Rejection clears the applicant profile, verified contact, and document references while retaining the redacted operational audit trail and decision reason until the notice/retention workflow completes; encrypted document files are deleted from private storage.
+
+
+## Dedicated lifecycle security audit
+
+Seller Application has a dedicated `seller_application_lifecycle_audit` MongoDB collection and middleware; these records are not Pino request-log entries. The middleware records route template, actor/role when authenticated, outcome, HTTP status, duration, application/document identifiers, and the server-generated request correlation ID. It never stores request bodies, query strings, OTPs, credentials, file bytes, or raw unmatched URL paths.
+
+Lifecycle mutation evidence is written to the dedicated audit collection before the corresponding application mutation is committed. If the audit sink is unavailable, the operation fails closed with HTTP 503 rather than committing a lifecycle change without its audit intent. HTTP completion/denial events are supplemental and best-effort because they are emitted after the response lifecycle has completed.
+
+Every dedicated audit event is signed with HMAC-SHA256. Configure a separate `SELLER_APPLICATION_AUDIT_HMAC_KEY` (at least 32 characters) in every production API replica; it must not reuse `JWT_SECRET`. The service exposes integrity verification for stored records. Mongoose marks audit fields immutable and the application service only exposes append operations, but database administrators can bypass Mongoose: production MongoDB credentials should therefore grant the API insert/find permissions on `seller_application_lifecycle_audit` and deny update/remove permissions. Protect and back up the HMAC key independently, and restrict audit-history access to DEVELOPER or ADMIN HIGH_ACCESS/OWNER.

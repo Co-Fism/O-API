@@ -50,6 +50,7 @@ export interface RestoreMasterProductProps {
     series: string | null;
     manufacturerPartNumber: string | null;
     identifiers: MasterProductIdentifierProps[];
+    tagIds?: string[];
     expiresAt: Date | null;
     status: MasterProductStatus;
     createdBy: MasterProductCreatorProps;

@@ -1393,14 +1393,16 @@ export class SellerApplicationService {
         _id: { applicationId: '$_id', actorId: '$audit.actorId' },
         assignedAt: { $max: { $cond: [{ $in: ['$audit.action', ['REVIEW_ASSIGNED', 'REVIEW_REASSIGNED', 'REVIEW_STARTED']] }, '$audit.at', null] } },
         decisionAt: { $max: { $cond: [{ $in: ['$audit.action', ['CHANGES_REQUESTED', 'APPROVED_ACTIVATION_PENDING', 'REJECTED']] }, '$audit.at', null] } },
-        approved: { $max: { $cond: [{ $eq: ['$audit.action', 'APPROVED_ACTIVATION_PENDING'] }, 1, 0] } },
-        rejected: { $max: { $cond: [{ $eq: ['$audit.action', 'REJECTED'] }, 1, 0] } },
-        changesRequested: { $max: { $cond: [{ $eq: ['$audit.action', 'CHANGES_REQUESTED'] }, 1, 0] } },
+        assignedCount: { $sum: { $cond: [{ $in: ['$audit.action', ['REVIEW_ASSIGNED', 'REVIEW_REASSIGNED', 'REVIEW_STARTED']] }, 1, 0] } },
+        decisionCount: { $sum: { $cond: [{ $in: ['$audit.action', ['CHANGES_REQUESTED', 'APPROVED_ACTIVATION_PENDING', 'REJECTED']] }, 1, 0] } },
+        approved: { $sum: { $cond: [{ $eq: ['$audit.action', 'APPROVED_ACTIVATION_PENDING'] }, 1, 0] } },
+        rejected: { $sum: { $cond: [{ $eq: ['$audit.action', 'REJECTED'] }, 1, 0] } },
+        changesRequested: { $sum: { $cond: [{ $eq: ['$audit.action', 'CHANGES_REQUESTED'] }, 1, 0] } },
       } },
       { $group: {
         _id: '$_id.actorId',
-        assigned: { $sum: { $cond: [{ $ne: ['$assignedAt', null] }, 1, 0] } },
-        reviewed: { $sum: { $cond: [{ $ne: ['$decisionAt', null] }, 1, 0] } },
+        assigned: { $sum: '$assignedCount' },
+        reviewed: { $sum: '$decisionCount' },
         approved: { $sum: '$approved' },
         rejected: { $sum: '$rejected' },
         changesRequested: { $sum: '$changesRequested' },
@@ -1487,7 +1489,7 @@ export class SellerApplicationService {
       reviewer.getRole().getValue() === UserRole.DEVELOPER
         ? SellerApplicationActorType.DEVELOPER
         : SellerApplicationActorType.ADMIN;
-    const reason = dto.reason?.trim() || 'Additional information required.';
+    const reason = sanitizeDecisionReason(dto.reason?.trim() || 'Additional information required.');
     const aggregate = this.toDomain(app);
     aggregate.requestChanges(actorId, actorType, reason);
 

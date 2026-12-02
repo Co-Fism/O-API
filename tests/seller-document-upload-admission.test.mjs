@@ -15,7 +15,7 @@ test('upload admission rejects overload before multipart parsing can start', asy
   response.setHeader = (name, value) => { response[name] = value; };
   response.status = () => response;
   response.json = () => response;
-  const guard = new SellerDocumentUploadAdmissionGuard({
+  const guard = new UploadAdmissionGuard({
     acquire: async name => { resource = name; return null; },
   });
   await assert.rejects(
@@ -30,7 +30,7 @@ test('upload admission releases the distributed slot after the response closes',
   const response = new EventEmitter();
   response.setHeader = () => {};
   let releases = 0;
-  const guard = new SellerDocumentUploadAdmissionGuard({
+  const guard = new UploadAdmissionGuard({
     acquire: async () => ({
       assertActive() {},
       async release() { releases += 1; },
@@ -51,7 +51,7 @@ test('lost upload admission lease terminates the response instead of continuing 
   response.status = status => { response.statusCode = status; return response; };
   response.json = body => { response.body = body; response.writableEnded = true; return response; };
   let onLost;
-  const guard = new SellerDocumentUploadAdmissionGuard({
+  const guard = new UploadAdmissionGuard({
     acquire: async (_name, _capacity, _ttl, callback) => {
       onLost = callback;
       return { assertActive() {}, async release() {} };

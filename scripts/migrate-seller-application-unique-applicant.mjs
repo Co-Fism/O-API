@@ -77,6 +77,13 @@ try {
     }],
   );
 
+  // Resume the legacy privileged re-application outbox flow under the unified
+  // retention finalizer; it must wait for encrypted-document cleanup as well.
+  await collection.updateMany(
+    { notificationOutbox: { $elemMatch: { type: 'REAPPLY_ALLOWED' } } },
+    { $set: { retentionCleanupQueued: true } },
+  );
+
   const indexes = await collection.listIndexes().toArray();
   const existing = indexes.find((index) => index.name === indexName);
   if (existing) {

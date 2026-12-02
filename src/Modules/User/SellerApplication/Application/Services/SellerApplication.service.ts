@@ -138,6 +138,18 @@ export class SellerApplicationService {
     });
   }
 
+  private sanitizeAuditDetails(value: unknown): unknown {
+    if (typeof value === 'string') return sanitizeDecisionReason(value);
+    if (Array.isArray(value)) return value.map(item => this.sanitizeAuditDetails(item));
+    if (!value || typeof value !== 'object') return value;
+    const result: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (/password|secret|token|otp|storagekey|national.?id|phone|email/i.test(key)) continue;
+      result[key] = this.sanitizeAuditDetails(entry);
+    }
+    return result;
+  }
+
   private audit(app: SellerApplicationDocument, action: string, actorId: string, details: Record<string, unknown> = {}) {
     const at = new Date();
     app.audit.push({ action, actorId, details, at });
@@ -1235,7 +1247,7 @@ export class SellerApplicationService {
     }
     await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_APPLICATION_DETAIL);
     const sensitiveAccessAudit = await this.accessAuditModel.find({ applicationId: app.id }).sort({ occurredAt: -1 }).limit(100).lean();
-    return { ...this.publicView(app), audit: app.audit, sensitiveAccessAudit };
+    return { ...this.publicView(app), audit: (app.audit ?? []).map((event: any) => ({ ...(typeof event.toObject === 'function' ? event.toObject() : event), details: this.sanitizeAuditDetails(event.details ?? {}) })), sensitiveAccessAudit };
   }
 
   async assignReview(actorId: string, applicationId: string, reviewerId = actorId) {
@@ -1456,7 +1468,7 @@ export class SellerApplicationService {
         action: event.action,
         actorId: event.actorId,
         at: event.at,
-        details: event.details ?? {},
+        details: this.sanitizeAuditDetails(event.details ?? {}),
       })),
       sensitiveAccess: accessHistory,
     };
@@ -1826,7 +1838,7 @@ export class SellerApplicationService {
                 ],
               },
               {
-                $set: { status: SellerApplicationStatus.EXPIRED },
+                $set: { status: SellerApplicationStatus.EXPIRED, statusChangedAt: now },
                 $push: {
                   audit: {
                     action: 'ACTIVATION_EXPIRED',
@@ -1844,7 +1856,7 @@ export class SellerApplicationService {
                 status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
               },
               {
-                $set: { status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING },
+                $set: { status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING, statusChangedAt: now },
                 $push: {
                   audit: {
                     action: 'ACTIVATION_RECOVERABLE_RETRY',
@@ -1879,7 +1891,7 @@ export class SellerApplicationService {
           ],
         },
         {
-          $set: { status: SellerApplicationStatus.EXPIRED },
+          $set: { status: SellerApplicationStatus.EXPIRED, statusChangedAt: now },
           $push: {
             audit: {
               action: 'ACTIVATION_EXPIRED',
@@ -1947,6 +1959,7 @@ export class SellerApplicationService {
     if (app.activationExpiresAt.getTime() <= Date.now()) {
       const expiredAggregate = this.toDomain(app); expiredAggregate.expire();
       app.status = expiredAggregate.getStatus();
+      app.statusChangedAt = new Date();
       this.audit(app, 'ACTIVATION_EXPIRED', userId);
       await app.save();
       throw new ConflictException('Seller activation has expired. The existing application record must be removed before a new application can be created.');
@@ -1979,6 +1992,7 @@ export class SellerApplicationService {
       const operationId = randomUUID();
       const activationAggregate = this.toDomain(current); activationAggregate.startActivation();
       current.status = activationAggregate.getStatus();
+      current.statusChangedAt = new Date();
       this.audit(current, 'ACTIVATION_STARTED', userId, { operationId, channel: proof.channel });
       await current.save();
       const promoted = await this.userService.promoteUser(
@@ -1998,6 +2012,7 @@ export class SellerApplicationService {
       });
       const completedAggregate = this.toDomain(current); completedAggregate.completeActivation();
       current.status = completedAggregate.getStatus();
+      current.statusChangedAt = new Date();
       current.activatedAt = completedAggregate.toPrimitives().activatedAt;
       this.audit(current, 'ACTIVATION_COMPLETED', userId, { operationId });
       await current.save();
@@ -2041,6 +2056,7 @@ export class SellerApplicationService {
     }
     const aggregate = this.toDomain(app); aggregate.declineActivation();
     app.status = aggregate.getStatus();
+    app.statusChangedAt = new Date();
     this.audit(app, 'ACTIVATION_DECLINED', userId);
     await app.save();
     return { status: app.status };

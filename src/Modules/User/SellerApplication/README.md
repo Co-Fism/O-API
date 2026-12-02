@@ -1,41 +1,21 @@
-# Seller Application Private Documents
+# Seller Application
 
-Seller identity documents are stored separately from MongoDB and are never written under the public uploads directory.
+A three-stage workflow for promoting an authenticated USER/CUSTOMER into SELLER.
 
-## Storage security
+1. Applicant: draft, private documents, contact OTP, submit.
+2. Admin/Developer: review, request changes, approve, reject.
+3. Applicant: authenticated session, step-up OTP, create credentials, activate within 15 days.
 
-- AES-256-GCM authenticated encryption is applied before writing each file.
-- Random UUID storage keys are used; original filenames are metadata only.
-- Files are written with owner-only permissions (directory 0700, files 0600).
-- The storage directory is rejected if it resolves inside `public/`.
-- Download routes require an authenticated applicant or an ADMIN/DEVELOPER reviewer.
-- Responses use `Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`.
-- Uploads are limited to one file, 10 MiB, and PDF/JPEG/PNG/WebP. MIME type and file signature are both checked.
-- The applicant may remove uploaded files while the application is a draft, awaiting contact verification, or returned for changes.
-- When an application is rejected, its document references are removed and encrypted files are deleted.
+The applicant remains USER/CUSTOMER until activation completes. Rejected, declined, or expired applications do not promote the account.
 
-## Required environment
+## Domain model
+- Domain/Entities/SellerApplication.entity.ts is the aggregate root and lifecycle state machine.
+- Domain/ValueObjects validates profile snapshots, private-document references, and review decisions.
+- Domain/Enums owns lifecycle and actor types.
+- Domain/Events describes creation, submission, decisions, and activation.
+- Domain/Exceptions extends the shared DomainException.
 
-Set a stable, secret 32-byte key (64 hex characters):
+MongoDB schema is persistence-only; HTTP DTOs are transport contracts, not domain models.
 
-```bash
-openssl rand -hex 32
-```
-
-Configure:
-
-```env
-PRIVATE_SELLER_DOCUMENT_KEY=<64-hex-character-secret>
-PRIVATE_SELLER_DOCUMENT_DIR=/var/lib/o-api/private/seller-applications
-```
-
-Use a persistent private volume in Docker/production. All API replicas that serve these routes must use the same key and shared storage volume. Back up the key separately from the encrypted files; losing it makes documents unrecoverable. Never commit the real key.
-
-## API
-
-- `POST /users/me/seller-applications/:applicationId/documents` — multipart field `file`
-- `GET /users/me/seller-applications/:applicationId/documents/:documentId` — applicant download
-- `DELETE /users/me/seller-applications/:applicationId/documents/:documentId` — applicant removal
-- `GET /users/admin/seller-applications/:applicationId/documents/:documentId` — ADMIN/DEVELOPER download for review
-
-Support conversation endpoints and message persistence have been removed for now. Application decisions and audit history remain.
+## Documents and security
+Documents use AES-256-GCM and private storage outside public/. Configure PRIVATE_SELLER_DOCUMENT_KEY as 64 hex characters and PRIVATE_SELLER_DOCUMENT_DIR as a persistent private volume. Virus/malware scanning is not implemented and must be added before production document intake. Notification delivery is not backed by a transactional outbox yet. MongoDB/Redis promotion and token revocation require operational reconciliation for crash recovery.

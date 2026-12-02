@@ -18,7 +18,7 @@ export class MasterProductRepository implements IMasterProductRepository {
     ) {}
 
     async findById(id: string): Promise<MasterProduct | null> {
-        if (!/^[a-f\\d]{24}$/i.test(id)) return null;
+        if (!/^[a-f\d]{24}$/i.test(id)) return null;
         const document = await this.model.findById(id).exec();
         return document ? MasterProductMapper.toDomain(document as MasterProductDocument) : null;
     }

@@ -1748,22 +1748,26 @@ export class SellerApplicationService {
     await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_APPLICATION_DETAIL);
     const safeLimit = Math.min(500, Math.max(1, Number(limit) || 200));
     const safeOffset = Math.max(0, Number(offset) || 0);
-    const [accessHistory, accessHistoryTotal] = await Promise.all([
+    const [accessHistory, accessHistoryTotal, lifecycleAudit] = await Promise.all([
       this.accessAuditModel.find({ applicationId: app.id }).sort({ occurredAt: -1 }).skip(safeOffset).limit(safeLimit).lean(),
       this.accessAuditModel.countDocuments({ applicationId: app.id }),
+      this.lifecycleAudit.listByApplication(app.id, safeLimit, safeOffset),
     ]);
     const auditEvents = app.audit ?? [];
     return {
       applicationId: app.id,
       totalEvents: auditEvents.length,
       eventsTruncated: safeOffset + safeLimit < auditEvents.length,
-      nextOffset: safeOffset + safeLimit < auditEvents.length || safeOffset + safeLimit < accessHistoryTotal ? safeOffset + safeLimit : null,
+      nextOffset: safeOffset + safeLimit < auditEvents.length || safeOffset + safeLimit < accessHistoryTotal || safeOffset + safeLimit < lifecycleAudit.total ? safeOffset + safeLimit : null,
       events: auditEvents.slice(Math.max(0, auditEvents.length - safeOffset - safeLimit), Math.max(0, auditEvents.length - safeOffset)).reverse().map((event: any) => ({
         action: event.action,
         actorId: event.actorId,
         at: event.at,
         details: this.sanitizeAuditDetails(event.details ?? {}),
       })),
+      lifecycleAuditTotal: lifecycleAudit.total,
+      lifecycleAuditTruncated: safeOffset + lifecycleAudit.events.length < lifecycleAudit.total,
+      lifecycleAudit: lifecycleAudit.events,
       sensitiveAccessTotal: accessHistoryTotal,
       sensitiveAccessTruncated: safeOffset + accessHistory.length < accessHistoryTotal,
       sensitiveAccess: accessHistory,

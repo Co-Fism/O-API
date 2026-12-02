@@ -4,9 +4,9 @@ import { IsBoolean, IsIn, IsObject, IsOptional, IsString, IsUUID, MaxLength, Min
 export class SaveSellerApplicationDto {
   @ApiPropertyOptional({
     type: 'object',
-    description: 'Snapshot اطلاعات متقاضی و غرفه. فیلدها به‌صورت تدریجی قابل ارسال‌اند؛ ساختار جزئیات وابسته به سیاست فرم احراز هویت است.',
+    description: 'پروفایل تایپ‌شده؛ فیلدهای مجاز: businessType، legalName، storefrontName، province، nationalId، registrationNumber، representativeName، representativeNationalId، city، address، taxNumber و licenseNumber. فیلدها می‌توانند در چند مرحله ارسال شوند.',
     example: { legalName: 'شرکت نمونه', nationalId: '0123456789', storefrontName: 'فروشگاه نمونه', businessType: 'REGISTERED_COMPANY', registrationNumber: '12345', representativeName: 'مدیر نمونه', representativeNationalId: '0123456789', province: 'تهران' },
-    additionalProperties: true,
+    additionalProperties: false,
   })
   @IsOptional()
   @IsObject()

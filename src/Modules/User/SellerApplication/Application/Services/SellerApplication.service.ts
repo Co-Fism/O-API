@@ -945,6 +945,9 @@ export class SellerApplicationService {
             nextAttemptAt: now,
             createdAt: now,
           }));
+        const hasPendingCleanup = cleanupItems.length > 0 || (app.documentCleanupOutbox ?? []).some((item: any) =>
+          ['PENDING', 'PROCESSING', 'FAILED'].includes(item.status),
+        );
         const queued = await this.model.findOneAndUpdate(
           {
             _id: app._id,
@@ -971,7 +974,7 @@ export class SellerApplicationService {
           { new: true },
         );
         if (!queued) throw new ConflictException('The draft changed while it was being deleted. Please retry.');
-        if (cleanupItems.length) {
+        if (hasPendingCleanup) {
           return { applicationId: app.id, status: 'DRAFT_DELETION_PENDING', deleted: false, documentCleanupPending: true };
         }
         await this.accessAuditModel.deleteMany({ applicationId: app.id });

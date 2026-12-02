@@ -218,7 +218,12 @@ before(async () => {
   })(SellerApplicationE2EModule);
 
   console.error('[SELLER_E2E] isolated module graph assembled');
-  app = await NestFactory.create(SellerApplicationE2EModule, { logger: false });
+  try {
+    app = await NestFactory.create(SellerApplicationE2EModule, { logger: ['error', 'warn'] });
+  } catch (error) {
+    console.error('[SELLER_E2E] NestFactory.create failed', error);
+    throw error;
+  }
   console.error('[SELLER_E2E] Nest container created');
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
   try {

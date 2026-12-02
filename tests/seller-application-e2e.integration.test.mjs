@@ -459,8 +459,6 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   });
   assert.equal(crossOwnerDelete.status, 404, 'another applicant must not delete a private document');
 
-  const privilegedDownload = await request('/users/admin/seller-applications/' + applicationId + '/documents/' + identityFrontId, { token: adminToken });
-  assert.equal(privilegedDownload.status, 200, 'authorized reviewer must be able to access the private document');
 
   clamavMode = 'infected';
   const infectedUpload = await uploadPdf(applicantToken, applicationId, 'IDENTITY_BACK', 'infected.pdf');
@@ -535,6 +533,9 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
     token: adminToken,
   });
   await expectStatus(assign, 201);
+
+  const adminDownload = await request('/users/admin/seller-applications/' + applicationId + '/documents/' + identityFrontId, { token: adminToken });
+  assert.equal(adminDownload.status, 200, 'assigned privileged reviewer must be able to access a submitted private document');
 
   for (const documentId of [identityFrontId, identityBackId]) {
     const review = await request('/users/admin/seller-applications/' + applicationId + '/documents/' + documentId + '/review', {

@@ -7,6 +7,7 @@ import {
   HttpException,
   HttpStatus,
   NotFoundException,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -1743,11 +1744,11 @@ export class SellerApplicationService {
           } catch (error) {
             if (error instanceof BadRequestException) {
               reason = 'MALWARE_DETECTED';
-            } else if (error instanceof NotFoundException || error instanceof ConflictException) {
-              reason = 'PRIVATE_STORAGE_READ_FAILED';
-            } else {
+            } else if (error instanceof ServiceUnavailableException) {
               // Scanner outage/timeout is not a clean verdict; keep quarantine.
               continue;
+            } else {
+              reason = 'PRIVATE_STORAGE_READ_FAILED';
             }
             const storageKey = document.storageKey;
             document.reviewStatus = SellerDocumentReviewStatus.SCAN_FAILED;

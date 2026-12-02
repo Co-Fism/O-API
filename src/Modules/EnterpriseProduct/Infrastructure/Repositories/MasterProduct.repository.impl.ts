@@ -41,12 +41,15 @@ export class MasterProductRepository implements IMasterProductRepository {
         }
         if (query.q?.trim()) filter.$text = { $search: query.q.trim() };
 
-        const sortField = query.sortBy ?? 'createdAt';
+        const sortField = query.sortBy === 'relevance' && query.q?.trim() ? 'relevance' : (query.sortBy === 'relevance' ? 'createdAt' : query.sortBy ?? 'createdAt');
         const sortDirection = query.sortOrder === 'asc' ? 1 : -1;
+        const sort = sortField === 'relevance'
+            ? { score: { $meta: 'textScore' as const }, _id: -1 as const }
+            : { [sortField]: sortDirection, _id: sortDirection };
         const skip = (query.page - 1) * query.limit;
         const [documents, total] = await Promise.all([
             this.model.find(filter)
-                .sort({ [sortField]: sortDirection, _id: sortDirection })
+                .sort(sort)
                 .skip(skip)
                 .limit(query.limit)
                 .exec(),

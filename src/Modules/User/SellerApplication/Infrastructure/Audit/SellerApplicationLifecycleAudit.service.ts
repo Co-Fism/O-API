@@ -95,4 +95,55 @@ export class SellerApplicationLifecycleAuditService {
       return false;
     }
   }
+
+  async listByApplication(applicationId: string, requestedLimit = 200, requestedOffset = 0): Promise<{
+    events: Array<{
+      eventId: string;
+      occurredAt: Date;
+      operation: string;
+      applicationId: string | null;
+      documentId: string | null;
+      actorId: string | null;
+      actorRole: string | null;
+      method: string;
+      route: string;
+      outcome: SellerApplicationLifecycleAuditEvent['outcome'];
+      statusCode: number;
+      durationMs: number;
+      correlationId: string;
+      integrityValid: boolean;
+    }>;
+    total: number;
+  }> {
+    const limit = Math.min(500, Math.max(1, Math.trunc(requestedLimit) || 200));
+    const offset = Math.max(0, Math.trunc(requestedOffset) || 0);
+    const filter = { applicationId };
+    const [records, total] = await Promise.all([
+      this.model.find(filter).sort({ occurredAt: -1, eventId: -1 }).skip(offset).limit(limit).lean(),
+      this.model.countDocuments(filter),
+    ]);
+
+    return {
+      total,
+      events: records.map((record) => {
+        const auditRecord = record as unknown as SellerApplicationLifecycleAuditRecord;
+        return {
+          eventId: auditRecord.eventId,
+          occurredAt: auditRecord.occurredAt,
+          operation: auditRecord.operation,
+          applicationId: auditRecord.applicationId ?? null,
+          documentId: auditRecord.documentId ?? null,
+          actorId: auditRecord.actorId ?? null,
+          actorRole: auditRecord.actorRole ?? null,
+          method: auditRecord.method,
+          route: auditRecord.route,
+          outcome: auditRecord.outcome,
+          statusCode: auditRecord.statusCode,
+          durationMs: auditRecord.durationMs,
+          correlationId: auditRecord.correlationId,
+          integrityValid: this.verifyIntegrity(auditRecord),
+        };
+      }),
+    };
+  }
 }

@@ -18,12 +18,10 @@ export class SellerApplicationLifecycleAuditMiddleware implements NestMiddleware
 
   use(request: AuthenticatedRequest, response: Response, next: NextFunction): void {
     const startedAt = process.hrtime.bigint();
-    const correlationHeader = request.headers['x-request-id'];
-    const correlationId = typeof correlationHeader === 'string' && /^[a-zA-Z0-9._:-]{1,100}$/.test(correlationHeader)
-      ? correlationHeader
-      : typeof request.id === 'string' && request.id.length <= 100
-        ? request.id
-        : randomUUID();
+    // Never trust a client-supplied correlation header; Pino's request id is server-generated.
+    const correlationId = typeof request.id === 'string' && request.id.length <= 100
+      ? request.id
+      : randomUUID();
     let recorded = false;
 
     const record = (aborted: boolean): void => {

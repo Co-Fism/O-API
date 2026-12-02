@@ -22,6 +22,7 @@ import { IUserRepository } from '../../../Domain/Repositories/User.repository.in
 import { UserId } from '../../../Domain/ValueObjects/UserId.vo.js';
 import { UserRole } from '../../../Domain/Enums/Role.enum.js';
 import { AdminLevel } from '../../../Domain/Enums/AdminLevel.enum.js';
+import { UserStatus } from '../../../Domain/Enums/Status.enum.js';
 import { NotificationService } from '../../../../Notification/Application/Services/Notification.service.js';
 import { SellerApplicationSchema, SellerApplicationDocument, SellerApplicationNotificationOutboxItem, SellerApplicationDocumentCleanupItem } from '../../Infrastructure/Schemas/SellerApplication.schema.js';
 import { SellerApplicationStatus } from '../../Domain/Enums/SellerApplicationStatus.enum.js';
@@ -1313,6 +1314,24 @@ export class SellerApplicationService {
     return { ...this.publicView(updated), audit: updated.audit };
   }
 
+  async eligibleReviewers(actorId: string) {
+    await this.assertReviewer(actorId);
+    const reviewers = await this.userModel.find({
+      status: UserStatus.ACTIVE,
+      $or: [
+        { role: UserRole.DEVELOPER },
+        { role: UserRole.ADMIN, adminLevel: { $in: [AdminLevel.HIGH_ACCESS, AdminLevel.OWNER] } },
+      ],
+    }).select({ fullName: 1, username: 1, role: 1, adminLevel: 1 }).sort({ fullName: 1 }).lean();
+    return reviewers.map((reviewer: any) => ({
+      reviewerId: String(reviewer._id),
+      fullName: reviewer.fullName,
+      username: reviewer.username ?? null,
+      role: reviewer.role,
+      adminLevel: reviewer.adminLevel ?? null,
+    }));
+  }
+
   async reviewQueue(actorId: string, filters: {
     status?: SellerApplicationStatus;
     reviewerId?: string;
@@ -1418,10 +1437,14 @@ export class SellerApplicationService {
       } },
       { $sort: { reviewed: -1, assigned: -1, _id: 1 } },
     ]);
+    const reviewerIds = rows.map((row: any) => row._id);
+    const reviewerUsers = await this.userModel.find({ _id: { $in: reviewerIds } }).select({ fullName: 1, username: 1, role: 1, adminLevel: 1 }).lean();
+    const reviewerById = new Map(reviewerUsers.map((reviewer: any) => [String(reviewer._id), reviewer]));
     return {
       from: start, to: end,
       items: rows.map((row: any) => ({
         reviewerId: row._id,
+        reviewer: reviewerById.has(row._id) ? { fullName: (reviewerById.get(row._id) as any).fullName, username: (reviewerById.get(row._id) as any).username ?? null, role: (reviewerById.get(row._id) as any).role, adminLevel: (reviewerById.get(row._id) as any).adminLevel ?? null } : null,
         assigned: row.assigned,
         reviewed: row.reviewed,
         approved: row.approved,

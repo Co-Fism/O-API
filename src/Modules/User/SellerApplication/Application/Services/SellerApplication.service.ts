@@ -5,6 +5,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  TooManyRequestsException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -406,6 +407,17 @@ export class SellerApplicationService {
     ) {
       throw new BadRequestException('No verified contact method is available for the selected channel.');
     }
+    const rateLimitKey = 'seller-application:contact-otp:rate:' + userId;
+    const requestCount = await this.redis.incr(rateLimitKey);
+    if (requestCount === 1) {
+      await this.redis.expire(rateLimitKey, 60);
+    }
+    if (requestCount > 3) {
+      throw new TooManyRequestsException(
+        'Too many seller application verification requests. Try again later.',
+      );
+    }
+
     const requestId = randomUUID();
     const code = randomInt(100000, 1000000).toString();
     const key = 'seller-application:otp:' + requestId;

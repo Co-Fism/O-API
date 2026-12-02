@@ -15,20 +15,48 @@ export enum SellerDocumentReviewStatus {
   PENDING_SCAN = 'PENDING_SCAN', PENDING_REVIEW = 'PENDING_REVIEW',
   APPROVED = 'APPROVED', REJECTED = 'REJECTED', SCAN_FAILED = 'SCAN_FAILED',
 }
-export interface SellerApplicationProfile {
-  businessType: SellerBusinessType;
+export interface SellerApplicationProfileBase {
   legalName: string;
   storefrontName: string;
   province: string;
-  nationalId?: string;
-  registrationNumber?: string;
-  representativeName?: string;
-  representativeNationalId?: string;
   city?: string;
   address?: string;
   taxNumber?: string;
-  licenseNumber?: string;
 }
+
+export type SellerApplicationProfile =
+  | (SellerApplicationProfileBase & {
+      businessType: SellerBusinessType.INDIVIDUAL;
+      nationalId: string;
+      registrationNumber?: never;
+      representativeName?: never;
+      representativeNationalId?: never;
+      licenseNumber?: never;
+    })
+  | (SellerApplicationProfileBase & {
+      businessType: SellerBusinessType.SOLE_PROPRIETOR;
+      nationalId: string;
+      licenseNumber?: string;
+      registrationNumber?: never;
+      representativeName?: never;
+      representativeNationalId?: never;
+    })
+  | (SellerApplicationProfileBase & {
+      businessType: SellerBusinessType.REGISTERED_COMPANY;
+      registrationNumber: string;
+      representativeName: string;
+      representativeNationalId: string;
+      nationalId?: string;
+      licenseNumber?: never;
+    })
+  | (SellerApplicationProfileBase & {
+      businessType: SellerBusinessType.OTHER_LEGAL_ENTITY;
+      registrationNumber: string;
+      representativeName: string;
+      representativeNationalId: string;
+      nationalId?: string;
+      licenseNumber?: never;
+    });
 const PROFILE_FIELDS = new Set([
   'businessType','legalName','storefrontName','province','nationalId','registrationNumber',
   'representativeName','representativeNationalId','city','address','taxNumber','licenseNumber',

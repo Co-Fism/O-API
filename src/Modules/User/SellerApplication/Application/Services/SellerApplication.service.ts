@@ -41,9 +41,9 @@ const TERMINAL = [
 const OTP_TTL = 300;
 function sanitizeDecisionReason(value: string): string {
   return value
-    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi, '[redacted-email]')
-    .replace(/\\b\\d{10}\\b/g, '[redacted-id]')
-    .replace(/\\+?\\d[\\d\\s().-]{7,}\\d/g, '[redacted-number]')
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted-email]')
+    .replace(/\b\d{10}\b/g, '[redacted-id]')
+    .replace(/\+?\d[\d\s().-]{7,}\d/g, '[redacted-number]')
     .slice(0, 1000);
 }
 
@@ -943,8 +943,6 @@ export class SellerApplicationService {
           verifiedChannel: null,
           verifiedContact: null,
           reviewOwnerId: null,
-        },
-        $set: {
           audit: [
             {
               action: 'REJECTED',

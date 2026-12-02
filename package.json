@@ -19,7 +19,8 @@
     "test:api-load": "node --test tests/api-load-test.test.mjs",
     "test:enterprise-product": "tsx --test tests/enterprise-product-master-product.test.mjs",
     "test:seller-application": "tsx --test tests/seller-application-domain.test.mjs",
-    "migrate:user-optional-indexes": "node scripts/migrate-user-optional-unique-indexes.mjs"
+    "migrate:user-optional-indexes": "node scripts/migrate-user-optional-unique-indexes.mjs",
+    "migrate:seller-application-unique-applicant": "node scripts/migrate-seller-application-unique-applicant.mjs"
   },
   "dependencies": {
     "@mirad-work/sms-core": "^0.5.1",

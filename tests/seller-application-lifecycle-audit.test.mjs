@@ -149,3 +149,52 @@ test('business lifecycle mutation fails closed when the dedicated audit sink is 
   assert.equal(application.audit.length, 1, 'in-memory intent is prepared but must not be persisted by the caller');
   assert.equal(application.lastActivityAt, undefined, 'failed audit must not advance retention activity');
 });
+
+
+test('JWT signing secret is never accepted as a substitute for the dedicated audit key', async () => {
+  const previousAuditKey = process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY;
+  const previousJwtSecret = process.env.JWT_SECRET;
+  delete process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY;
+  process.env.JWT_SECRET = SECRET;
+  const audit = new SellerApplicationLifecycleAuditService({ create: async () => undefined });
+  try {
+    await assert.rejects(() => audit.record({
+      operation: 'test',
+      method: 'POST',
+      route: '/test',
+      outcome: 'ATTEMPTED',
+      statusCode: 102,
+      durationMs: 0,
+      correlationId: 'test',
+    }), /integrity key is not configured/);
+  } finally {
+    if (previousAuditKey === undefined) delete process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY;
+    else process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY = previousAuditKey;
+    if (previousJwtSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = previousJwtSecret;
+  }
+});
+
+test('unmatched URL paths are normalized and never persist attacker-controlled path fragments', async () => {
+  const events = [];
+  const middleware = new SellerApplicationLifecycleAuditMiddleware({
+    record: async event => { events.push(event); },
+  });
+  const response = new EventEmitter();
+  response.statusCode = 404;
+  response.writableFinished = false;
+  const request = {
+    method: 'GET',
+    path: '/users/me/seller-applications/private@example.test/secret-fragment',
+    params: {},
+    user: undefined,
+  };
+  middleware.use(request, response, () => undefined);
+  response.emit('finish');
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(events.length, 1);
+  assert.equal(events[0].route, '/unmatched');
+  assert.equal(JSON.stringify(events).includes('private@example.test'), false);
+  assert.equal(JSON.stringify(events).includes('secret-fragment'), false);
+});

@@ -86,3 +86,65 @@ test('only the assigned reviewer or a developer override can act on IN_REVIEW', 
   service.assertReviewer = async () => ({ getRole: () => ({ getValue: () => 'DEVELOPER' }) });
   await service.assertReviewOwnership('developer-1', { status: 'IN_REVIEW', reviewOwnerId: 'reviewer-1' });
 });
+
+
+test('review assignment audit attributes the action and the workload owner separately', async () => {
+  const service = serviceWithoutDependencies();
+  const applicationId = '64b000000000000000000001';
+  const reviewerId = '64b000000000000000000002';
+  const assignerId = '64b000000000000000000003';
+  let update;
+  service.assertReviewer = async () => ({ getRole: () => ({ getValue: () => 'ADMIN' }) });
+  service.userModel = { exists: async () => true };
+  service.model = {
+    findById: async () => ({
+      status: 'PENDING_REVIEW',
+      __v: 7,
+      reviewOwnerId: null,
+    }),
+    findOneAndUpdate: async (_filter, updateDoc) => {
+      update = updateDoc;
+      return {
+        audit: [],
+        toObject: () => ({ audit: [], _id: applicationId, status: 'IN_REVIEW' }),
+      };
+    },
+  };
+
+  await service.assignReview(assignerId, applicationId, reviewerId);
+
+  const event = update.$push.audit;
+  assert.equal(event.actorId, assignerId);
+  assert.equal(event.details.assignedBy, assignerId);
+  assert.equal(event.details.reviewerId, reviewerId);
+  assert.equal(event.details.assignedReviewerId, reviewerId);
+});
+
+test('reviewer performance pipeline attributes assignment workload to the assigned reviewer', async () => {
+  const service = serviceWithoutDependencies();
+  let pipeline;
+  service.assertReviewer = async () => ({});
+  service.model = {
+    aggregate: async (value) => { pipeline = value; return []; },
+  };
+  service.userModel = {
+    find: () => ({ select: () => ({ lean: async () => [] }) }),
+  };
+
+  await service.reviewerPerformance('64b000000000000000000003');
+
+  const addFields = pipeline.find((stage) => stage.$addFields)?.$addFields;
+  assert.ok(addFields);
+  assert.deepEqual(
+    addFields.performanceReviewerId.$cond[0],
+    { $in: ['$audit.action', ['REVIEW_ASSIGNED', 'REVIEW_REASSIGNED']] },
+  );
+  assert.equal(
+    addFields.performanceReviewerId.$cond[2],
+    '$audit.actorId',
+  );
+  assert.deepEqual(
+    addFields.performanceReviewerId.$cond[1],
+    { $ifNull: ['$audit.details.assignedReviewerId', { $ifNull: ['$audit.details.reviewerId', '$audit.actorId'] }] },
+  );
+});

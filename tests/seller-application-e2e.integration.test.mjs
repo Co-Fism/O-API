@@ -53,6 +53,7 @@ let adminId;
 let adminToken;
 let standardAdminToken;
 let RedisCapacityLimiterClass;
+let UploadAdmissionGuardClass;
 let capturedOtpCodes = [];
 let notificationProvider;
 let wrappedSendEmail;
@@ -420,7 +421,7 @@ async function setup() {
   process.env.CLAMAV_HOST = '127.0.0.1';
   process.env.CLAMAV_PORT = String(clamavPort);
 
-  const [{ AppModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }] = await Promise.all([
+  const [{ AppModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }] = await Promise.all([
     import('../dist/app.module.js'),
     import('../dist/Modules/User/Infrastructure/Schemas/User.schema.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplication.schema.js'),
@@ -428,11 +429,13 @@ async function setup() {
     import('../dist/Modules/Notification/Application/Services/Notification.service.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleAudit.service.js'),
     import('../dist/Shared/Redis/RedisCapacityLimiter.service.js'),
+    import('../dist/Shared/Guards/UploadAdmission.guard.js'),
     import('../dist/Shared/Filters/SentryException.filter.js'),
     import('../dist/Shared/Filters/DomainException.filter.js'),
     import('../dist/Shared/Monitoring/StructuredLog.service.js'),
   ]);
   RedisCapacityLimiterClass = RedisCapacityLimiter;
+  UploadAdmissionGuardClass = UploadAdmissionGuard;
 
   console.error('[SELLER_E2E] full application module graph imported');
   try {
@@ -823,7 +826,9 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   // Route only the upload-admission client through a dedicated TCP proxy.
   // Dropping that proxy's sockets simulates a real network outage without
   // disconnecting the shared authentication Redis client.
-  const capacityLimiter = app.get(RedisCapacityLimiterClass);
+  const uploadAdmissionGuard = app.get(UploadAdmissionGuardClass);
+  const capacityLimiter = uploadAdmissionGuard.capacity;
+  assert.equal(capacityLimiter, app.get(RedisCapacityLimiterClass), 'HTTP upload guard must use the registered shared capacity limiter instance');
   const originalCapacityRedis = capacityLimiter.redis;
   const redisProxyPort = await startRedisProxy(redisUrl);
   const isolatedCapacityRedis = new Redis(redisProxyPort, '127.0.0.1', {

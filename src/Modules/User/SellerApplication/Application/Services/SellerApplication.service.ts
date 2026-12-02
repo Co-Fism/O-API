@@ -40,10 +40,10 @@ import { SELLER_DOCUMENT_MALWARE_SCANNER } from '../Ports/SellerDocumentMalwareS
 import type { SellerDocumentMalwareScannerPort } from '../Ports/SellerDocumentMalwareScanner.port.js';
 import { SellerDocumentAccessAuditSchema, SellerDocumentAccessOperation, SellerDocumentAccessOutcome } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
 import { RedisCapacityLimiter, type RedisCapacityLease } from '../../../../../Shared/Redis/RedisCapacityLimiter.service.js';
+import type { SellerDocumentAccessAuditDocument } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
 
 // Keep libvips from creating a large per-process worker pool under upload load.
 sharp.concurrency(1);
-import type { SellerDocumentAccessAuditDocument } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
 
 const TERMINAL = [
   SellerApplicationStatus.REJECTED,
@@ -346,30 +346,6 @@ export class SellerApplicationService {
       return await this.performUploadDocument(userId, applicationId, file, documentKind, lease);
     } finally {
       await lease.release();
-    }
-  }
-
-  async uploadDocument(userId: string, applicationId: string, file: Express.Multer.File, documentKind: SellerDocumentKind) {
-    // Authorize ownership before touching a shared application-scoped lock.
-    // Otherwise an authenticated user could briefly contend for another
-    // applicant's lock using a guessed applicationId (cross-tenant DoS).
-    await this.getApplicant(userId);
-    await this.getOwned(applicationId, userId);
-    const lockKey = 'seller-application:mutation:' + applicationId;
-    const lockToken = randomUUID();
-    const acquired = await this.redis.set(lockKey, lockToken, 'EX', 120, 'NX');
-    if (acquired !== 'OK') {
-      throw new ConflictException('Another application document operation is in progress.');
-    }
-    try {
-      return await this.performUploadDocument(userId, applicationId, file, documentKind);
-    } finally {
-      await this.redis.eval(
-        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
-        1,
-        lockKey,
-        lockToken,
-      );
     }
   }
 

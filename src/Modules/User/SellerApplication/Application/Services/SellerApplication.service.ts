@@ -72,6 +72,7 @@ export class SellerApplicationService {
     private readonly jwt: JwtService,
     private readonly notifications: NotificationService,
     private readonly documentStorage: PrivateSellerDocumentStorage,
+    private readonly malwareScanner: SellerDocumentMalwareScanner,
   ) {}
 
   private async getApplicant(userId: string) {
@@ -307,7 +308,11 @@ export class SellerApplicationService {
     if (normalized.buffer.length > 10 * 1024 * 1024) {
       throw new BadRequestException('Processed document exceeds the 10 MB storage limit.');
     }
-    // Scan the normalized bytes before they enter private storage or become downloadable.\n    const scan = await this.malwareScanner.scan(normalized.buffer);\n    const isImageUpload = normalized.mimeType.startsWith('image/');
+    // Scan the normalized bytes before they enter private storage or become downloadable.\n    const scan = await this.malwareScanner.scan(normalized.buffer);\n    if (!Object.values(SellerDocumentKind).includes(documentKind)) {
+      throw new BadRequestException('A valid documentKind is required.');
+    }
+    const scan = await this.malwareScanner.scan(normalized.buffer);
+    const isImageUpload = normalized.mimeType.startsWith('image/');
     const contentHash = isImageUpload
       ? createHash('sha256').update(normalized.buffer).digest('hex')
       : null;
@@ -336,6 +341,10 @@ export class SellerApplicationService {
       size: normalized.buffer.length,
       uploadedAt: new Date(),
       ...(contentHash ? { contentHash } : {}),
+      documentKind,
+      reviewStatus: SellerDocumentReviewStatus.PENDING_REVIEW,
+      scanEngine: scan.engine,
+      scannedAt: new Date(),
     };
     const previousStorageKey = duplicate?.storageKey;
     if (duplicate) {
@@ -371,6 +380,9 @@ export class SellerApplicationService {
       replacedDuplicate: Boolean(duplicate),
       imageCount: app.documentRefs.filter((item: any) => item.mimeType?.startsWith('image/')).length,
       imageLimit: 5,
+      scanStatus: 'CLEAN',
+      reviewStatus: document.reviewStatus,
+      documentKind: document.documentKind,
     };
   }
 
@@ -381,16 +393,19 @@ export class SellerApplicationService {
     ) {
       throw new NotFoundException('Document not found.');
     }
-    return {
-      buffer: await this.documentStorage.get(document.storageKey),
-      originalName: document.originalName,
-      mimeType: document.mimeType,
-    };
+    if (document.reviewStatus === SellerDocumentReviewStatus.PENDING_SCAN || document.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED) {
+      throw new ConflictException('Document is quarantined or has not completed malware scanning.');
+    }
+    const buffer = await this.documentStorage.get(document.storageKey);
+    app.sensitiveAccessAudit.push({ actorId, operation, documentId, outcome: 'SUCCESS', at: new Date() });
+    if (app.sensitiveAccessAudit.length > 1000) app.sensitiveAccessAudit.splice(0, app.sensitiveAccessAudit.length - 1000);
+    await app.save();
+    return { buffer, originalName: document.originalName, mimeType: document.mimeType };
   }
 
   async getApplicantDocument(userId: string, applicationId: string, documentId: string) {
     const app = await this.getOwned(applicationId, userId);
-    return this.readDocument(app, documentId);
+    return this.readDocument(app, documentId, userId, 'APPLICANT_DOWNLOAD');
   }
 
   async getAdminDocument(actorId: string, applicationId: string, documentId: string) {
@@ -399,7 +414,44 @@ export class SellerApplicationService {
     if (!app || (app.status === SellerApplicationStatus.DRAFT && reviewer.getRole().getValue() !== UserRole.DEVELOPER)) {
       throw new NotFoundException('Seller application not found.');
     }
-    return this.readDocument(app, documentId);
+    return this.readDocument(app, documentId, actorId, 'ADMIN_DOWNLOAD');
+  }
+
+  async getVerificationRequirements(userId: string, applicationId: string) {
+    const app = await this.getOwned(applicationId, userId);
+    let required: SellerDocumentKind[] = [];
+    if (app.profile?.businessType && Object.values(SellerBusinessType).includes(app.profile.businessType as SellerBusinessType)) {
+      required = requiredSellerDocuments(app.profile);
+    }
+    return {
+      businessType: app.profile?.businessType ?? null,
+      requiredDocuments: required,
+      documents: (app.documentRefs ?? []).map((doc: any) => ({
+        id: doc.id,
+        documentKind: doc.documentKind ?? null,
+        reviewStatus: doc.reviewStatus ?? SellerDocumentReviewStatus.PENDING_SCAN,
+        scannedAt: doc.scannedAt ?? null,
+        reviewReason: doc.reviewReason ?? null,
+      })),
+    };
+  }
+
+  async reviewDocument(actorId: string, applicationId: string, documentId: string, decision: 'APPROVED' | 'REJECTED', reason?: string) {
+    await this.assertReviewer(actorId);
+    if (!['APPROVED', 'REJECTED'].includes(decision)) throw new BadRequestException('Invalid document review decision.');
+    const app = await this.model.findById(applicationId);
+    if (!app) throw new NotFoundException('Seller application not found.');
+    const document = app.documentRefs.find((item: any) => item.id === documentId) as any;
+    if (!document) throw new NotFoundException('Document not found.');
+    if (document.reviewStatus !== SellerDocumentReviewStatus.PENDING_REVIEW) throw new ConflictException('Document is not awaiting review.');
+    if (decision === 'REJECTED' && !reason?.trim()) throw new BadRequestException('A rejection reason is required.');
+    document.reviewStatus = decision === 'APPROVED' ? SellerDocumentReviewStatus.APPROVED : SellerDocumentReviewStatus.REJECTED;
+    document.reviewReason = reason?.trim().slice(0, 1000) ?? null;
+    document.reviewedBy = actorId;
+    document.reviewedAt = new Date();
+    this.audit(app, 'DOCUMENT_REVIEWED', actorId, { documentId, decision });
+    await app.save();
+    return { documentId, reviewStatus: document.reviewStatus };
   }
 
   async deleteApplicantDocument(userId: string, applicationId: string, documentId: string) {
@@ -582,18 +634,29 @@ export class SellerApplicationService {
     ) {
       throw new ConflictException('Application cannot be submitted in its current state.');
     }
-    if (!app.profile || Object.keys(app.profile).length === 0) {
-      throw new BadRequestException('Complete at least the required application profile before submission.');
+    let requiredDocuments: SellerDocumentKind[];
+    try {
+      validateSellerApplicationProfile(app.profile);
+      requiredDocuments = requiredSellerDocuments(app.profile);
+    } catch (error) {
+      throw new BadRequestException(error instanceof Error ? error.message : 'Application profile is incomplete.');
     }
-    if (!Array.isArray(app.documentRefs) || app.documentRefs.length === 0) {
-      throw new BadRequestException('Upload at least one required document before final submission.');
+    const cleanDocuments = (app.documentRefs ?? []).filter((doc: any) =>
+      doc.scannedAt && doc.reviewStatus !== SellerDocumentReviewStatus.SCAN_FAILED,
+    );
+    const missingDocuments = requiredDocuments.filter(kind =>
+      !cleanDocuments.some((doc: any) => doc.documentKind === kind && doc.reviewStatus !== SellerDocumentReviewStatus.REJECTED),
+    );
+    if (missingDocuments.length) {
+      throw new BadRequestException({ message: 'Required documents are missing or have not passed malware scanning.', missingDocuments });
     }
     // Profile and required documents are validated before the one-time OTP is consumed.
     const proof = await this.consumeOtp(userId, applicationId, requestId, code);
     const aggregate = this.toDomain(app);
     aggregate.verifyContact(proof.channel, proof.target);
     aggregate.submitForReview();
-    app.businessType = app.profile.businessType as SellerBusinessType;\n    app.verifiedChannel = proof.channel;
+    app.businessType = app.profile.businessType as SellerBusinessType;\n    app.businessType = app.profile.businessType as SellerBusinessType;
+    app.verifiedChannel = proof.channel;
     app.verifiedContact = proof.target;
     app.decisionActorId = null;
     app.decisionActorType = null;

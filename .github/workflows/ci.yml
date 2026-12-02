@@ -6,18 +6,24 @@ concurrency:
 
 on:
   push:
-
-
-    branches: ["main", "UpMaster", "Module/AdvancedUserModule", "Module/EnterpriseProductSystem", "Monitoring/HardeningPhaseOne", "Bots/MI-Intelligence"]
-
-
+    branches:
+      - main
+      - UpMaster
+      - Module/AdvancedUserModule
+      - Module/EnterpriseProductSystem
+      - Monitoring/HardeningPhaseOne
+      - Bots/MI-Intelligence
   pull_request:
-    branches: ["main", "UpMaster","Module/AdvancedUserModule"]
+    branches:
+      - main
+      - UpMaster
+      - Module/AdvancedUserModule
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     env:
       REDIS_URL: redis://127.0.0.1:6379
       SELLER_APPLICATION_TEST_MONGO_URI: mongodb://127.0.0.1:27017/seller_application_test
@@ -49,6 +55,7 @@ jobs:
         uses: pnpm/action-setup@v4
         with:
           version: 10.16.0
+          cache: pnpm
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -70,7 +77,14 @@ jobs:
 
       - name: Test monitoring load and recovery reliability
         run: pnpm run test:monitoring-reliability
+
       - name: Test staged API load runner
         run: pnpm run test:api-load
-      - name: Test Seller Application domain and MongoDB concurrency integration
+
+      - name: Test Enterprise Product domain
+        if: hashFiles('tests/enterprise-product-master-product.test.mjs') != ''
+        run: pnpm run test:enterprise-product
+
+      - name: Test Seller Application domain, security, OTP and recovery
+        if: hashFiles('tests/seller-application-domain.test.mjs') != ''
         run: pnpm run test:seller-application

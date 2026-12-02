@@ -271,8 +271,14 @@ export class SellerApplicationController {
   @ApiOperation({ summary: 'تاریخچه کامل رویدادها و دسترسی‌های حساس', description: 'تاریخچه تغییر وضعیت، تخصیص و تصمیم‌ها را همراه با ثبت مشاهده/دانلود اطلاعات حساس نمایش می‌دهد. اطلاعات هویتی و محتوای مدارک در رویدادها بازگردانده نمی‌شود.' })
   @ApiParam({ name: 'applicationId' })
   @ApiQuery({ name: 'limit', required: false, type: Number, description: 'حداکثر ۵۰۰ رویداد از هر منبع' })
-  applicationHistory(@GetUser('sub') actorId: string, @Param('applicationId') id: string, @Query('limit', new ParseIntPipe({ optional: true })) limit = 200) {
-    return this.service.adminHistory(actorId, id, limit);
+  @ApiQuery({ name: 'offset', required: false, type: Number, description: 'تعداد رویدادهایی که از ابتدای جدیدترین‌ها رد می‌شوند' })
+  applicationHistory(
+    @GetUser('sub') actorId: string,
+    @Param('applicationId') id: string,
+    @Query('limit', new ParseIntPipe({ optional: true })) limit = 200,
+    @Query('offset', new ParseIntPipe({ optional: true })) offset = 0,
+  ) {
+    return this.service.adminHistory(actorId, id, limit, offset);
   }
 
   @Post('admin/seller-applications/:applicationId/review')

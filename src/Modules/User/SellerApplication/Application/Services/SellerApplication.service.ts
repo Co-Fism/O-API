@@ -1781,7 +1781,7 @@ export class SellerApplicationService {
           { _id: claimed._id, 'documentCleanupOutbox.cleanupId': item.cleanupId },
           {
             $set: {
-              'documentCleanupOutbox.$.status': permanentlyFailed ? SellerDocumentAccessOutcome.FAILED : 'PENDING',
+              'documentCleanupOutbox.$.status': permanentlyFailed ? 'FAILED' : 'PENDING',
               'documentCleanupOutbox.$.attempts': attempts,
               'documentCleanupOutbox.$.nextAttemptAt': new Date(Date.now() + retryDelayMs),
               'documentCleanupOutbox.$.lockedAt': null,
@@ -1907,7 +1907,7 @@ export class SellerApplicationService {
           { _id: claimed._id, 'notificationOutbox.eventId': event.eventId },
           {
             $set: {
-              'notificationOutbox.$.status': permanentlyFailed ? SellerDocumentAccessOutcome.FAILED : 'PENDING',
+              'notificationOutbox.$.status': permanentlyFailed ? 'FAILED' : 'PENDING',
               'notificationOutbox.$.attempts': attempts,
               'notificationOutbox.$.nextAttemptAt': new Date(Date.now() + retryDelayMs),
               'notificationOutbox.$.lockedAt': null,

@@ -22,7 +22,7 @@ test('upload admission rejects overload before multipart parsing can start', asy
     () => guard.canActivate(contextFor(response)),
     error => error instanceof ServiceUnavailableException && error.getStatus() === 503,
   );
-  assert.equal(resource, 'seller-document-upload');
+  assert.equal(resource, 'http-file-upload');
   assert.equal(response['Retry-After'], '2');
 });
 

@@ -12,7 +12,7 @@ export class SellerApplicationDocumentRef {
   @Prop({ required: true }) mimeType!: string;
   @Prop({ required: true }) size!: number;
   @Prop({ type: String, default: null }) contentHash?: string | null;
-  @Prop({ required: true, enum: SellerDocumentKind }) documentKind!: SellerDocumentKind;
+  @Prop({ type: String, enum: SellerDocumentKind, default: null }) documentKind?: SellerDocumentKind | null;
   @Prop({ required: true, enum: SellerDocumentReviewStatus, default: SellerDocumentReviewStatus.PENDING_SCAN }) reviewStatus!: SellerDocumentReviewStatus;
   @Prop({ type: String, default: null }) scanEngine?: string | null;
   @Prop({ type: Date, default: null }) scannedAt?: Date | null;

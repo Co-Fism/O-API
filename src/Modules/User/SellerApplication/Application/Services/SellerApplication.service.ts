@@ -179,6 +179,7 @@ export class SellerApplicationService {
     let app = await this.model.findOne({ applicantUserId: userId, isCurrent: true }).sort({ createdAt: -1 });
 
     if (app) {
+      if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
       const editableStatuses = [
         SellerApplicationStatus.DRAFT,
         SellerApplicationStatus.CONTACT_VERIFICATION_PENDING,
@@ -334,6 +335,7 @@ export class SellerApplicationService {
   private async performUploadDocument(userId: string, applicationId: string, file: Express.Multer.File, documentKind: SellerDocumentKind) {
     await this.getApplicant(userId);
     const app = await this.getOwned(applicationId, userId);
+    if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
     if (
       ![
         SellerApplicationStatus.DRAFT,
@@ -629,6 +631,7 @@ export class SellerApplicationService {
 
   async deleteApplicantDocument(userId: string, applicationId: string, documentId: string) {
     const app = await this.getOwned(applicationId, userId);
+    if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
     if (
       ![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED].includes(app.status)
     ) {
@@ -921,6 +924,7 @@ export class SellerApplicationService {
       activationLockAcquired = true;
 
       const app = await this.getOwned(applicationId, userId);
+      if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
       const currentStatus = app.status;
 
       if (currentStatus === SellerApplicationStatus.DRAFT) {
@@ -1051,6 +1055,7 @@ export class SellerApplicationService {
   async updateDraft(userId: string, applicationId: string, dto: SaveSellerApplicationDto) {
     await this.getApplicant(userId);
     const app = await this.getOwned(applicationId, userId);
+    if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
     if (
       ![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CHANGES_REQUESTED, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING].includes(app.status)
     ) {
@@ -2193,6 +2198,7 @@ export class SellerApplicationService {
           ] },
           {
             $set: { profile: {}, documentRefs: [], verifiedChannel: null, verifiedContact: null, retentionCleanupQueued: true },
+            $inc: { __v: 1 },
             ...(cleanupItems.length ? { $push: { documentCleanupOutbox: { $each: cleanupItems } } } : {}),
           },
         );
@@ -2211,7 +2217,10 @@ export class SellerApplicationService {
             { lastActivityAt: { $exists: false }, updatedAt: { $exists: false }, createdAt: { $lte: cutoff } },
           ], notificationOutbox: { $not: { $elemMatch: { type: 'EXPIRED' } } } },
         {
+          $set: { status: SellerApplicationStatus.EXPIRED, statusChangedAt: nowForRecord, retentionCleanupQueued: true },
+          $inc: { __v: 1 },
           $push: {
+            audit: { action: 'APPLICATION_RETENTION_EXPIRED', actorId: 'system', details: { previousStatus: currentStatus, reason: '30 days without meaningful activity' }, at: nowForRecord },
             notificationOutbox: {
               eventId: randomUUID(),
               type: 'EXPIRED',
@@ -2224,7 +2233,6 @@ export class SellerApplicationService {
               createdAt: nowForRecord,
             },
           },
-          $set: { retentionCleanupQueued: true },
         },
       );
     }

@@ -235,7 +235,7 @@ export class SellerApplicationService {
     }
 
     if (dto.profile) {
-      const partialProfile = validateSellerApplicationDraft(dto.profile);
+      const partialProfile = this.validateDraftProfile(dto.profile);
       const aggregate = this.toDomain(app);
       aggregate.updateProfile(partialProfile as Record<string, unknown>);
       app.profile = aggregate.getProfile() as Partial<SellerApplicationProfile>;
@@ -285,6 +285,16 @@ export class SellerApplicationService {
     }
 
     return this.publicView(app);
+  }
+
+  private validateDraftProfile(profile: unknown): Partial<SellerApplicationProfile> {
+    try {
+      return validateSellerApplicationDraft(profile);
+    } catch (error) {
+      throw new BadRequestException(
+        error instanceof Error ? error.message : 'Invalid seller application profile.',
+      );
+    }
   }
 
   private publicView(app: SellerApplicationDocument) {
@@ -1177,7 +1187,7 @@ export class SellerApplicationService {
       throw new ConflictException('Application cannot be edited in its current state.');
     }
     if (dto.profile) {
-      const partialProfile = validateSellerApplicationDraft(dto.profile);
+      const partialProfile = this.validateDraftProfile(dto.profile);
       const aggregate = this.toDomain(app);
       aggregate.updateProfile(partialProfile as Record<string, unknown>);
       app.profile = aggregate.getProfile() as Partial<SellerApplicationProfile>;

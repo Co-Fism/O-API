@@ -104,25 +104,6 @@ class MasterProduct extends AggregateRoot {
         this.touch();
     }
 
-    markOutOfStock(): void {
-        this.ensureNotTerminal();
-        if (this.status === MasterProductStatus.OUT_OF_STOCK) return;
-        this.status = MasterProductStatus.OUT_OF_STOCK;
-        this.touch();
-    }
-
-    markAvailable(): void {
-        if ([MasterProductStatus.DISCONTINUED, MasterProductStatus.ARCHIVED].includes(this.status)) {
-            throw new Error('Discontinued or archived products cannot be marked available');
-        }
-        if (this.expiresAt && this.expiresAt.getTime() <= Date.now()) {
-            this.status = MasterProductStatus.EXPIRED;
-        } else {
-            this.status = MasterProductStatus.ACTIVE;
-        }
-        this.touch();
-    }
-
     markExpired(at: Date = new Date()): void {
         if ([MasterProductStatus.DISCONTINUED, MasterProductStatus.ARCHIVED].includes(this.status)) return;
         if (this.expiresAt && this.expiresAt.getTime() > at.getTime()) {
@@ -149,13 +130,10 @@ class MasterProduct extends AggregateRoot {
         if ([MasterProductStatus.DISCONTINUED, MasterProductStatus.ARCHIVED].includes(this.status)) {
             throw new Error('Discontinued or archived product requires an explicit administrative workflow');
         }
-        this.markAvailable();
-    }
-
-    private ensureNotTerminal(): void {
-        if ([MasterProductStatus.EXPIRED, MasterProductStatus.DISCONTINUED, MasterProductStatus.ARCHIVED].includes(this.status)) {
-            throw new Error('Terminal product status cannot be changed by stock availability');
-        }
+        this.status = this.expiresAt && this.expiresAt.getTime() <= Date.now()
+            ? MasterProductStatus.EXPIRED
+            : MasterProductStatus.ACTIVE;
+        this.touch();
     }
 
     private static normalizeRequired(value: string, field: string, maxLength: number): string {

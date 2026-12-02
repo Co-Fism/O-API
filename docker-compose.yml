@@ -30,6 +30,7 @@ services:
       - redis
     volumes:
       - ./logs:/app/logs
+      - ./private/seller-documents:/app/private/seller-documents
     restart: always
 
 volumes:

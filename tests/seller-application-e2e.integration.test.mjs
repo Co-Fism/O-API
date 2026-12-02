@@ -345,13 +345,14 @@ async function setup() {
   process.env.CLAMAV_HOST = '127.0.0.1';
   process.env.CLAMAV_PORT = String(clamavPort);
 
-  const [{ AppModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }] = await Promise.all([
+  const [{ AppModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }] = await Promise.all([
     import('../dist/app.module.js'),
     import('../dist/Modules/User/Infrastructure/Schemas/User.schema.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplication.schema.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplicationLifecycleAudit.schema.js'),
     import('../dist/Modules/Notification/Application/Services/Notification.service.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleAudit.service.js'),
+    import('../dist/Shared/Redis/RedisCapacityLimiter.service.js'),
   ]);
 
   console.error('[SELLER_E2E] full application module graph imported');
@@ -556,7 +557,7 @@ test('E2E negative matrix: authentication, role, ownership, route authorization 
     const body = route.endsWith('/contact-otp')
       ? JSON.stringify({ channel: 'EMAIL' })
       : route.endsWith('/submit')
-        ? JSON.stringify({ requestId: 'invalid-request', code: '000000' })
+        ? JSON.stringify({ requestId: randomUUID(), code: '000000' })
         : undefined;
     const response = await request(route, {
       method,
@@ -694,19 +695,27 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   assert.equal(afterMongoFailure.revision, beforeMongoFailure.revision, 'MongoDB network failure must not partially commit the draft');
   assert.notEqual(afterMongoFailure.profile.storefrontName, 'Must Not Persist During Mongo Failure');
 
-  // Disconnect the real Redis client used by Nest. Upload admission must fail
-  // closed before Multer buffers the multipart body, then recover after reconnect.
-  const previousOfflineQueue = redis.options.enableOfflineQueue;
-  redis.options.enableOfflineQueue = false;
-  redis.disconnect();
+  // Isolate the upload-admission Redis connection from the authentication
+  // connection. This preserves a valid authenticated request while proving that
+  // a Redis outage in the capacity limiter fails closed before Multer buffers.
+  const capacityLimiter = app.get(RedisCapacityLimiter);
+  const originalCapacityRedis = capacityLimiter.redis;
+  const isolatedCapacityRedis = new Redis(redisUrl, {
+    maxRetriesPerRequest: 1,
+    enableOfflineQueue: false,
+    connectTimeout: 5000,
+  });
+  await isolatedCapacityRedis.ping();
+  isolatedCapacityRedis.disconnect();
+  capacityLimiter.redis = isolatedCapacityRedis;
   try {
     const redisOutageUpload = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT', 'redis-outage.pdf');
-    assert.equal(redisOutageUpload.status, 503, 'Redis outage must reject uploads before Multer buffers the file');
+    assert.equal(redisOutageUpload.status, 503, 'upload admission Redis outage must reject before Multer buffers the file');
   } finally {
-    if (redis.status === 'end') await redis.connect();
-    redis.options.enableOfflineQueue = previousOfflineQueue;
+    capacityLimiter.redis = originalCapacityRedis;
+    isolatedCapacityRedis.disconnect();
   }
-  assert.equal(await redis.ping(), 'PONG', 'Redis client must recover after connectivity is restored');
+  assert.equal(await redis.ping(), 'PONG', 'authentication Redis must remain available during the isolated upload-admission outage');
 
   clamavMode = 'clean';
   const cleanUpload = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT');

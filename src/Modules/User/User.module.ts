@@ -12,7 +12,7 @@ import { PrivateSellerDocumentStorage } from './SellerApplication/Infrastructure
 import { SellerDocumentMalwareScanner } from './SellerApplication/Infrastructure/Security/SellerDocumentMalwareScanner.service.js';
 import { SELLER_DOCUMENT_MALWARE_SCANNER } from './SellerApplication/Application/Ports/SellerDocumentMalwareScanner.port.js';
 import { SellerApplicationService } from './SellerApplication/Application/Services/SellerApplication.service.js';
-import { SellerDocumentUploadAdmissionGuard } from './SellerApplication/Application/Guards/SellerDocumentUploadAdmission.guard.js';
+import { UploadAdmissionGuard } from '../../Shared/Guards/UploadAdmission.guard.js';
 import { RedisCapacityLimiter } from '../../Shared/Redis/RedisCapacityLimiter.service.js';
 import { SellerApplicationSchema, SellerApplicationSchemaFactory } from './SellerApplication/Infrastructure/Schemas/SellerApplication.schema.js';
 import { SellerDocumentAccessAuditSchema, SellerDocumentAccessAuditSchemaFactory } from './SellerApplication/Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
@@ -32,7 +32,7 @@ import { SellerDocumentAccessAuditSchema, SellerDocumentAccessAuditSchemaFactory
     providers: [
         UserService,
         SellerApplicationService,
-        SellerDocumentUploadAdmissionGuard,
+        UploadAdmissionGuard,
         RedisCapacityLimiter,
         PrivateSellerDocumentStorage,
         { provide: SELLER_DOCUMENT_MALWARE_SCANNER, useClass: SellerDocumentMalwareScanner },

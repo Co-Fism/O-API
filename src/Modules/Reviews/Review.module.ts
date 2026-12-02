@@ -7,8 +7,6 @@ import { ReviewRepositoryImpl } from './Infrastructure/Repositories/Review.repos
 import { AuthSharedModule } from '../../Shared/AuthShared.module.js';
 import { ProductModule } from '../Product/Product.module.js';
 import { LocalStorageService } from '../../Shared/Storage/LocalStorage.service.js';
-import { UploadAdmissionGuard } from '../../Shared/Guards/UploadAdmission.guard.js';
-import { RedisCapacityLimiter } from '../../Shared/Redis/RedisCapacityLimiter.service.js';
 
 @Module({
     imports: [
@@ -19,8 +17,6 @@ import { RedisCapacityLimiter } from '../../Shared/Redis/RedisCapacityLimiter.se
     controllers: [ReviewController],
     providers: [
         ReviewService,
-        UploadAdmissionGuard,
-        RedisCapacityLimiter,
         { provide: 'IReviewRepository', useClass: ReviewRepositoryImpl },
         { provide: 'IStorageService', useClass: LocalStorageService },
     ],

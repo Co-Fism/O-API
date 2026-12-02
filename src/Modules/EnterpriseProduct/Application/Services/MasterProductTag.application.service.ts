@@ -94,6 +94,9 @@ export class MasterProductTagApplicationService {
     async assertActiveTagIds(ids: string[] = []): Promise<void> {
         const uniqueIds = [...new Set(ids)];
         if (!uniqueIds.length) return;
+        if (uniqueIds.some((id) => !/^[a-f\\d]{24}$/i.test(id))) {
+            throw new ConflictException('One or more tagIds are malformed');
+        }
         const validCount = await this.tagModel.countDocuments({ _id: { $in: uniqueIds }, isActive: true }).exec();
         if (validCount !== uniqueIds.length) throw new ConflictException('One or more tagIds are invalid or inactive');
     }

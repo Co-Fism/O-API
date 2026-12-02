@@ -5,6 +5,8 @@ import { createHmac } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { SellerApplicationLifecycleAuditService } from '../src/Modules/User/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleAudit.service.ts';
 import { SellerApplicationLifecycleAuditMiddleware } from '../src/Modules/User/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleAudit.middleware.ts';
+import { SellerApplicationService } from '../src/Modules/User/SellerApplication/Application/Services/SellerApplication.service.ts';
+import { ServiceUnavailableException } from '@nestjs/common';
 
 const SECRET = 'seller-application-audit-test-secret-32-characters';
 process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY = SECRET;
@@ -124,4 +126,24 @@ test('HTTP lifecycle middleware records an aborted multipart connection once', a
   assert.equal(events.length, 1);
   assert.equal(events[0].statusCode, 499);
   assert.equal(events[0].outcome, 'ERROR');
+});
+
+
+test('business lifecycle mutation fails closed when the dedicated audit sink is unavailable', async () => {
+  const service = Object.create(SellerApplicationService.prototype);
+  service.lifecycleAudit = {
+    record: async () => { throw new Error('audit database unavailable'); },
+  };
+  const application = {
+    id: '64b000000000000000000001',
+    status: 'DRAFT',
+    audit: [],
+  };
+
+  await assert.rejects(
+    () => service.audit(application, 'DRAFT_UPDATED', 'user-1'),
+    error => error instanceof ServiceUnavailableException && error.getStatus() === 503,
+  );
+  assert.equal(application.audit.length, 1, 'in-memory intent is prepared but must not be persisted by the caller');
+  assert.equal(application.lastActivityAt, undefined, 'failed audit must not advance retention activity');
 });

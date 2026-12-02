@@ -244,6 +244,8 @@ after(async () => {
   if (userModel && fixtureIds.length) await userModel.deleteMany({ _id: { $in: fixtureIds } });
   if (auditModel && testStartedAt) await auditModel.deleteMany({ occurredAt: { $gte: testStartedAt } });
   if (app) await app.close();
+  // RedisModule owns a raw ioredis client and does not register a shutdown hook.
+  if (redis) await redis.quit().catch(() => undefined);
   if (clamavServer) await new Promise(resolve => clamavServer.close(resolve));
   if (privateRoot) await rm(privateRoot, { recursive: true, force: true });
 });

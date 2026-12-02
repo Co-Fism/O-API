@@ -5,14 +5,12 @@ import { IMasterProductTagRepository, MasterProductTagQuery, MasterProductTagLis
 import { MasterProductTag } from '../../Domain/Entities/MasterProductTag.entity.js';
 import { MasterProductTagSlug } from '../../Domain/ValueObjects/MasterProductTagSlug.value-object.js';
 import { MasterProductTagSchema, MasterProductTagDocument } from '../Schemas/MasterProductTag.schema.js';
-import { MasterProductSchema } from '../Schemas/MasterProduct.schema.js';
 import { MasterProductTagMapper } from '../Mappers/MasterProductTag.mapper.js';
 
 @Injectable()
 export class MasterProductTagRepository implements IMasterProductTagRepository {
     constructor(
         @InjectModel(MasterProductTagSchema.name) private readonly tagModel: Model<MasterProductTagSchema>,
-        @InjectModel(MasterProductSchema.name) private readonly productModel: Model<MasterProductSchema>,
     ) {}
 
     async findById(id: string): Promise<MasterProductTag | null> {

@@ -1,0 +1,42 @@
+import { MasterProduct } from '../../Domain/Entities/MasterProduct.entity.js';
+import { MasterProductStatus } from '../../Domain/Enums/MasterProductStatus.enum.js';
+import { MasterProductDocument } from '../Schemas/MasterProduct.schema.js';
+
+class MasterProductMapper {
+    static toDomain(doc: MasterProductDocument): MasterProduct {
+        return MasterProduct.restore({
+            id: doc._id.toString(),
+            title: doc.title,
+            description: doc.description,
+            categoryId: doc.categoryId,
+            brand: doc.brand ?? null,
+            model: doc.model ?? null,
+            status: doc.status as MasterProductStatus,
+            createdBy: {
+                actorId: doc.createdByActorId,
+                role: doc.createdByRole,
+            },
+            createdAt: doc.createdAt ?? new Date(),
+            updatedAt: doc.updatedAt ?? doc.createdAt ?? new Date(),
+        });
+    }
+
+    static toPersistence(product: MasterProduct): Record<string, unknown> {
+        const creator = product.getCreatedBy();
+        return {
+            _id: product.getId(),
+            title: product.getTitle(),
+            description: product.getDescription(),
+            categoryId: product.getCategoryId(),
+            brand: product.getBrand(),
+            model: product.getModel(),
+            status: product.getStatus(),
+            createdByActorId: creator.actorId,
+            createdByRole: creator.role,
+            createdAt: product.getCreatedAt(),
+            updatedAt: product.getUpdatedAt(),
+        };
+    }
+}
+
+export { MasterProductMapper };

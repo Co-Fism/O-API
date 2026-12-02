@@ -79,7 +79,7 @@ async function startClamAvStub() {
       }
       if (!commandRead) {
         if (buffered.length < 10) return;
-        if (buffered.subarray(0, 10).toString('binary') !== 'zINSTREAM\\0') {
+        if (buffered.subarray(0, 10).toString('binary') !== 'zINSTREAM\0') {
           completed = true;
           socket.destroy();
           return;
@@ -92,8 +92,8 @@ async function startClamAvStub() {
         if (size === 0) {
           completed = true;
           const response = clamavMode === 'infected'
-            ? 'stream: Eicar-Test-Signature FOUND\\0'
-            : 'stream: OK\\0';
+            ? 'stream: Eicar-Test-Signature FOUND\0'
+            : 'stream: OK\0';
           socket.end(Buffer.from(response, 'binary'));
           return;
         }
@@ -146,7 +146,7 @@ async function request(route, options = {}) {
 async function uploadPdf(token, application, kind, filename = 'identity.pdf') {
   const form = new FormData();
   form.set('documentKind', kind);
-  form.set('file', new Blob([Buffer.from('%PDF-1.7\\nE2E seller application document\\n%%EOF')], {
+  form.set('file', new Blob([Buffer.from('%PDF-1.7\nE2E seller application document\n%%EOF')], {
     type: 'application/pdf',
   }), filename);
   return request('/users/me/seller-applications/' + application + '/documents', {

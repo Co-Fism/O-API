@@ -2470,10 +2470,9 @@ export class SellerApplicationService {
         { notificationOutbox: { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },
       ],
     }).select({ _id: 1 }).lean();
-    if (readyForRetentionDeletion.length) {
-      const applicationIds = readyForRetentionDeletion.map((item: any) => item._id);
-      const deleted = await this.model.deleteMany({
-        _id: { $in: applicationIds },
+    for (const candidate of readyForRetentionDeletion as any[]) {
+      const deleted = await this.model.deleteOne({
+        _id: candidate._id,
         retentionCleanupQueued: true,
         documentCleanupOutbox: { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } },
         $or: [
@@ -2482,7 +2481,7 @@ export class SellerApplicationService {
         ],
       });
       if (deleted.deletedCount) {
-        await this.accessAuditModel.deleteMany({ applicationId: { $in: applicationIds.map((id: any) => String(id)) } });
+        await this.accessAuditModel.deleteMany({ applicationId: String(candidate._id) });
       }
     }
   }
@@ -2569,10 +2568,15 @@ export class SellerApplicationService {
             : event.type === 'APPROVED'
               ? 'Seller activation approved'
               : 'Seller application update';
-        if (email) {
+        // Prefer email. After repeated definitive/ambiguous delivery failures,
+        // fall back to SMS when available; at-least-once delivery may duplicate
+        // across channels if the email provider accepted but timed out.
+        if (email && (event.attempts < 3 || !phone)) {
           await this.notifications.sendEmailStrict(email, subject, message);
         } else if (phone) {
           await this.notifications.sendSmsStrict(phone, message);
+        } else if (email) {
+          await this.notifications.sendEmailStrict(email, subject, message);
         } else {
           throw new Error('No applicant contact channel is available.');
         }

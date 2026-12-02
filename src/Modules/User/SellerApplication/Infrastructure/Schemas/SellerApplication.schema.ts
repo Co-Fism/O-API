@@ -1,19 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
-
-export enum SellerApplicationStatus {
-  DRAFT = 'DRAFT',
-  CONTACT_VERIFICATION_PENDING = 'CONTACT_VERIFICATION_PENDING',
-  PENDING_REVIEW = 'PENDING_REVIEW',
-  IN_REVIEW = 'IN_REVIEW',
-  CHANGES_REQUESTED = 'CHANGES_REQUESTED',
-  REJECTED = 'REJECTED',
-  APPROVED_ACTIVATION_PENDING = 'APPROVED_ACTIVATION_PENDING',
-  ACTIVATION_IN_PROGRESS = 'ACTIVATION_IN_PROGRESS',
-  COMPLETED = 'COMPLETED',
-  DECLINED = 'DECLINED',
-  EXPIRED = 'EXPIRED',
-}
+import { SellerApplicationStatus } from '../../Domain/Enums/SellerApplicationStatus.enum.js';
 
 @Schema({ _id: false })
 export class SellerApplicationDocumentRef {

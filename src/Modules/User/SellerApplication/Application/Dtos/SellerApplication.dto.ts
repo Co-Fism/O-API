@@ -1,34 +1,69 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsObject, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import { IsBoolean, IsIn, IsObject, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 
 export class SaveSellerApplicationDto {
-  @ApiPropertyOptional({ type: Object, description: 'Partial applicant/storefront profile. Drafts may be saved incrementally.' })
-  @IsOptional() @IsObject() profile?: Record<string, unknown>;
-
+  @ApiPropertyOptional({
+    type: 'object',
+    description: 'Snapshot اطلاعات متقاضی و غرفه. فیلدها به‌صورت تدریجی قابل ارسال‌اند؛ ساختار جزئیات وابسته به سیاست فرم احراز هویت است.',
+    example: { legalName: 'شرکت نمونه', nationalId: '0123456789', storefrontName: 'فروشگاه نمونه', businessType: 'COMPANY', province: 'تهران' },
+    additionalProperties: true,
+  })
+  @IsOptional()
+  @IsObject()
+  profile?: Record<string, unknown>;
 }
 
 export class RequestSellerContactOtpDto {
-  @ApiPropertyOptional({ enum: ['EMAIL', 'SMS'], description: 'Optional override. Default is configured priority (email first, SMS fallback).' })
-  @IsOptional() @IsIn(['EMAIL', 'SMS']) channel?: 'EMAIL' | 'SMS';
+  @ApiPropertyOptional({ enum: ['EMAIL', 'SMS'], example: 'EMAIL', description: 'کانال اختیاری برای ارسال کد. در صورت عدم ارسال، اولویت تنظیم‌شده سرور اعمال می‌شود (پیش‌فرض EMAIL و سپس SMS).' })
+  @IsOptional()
+  @IsIn(['EMAIL', 'SMS'])
+  channel?: 'EMAIL' | 'SMS';
 }
 
 export class VerifySellerContactDto {
-  @ApiProperty() @IsUUID() requestId!: string;
-  @ApiProperty() @IsString() @MinLength(6) @MaxLength(6) code!: string;
+  @ApiProperty({ format: 'uuid', description: 'شناسه challenge برگشتی از endpoint ارسال OTP', example: 'd9428888-122b-4a75-8153-7c7f5a3b2a11' })
+  @IsUUID()
+  requestId!: string;
+
+  @ApiProperty({ minLength: 6, maxLength: 6, example: '483921', description: 'کد شش‌رقمی یک‌بارمصرف؛ پس از موفقیت مصرف می‌شود.' })
+  @IsString()
+  @MinLength(6)
+  @MaxLength(6)
+  code!: string;
 }
 
 export class SellerApplicationDecisionDto {
-  @ApiPropertyOptional({ maxLength: 1000 }) @IsOptional() @IsString() @MaxLength(1000) reason?: string;
-}
-
-export class SellerApplicationMessageDto {
-  @ApiProperty({ maxLength: 4000 }) @IsString() @MinLength(1) @MaxLength(4000) body!: string;
+  @ApiPropertyOptional({ maxLength: 1000, example: 'تصویر مدرک ثبتی خوانا نیست؛ لطفاً نسخه واضح‌تر بارگذاری شود.', description: 'دلیل تصمیم یا موارد نیازمند اصلاح؛ حداکثر ۱۰۰۰ نویسه.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  reason?: string;
 }
 
 export class CompleteSellerActivationDto {
-  @ApiProperty({ minLength: 5, maxLength: 30 }) @IsString() @MinLength(5) @MaxLength(30) username!: string;
-  @ApiProperty({ minLength: 8, maxLength: 64 }) @IsString() @MinLength(8) @MaxLength(64) password!: string;
-  @ApiProperty({ description: 'One-time contact verification request ID' }) @IsUUID() requestId!: string;
-  @ApiProperty({ description: 'Six-digit contact verification code' }) @IsString() @MinLength(6) @MaxLength(6) code!: string;
-  @ApiPropertyOptional({ description: 'Explicit acceptance of seller terms' }) @IsOptional() @IsIn([true]) acceptedTerms?: boolean;
+  @ApiProperty({ minLength: 5, maxLength: 30, example: 'sample.seller', description: 'نام کاربری جدید حساب فروشنده؛ باید با قواعد یکتایی و اعتبارسنجی User module سازگار باشد.' })
+  @IsString()
+  @MinLength(5)
+  @MaxLength(30)
+  username!: string;
+
+  @ApiProperty({ minLength: 8, maxLength: 64, format: 'password', example: 'Use-a-strong-password-2026', description: 'رمز عبور جدید. فقط روی HTTPS ارسال شود و هرگز از طریق پیامک/ایمیل ارسال نمی‌شود.' })
+  @IsString()
+  @MinLength(8)
+  @MaxLength(64)
+  password!: string;
+
+  @ApiProperty({ format: 'uuid', description: 'شناسه challenge حاصل از درخواست OTP برای فعال‌سازی.' })
+  @IsUUID()
+  requestId!: string;
+
+  @ApiProperty({ minLength: 6, maxLength: 6, example: '483921', description: 'کد OTP شش‌رقمی و یک‌بارمصرف.' })
+  @IsString()
+  @MinLength(6)
+  @MaxLength(6)
+  code!: string;
+
+  @ApiProperty({ type: Boolean, example: true, description: 'تأیید صریح شرایط فروشندگی؛ بدون true فعال‌سازی انجام نمی‌شود.' })
+  @IsBoolean()
+  acceptedTerms!: boolean;
 }

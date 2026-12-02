@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Inject, Param, ParseIntPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../../../../../Shared/Guards/JwtAuth.guard.js';
 import { RolesGuard } from '../../../../../Shared/Guards/Roles.guard.js';
@@ -8,9 +8,9 @@ import { Roles } from '../../../../../Shared/Decorators/Roles.decorator.js';
 import { UserRole } from '../../../Domain/Enums/Role.enum.js';
 import { SellerApplicationService } from '../Services/SellerApplication.service.js';
 import { SaveSellerApplicationDto, RequestSellerContactOtpDto, VerifySellerContactDto, SellerApplicationDecisionDto, CompleteSellerActivationDto } from '../Dtos/SellerApplication.dto.js';
-import { SellerApplicationStatus } from '../../Infrastructure/Schemas/SellerApplication.schema.js';
+import { SellerApplicationStatus } from '../../Domain/Enums/SellerApplicationStatus.enum.js';
 
-@ApiTags('User - Seller Applications')
+@ApiTags('User / Seller Application')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('users')
@@ -20,67 +20,121 @@ export class SellerApplicationController {
   @Post('me/seller-applications')
   @Roles(UserRole.USER, UserRole.CUSTOMER)
   @Throttle({ short: { limit: 5, ttl: 60000 } })
-  @ApiOperation({ summary: 'Create or update a seller application draft' })
+  @ApiOperation({ summary: 'ایجاد یا بازیابی پیش‌نویس درخواست فروشندگی', description: 'برای کاربر احراز هویت‌شده از نوع USER/CUSTOMER یک پیش‌نویس فعال ایجاد می‌کند؛ اگر پیش‌نویس قابل ویرایش وجود داشته باشد همان را به‌روزرسانی می‌کند. ارسال profile اختیاری و تدریجی است.' })
+  @ApiResponse({ status: 201, description: 'پیش‌نویس ایجاد/ذخیره شد.' })
+  @ApiResponse({ status: 401, description: 'توکن نامعتبر یا منقضی است.' })
+  @ApiResponse({ status: 403, description: 'نقش حساب اجازه درخواست فروشندگی ندارد.' })
   saveDraft(@GetUser('sub') userId: string, @Body() dto: SaveSellerApplicationDto) { return this.service.saveDraft(userId, dto); }
+
+  @Get('me/seller-applications')
+  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @ApiOperation({ summary: 'فهرست درخواست‌های فروشندگی من', description: 'حداکثر ۵۰ درخواست متعلق به کاربر جاری را از جدید به قدیم برمی‌گرداند. اطلاعات audit داخلی و کلیدهای ذخیره‌سازی اسناد افشا نمی‌شوند.' })
+  @ApiResponse({ status: 200, description: 'فهرست درخواست‌ها.' })
+  myApplications(@GetUser('sub') userId: string) { return this.service.myApplications(userId); }
 
   @Get('me/seller-applications/:applicationId')
   @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @ApiOperation({ summary: 'جزئیات درخواست خودم', description: 'جزئیات درخواست متعلق به کاربر جاری را برمی‌گرداند؛ دسترسی به درخواست کاربران دیگر ممکن نیست.' })
+  @ApiParam({ name: 'applicationId', description: 'شناسه MongoDB درخواست' })
+  @ApiResponse({ status: 200, description: 'جزئیات درخواست.' })
+  @ApiResponse({ status: 404, description: 'درخواست یافت نشد یا متعلق به کاربر جاری نیست.' })
   getMyApplication(@GetUser('sub') userId: string, @Param('applicationId') id: string) { return this.service.getMyApplication(userId, id); }
 
   @Patch('me/seller-applications/:applicationId')
   @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @ApiOperation({ summary: 'ویرایش پیش‌نویس درخواست', description: 'فقط در وضعیت‌های DRAFT، CONTACT_VERIFICATION_PENDING و CHANGES_REQUESTED قابل استفاده است. profile به‌صورت merge سطح اول ذخیره می‌شود؛ مدارک باید از endpoint مستقل اسناد مدیریت شوند.' })
+  @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
+  @ApiResponse({ status: 200, description: 'پیش‌نویس به‌روزرسانی شد.' })
+  @ApiResponse({ status: 409, description: 'وضعیت درخواست اجازه ویرایش نمی‌دهد.' })
   updateDraft(@GetUser('sub') userId: string, @Param('applicationId') id: string, @Body() dto: SaveSellerApplicationDto) { return this.service.updateDraft(userId, id, dto); }
-
-  @Get('me/seller-applications')
-  @Roles(UserRole.USER, UserRole.CUSTOMER)
-  myApplications(@GetUser('sub') userId: string) { return this.service.myApplications(userId); }
 
   @Post('me/seller-applications/:applicationId/contact-otp')
   @Roles(UserRole.USER, UserRole.CUSTOMER)
   @Throttle({ short: { limit: 3, ttl: 60000 } })
+  @ApiOperation({ summary: 'ارسال کد تأیید کانال تماس', description: 'کد یک‌بارمصرف ۶ رقمی را به کانال تماس ثبت‌شده کاربر ارسال می‌کند. اگر channel ارسال نشود اولویت سرور اعمال می‌شود؛ challenge پنج دقیقه اعتبار دارد و حداکثر پنج تلاش مجاز است.' })
+  @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
+  @ApiResponse({ status: 201, description: 'شناسه challenge، کانال انتخاب‌شده و مدت اعتبار.' })
+  @ApiResponse({ status: 400, description: 'کانال تماس معتبر/در دسترس نیست.' })
+  @ApiResponse({ status: 429, description: 'محدودیت نرخ درخواست.' })
   requestContactOtp(@GetUser('sub') userId: string, @Param('applicationId') id: string, @Body() dto: RequestSellerContactOtpDto) { return this.service.requestContactOtp(userId, id, dto.channel); }
 
   @Post('me/seller-applications/:applicationId/submit')
   @Roles(UserRole.USER, UserRole.CUSTOMER)
   @Throttle({ short: { limit: 3, ttl: 60000 } })
+  @ApiOperation({ summary: 'ارسال نهایی درخواست برای بررسی', description: 'با مصرف challenge و OTP معتبر، درخواست دارای profile را از حالت پیش‌نویس به PENDING_REVIEW می‌برد. OTP یک‌بارمصرف است.' })
+  @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
+  @ApiResponse({ status: 201, description: 'درخواست برای بررسی ارسال شد.' })
+  @ApiResponse({ status: 401, description: 'OTP نامعتبر، منقضی یا مصرف‌شده است.' })
+  @ApiResponse({ status: 409, description: 'وضعیت درخواست اجازه ارسال ندارد.' })
   submit(@GetUser('sub') userId: string, @Param('applicationId') id: string, @Body() dto: VerifySellerContactDto) { return this.service.submit(userId, id, dto.requestId, dto.code); }
 
   @Get('me/seller-activation')
   @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @ApiOperation({ summary: 'وضعیت فعال‌سازی فروشندگی من', description: 'وضعیت مرحله سوم را نمایش می‌دهد. تأیید مدیر به‌تنهایی نقش کاربر را تغییر نمی‌دهد؛ فعال‌سازی باید حداکثر طی ۱۵ روز تکمیل شود.' })
+  @ApiResponse({ status: 200, description: 'وضعیت، زمان انقضا و زمان تأیید؛ یا NOT_AVAILABLE.' })
   activationStatus(@GetUser('sub') userId: string) { return this.service.activationStatus(userId); }
 
   @Post('me/seller-activation/complete')
   @Roles(UserRole.USER, UserRole.CUSTOMER)
   @Throttle({ short: { limit: 3, ttl: 60000 } })
+  @ApiOperation({ summary: 'تکمیل فعال‌سازی و ارتقای حساب به SELLER', description: 'نیازمند درخواست تأییدشده و منقضی‌نشده، OTP مرحله فعال‌سازی و پذیرش شرایط است. username/password جدید در همین مرحله ثبت می‌شوند؛ توکن دسترسی جدید صادر می‌شود.' })
+  @ApiResponse({ status: 201, description: 'حساب به SELLER ارتقا یافت و accessToken جدید صادر شد.' })
+  @ApiResponse({ status: 401, description: 'OTP نامعتبر یا منقضی است.' })
+  @ApiResponse({ status: 409, description: 'مهلت ۱۵ روزه تمام شده یا فعال‌سازی هم‌زمان در حال اجراست.' })
   completeActivation(@GetUser('sub') userId: string, @Body() dto: CompleteSellerActivationDto) { return this.service.completeActivation(userId, dto); }
 
   @Post('me/seller-activation/decline')
   @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @ApiOperation({ summary: 'انصراف از فعال‌سازی فروشندگی', description: 'درخواست تأییدشده را به DECLINED منتقل می‌کند. کاربر همچنان USER/CUSTOMER باقی می‌ماند و می‌تواند درخواست جدیدی ارسال کند.' })
+  @ApiResponse({ status: 201, description: 'فعال‌سازی لغو شد.' })
+  @ApiResponse({ status: 404, description: 'درخواست فعال‌سازی معتبری وجود ندارد.' })
   declineActivation(@GetUser('sub') userId: string) { return this.service.declineActivation(userId); }
 
   @Get('admin/seller-applications')
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @ApiOperation({ summary: 'فهرست درخواست‌ها برای پنل مدیریت', description: 'فقط ADMIN/DEVELOPER. امکان فیلتر وضعیت و صفحه‌بندی دارد؛ ترتیب پیش‌فرض قدیمی‌ترین درخواست ارسالی در ابتداست. حداکثر limit برابر ۱۰۰ است.' })
+  @ApiQuery({ name: 'status', required: false, enum: SellerApplicationStatus, description: 'فیلتر وضعیت چرخه درخواست' })
+  @ApiQuery({ name: 'page', required: false, type: Number, example: 1, description: 'شماره صفحه؛ از ۱ شروع می‌شود.' })
+  @ApiQuery({ name: 'limit', required: false, type: Number, example: 25, description: 'تعداد در صفحه؛ حداکثر ۱۰۰.' })
+  @ApiResponse({ status: 200, description: 'items، total، page، limit و pages.' })
   adminList(@GetUser('sub') actorId: string, @Query('status') status?: SellerApplicationStatus, @Query('page', new ParseIntPipe({ optional: true })) page = 1, @Query('limit', new ParseIntPipe({ optional: true })) limit = 25) { return this.service.adminList(actorId, status, Math.max(1, page), Math.max(1, limit)); }
 
   @Get('admin/seller-applications/:applicationId')
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @ApiOperation({ summary: 'جزئیات مدیریتی درخواست', description: 'اطلاعات درخواست به‌همراه audit trail مدیریتی را نمایش می‌دهد. محتوای فایل خصوصی از endpoint دانلود مجزا دریافت می‌شود.' })
+  @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
+  @ApiResponse({ status: 200, description: 'جزئیات مدیریتی و audit trail.' })
   adminDetail(@GetUser('sub') actorId: string, @Param('applicationId') id: string) { return this.service.adminDetail(actorId, id); }
 
   @Post('admin/seller-applications/:applicationId/review')
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @ApiOperation({ summary: 'دریافت مسئولیت بررسی درخواست', description: 'درخواست قابل بررسی را به IN_REVIEW منتقل و شناسه مدیر بررسی‌کننده را ثبت می‌کند.' })
+  @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
+  @ApiResponse({ status: 201, description: 'درخواست وارد مرحله بررسی شد.' })
+  @ApiResponse({ status: 409, description: 'وضعیت فعلی قابل بررسی نیست.' })
   assignReview(@GetUser('sub') actorId: string, @Param('applicationId') id: string) { return this.service.assignReview(actorId, id); }
 
   @Post('admin/seller-applications/:applicationId/request-changes')
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @ApiOperation({ summary: 'بازگرداندن درخواست برای اصلاح', description: 'درخواست PENDING_REVIEW/IN_REVIEW را به CHANGES_REQUESTED می‌برد. دلیل اصلاح برای متقاضی ذخیره می‌شود.' })
+  @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
+  @ApiResponse({ status: 201, description: 'درخواست برای اصلاح برگشت داده شد.' })
+  @ApiResponse({ status: 409, description: 'وضعیت فعلی اجازه این تصمیم را نمی‌دهد.' })
   requestChanges(@GetUser('sub') actorId: string, @Param('applicationId') id: string, @Body() dto: SellerApplicationDecisionDto) { return this.service.requestChanges(actorId, id, dto); }
 
   @Post('admin/seller-applications/:applicationId/approve')
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @ApiOperation({ summary: 'تأیید درخواست و بازکردن پنجره فعال‌سازی', description: 'درخواست را APPROVED_ACTIVATION_PENDING می‌کند و ۱۵ روز برای تکمیل فعال‌سازی فرصت می‌دهد. نقش کاربر در این مرحله تغییر نمی‌کند.' })
+  @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
+  @ApiResponse({ status: 201, description: 'درخواست تأیید شد و اطلاع‌رسانی انجام شد.' })
+  @ApiResponse({ status: 409, description: 'درخواست در وضعیت قابل تأیید نیست.' })
   approve(@GetUser('sub') actorId: string, @Param('applicationId') id: string, @Body() dto: SellerApplicationDecisionDto) { return this.service.approve(actorId, id, dto); }
 
   @Post('admin/seller-applications/:applicationId/reject')
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @ApiOperation({ summary: 'رد درخواست فروشندگی', description: 'درخواست را REJECTED می‌کند، ارجاعات مدارک را از رکورد حذف و فایل‌های رمزگذاری‌شده را پاک می‌کند؛ audit تصمیم بدون نگهداری ارجاعات سند باقی می‌ماند.' })
+  @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
+  @ApiResponse({ status: 201, description: 'درخواست رد شد.' })
+  @ApiResponse({ status: 409, description: 'درخواست در وضعیت قابل رد نیست.' })
   reject(@GetUser('sub') actorId: string, @Param('applicationId') id: string, @Body() dto: SellerApplicationDecisionDto) { return this.service.reject(actorId, id, dto); }
-
-
 }

@@ -26,7 +26,7 @@ class SentryExceptionFilter extends BaseExceptionFilter {
             ? (() => {
                 try {
                     const value = exceptionContract.getStatus?.();
-                    return Number.isInteger(value) && value >= 400 && value <= 599 ? value : null;
+                    return typeof value === 'number' && Number.isInteger(value) && value >= 400 && value <= 599 ? value : null;
                 } catch {
                     return null;
                 }

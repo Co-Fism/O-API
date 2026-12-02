@@ -68,6 +68,15 @@ jobs:
       - name: Build project
         run: pnpm run build
 
+      - name: Validate Docker Compose configuration
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+          rm .env
+
+      - name: Build production Docker image
+        run: docker build --target production -t o-api:seller-application-ci .
+
       - name: Test distributed monitoring lock
         run: pnpm run test:monitoring-lock
 

@@ -151,7 +151,7 @@ export class SellerApplication extends AggregateRoot {
     };
   }
 
-  requestContactVerification(channel: 'EMAIL' | 'SMS'): void {
+  requestContactVerification(_channel: 'EMAIL' | 'SMS'): void {
     this.ensureEditable();
     this.props.status = Status.CONTACT_VERIFICATION_PENDING;
     this.touch();

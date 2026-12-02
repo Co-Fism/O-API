@@ -613,6 +613,7 @@ export class SellerApplicationService {
     if (!['APPROVED', 'REJECTED'].includes(decision)) throw new BadRequestException('Invalid document review decision.');
     const app = await this.model.findById(applicationId);
     if (!app) throw new NotFoundException('Seller application not found.');
+    await this.assertReviewOwnership(actorId, app);
     if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) throw new ConflictException('Documents can only be reviewed after the application is submitted.');
     const document = app.documentRefs.find((item: any) => item.id === documentId) as any;
     if (!document) throw new NotFoundException('Document not found.');
@@ -1252,6 +1253,14 @@ export class SellerApplicationService {
     return actor;
   }
 
+  private async assertReviewOwnership(actorId: string, app: SellerApplicationDocument): Promise<void> {
+    if (app.status !== SellerApplicationStatus.IN_REVIEW || !app.reviewOwnerId || app.reviewOwnerId === actorId) return;
+    const actor = await this.assertReviewer(actorId);
+    if (actor.getRole().getValue() !== UserRole.DEVELOPER) {
+      throw new ForbiddenException('Only the assigned reviewer or a DEVELOPER may make decisions on this application.');
+    }
+  }
+
   async adminDetail(actorId: string, applicationId: string) {
     const app = await this.model.findById(applicationId);
     if (!app) throw new NotFoundException('Seller application not found.');
@@ -1580,6 +1589,7 @@ export class SellerApplicationService {
     if (!app) {
       throw new NotFoundException('Seller application not found.');
     }
+    await this.assertReviewOwnership(actorId, app);
 
     const actorType =
       reviewer.getRole().getValue() === UserRole.DEVELOPER
@@ -1635,6 +1645,7 @@ export class SellerApplicationService {
     if (!app) {
       throw new NotFoundException('Seller application not found.');
     }
+    await this.assertReviewOwnership(actorId, app);
 
     const activationExpiry = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000);
     const actorType =
@@ -1707,6 +1718,7 @@ export class SellerApplicationService {
     if (!app) {
       throw new NotFoundException('Seller application not found.');
     }
+    await this.assertReviewOwnership(actorId, app);
 
     const actorType =
       reviewer.getRole().getValue() === UserRole.DEVELOPER

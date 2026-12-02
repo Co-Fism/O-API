@@ -1480,7 +1480,7 @@ export class SellerApplicationService {
     };
     const safeLimit = Math.min(200, Math.max(1, Number(limit) || 100));
     const [apps, total] = await Promise.all([
-      this.model.find(query).select({ status: 1, statusChangedAt: 1, submittedAt: 1, reviewOwnerId: 1, businessType: 1, profile: 1, createdAt: 1, updatedAt: 1 }).sort({ statusChangedAt: 1 }).limit(safeLimit).lean(),
+      this.model.find(query).select({ status: 1, lastActivityAt: 1, statusChangedAt: 1, submittedAt: 1, reviewOwnerId: 1, businessType: 1, profile: 1, createdAt: 1, updatedAt: 1 }).sort({ lastActivityAt: 1, statusChangedAt: 1 }).limit(safeLimit).lean(),
       this.model.countDocuments(query),
     ]);
     return {

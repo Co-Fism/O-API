@@ -82,6 +82,7 @@ test('lifecycle audit history verifies signatures and never exposes the HMAC sec
   await audit.record(event);
   await audit.record({ ...event, operation: 'seller_application.lifecycle.application_approved', correlationId: 'request-2' });
   records[0].statusCode = 403;
+  records[0].occurredAt = new Date(Date.now() + 10_000);
 
   const page = await audit.listByApplication(event.applicationId, 1, 0);
   assert.equal(page.total, 2);

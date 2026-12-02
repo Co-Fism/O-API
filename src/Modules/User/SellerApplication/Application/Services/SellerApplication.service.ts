@@ -686,16 +686,6 @@ export class SellerApplicationService {
   async adminList(actorId: string, status?: SellerApplicationStatus, page = 1, limit = 25, search?: string) {
     const reviewer = await this.assertReviewer(actorId);
     const isDeveloper = reviewer.getRole().getValue() === UserRole.DEVELOPER;
-    const expiredApplications = await this.model.find({
-      status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
-      activationExpiresAt: { $lte: new Date() },
-    });
-    for (const expired of expiredApplications) {
-      const aggregate = this.toDomain(expired); aggregate.expire();
-      expired.status = aggregate.getStatus();
-      this.audit(expired, 'ACTIVATION_EXPIRED', 'system');
-      await expired.save();
-    }
     const query: any = {};
     if (status) query.status = status;
     if (!isDeveloper) {
@@ -1297,6 +1287,42 @@ export class SellerApplicationService {
     this.audit(app, 'ACTIVATION_DECLINED', userId);
     await app.save();
     return { status: app.status };
+  }
+
+  /**
+   * Expire approved activation windows in a bounded background batch.
+   * Listing applications remains a read-only operation.
+   */
+  @Cron('0 * * * * *')
+  async expirePendingSellerActivations(): Promise<void> {
+    const now = new Date();
+    const expiredApplications = await this.model.find({
+      status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+      activationExpiresAt: { $lte: now },
+    }).limit(100);
+
+    for (const application of expiredApplications) {
+      const aggregate = this.toDomain(application);
+      aggregate.expire();
+      await this.model.updateOne(
+        {
+          _id: application._id,
+          status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+          activationExpiresAt: { $lte: now },
+        },
+        {
+          $set: { status: SellerApplicationStatus.EXPIRED },
+          $push: {
+            audit: {
+              action: 'ACTIVATION_EXPIRED',
+              actorId: 'system',
+              details: {},
+              at: now,
+            },
+          },
+        },
+      );
+    }
   }
 
   /**

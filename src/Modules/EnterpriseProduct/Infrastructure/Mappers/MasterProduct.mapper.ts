@@ -1,10 +1,11 @@
 import { MasterProduct } from '../../Domain/Entities/MasterProduct.entity.js';
 import { MasterProductStatus } from '../../Domain/Enums/MasterProductStatus.enum.js';
+import { MasterProductCreatorRole } from '../../Domain/Enums/MasterProductCreatorRole.enum.js';
+import { MasterProductIdentifierType } from '../../Domain/Enums/MasterProductIdentifierType.enum.js';
 import { MasterProductDocument } from '../Schemas/MasterProduct.schema.js';
 
 class MasterProductMapper {
     static toDomain(doc: MasterProductDocument): MasterProduct {
-        const status = doc.status as MasterProductStatus;
         return MasterProduct.restore({
             id: doc._id.toString(),
             title: doc.title,
@@ -15,18 +16,20 @@ class MasterProductMapper {
             series: doc.series ?? null,
             manufacturerPartNumber: doc.manufacturerPartNumber ?? null,
             identifiers: (doc.identifiers ?? []).map((item) => ({
-                type: item.type, value: item.value, issuer: item.issuer ?? null,
+                type: item.type as MasterProductIdentifierType,
+                value: item.value,
+                issuer: item.issuer ?? null,
             })),
             expiresAt: doc.expiresAt ?? null,
-            status,
-            createdBy: { actorId: doc.createdByActorId, role: doc.createdByRole },
+            status: doc.status as MasterProductStatus,
+            createdBy: { actorId: doc.createdByActorId, role: doc.createdByRole as MasterProductCreatorRole },
             createdAt: doc.createdAt ?? new Date(),
             updatedAt: doc.updatedAt ?? doc.createdAt ?? new Date(),
         });
     }
 
     static toPersistence(product: MasterProduct): Record<string, unknown> {
-        const creator = product.getCreatedBy();
+        const creator = product.getCreatedBy().toPrimitives();
         return {
             _id: product.getId(),
             title: product.getTitle(),
@@ -36,7 +39,7 @@ class MasterProductMapper {
             model: product.getModel(),
             series: product.getSeries(),
             manufacturerPartNumber: product.getManufacturerPartNumber(),
-            identifiers: product.getIdentifiers(),
+            identifiers: product.getIdentifiers().map((identifier) => identifier.toPrimitives()),
             expiresAt: product.getExpiresAt(),
             status: product.getStatus(),
             createdByActorId: creator.actorId,

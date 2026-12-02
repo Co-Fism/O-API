@@ -53,11 +53,8 @@ export class MasterProductTagApplicationService {
         this.assertAccess(actor);
         const tag = await this.repository.findById(id);
         if (!tag) throw new NotFoundException('Master product tag not found');
-        const usageCount = await this.repository.countProductsUsingTag(id);
-        if (usageCount > 0) {
-            throw new ConflictException(`Tag is assigned to ${usageCount} master product(s). Deactivate it instead of deleting it.`);
-        }
-        await this.repository.deleteById(id);
+        tag.update({ isActive: false });
+        await this.repository.save(tag);
     }
 
     async assertActiveTagIds(ids: string[] = []): Promise<void> {

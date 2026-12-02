@@ -1,7 +1,14 @@
-import { Inject, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Redis } from 'ioredis';
 
+const ACQUIRE_SCRIPT = [
+  "for i = 1, #KEYS do",
+  "  local result = redis.call('SET', KEYS[i], ARGV[1], 'PX', ARGV[2], 'NX')",
+  "  if result == 'OK' then return i end",
+  "end",
+  "return 0",
+].join('\\n');
 const RELEASE_SCRIPT = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end";
 const RENEW_SCRIPT = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('PEXPIRE', KEYS[1], ARGV[2]) else return 0 end";
 
@@ -12,12 +19,16 @@ export interface RedisCapacityLease {
 
 /**
  * A fail-closed, cross-replica semaphore built from token-owned Redis leases.
- * It deliberately has no waiting queue: overload is rejected immediately so
- * requests cannot accumulate in process memory or in Redis.
+ * Upload admission uses a dedicated Redis connection with offline queuing and
+ * command replay disabled. A Redis error is always an admission failure.
  */
 @Injectable()
-export class RedisCapacityLimiter {
-  constructor(@Inject('REDIS_CLIENT') private readonly redis: Redis) {}
+export class RedisCapacityLimiter implements OnModuleDestroy {
+  constructor(@Inject('UPLOAD_CAPACITY_REDIS_CLIENT') private readonly redis: Redis) {}
+
+  async onModuleDestroy(): Promise<void> {
+    this.redis.disconnect();
+  }
 
   async acquire(
     resource: string,
@@ -25,29 +36,46 @@ export class RedisCapacityLimiter {
     leaseMs = 120_000,
     onLost?: () => void,
   ): Promise<RedisCapacityLease | null> {
-    if (!Number.isInteger(capacity) || capacity < 1 || capacity > 256) {
+    if (
+      !resource ||
+      !Number.isInteger(capacity) ||
+      capacity < 1 ||
+      capacity > 256 ||
+      !Number.isInteger(leaseMs) ||
+      leaseMs < 1000
+    ) {
       throw new ServiceUnavailableException('Capacity limiter is misconfigured.');
     }
+
     const token = randomUUID();
-    let key: string | undefined;
+    const keys = Array.from(
+      { length: capacity },
+      (_, slot) => `oapi:capacity:${resource}:${slot}`,
+    );
+    let acquiredSlot: number;
     try {
-      for (let slot = 0; slot < capacity; slot += 1) {
-        const candidate = `oapi:capacity:${resource}:${slot}`;
-        const result = await this.redis.set(candidate, token, 'PX', leaseMs, 'NX');
-        if (result === 'OK') {
-          key = candidate;
-          break;
-        }
-      }
+      // One atomic Lua operation avoids partial multi-command reservations and
+      // ensures all replicas compete for exactly the same bounded slot set.
+      acquiredSlot = Number(await this.redis.eval(
+        ACQUIRE_SCRIPT,
+        keys.length,
+        ...keys,
+        token,
+        String(leaseMs),
+      ));
     } catch {
       throw new ServiceUnavailableException('Capacity control is temporarily unavailable.');
     }
-    if (!key) return null;
+
+    if (!Number.isInteger(acquiredSlot) || acquiredSlot < 0 || acquiredSlot > capacity) {
+      throw new ServiceUnavailableException('Capacity control returned an invalid reservation.');
+    }
+    if (acquiredSlot === 0) return null;
 
     let released = false;
     let lost = false;
     let renewing = false;
-    const leaseKey = key;
+    const leaseKey = keys[acquiredSlot - 1];
     const heartbeat = setInterval(() => {
       if (released || lost || renewing) return;
       renewing = true;

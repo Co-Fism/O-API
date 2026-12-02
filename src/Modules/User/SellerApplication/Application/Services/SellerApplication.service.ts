@@ -347,7 +347,7 @@ export class SellerApplicationService {
       throw new ConflictException('A maximum of 2 PDF files is allowed per seller application.');
     }
 
-    let scan: { clean: true; engine: 'CLAMAV' };
+    let scan: { clean: true; engine: string };
     try {
       scan = await this.malwareScanner.scan(normalized.buffer);
     } catch (error) {

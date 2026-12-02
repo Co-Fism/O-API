@@ -18,6 +18,7 @@ export class UploadAdmissionGuard implements CanActivate {
     const request = http.getRequest<Request>();
     const response = http.getResponse<Response>();
     const capacity = Number.parseInt(process.env.HTTP_UPLOAD_MAX_CONCURRENT ?? '4', 10);
+    const maxDurationMs = Number.parseInt(process.env.HTTP_UPLOAD_MAX_DURATION_MS ?? '120000', 10);
     let lease: RedisCapacityLease | null = null;
     lease = await this.capacity.acquire('http-file-upload', capacity, UPLOAD_LEASE_MS, () => {
       if (response.destroyed || response.writableEnded) return;
@@ -36,7 +37,20 @@ export class UploadAdmissionGuard implements CanActivate {
       throw new ServiceUnavailableException('Upload capacity is temporarily full. Retry shortly.');
     }
 
-    const release = () => { void lease?.release(); };
+    const timeout = setTimeout(() => {
+      if (response.destroyed || response.writableEnded) return;
+      if (!response.headersSent) {
+        response.status(408).json({ statusCode: 408, message: 'Upload request exceeded the maximum duration.' });
+        response.once('finish', () => { if (!request.destroyed) request.destroy(); });
+      } else if (!request.destroyed) {
+        request.destroy();
+      }
+    }, maxDurationMs);
+    timeout.unref();
+    const release = () => {
+      clearTimeout(timeout);
+      void lease?.release();
+    };
     response.once('finish', release);
     response.once('close', release);
     return true;

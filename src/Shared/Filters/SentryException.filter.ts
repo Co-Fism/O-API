@@ -118,12 +118,15 @@ class SentryExceptionFilter extends BaseExceptionFilter {
         if (!(exception instanceof HttpException) && contractStatus !== null &&
             typeof exceptionContract?.getResponse === 'function' && host.getType() === 'http') {
             try {
-                this.httpAdapterHost.httpAdapter.reply(
-                    host.switchToHttp().getResponse(),
-                    exceptionContract.getResponse(),
-                    contractStatus,
-                );
-                return;
+                const httpAdapter = this.adapterHost.httpAdapter;
+                if (httpAdapter) {
+                    httpAdapter.reply(
+                        host.switchToHttp().getResponse(),
+                        exceptionContract.getResponse(),
+                        contractStatus,
+                    );
+                    return;
+                }
             } catch {
                 // Fall through to Nest's default exception handling.
             }

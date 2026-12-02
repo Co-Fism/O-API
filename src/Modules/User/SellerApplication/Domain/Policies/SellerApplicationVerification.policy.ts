@@ -63,6 +63,8 @@ export function validateSellerApplicationProfile(input: unknown): SellerApplicat
     assertOptionalString(value, key, key === 'address' ? 1000 : 200);
   }
   const type = value.businessType as SellerBusinessType;
+  if (value.nationalId !== undefined && value.nationalId !== '') assertIranianNationalId(value.nationalId, 'nationalId');
+  if (value.representativeNationalId !== undefined && value.representativeNationalId !== '') assertIranianNationalId(value.representativeNationalId, 'representativeNationalId');
   if (type === SellerBusinessType.INDIVIDUAL || type === SellerBusinessType.SOLE_PROPRIETOR) assertIranianNationalId(value.nationalId, 'nationalId');
   if (type === SellerBusinessType.REGISTERED_COMPANY || type === SellerBusinessType.OTHER_LEGAL_ENTITY) {
     if (!isNonEmptyString(value.registrationNumber)) throw new Error('registrationNumber is required for legal entities.');

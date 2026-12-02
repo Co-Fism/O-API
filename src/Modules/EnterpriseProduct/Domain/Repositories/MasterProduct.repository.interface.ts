@@ -14,7 +14,7 @@ export interface MasterProductListQuery {
     tagMatch?: 'any' | 'all';
     createdFrom?: Date;
     createdTo?: Date;
-    sortBy?: 'createdAt' | 'updatedAt' | 'title' | 'brand' | 'status';
+    sortBy?: 'createdAt' | 'updatedAt' | 'title' | 'brand' | 'status' | 'relevance';
     sortOrder?: 'asc' | 'desc';
 }
 

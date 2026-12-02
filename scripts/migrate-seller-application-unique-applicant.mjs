@@ -55,7 +55,7 @@ try {
   // Preserve all existing records as current. This is safe because duplicate
   // active applicants were checked above and no record is deleted or merged.
   await collection.updateMany(
-    { isCurrent: { $exists: false } },
+    { isCurrent: { $ne: false } },
     { $set: { isCurrent: true } },
   );
 

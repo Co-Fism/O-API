@@ -1282,7 +1282,7 @@ export class SellerApplicationService {
    * Reconcile activation sagas abandoned by a process crash. A long lease and
    * an age check prevent a healthy in-flight request from being reset.
    */
-  @Cron('*/60 * * * * *')
+  @Cron('0 * * * * *')
   async reconcileStaleActivations(): Promise<void> {
     const now = new Date();
     const staleBefore = new Date(now.getTime() - 12 * 60 * 1000);

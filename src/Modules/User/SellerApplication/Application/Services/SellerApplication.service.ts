@@ -29,6 +29,7 @@ import {
   CompleteSellerActivationDto,
 } from '../Dtos/SellerApplication.dto.js';
 import { PrivateSellerDocumentStorage } from '../../Infrastructure/Storage/PrivateSellerDocumentStorage.service.js';
+import { UserSchema, UserDocument } from '../../../Infrastructure/Schemas/User.schema.js';
 
 const TERMINAL = [
   SellerApplicationStatus.REJECTED,
@@ -51,6 +52,7 @@ function otpHash(applicationId: string, userId: string, target: string, code: st
 export class SellerApplicationService {
   constructor(
     @InjectModel(SellerApplicationSchema.name) private readonly model: Model<SellerApplicationDocument>,
+    @InjectModel(UserSchema.name) private readonly userModel: Model<UserDocument>,
     @Inject('IUserRepository') private readonly users: IUserRepository,
     @Inject('REDIS_CLIENT') private readonly redis: Redis,
     private readonly userService: UserService,
@@ -534,10 +536,44 @@ export class SellerApplicationService {
   }
 
   /**
+   * Builds a cross-collection applicant search filter. Search is deliberately
+   * limited to identity fields and never changes the response allowlist.
+   */
+  private async buildApplicantSearchFilter(search?: string): Promise<Record<string, unknown> | null> {
+    const term = typeof search === 'string' ? search.trim().slice(0, 100) : '';
+    if (!term) return null;
+
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\  /**
+   * Minimal operational tracking view for support staff, bots and low-level admins.');
+    const matcher = new RegExp(escaped, 'i');
+    const matchingUserIds = await this.userModel.distinct('_id', {
+      $or: [
+        { username: matcher },
+        { fullName: matcher },
+        { phoneNumber: matcher },
+        { email: matcher },
+      ],
+    });
+
+    const applicantIds = matchingUserIds.map((id) => id.toString());
+    const alternatives: Record<string, unknown>[] = [
+      { 'profile.nationalId': matcher },
+      { 'profile.legalName': matcher },
+      { 'profile.storefrontName': matcher },
+      { 'profile.registrationNumber': matcher },
+    ];
+    if (applicantIds.length > 0) {
+      alternatives.push({ applicantUserId: { $in: applicantIds } });
+    }
+
+    return { $or: alternatives };
+  }
+
+  /**
    * Minimal operational tracking view for support staff, bots and low-level admins.
    * This endpoint intentionally never returns drafts or private application payloads.
    */
-  async operationalTrackingList(actorId: string, status?: SellerApplicationStatus, page = 1, limit = 25) {
+  async operationalTrackingList(actorId: string, status?: SellerApplicationStatus, page = 1, limit = 25, search?: string) {
     const actor = await this.users.findById(UserId.createFromPlain(actorId));
     if (!actor) {
       throw new ForbiddenException('Insufficient permissions.');
@@ -563,6 +599,9 @@ export class SellerApplicationService {
           : status
         : { $ne: SellerApplicationStatus.DRAFT },
     };
+
+    const searchFilter = await this.buildApplicantSearchFilter(search);
+    if (searchFilter) Object.assign(query, searchFilter);
 
     const [applications, total] = await Promise.all([
       this.model
@@ -600,7 +639,7 @@ export class SellerApplicationService {
     };
   }
 
-  async adminList(actorId: string, status?: SellerApplicationStatus, page = 1, limit = 25) {
+  async adminList(actorId: string, status?: SellerApplicationStatus, page = 1, limit = 25, search?: string) {
     const reviewer = await this.assertReviewer(actorId);
     const isDeveloper = reviewer.getRole().getValue() === UserRole.DEVELOPER;
     const expiredApplications = await this.model.find({
@@ -630,6 +669,9 @@ export class SellerApplicationService {
         query.status = { $ne: SellerApplicationStatus.DRAFT };
       }
     }
+    const searchFilter = await this.buildApplicantSearchFilter(search);
+    if (searchFilter) Object.assign(query, searchFilter);
+
     const [items, total] = await Promise.all([
       this.model.find(query).sort({ submittedAt: 1, createdAt: 1 }).skip((page - 1) * limit).limit(Math.min(limit, 100)),
       this.model.countDocuments(query),

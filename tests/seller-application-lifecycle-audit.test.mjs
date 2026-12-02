@@ -78,7 +78,8 @@ test('HTTP lifecycle middleware records denied routes without capturing query st
     method: 'POST',
     path: '/users/admin/seller-applications/64b000000000000000000001/review',
     originalUrl: '/users/admin/seller-applications/64b000000000000000000001/review?secret=query-secret',
-    headers: { 'x-request-id': 'audit-test-1' },
+    headers: { 'x-request-id': 'attacker-spoofed-id' },
+    id: 'server-generated-id',
     params: { applicationId: '64b000000000000000000001' },
     user: { sub: 'admin-1', role: 'ADMIN' },
     body: { otp: '123456', password: 'must-never-be-logged' },
@@ -92,7 +93,7 @@ test('HTTP lifecycle middleware records denied routes without capturing query st
   assert.equal(events[0].outcome, 'REJECTED');
   assert.equal(events[0].statusCode, 403);
   assert.equal(events[0].applicationId, '64b000000000000000000001');
-  assert.equal(events[0].correlationId, 'audit-test-1');
+  assert.equal(events[0].correlationId, 'server-generated-id');
   assert.equal(events[0].route, '/admin/seller-applications/:applicationId/review');
   assert.equal(JSON.stringify(events).includes('query-secret'), false);
   assert.equal(JSON.stringify(events).includes('123456'), false);

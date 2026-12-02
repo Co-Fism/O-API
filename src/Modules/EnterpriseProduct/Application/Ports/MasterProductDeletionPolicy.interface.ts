@@ -1,7 +1,11 @@
 /**
- * Implement this port with the Offer/Inventory module.
- * It must reject deletion unless aggregate stock across every seller offer is exactly zero.
- * The implementation must serialize/check deletion against concurrent stock mutations.
+ * Implement this port through the core Products/Inventory domain.
+ * It must reject deletion unless aggregate stock across every seller product/offer
+ * linked to the master product is exactly zero.
+ *
+ * The implementation must make the zero-stock check and deletion reservation
+ * atomic with respect to concurrent stock increases, decreases and new listings.
+ * A plain check-then-delete is not sufficient.
  */
 export interface IMasterProductDeletionPolicy {
     assertCanDeleteMasterProduct(masterProductId: string): Promise<void>;

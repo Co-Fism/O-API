@@ -8,7 +8,7 @@ const ACQUIRE_SCRIPT = [
   "  if result == 'OK' then return i end",
   "end",
   "return 0",
-].join('\\n');
+].join('\n');
 const RELEASE_SCRIPT = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end";
 const RENEW_SCRIPT = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('PEXPIRE', KEYS[1], ARGV[2]) else return 0 end";
 

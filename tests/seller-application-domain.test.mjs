@@ -5,12 +5,24 @@ import { SellerApplicationStatus } from '../src/Modules/User/SellerApplication/D
 import { SellerApplicationActorType } from '../src/Modules/User/SellerApplication/Domain/Enums/SellerApplicationActorType.enum.ts';
 import { SellerApplicationException } from '../src/Modules/User/SellerApplication/Domain/Exceptions/SellerApplication.exception.ts';
 
-test('seller application follows draft, contact proof, submission and approval lifecycle', () => {
+const addRequiredDocument = (app, id = '11111111-1111-4111-8111-111111111111') => {
+  app.addDocument({
+    id,
+    storageKey: '22222222-2222-4222-8222-222222222222',
+    originalName: 'identity.pdf',
+    mimeType: 'application/pdf',
+    size: 1024,
+    uploadedAt: new Date(),
+  });
+};
+
+test('seller application follows draft, contact proof, required document, submission and approval lifecycle', () => {
   const app = SellerApplication.create('application-1', 'user-1');
   app.updateProfile({ legalName: 'Sample Ltd', storefrontName: 'Sample Store' });
   app.requestContactVerification('EMAIL');
   assert.equal(app.getStatus(), SellerApplicationStatus.CONTACT_VERIFICATION_PENDING);
   app.verifyContact('EMAIL', 'owner@example.com');
+  addRequiredDocument(app);
   app.submitForReview();
   assert.equal(app.getStatus(), SellerApplicationStatus.PENDING_REVIEW);
   app.beginReview('admin-1');
@@ -24,6 +36,9 @@ test('seller application follows draft, contact proof, submission and approval l
 test('seller application rejects invalid transitions and incomplete submissions', () => {
   const app = SellerApplication.create('application-2', 'user-2');
   assert.throws(() => app.submitForReview(), SellerApplicationException);
+  app.updateProfile({ legalName: 'Sample Ltd' });
+  app.verifyContact('EMAIL', 'owner@example.com');
+  assert.throws(() => app.submitForReview(), SellerApplicationException);
   assert.throws(() => app.approve('admin-1', SellerApplicationActorType.ADMIN, new Date(Date.now() + 86400000)), SellerApplicationException);
 });
 
@@ -32,6 +47,7 @@ test('seller application rejection clears document references and records domain
   app.updateProfile({ legalName: 'Sample Ltd' });
   app.requestContactVerification('EMAIL');
   app.verifyContact('EMAIL', 'owner@example.com');
+  addRequiredDocument(app, '33333333-3333-4333-8333-333333333333');
   app.submitForReview();
   app.reject('admin-1', SellerApplicationActorType.ADMIN, 'Invalid legal document');
   assert.equal(app.getStatus(), SellerApplicationStatus.REJECTED);

@@ -56,7 +56,7 @@ export class SellerApplicationDocumentsController {
   @ApiOperation({
     summary: 'بارگذاری مدرک خصوصی درخواست فروشندگی',
     description:
-      'یک فایل PDF/JPEG/PNG/WebP حداکثر ۱۰ مگابایت دریافت می‌کند. محتوا با AES-256-GCM رمزگذاری و خارج از public ذخیره می‌شود. فقط متقاضی مالک درخواست در وضعیت قابل ویرایش می‌تواند بارگذاری کند.',
+      'یک فایل PDF/JPEG/PNG/WebP حداکثر ۱۰ مگابایت با Multer دریافت می‌کند. تصاویر با Sharp از نظر خرابی، ابعاد و سقف ۲۰ مگاپیکسل بررسی، چرخش EXIF اصلاح، به حداکثر ۳۰۰۰×۳۰۰۰ محدود و به JPEG بهینه تبدیل می‌شوند؛ PDF بدون تغییر می‌ماند. سپس محتوا با AES-256-GCM خارج از public ذخیره می‌شود.',
   })
   @ApiParam({ name: 'applicationId', description: 'شناسه درخواست فروشندگی' })
   @ApiBody({
@@ -67,7 +67,7 @@ export class SellerApplicationDocumentsController {
         file: {
           type: 'string',
           format: 'binary',
-          description: 'PDF/JPEG/PNG/WebP؛ حداکثر ۱۰ مگابایت',
+          description: 'PDF/JPEG/PNG/WebP؛ حداکثر ۱۰ مگابایت؛ تصاویر حداقل ۳۰۰×۳۰۰ و حداکثر ۲۰ مگاپیکسل',
         },
       },
     },

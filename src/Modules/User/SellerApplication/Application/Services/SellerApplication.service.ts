@@ -1,0 +1,318 @@
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import { Redis } from 'ioredis';
+import { createHmac, randomInt, randomUUID } from 'node:crypto';
+import { JwtService } from '@nestjs/jwt';
+import { UserService } from '../../../Application/Services/User.service.js';
+import { IUserRepository } from '../../../Domain/Repositories/User.repository.interface.js';
+import { UserId } from '../../../Domain/ValueObjects/UserId.vo.js';
+import { UserRole } from '../../../Domain/Enums/Role.enum.js';
+import { NotificationService } from '../../../../Notification/Application/Services/Notification.service.js';
+import { SellerApplicationSchema, SellerApplicationDocument, SellerApplicationStatus } from '../../Infrastructure/Schemas/SellerApplication.schema.js';
+import { SaveSellerApplicationDto, SellerApplicationDecisionDto, SellerApplicationMessageDto, CompleteSellerActivationDto } from '../Dtos/SellerApplication.dto.js';
+
+const TERMINAL = [SellerApplicationStatus.REJECTED, SellerApplicationStatus.COMPLETED, SellerApplicationStatus.DECLINED, SellerApplicationStatus.EXPIRED];
+const OTP_TTL = 300;
+function otpHash(applicationId: string, userId: string, target: string, code: string): string {
+  const secret = process.env.OTP_HASH_SECRET ?? process.env.JWT_SECRET;
+  if (!secret) throw new Error('OTP_HASH_SECRET or JWT_SECRET must be configured.');
+  return createHmac('sha256', secret).update(['seller_activation', applicationId, userId, target, code].join(':')).digest('hex');
+}
+
+@Injectable()
+export class SellerApplicationService {
+  constructor(
+    @InjectModel(SellerApplicationSchema.name) private readonly model: Model<SellerApplicationDocument>,
+    @Inject('IUserRepository') private readonly users: IUserRepository,
+    @Inject('REDIS_CLIENT') private readonly redis: Redis,
+    private readonly userService: UserService,
+    private readonly jwt: JwtService,
+    private readonly notifications: NotificationService,
+  ) {}
+
+  private async getApplicant(userId: string) {
+    const user = await this.users.findById(UserId.createFromPlain(userId));
+    if (!user) throw new NotFoundException('User not found.');
+    if (![UserRole.USER, UserRole.CUSTOMER].includes(user.getRole().getValue())) throw new ForbiddenException('Only USER or CUSTOMER accounts can apply for seller status.');
+    return user;
+  }
+
+  private async getOwned(applicationId: string, userId: string) {
+    const app = await this.model.findOne({ _id: applicationId, applicantUserId: userId });
+    if (!app) throw new NotFoundException('Seller application not found.');
+    return app;
+  }
+
+  private audit(app: SellerApplicationDocument, action: string, actorId: string, details: Record<string, unknown> = {}) {
+    app.audit.push({ action, actorId, details, at: new Date() });
+  }
+
+  async saveDraft(userId: string, dto: SaveSellerApplicationDto) {
+    await this.getApplicant(userId);
+    let app = await this.model.findOne({ applicantUserId: userId, status: { $in: [SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED] } }).sort({ createdAt: -1 });
+    if (!app) app = new this.model({ applicantUserId: userId, status: SellerApplicationStatus.DRAFT, profile: {}, documentRefs: [], messages: [], audit: [] });
+    if (TERMINAL.includes(app.status) || app.status === SellerApplicationStatus.PENDING_REVIEW) throw new ConflictException('This application can no longer be edited.');
+    if (dto.profile) app.profile = { ...(app.profile ?? {}), ...dto.profile };
+    if (dto.documentRefs) app.documentRefs = [...new Set([...(app.documentRefs ?? []), ...dto.documentRefs])];
+    app.revision += 1;
+    this.audit(app, 'DRAFT_SAVED', userId, { revision: app.revision });
+    await app.save();
+    return this.publicView(app);
+  }
+
+  private publicView(app: SellerApplicationDocument) {
+    const value = app.toObject();
+    delete (value as any).audit;
+    return value;
+  }
+
+  async requestContactOtp(userId: string, applicationId: string, requestedChannel?: 'EMAIL' | 'SMS') {
+    const user = await this.getApplicant(userId);
+    const app = await this.getOwned(applicationId, userId);
+    if (TERMINAL.includes(app.status) || app.status === SellerApplicationStatus.PENDING_REVIEW) throw new ConflictException('Application is not eligible for contact verification.');
+    const email = user.getEmail()?.getValue();
+    const phone = user.getPhonenumber()?.getValue();
+    const priority = (process.env.SELLER_CONTACT_PRIORITY ?? 'EMAIL').toUpperCase();
+    let channel: 'EMAIL' | 'SMS' | null = requestedChannel ?? null;
+    if (!channel) channel = priority === 'SMS' ? (phone ? 'SMS' : email ? 'EMAIL' : null) : (email ? 'EMAIL' : phone ? 'SMS' : null);
+    const target = channel === 'EMAIL' ? email : phone;
+    if (!target) throw new BadRequestException('No verified contact method is available for the selected channel.');
+    const requestId = randomUUID();
+    const code = randomInt(100000, 1000000).toString();
+    const key = 'seller-application:otp:' + requestId;
+    await this.redis.multi().hset(key, 'userId', userId, 'applicationId', applicationId, 'target', target, 'channel', channel, 'hash', otpHash(applicationId, userId, target, code), 'attempts', '0').expire(key, OTP_TTL).exec();
+    try {
+      if (channel === 'EMAIL') await this.notifications.sendEmailStrict(target, 'Seller application verification', 'Your verification code is: ' + code);
+      else await this.notifications.sendSmsStrict(target, 'Your seller application verification code is: ' + code);
+    } catch (error) {
+      await this.redis.del(key);
+      throw error;
+    }
+    if (![SellerApplicationStatus.APPROVED_ACTIVATION_PENDING, SellerApplicationStatus.ACTIVATION_IN_PROGRESS].includes(app.status)) app.status = SellerApplicationStatus.CONTACT_VERIFICATION_PENDING;
+    this.audit(app, 'CONTACT_OTP_SENT', userId, { channel });
+    await app.save();
+    return { requestId, channel, expiresInSeconds: OTP_TTL, message: 'Verification code sent.' };
+  }
+
+  private async consumeOtp(userId: string, applicationId: string, requestId: string, code: string) {
+    const key = 'seller-application:otp:' + requestId;
+    const raw = await this.redis.hgetall(key);
+    if (raw.userId !== userId || raw.applicationId !== applicationId || !raw.hash) throw new UnauthorizedException('Verification challenge is invalid or expired.');
+    const supplied = otpHash(applicationId, userId, raw.target, code);
+    const result = await this.redis.eval(`local h=redis.call('HGET',KEYS[1],'hash'); if not h then return -1 end
+      local a=tonumber(redis.call('HGET',KEYS[1],'attempts') or '0'); if a>=5 then redis.call('DEL',KEYS[1]); return 0 end
+      local x=ARGV[1]; local ok=1; if string.len(h)~=64 or string.len(x)~=64 then ok=0 else for i=1,64 do if string.byte(h,i)~=string.byte(x,i) then ok=0 end end end
+      if ok==1 then redis.call('DEL',KEYS[1]); return 1 end
+      a=redis.call('HINCRBY',KEYS[1],'attempts',1); if a>=5 then redis.call('DEL',KEYS[1]) end; return 0`, 1, key, supplied);
+    if (Number(result) !== 1) throw new UnauthorizedException('Verification code is invalid, expired, or already used.');
+    return { channel: raw.channel, target: raw.target };
+  }
+
+  async submit(userId: string, applicationId: string, requestId: string, code: string) {
+    const app = await this.getOwned(applicationId, userId);
+    if (![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CHANGES_REQUESTED, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING].includes(app.status)) throw new ConflictException('Application cannot be submitted in its current state.');
+    const proof = await this.consumeOtp(userId, applicationId, requestId, code);
+    if (!app.profile || Object.keys(app.profile).length === 0) throw new BadRequestException('Complete at least the required application profile before submission.');
+    app.verifiedChannel = proof.channel;
+    app.verifiedContact = proof.target;
+    app.status = SellerApplicationStatus.PENDING_REVIEW;
+    app.submittedAt = new Date();
+    app.revision += 1;
+    this.audit(app, 'SUBMITTED', userId, { revision: app.revision, channel: proof.channel });
+    await app.save();
+    return this.publicView(app);
+  }
+
+  async myApplications(userId: string) {
+    await this.getApplicant(userId);
+    const apps = await this.model.find({ applicantUserId: userId }).sort({ createdAt: -1 }).limit(50);
+    return apps.map(app => this.publicView(app));
+  }
+
+  async adminList(actorId: string, status?: SellerApplicationStatus, page = 1, limit = 25) {
+    await this.assertReviewer(actorId);
+    await this.model.updateMany({ status: { $in: [SellerApplicationStatus.APPROVED_ACTIVATION_PENDING, SellerApplicationStatus.ACTIVATION_IN_PROGRESS] }, activationExpiresAt: { $lte: new Date() } }, { $set: { status: SellerApplicationStatus.EXPIRED } });
+    const query: any = {};
+    if (status) query.status = status;
+    const [items, total] = await Promise.all([
+      this.model.find(query).sort({ submittedAt: 1, createdAt: 1 }).skip((page - 1) * limit).limit(Math.min(limit, 100)),
+      this.model.countDocuments(query),
+    ]);
+    return { items: items.map(app => this.publicView(app)), total, page, limit: Math.min(limit, 100), pages: Math.ceil(total / Math.min(limit, 100)) };
+  }
+
+  private async assertReviewer(actorId: string, supportAllowed = false) {
+    const actor = await this.users.findById(UserId.createFromPlain(actorId));
+    if (!actor) throw new ForbiddenException();
+    const role = actor.getRole().getValue();
+    const allowed = supportAllowed ? [UserRole.ADMIN, UserRole.DEVELOPER, UserRole.SUPPORT] : [UserRole.ADMIN, UserRole.DEVELOPER];
+    if (!allowed.includes(role)) throw new ForbiddenException('Insufficient permissions.');
+    return actor;
+  }
+
+  async adminDetail(actorId: string, applicationId: string) {
+    await this.assertReviewer(actorId, true);
+    const app = await this.model.findById(applicationId);
+    if (!app) throw new NotFoundException('Seller application not found.');
+    return this.publicView(app);
+  }
+
+  async assignReview(actorId: string, applicationId: string) {
+    await this.assertReviewer(actorId, true);
+    const app = await this.model.findById(applicationId);
+    if (!app) throw new NotFoundException('Seller application not found.');
+    if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW, SellerApplicationStatus.CHANGES_REQUESTED].includes(app.status)) throw new ConflictException('Application cannot enter review.');
+    app.status = SellerApplicationStatus.IN_REVIEW;
+    app.reviewOwnerId = actorId;
+    this.audit(app, 'REVIEW_STARTED', actorId);
+    await app.save();
+    return this.publicView(app);
+  }
+
+  async requestChanges(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
+    await this.assertReviewer(actorId, true);
+    const app = await this.model.findById(applicationId);
+    if (!app) throw new NotFoundException('Seller application not found.');
+    if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) throw new ConflictException('Application cannot be returned for changes.');
+    app.status = SellerApplicationStatus.CHANGES_REQUESTED;
+    app.decisionActorId = actorId;
+    app.decisionReason = dto.reason?.trim() ?? 'Additional information required.';
+    this.audit(app, 'CHANGES_REQUESTED', actorId, { reason: app.decisionReason });
+    await app.save();
+    return this.publicView(app);
+  }
+
+  async approve(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
+    await this.assertReviewer(actorId);
+    const app = await this.model.findById(applicationId);
+    if (!app) throw new NotFoundException('Seller application not found.');
+    if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) throw new ConflictException('Application cannot be approved.');
+    app.status = SellerApplicationStatus.APPROVED_ACTIVATION_PENDING;
+    app.activationApprovedBy = actorId;
+    app.activationExpiresAt = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000);
+    app.decisionActorId = actorId;
+    app.decisionReason = dto.reason?.trim() ?? null;
+    app.decidedAt = new Date();
+    this.audit(app, 'APPROVED_ACTIVATION_PENDING', actorId, { expiresAt: app.activationExpiresAt });
+    await app.save();
+    const applicant = await this.users.findById(UserId.createFromPlain(app.applicantUserId));
+    const email = applicant?.getEmail()?.getValue();
+    const phone = applicant?.getPhonenumber()?.getValue();
+    if (email) await this.notifications.sendEmail('' + email, 'Seller activation approved', 'Your seller application is approved. Sign in to your account and complete seller activation within 15 days.');
+    else if (phone) await this.notifications.sendSms(phone, 'Your seller application is approved. Sign in and complete activation within 15 days.');
+    return this.publicView(app);
+  }
+
+  async reject(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
+    await this.assertReviewer(actorId);
+    const app = await this.model.findById(applicationId);
+    if (!app) throw new NotFoundException('Seller application not found.');
+    if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW, SellerApplicationStatus.CHANGES_REQUESTED].includes(app.status)) throw new ConflictException('Application cannot be rejected.');
+    app.status = SellerApplicationStatus.REJECTED;
+    app.decisionActorId = actorId;
+    app.decisionReason = dto.reason?.trim() ?? 'Application rejected.';
+    app.decidedAt = new Date();
+    app.documentRefs = [];
+    this.audit(app, 'REJECTED', actorId, { reason: app.decisionReason, submittedDocumentRefsCleared: true });
+    await app.save();
+    const applicant = await this.users.findById(UserId.createFromPlain(app.applicantUserId));
+    const email = applicant?.getEmail()?.getValue();
+    const phone = applicant?.getPhonenumber()?.getValue();
+    if (email) await this.notifications.sendEmail(email, 'Seller application update', 'Your seller application was rejected. Sign in to view the decision.');
+    else if (phone) await this.notifications.sendSms(phone, 'Your seller application was rejected. Sign in to view the decision.');
+    return this.publicView(app);
+  }
+
+  async activationStatus(userId: string) {
+    const app = await this.model.findOne({ applicantUserId: userId, status: { $in: [SellerApplicationStatus.APPROVED_ACTIVATION_PENDING, SellerApplicationStatus.ACTIVATION_IN_PROGRESS] } }).sort({ decidedAt: -1 });
+    if (!app) return { status: 'NOT_AVAILABLE' };
+    if (app.status === SellerApplicationStatus.ACTIVATION_IN_PROGRESS) {
+      const currentUser = await this.users.findById(UserId.createFromPlain(userId));
+      if (currentUser?.getRole().getValue() === UserRole.SELLER) {
+        app.status = SellerApplicationStatus.COMPLETED;
+        app.activatedAt = app.activatedAt ?? new Date();
+        this.audit(app, 'ACTIVATION_RECOVERED', userId);
+        await app.save();
+        return { status: app.status, activatedAt: app.activatedAt };
+      }
+    }
+    if (app.activationExpiresAt && app.activationExpiresAt.getTime() <= Date.now()) {
+      app.status = SellerApplicationStatus.EXPIRED;
+      this.audit(app, 'ACTIVATION_EXPIRED', userId);
+      await app.save();
+      return { status: app.status, canReapply: true };
+    }
+    return { status: app.status, expiresAt: app.activationExpiresAt, approvedAt: app.decidedAt };
+  }
+
+  async completeActivation(userId: string, dto: CompleteSellerActivationDto) {
+    const app = await this.model.findOne({ applicantUserId: userId, status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING });
+    if (!app) throw new NotFoundException('Approved seller activation not found.');
+    if (!app.activationExpiresAt || app.activationExpiresAt.getTime() <= Date.now()) {
+      app.status = SellerApplicationStatus.EXPIRED;
+      this.audit(app, 'ACTIVATION_EXPIRED', userId);
+      await app.save();
+      throw new ConflictException('Seller activation has expired. You may submit a new application.');
+    }
+    if (dto.acceptedTerms !== true) throw new BadRequestException('Seller terms must be accepted.');
+    const proof = await this.consumeOtp(userId, app.id, dto.requestId, dto.code);
+    const lockKey = 'seller-activation:lock:' + app.id;
+    const lock = await this.redis.set(lockKey, randomUUID(), 'EX', 60, 'NX');
+    if (lock !== 'OK') throw new ConflictException('Activation is already being processed.');
+    try {
+      const current = await this.model.findOne({ _id: app.id, status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING });
+      if (!current) throw new ConflictException('Activation was already consumed.');
+      const operationId = randomUUID();
+      current.status = SellerApplicationStatus.ACTIVATION_IN_PROGRESS;
+      this.audit(current, 'ACTIVATION_STARTED', userId, { operationId, channel: proof.channel });
+      await current.save();
+      const promoted = await this.userService.promoteUser(current.activationApprovedBy!, userId, { newRole: UserRole.SELLER, username: dto.username, password: dto.password });
+      const token = await this.jwt.signAsync({
+        sub: userId,
+        role: UserRole.SELLER,
+        jti: randomUUID(),
+        ver: await this.redis.get('auth:token-version:' + userId).then(v => Number(v || 0)),
+      });
+      current.status = SellerApplicationStatus.COMPLETED;
+      current.activatedAt = new Date();
+      this.audit(current, 'ACTIVATION_COMPLETED', userId, { operationId });
+      await current.save();
+      return { accessToken: token, user: promoted, application: this.publicView(current) };
+    } catch (error) {
+      const currentUser = await this.users.findById(UserId.createFromPlain(userId));
+      if (currentUser?.getRole().getValue() !== UserRole.SELLER) {
+        await this.model.updateOne({ _id: app.id, status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS }, { $set: { status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING } });
+      }
+      throw error;
+    } finally {
+      await this.redis.del(lockKey);
+    }
+  }
+
+  async declineActivation(userId: string) {
+    const app = await this.model.findOne({ applicantUserId: userId, status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING });
+    if (!app) throw new NotFoundException('Seller activation not found.');
+    app.status = SellerApplicationStatus.DECLINED;
+    this.audit(app, 'ACTIVATION_DECLINED', userId);
+    await app.save();
+    return { status: app.status };
+  }
+
+  async sendMessage(actorId: string, applicationId: string, dto: SellerApplicationMessageDto, actorType: 'APPLICANT' | 'ADMIN' | 'SUPPORT') {
+    const app = actorType === 'APPLICANT' ? await this.getOwned(applicationId, actorId) : await this.model.findById(applicationId);
+    if (!app) throw new NotFoundException('Seller application not found.');
+    if (TERMINAL.includes(app.status)) throw new ConflictException('Conversation is closed.');
+    if (dto.body.trim().length === 0) throw new BadRequestException('Message cannot be empty.');
+    app.messages.push({ id: randomUUID(), senderType: actorType, senderId: actorId, body: dto.body.trim(), createdAt: new Date(), internal: false } as any);
+    this.audit(app, 'MESSAGE_SENT', actorId, { actorType });
+    await app.save();
+    return { applicationId, messages: app.messages.filter(m => !m.internal) };
+  }
+
+  async conversation(actorId: string, applicationId: string, actorType: 'APPLICANT' | 'ADMIN' | 'SUPPORT') {
+    const app = actorType === 'APPLICANT' ? await this.getOwned(applicationId, actorId) : await this.model.findById(applicationId);
+    if (!app) throw new NotFoundException('Seller application not found.');
+    return { applicationId, messages: app.messages.filter(m => !m.internal) };
+  }
+}

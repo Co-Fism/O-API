@@ -2677,7 +2677,7 @@ export class SellerApplicationService {
           );
           if (!finalized.matchedCount) throw new Error('Expired application changed before secure cleanup was queued.');
         } else {
-          await this.model.updateOne(
+          const delivered = await this.model.updateOne(
             { _id: claimed._id, notificationOutbox: { $elemMatch: { eventId: event.eventId, status: 'PROCESSING' } } },
             {
               $set: {
@@ -2688,6 +2688,7 @@ export class SellerApplicationService {
               },
             },
           );
+          if (!delivered.matchedCount) throw new Error('Notification outbox event changed before delivery could be recorded.');
         }
         // REAPPLY_ALLOWED is finalized by the same retention worker only after
         // every encrypted-file cleanup job has reached DELIVERED.
@@ -2696,7 +2697,7 @@ export class SellerApplicationService {
         const permanentlyFailed = attempts >= 8;
         const retryDelayMs = Math.min(60 * 60 * 1000, 30 * 1000 * (2 ** Math.min(attempts, 7)));
         await this.model.updateOne(
-          { _id: claimed._id, 'notificationOutbox.eventId': event.eventId },
+          { _id: claimed._id, notificationOutbox: { $elemMatch: { eventId: event.eventId, status: 'PROCESSING' } } },
           {
             $set: {
               'notificationOutbox.$.status': permanentlyFailed ? 'FAILED' : 'PENDING',

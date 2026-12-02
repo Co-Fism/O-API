@@ -153,7 +153,7 @@ export class SellerApplicationService {
 
   private audit(app: SellerApplicationDocument, action: string, actorId: string, details: Record<string, unknown> = {}) {
     const at = new Date();
-    app.audit.push({ action, actorId, details, at });
+    app.audit.push({ action, actorId, details: { ...details, status: app.status }, at });
     // OTP dispatches, reads, failed proofs and background reconciliation are
     // deliberately excluded: they must not let an abandoned application live forever.
     const meaningfulActions = new Set([
@@ -1053,7 +1053,7 @@ export class SellerApplicationService {
           },
           $inc: { __v: 1 },
           $push: {
-            audit: { action: 'CANCELLED_BY_APPLICANT', actorId: userId, details: { previousStatus: currentStatus, applicantProfileCleared: true, verifiedContactCleared: true, documentReferencesCleared: true }, at: now },
+            audit: { action: 'CANCELLED_BY_APPLICANT', actorId: userId, details: { previousStatus: currentStatus, status: SellerApplicationStatus.CANCELLED_BY_APPLICANT, applicantProfileCleared: true, verifiedContactCleared: true, documentReferencesCleared: true }, at: now },
             ...(cleanupItems.length ? { documentCleanupOutbox: { $each: cleanupItems } } : {}),
           },
         },
@@ -1361,7 +1361,7 @@ export class SellerApplicationService {
           audit: {
             action: previousReviewerId && previousReviewerId !== reviewerId ? 'REVIEW_REASSIGNED' : 'REVIEW_ASSIGNED',
             actorId: reviewerId,
-            details: { assignedBy: actorId, previousReviewerId, reviewerId },
+            details: { assignedBy: actorId, previousReviewerId, reviewerId, status: SellerApplicationStatus.IN_REVIEW },
             at: now,
           },
         },
@@ -1671,7 +1671,7 @@ export class SellerApplicationService {
           audit: {
             action: 'CHANGES_REQUESTED',
             actorId,
-            details: { reason },
+            details: { reason, status: SellerApplicationStatus.CHANGES_REQUESTED },
             at: now,
           },
         },
@@ -1736,7 +1736,7 @@ export class SellerApplicationService {
           audit: {
             action: 'APPROVED_ACTIVATION_PENDING',
             actorId,
-            details: { expiresAt: activationExpiry, reason },
+            details: { expiresAt: activationExpiry, reason, status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING },
             at: now,
           },
           notificationOutbox: {
@@ -1803,7 +1803,7 @@ export class SellerApplicationService {
           reviewOwnerId: null,
         },
         $push: {
-          audit: { action: 'REJECTED', actorId, details: { reason, applicantProfileCleared: true, documentReferencesCleared: true }, at: now },
+          audit: { action: 'REJECTED', actorId, details: { reason, status: SellerApplicationStatus.REJECTED, applicantProfileCleared: true, documentReferencesCleared: true }, at: now },
           notificationOutbox: {
             eventId: randomUUID(),
             type: 'REJECTED',
@@ -2281,7 +2281,7 @@ export class SellerApplicationService {
           $set: { status: SellerApplicationStatus.EXPIRED, statusChangedAt: nowForRecord, retentionCleanupQueued: true },
           $inc: { __v: 1 },
           $push: {
-            audit: { action: 'APPLICATION_RETENTION_EXPIRED', actorId: 'system', details: { previousStatus: currentStatus, reason: '30 days without meaningful activity' }, at: nowForRecord },
+            audit: { action: 'APPLICATION_RETENTION_EXPIRED', actorId: 'system', details: { previousStatus: currentStatus, status: SellerApplicationStatus.EXPIRED, reason: '30 days without meaningful activity' }, at: nowForRecord },
             notificationOutbox: {
               eventId: randomUUID(),
               type: 'EXPIRED',

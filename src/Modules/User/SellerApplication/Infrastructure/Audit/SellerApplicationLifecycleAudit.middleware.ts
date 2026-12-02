@@ -39,11 +39,13 @@ export class SellerApplicationLifecycleAuditMiddleware implements NestMiddleware
       const method = request.method.toUpperCase();
       const actorId = request.user?.sub ?? request.user?.id ?? null;
       const actorRole = request.user?.role ?? (Array.isArray(request.user?.roles) ? request.user.roles.join(',').slice(0, 80) : null);
-      const applicationId = /^[a-f0-9]{24}$/i.test(request.params?.applicationId ?? '')
-        ? request.params.applicationId
+      const applicationIdParam = request.params?.applicationId;
+      const applicationId = typeof applicationIdParam === 'string' && /^[a-f0-9]{24}$/i.test(applicationIdParam)
+        ? applicationIdParam
         : null;
-      const documentId = /^[0-9a-f-]{36}$/i.test(request.params?.documentId ?? '')
-        ? request.params.documentId
+      const documentIdParam = request.params?.documentId;
+      const documentId = typeof documentIdParam === 'string' && /^[0-9a-f-]{36}$/i.test(documentIdParam)
+        ? documentIdParam
         : null;
 
       void this.audit.record({

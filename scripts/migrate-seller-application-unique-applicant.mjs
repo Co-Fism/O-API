@@ -66,13 +66,14 @@ try {
     { $or: [{ lastActivityAt: { $exists: false } }, { statusChangedAt: { $exists: false } }] },
     [{
       $set: {
-        lastActivityAt: { $ifNull: ['$lastActivityAt', { $ifNull: ['$updatedAt', '$createdAt'] }] },
-        statusChangedAt: {
-          $ifNull: [
-            '$statusChangedAt',
-            { $ifNull: ['$decidedAt', { $ifNull: ['$submittedAt', { $ifNull: ['$updatedAt', '$createdAt'] }] }] },
+        lastActivityAt: {
+          $max: [
+            { $ifNull: ['$lastActivityAt', { $ifNull: ['$updatedAt', '$createdAt'] }] },
+            { $ifNull: ['$decidedAt', '$createdAt'] },
+            { $ifNull: ['$submittedAt', '$createdAt'] },
           ],
         },
+        statusChangedAt: { $ifNull: ['$statusChangedAt', { $ifNull: ['$updatedAt', '$createdAt'] }] },
       },
     }],
   );

@@ -133,6 +133,7 @@ export class SellerApplicationController {
     description: 'نمای عملیاتی حداقلی برای ADMIN سطح TRAINEE/STANDARD، SUPPORT و BOT. فقط نام متقاضی، کد ملی، شماره تماس، وضعیت و زمان‌ها برمی‌گردد؛ اطلاعات پروفایل، مدارک، یادداشت‌ها، audit و پیش‌نویس‌ها در این endpoint قابل مشاهده نیستند.',
   })
   @ApiQuery({ name: 'status', required: false, enum: SellerApplicationStatus, description: 'فیلتر وضعیت؛ DRAFT هرگز نمایش داده نمی‌شود.' })
+  @ApiQuery({ name: 'q', required: false, example: '09120000001', description: 'جست‌وجوی نام کاربری، نام کامل، شماره تماس، ایمیل، کد ملی و نام کسب‌وکار؛ حداکثر ۱۰۰ نویسه.' })
   @ApiQuery({ name: 'page', required: false, type: Number, example: 1 })
   @ApiQuery({ name: 'limit', required: false, type: Number, example: 25, description: 'حداکثر ۱۰۰ مورد در هر صفحه.' })
   @ApiResponse({ status: 200, description: 'فهرست حداقلی درخواست‌ها برای پیگیری پشتیبانی.' })
@@ -140,21 +141,23 @@ export class SellerApplicationController {
   operationalTrackingList(
     @GetUser('sub') actorId: string,
     @Query('status') status?: SellerApplicationStatus,
+    @Query('q') search?: string,
     @Query('page', new ParseIntPipe({ optional: true })) page = 1,
     @Query('limit', new ParseIntPipe({ optional: true })) limit = 25,
   ) {
-    return this.service.operationalTrackingList(actorId, status, page, limit);
+    return this.service.operationalTrackingList(actorId, status, page, limit, search);
   }
 
   @Get('admin/seller-applications')
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
   @ApiOperation({ summary: 'فهرست درخواست‌ها برای پنل مدیریت', description: 'ADMIN/DEVELOPER. پیش‌نویس DRAFT فقط برای DEVELOPER قابل مشاهده است؛ ADMIN فقط درخواست‌های غیرپیش‌نویس را می‌بیند. امکان فیلتر وضعیت و صفحه‌بندی دارد.' })
   @ApiQuery({ name: 'status', required: false, enum: SellerApplicationStatus, description: 'فیلتر وضعیت چرخه درخواست' })
+  @ApiQuery({ name: 'q', required: false, example: 'sample_user', description: 'جست‌وجوی نام کاربری، نام کامل، شماره تماس، ایمیل، کد ملی و نام کسب‌وکار؛ حداکثر ۱۰۰ نویسه.' })
   @ApiQuery({ name: 'page', required: false, type: Number, example: 1, description: 'شماره صفحه؛ از ۱ شروع می‌شود.' })
   @ApiQuery({ name: 'limit', required: false, type: Number, example: 25, description: 'تعداد در صفحه؛ حداکثر ۱۰۰.' })
   @ApiResponse({ status: 200, description: 'items، total، page، limit و pages.' })
-  adminList(@GetUser('sub') actorId: string, @Query('status') status?: SellerApplicationStatus, @Query('page', new ParseIntPipe({ optional: true })) page = 1, @Query('limit', new ParseIntPipe({ optional: true })) limit = 25) {
-    return this.service.adminList(actorId, status, Math.max(1, page), Math.max(1, limit));
+  adminList(@GetUser('sub') actorId: string, @Query('status') status?: SellerApplicationStatus, @Query('q') search?: string, @Query('page', new ParseIntPipe({ optional: true })) page = 1, @Query('limit', new ParseIntPipe({ optional: true })) limit = 25) {
+    return this.service.adminList(actorId, status, Math.max(1, page), Math.max(1, limit), search);
   }
 
   @Get('admin/seller-applications/:applicationId')

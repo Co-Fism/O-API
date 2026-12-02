@@ -351,14 +351,15 @@ export class SellerApplicationService {
       scan = await this.malwareScanner.scan(normalized.buffer);
     } catch (error) {
       if (error instanceof BadRequestException) {
-        const hasFailureSlot = !!failedScanForKind || (isImageUpload ? imageCount < 5 : pdfCount < 2);
+        const failedTarget = failedScanForKind ?? duplicateImage;
+        const hasFailureSlot = !!failedTarget || (isImageUpload ? imageCount < 5 : pdfCount < 2);
         if (!hasFailureSlot) {
           throw new ConflictException(isImageUpload
             ? 'A maximum of 5 images is allowed per seller application.'
             : 'A maximum of 2 PDF files is allowed per seller application.');
         }
         const failedDocument = {
-          id: failedScanForKind?.id ?? randomUUID(),
+          id: failedTarget?.id ?? randomUUID(),
           storageKey: null,
           originalName: file.originalname.replace(/[^\p{L}\p{N}._ -]/gu, '_').slice(0, 180),
           mimeType: normalized.mimeType,
@@ -370,8 +371,11 @@ export class SellerApplicationService {
           scannedAt: new Date(),
           reviewReason: 'MALWARE_DETECTED',
         };
-        if (failedScanForKind) {
-          app.documentRefs = app.documentRefs.map((item: any) => item.id === failedScanForKind.id ? failedDocument as any : item);
+        if (failedTarget) {
+          if (failedTarget.storageKey) {
+            app.documentCleanupOutbox.push({ cleanupId: randomUUID(), storageKey: failedTarget.storageKey, status: 'PENDING', attempts: 0, nextAttemptAt: new Date(), createdAt: new Date() });
+          }
+          app.documentRefs = app.documentRefs.map((item: any) => item.id === failedTarget.id ? failedDocument as any : item);
         } else app.documentRefs.push(failedDocument as any);
         this.audit(app, 'DOCUMENT_SCAN_FAILED', userId, { documentId: failedDocument.id, documentKind, reason: 'MALWARE_DETECTED' });
         await app.save();

@@ -35,6 +35,7 @@ import { PrivateSellerDocumentStorage } from '../../Infrastructure/Storage/Priva
 import { UserSchema, UserDocument } from '../../../Infrastructure/Schemas/User.schema.js';
 import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus, requiredSellerDocuments, validateSellerApplicationProfile, validateSellerApplicationDraft, documentKindsForBusinessType, type SellerApplicationProfile } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
 import { SellerDocumentMalwareScanner } from '../../Infrastructure/Security/SellerDocumentMalwareScanner.service.js';
+import { SellerDocumentAccessAuditSchema, SellerDocumentAccessOperation, SellerDocumentAccessOutcome, SellerDocumentAccessAuditDocument } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
 
 const TERMINAL = [
   SellerApplicationStatus.REJECTED,
@@ -66,6 +67,7 @@ export class SellerApplicationService {
   constructor(
     @InjectModel(SellerApplicationSchema.name) private readonly model: Model<SellerApplicationDocument>,
     @InjectModel(UserSchema.name) private readonly userModel: Model<UserDocument>,
+    @InjectModel(SellerDocumentAccessAuditSchema.name) private readonly accessAuditModel: Model<SellerDocumentAccessAuditDocument>,
     @Inject('IUserRepository') private readonly users: IUserRepository,
     @Inject('REDIS_CLIENT') private readonly redis: Redis,
     private readonly userService: UserService,
@@ -423,18 +425,21 @@ export class SellerApplicationService {
   private async recordSensitiveAccess(
     app: SellerApplicationDocument,
     actorId: string,
-    operation: 'APPLICANT_DOWNLOAD' | 'ADMIN_DOWNLOAD',
-    documentId: string,
-    outcome: 'SUCCESS' | 'DENIED' | 'NOT_FOUND' | 'FAILED',
+    operation: SellerDocumentAccessOperation,
+    documentId: string | null = null,
+    outcome: SellerDocumentAccessOutcome = SellerDocumentAccessOutcome.SUCCESS,
   ): Promise<void> {
-    // Audit writes are atomic and bounded, independent from the loaded Mongoose version.
-    await this.model.updateOne(
-      { _id: app._id },
-      { $push: { sensitiveAccessAudit: { $each: [{ actorId, operation, applicationId: app.id, documentId, outcome, at: new Date() }], $slice: -1000 } } },
-    );
+    await this.accessAuditModel.create({
+      applicationId: app.id,
+      actorId,
+      operation,
+      documentId,
+      outcome,
+      occurredAt: new Date(),
+    });
   }
 
-  private async readDocument(app: SellerApplicationDocument, documentId: string, actorId: string, operation: 'APPLICANT_DOWNLOAD' | 'ADMIN_DOWNLOAD') {
+  private async readDocument(app: SellerApplicationDocument, documentId: string, actorId: string, operation: SellerDocumentAccessOperation.APPLICANT_DOCUMENT_DOWNLOAD | SellerDocumentAccessOperation.ADMIN_DOCUMENT_DOWNLOAD) {
     try {
       const document = app.documentRefs.find(item => item.id === documentId);
       if (!document) throw new NotFoundException('Document not found.');
@@ -443,10 +448,10 @@ export class SellerApplicationService {
       }
       if (!document.storageKey) throw new ConflictException('This document has no clean stored copy.');
       const buffer = await this.documentStorage.get(document.storageKey);
-      await this.recordSensitiveAccess(app, actorId, operation, documentId, 'SUCCESS');
+      await this.recordSensitiveAccess(app, actorId, operation, documentId, SellerDocumentAccessOutcome.SUCCESS);
       return { buffer, originalName: document.originalName, mimeType: document.mimeType };
     } catch (error) {
-      await this.recordSensitiveAccess(app, actorId, operation, documentId, error instanceof NotFoundException ? 'NOT_FOUND' : error instanceof ConflictException ? 'DENIED' : 'FAILED');
+      await this.recordSensitiveAccess(app, actorId, operation, documentId, error instanceof NotFoundException ? SellerDocumentAccessOutcome.NOT_FOUND : error instanceof ConflictException ? SellerDocumentAccessOutcome.DENIED : SellerDocumentAccessOutcome.FAILED);
       throw error;
     }
   }
@@ -454,10 +459,10 @@ export class SellerApplicationService {
   async getApplicantDocument(userId: string, applicationId: string, documentId: string) {
     const app = await this.model.findById(applicationId);
     if (!app || app.applicantUserId !== userId) {
-      if (app) await this.recordSensitiveAccess(app, userId, 'APPLICANT_DOWNLOAD', documentId, 'DENIED');
+      if (app) await this.recordSensitiveAccess(app, userId, SellerDocumentAccessOperation.APPLICANT_DOCUMENT_DOWNLOAD, documentId, SellerDocumentAccessOutcome.DENIED);
       throw new NotFoundException('Seller application not found.');
     }
-    return this.readDocument(app, documentId, userId, 'APPLICANT_DOWNLOAD');
+    return this.readDocument(app, documentId, userId, SellerDocumentAccessOperation.APPLICANT_DOCUMENT_DOWNLOAD);
   }
 
   async getAdminDocument(actorId: string, applicationId: string, documentId: string) {
@@ -467,14 +472,14 @@ export class SellerApplicationService {
     try {
       reviewer = await this.assertReviewer(actorId);
     } catch (error) {
-      await this.recordSensitiveAccess(app, actorId, 'ADMIN_DOWNLOAD', documentId, 'DENIED');
+      await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_DOCUMENT_DOWNLOAD, documentId, SellerDocumentAccessOutcome.DENIED);
       throw error;
     }
     if (app.status === SellerApplicationStatus.DRAFT && reviewer.getRole().getValue() !== UserRole.DEVELOPER) {
-      await this.recordSensitiveAccess(app, actorId, 'ADMIN_DOWNLOAD', documentId, 'DENIED');
+      await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_DOCUMENT_DOWNLOAD, documentId, SellerDocumentAccessOutcome.DENIED);
       throw new NotFoundException('Seller application not found.');
     }
-    return this.readDocument(app, documentId, actorId, 'ADMIN_DOWNLOAD');
+    return this.readDocument(app, documentId, actorId, SellerDocumentAccessOperation.ADMIN_DOCUMENT_DOWNLOAD);
   }
 
   async getVerificationRequirements(userId: string, applicationId: string) {
@@ -868,6 +873,7 @@ export class SellerApplicationService {
       applicantRecords.map((applicant) => [String(applicant._id), applicant]),
     );
 
+    await Promise.all(applications.map(application => this.recordSensitiveAccess(application, actorId, SellerDocumentAccessOperation.OPERATIONAL_APPLICATION_LIST)));
     const items = applications.map((application) => {
       const applicant = applicantsById.get(application.applicantUserId);
       const profile = application.profile ?? {};
@@ -918,6 +924,7 @@ export class SellerApplicationService {
     ]);
     const safeLimit = Math.min(limit, 100);
 
+    await Promise.all(items.map(app => this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_APPLICATION_LIST)));
     return {
       items: items.map((app) => this.publicView(app)),
       total,
@@ -953,7 +960,9 @@ export class SellerApplicationService {
     if (!app || (app.status === SellerApplicationStatus.DRAFT && reviewer.getRole().getValue() !== UserRole.DEVELOPER)) {
       throw new NotFoundException('Seller application not found.');
     }
-    return { ...this.publicView(app), audit: app.audit, sensitiveAccessAudit: app.sensitiveAccessAudit ?? [] };
+    await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_APPLICATION_DETAIL);
+    const sensitiveAccessAudit = await this.accessAuditModel.find({ applicationId: app.id }).sort({ occurredAt: -1 }).limit(100).lean();
+    return { ...this.publicView(app), audit: app.audit, sensitiveAccessAudit };
   }
 
   async assignReview(actorId: string, applicationId: string) {
@@ -1772,7 +1781,7 @@ export class SellerApplicationService {
           { _id: claimed._id, 'documentCleanupOutbox.cleanupId': item.cleanupId },
           {
             $set: {
-              'documentCleanupOutbox.$.status': permanentlyFailed ? 'FAILED' : 'PENDING',
+              'documentCleanupOutbox.$.status': permanentlyFailed ? SellerDocumentAccessOutcome.FAILED : 'PENDING',
               'documentCleanupOutbox.$.attempts': attempts,
               'documentCleanupOutbox.$.nextAttemptAt': new Date(Date.now() + retryDelayMs),
               'documentCleanupOutbox.$.lockedAt': null,
@@ -1898,7 +1907,7 @@ export class SellerApplicationService {
           { _id: claimed._id, 'notificationOutbox.eventId': event.eventId },
           {
             $set: {
-              'notificationOutbox.$.status': permanentlyFailed ? 'FAILED' : 'PENDING',
+              'notificationOutbox.$.status': permanentlyFailed ? SellerDocumentAccessOutcome.FAILED : 'PENDING',
               'notificationOutbox.$.attempts': attempts,
               'notificationOutbox.$.nextAttemptAt': new Date(Date.now() + retryDelayMs),
               'notificationOutbox.$.lockedAt': null,

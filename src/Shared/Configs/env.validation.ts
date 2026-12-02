@@ -19,6 +19,7 @@ const envSchema = z.object({
     SENTRY_DSN: z.string().optional(),
     SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).optional(),
     MONGODB_SLOW_QUERY_THRESHOLD_MS: z.coerce.number().int().positive().default(100),
+    MONGODB_SERVER_SELECTION_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(5000),
     INFRA_MONITOR_INTERVAL_MS: z.coerce.number().int().min(5000).default(30000),
     INFRA_DISK_DEGRADED_PERCENT: z.coerce.number().min(1).max(99).default(85),
     INFRA_DISK_OUTAGE_PERCENT: z.coerce.number().min(2).max(100).default(95),

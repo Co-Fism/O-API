@@ -11,6 +11,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Redis } from 'ioredis';
 import { createHmac, randomInt, randomUUID } from 'node:crypto';
+import sharp from 'sharp';
 import { JwtService } from '@nestjs/jwt';
 import { UserService } from '../../../Application/Services/User.service.js';
 import { IUserRepository } from '../../../Domain/Repositories/User.repository.interface.js';
@@ -191,6 +192,45 @@ export class SellerApplicationService {
     return false;
   }
 
+  private async normalizeUploadedImage(file: Express.Multer.File): Promise<{ buffer: Buffer; mimeType: string; width: number; height: number }> {
+    try {
+      const image = sharp(file.buffer, {
+        failOn: 'warning',
+        limitInputPixels: 20_000_000,
+        sequentialRead: true,
+      });
+      const metadata = await image.metadata();
+      if (!metadata.width || !metadata.height || metadata.width < 300 || metadata.height < 300) {
+        throw new BadRequestException('Image dimensions must be at least 300x300 pixels.');
+      }
+      if (metadata.width > 8000 || metadata.height > 8000 || metadata.width * metadata.height > 20_000_000) {
+        throw new BadRequestException('Image dimensions exceed the safe processing limit.');
+      }
+      const result = await image
+        .rotate()
+        .resize({
+          width: 3000,
+          height: 3000,
+          fit: 'inside',
+          withoutEnlargement: true,
+        })
+        .jpeg({ quality: 90, mozjpeg: true })
+        .toBuffer({ resolveWithObject: true });
+      if (!result.data.length || result.info.width < 1 || result.info.height < 1) {
+        throw new BadRequestException('Image could not be normalized.');
+      }
+      return {
+        buffer: result.data,
+        mimeType: 'image/jpeg',
+        width: result.info.width,
+        height: result.info.height,
+      };
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
+      throw new BadRequestException('Image is corrupted, unsupported, or cannot be safely processed.');
+    }
+  }
+
   async uploadDocument(userId: string, applicationId: string, file: Express.Multer.File) {
     await this.getApplicant(userId);
     const app = await this.getOwned(applicationId, userId);
@@ -214,13 +254,17 @@ export class SellerApplicationService {
     ) {
       throw new BadRequestException('Document content does not match an allowed file type.');
     }
-    const stored = await this.documentStorage.put(file.buffer);
+    const isImage = file.mimetype.startsWith('image/');
+    const normalized = isImage
+      ? await this.normalizeUploadedImage(file)
+      : { buffer: file.buffer, mimeType: file.mimetype };
+    const stored = await this.documentStorage.put(normalized.buffer);
     const document = {
       id: randomUUID(),
       storageKey: stored.storageKey,
       originalName: file.originalname.replace(/[\\\\/\\\\r\\\\n"]/g, '_').slice(0, 180),
-      mimeType: file.mimetype,
-      size: file.size,
+      mimeType: normalized.mimeType,
+      size: normalized.buffer.length,
       uploadedAt: new Date(),
     };
     const aggregate = this.toDomain(app); aggregate.addDocument(document); app.documentRefs.push(document as any);
@@ -255,11 +299,9 @@ export class SellerApplicationService {
   }
 
   async getAdminDocument(actorId: string, applicationId: string, documentId: string) {
-    await this.assertReviewer(actorId);
+    const reviewer = await this.assertReviewer(actorId);
     const app = await this.model.findById(applicationId);
-    if (
-      !app
-    ) {
+    if (!app || (app.status === SellerApplicationStatus.DRAFT && reviewer.getRole().getValue() !== UserRole.DEVELOPER)) {
       throw new NotFoundException('Seller application not found.');
     }
     return this.readDocument(app, documentId);
@@ -430,13 +472,19 @@ export class SellerApplicationService {
     ) {
       throw new ConflictException('Application cannot be submitted in its current state.');
     }
-    const proof = await this.consumeOtp(userId, applicationId, requestId, code);
-    if (
-      !app.profile || Object.keys(app.profile).length === 0
-    ) {
+    if (!app.profile || Object.keys(app.profile).length === 0) {
       throw new BadRequestException('Complete at least the required application profile before submission.');
     }
-    const aggregate = this.toDomain(app); aggregate.verifyContact(proof.channel, proof.target); aggregate.submitForReview();
+    if (!Array.isArray(app.documentRefs) || app.documentRefs.length === 0) {
+      throw new BadRequestException('Upload at least one required document before final submission.');
+    }
+    // Validate lifecycle requirements before consuming the one-time OTP.
+    const aggregate = this.toDomain(app);
+    aggregate.submitForReview();
+    const proof = await this.consumeOtp(userId, applicationId, requestId, code);
+    aggregate.verifyContact(proof.channel, proof.target);
+    // Re-run the transition after attaching the verified contact proof.
+    aggregate.submitForReview();
     app.verifiedChannel = proof.channel;
     app.verifiedContact = proof.target;
     app.decisionActorId = null;
@@ -483,7 +531,8 @@ export class SellerApplicationService {
   }
 
   async adminList(actorId: string, status?: SellerApplicationStatus, page = 1, limit = 25) {
-    await this.assertReviewer(actorId);
+    const reviewer = await this.assertReviewer(actorId);
+    const isDeveloper = reviewer.getRole().getValue() === UserRole.DEVELOPER;
     const expiredApplications = await this.model.find({
       status: {
         $in: [
@@ -501,6 +550,16 @@ export class SellerApplicationService {
     }
     const query: any = {};
     if (status) query.status = status;
+    if (!isDeveloper) {
+      if (status === SellerApplicationStatus.DRAFT) {
+        return { items: [], total: 0, page, limit: Math.min(limit, 100), pages: 0 };
+      }
+      if (status) {
+        query.status = status;
+      } else {
+        query.status = { $ne: SellerApplicationStatus.DRAFT };
+      }
+    }
     const [items, total] = await Promise.all([
       this.model.find(query).sort({ submittedAt: 1, createdAt: 1 }).skip((page - 1) * limit).limit(Math.min(limit, 100)),
       this.model.countDocuments(query),
@@ -534,11 +593,9 @@ export class SellerApplicationService {
   }
 
   async adminDetail(actorId: string, applicationId: string) {
-    await this.assertReviewer(actorId);
+    const reviewer = await this.assertReviewer(actorId);
     const app = await this.model.findById(applicationId);
-    if (
-      !app
-    ) {
+    if (!app || (app.status === SellerApplicationStatus.DRAFT && reviewer.getRole().getValue() !== UserRole.DEVELOPER)) {
       throw new NotFoundException('Seller application not found.');
     }
     return { ...this.publicView(app), audit: app.audit };

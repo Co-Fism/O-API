@@ -48,6 +48,51 @@ test('lifecycle audit persists a bounded immutable event with a verifiable HMAC 
   assert.equal('delete' in audit, false);
 });
 
+test('lifecycle audit history verifies signatures and never exposes the HMAC secret', async () => {
+  const records = [];
+  const model = {
+    create: async document => { records.push(document); return document; },
+    find: filter => ({
+      sort: () => ({
+        skip: offset => ({
+          limit: limit => ({
+            lean: async () => records
+              .filter(record => record.applicationId === filter.applicationId)
+              .sort((left, right) => right.occurredAt.getTime() - left.occurredAt.getTime())
+              .slice(offset, offset + limit),
+          }),
+        }),
+      }),
+    }),
+    countDocuments: async filter => records.filter(record => record.applicationId === filter.applicationId).length,
+  };
+  const audit = new SellerApplicationLifecycleAuditService(model);
+  const event = {
+    operation: 'seller_application.lifecycle.application_submitted',
+    applicationId: '64b000000000000000000001',
+    actorId: 'reviewer-1',
+    actorRole: 'ADMIN',
+    method: 'POST',
+    route: '/users/admin/seller-applications/:applicationId/approve',
+    outcome: 'SUCCESS',
+    statusCode: 201,
+    durationMs: 12,
+    correlationId: 'request-1',
+  };
+  await audit.record(event);
+  await audit.record({ ...event, operation: 'seller_application.lifecycle.application_approved', correlationId: 'request-2' });
+  records[0].statusCode = 403;
+
+  const page = await audit.listByApplication(event.applicationId, 1, 0);
+  assert.equal(page.total, 2);
+  assert.equal(page.events.length, 1);
+  assert.equal(page.events[0].integrityValid, false, 'modified audit records must be visibly flagged');
+  assert.equal('integrityHmac' in page.events[0], false, 'the HMAC itself must never be exposed');
+  const fullPage = await audit.listByApplication(event.applicationId, 10, 0);
+  assert.equal(fullPage.events.filter(item => item.integrityValid).length, 1);
+  assert.equal(fullPage.events.filter(item => !item.integrityValid).length, 1);
+});
+
 test('lifecycle audit rejects weak integrity keys instead of writing unverifiable events', async () => {
   const previous = process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY;
   process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY = 'weak';

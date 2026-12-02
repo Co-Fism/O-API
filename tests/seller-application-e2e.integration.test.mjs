@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { createServer as createTcpServer } from 'node:net';
+import { createServer as createTcpServer, createConnection as createTcpConnection } from 'node:net';
 import { mkdtemp, readdir, rm, stat, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -31,6 +31,9 @@ let lifecycleAuditService;
 let redis;
 let clamavServer;
 let clamavMode = 'clean';
+let mongoProxyServer;
+let mongoProxyAvailable = true;
+const mongoProxySockets = new Set();
 let privateRoot;
 let fixtureIds = [];
 let applicantToken;
@@ -65,6 +68,71 @@ function otpHash(application, user, target, code) {
   return createHmac('sha256', otpSecret)
     .update(['seller_activation', application, user, target, code].join(':'))
     .digest('hex');
+}
+
+async function startMongoProxy(targetUri) {
+  const target = new URL(targetUri);
+  if (!['mongodb:', 'mongodb+srv:'].includes(target.protocol) || target.protocol === 'mongodb+srv:') {
+    throw new Error('E2E Mongo proxy requires a standard mongodb:// URI.');
+  }
+  const targetHost = target.hostname;
+  const targetPort = Number(target.port || 27017);
+
+  mongoProxyServer = createTcpServer(client => {
+    mongoProxySockets.add(client);
+    client.once('close', () => mongoProxySockets.delete(client));
+    if (!mongoProxyAvailable) {
+      client.destroy();
+      return;
+    }
+
+    const upstream = createTcpConnection({ host: targetHost, port: targetPort });
+    mongoProxySockets.add(upstream);
+    upstream.once('close', () => mongoProxySockets.delete(upstream));
+    const closePair = () => {
+      client.destroy();
+      upstream.destroy();
+    };
+    client.once('error', closePair);
+    upstream.once('error', closePair);
+    client.once('close', () => upstream.destroy());
+    upstream.once('close', () => client.destroy());
+    client.pipe(upstream);
+    upstream.pipe(client);
+  });
+
+  await new Promise((resolve, reject) => {
+    mongoProxyServer.once('error', reject);
+    mongoProxyServer.listen(0, '127.0.0.1', resolve);
+  });
+  const address = mongoProxyServer.address();
+  if (!address || typeof address === 'string') throw new Error('Mongo proxy failed to bind.');
+  const proxyUri = new URL(targetUri);
+  proxyUri.hostname = '127.0.0.1';
+  proxyUri.port = String(address.port);
+  return proxyUri.toString();
+}
+
+function setMongoProxyAvailable(available) {
+  mongoProxyAvailable = available;
+  if (!available) {
+    for (const socket of mongoProxySockets) socket.destroy();
+  }
+}
+
+async function waitForMongoRecovery(timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError;
+  while (Date.now() < deadline) {
+    try {
+      await mongoConnection.db.admin().ping();
+      return;
+    } catch (error) {
+      lastError = error;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  }
+  throw lastError ?? new Error('MongoDB did not recover through the E2E proxy.');
 }
 
 async function startClamAvStub() {
@@ -165,7 +233,7 @@ async function setup() {
   testStartedAt = new Date();
 
   process.env.NODE_ENV = 'test';
-  process.env.MONGO_URI = mongoUri;
+  process.env.MONGO_URI = await startMongoProxy(mongoUri);
   process.env.JWT_SECRET = jwtSecret;
   process.env.OTP_HASH_SECRET = otpSecret;
   process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY = auditSecret;
@@ -277,6 +345,8 @@ async function cleanup() {
   // RedisModule owns a raw ioredis client and does not register a shutdown hook.
   if (redis) await redis.quit().catch(() => undefined);
   if (clamavServer) await new Promise(resolve => clamavServer.close(resolve));
+  setMongoProxyAvailable(false);
+  if (mongoProxyServer) await new Promise(resolve => mongoProxyServer.close(resolve));
   if (privateRoot) await rm(privateRoot, { recursive: true, force: true });
 }
 
@@ -485,14 +555,10 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   assert.equal((await redis.ping()), 'PONG');
   assert.equal((await mongoConnection.db.admin().ping()).ok, 1);
 
-  // Inject a real MongoDB command failure, not a mocked repository error.
-  // The failpoint is enabled only on the dedicated CI test mongod.
+  // Cut the real TCP path used by the application's MongoDB driver.
+  // This exercises server selection, in-flight socket loss, HTTP mapping and reconnection.
   const beforeMongoFailure = await applicationModel.findById(applicationId).lean();
-  await mongoConnection.db.admin().command({
-    configureFailPoint: 'failCommand',
-    mode: { times: 100 },
-    data: { failCommands: ['update'], errorCode: 91 },
-  });
+  setMongoProxyAvailable(false);
   try {
     const mongoFailure = await request('/users/me/seller-applications/' + applicationId, {
       method: 'PATCH',
@@ -500,15 +566,13 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ profile: { storefrontName: 'Must Not Persist During Mongo Failure' } }),
     });
-    assert.equal(mongoFailure.status, 503, 'MongoDB write outage must surface as Service Unavailable');
+    assert.equal(mongoFailure.status, 503, 'MongoDB network outage must surface as Service Unavailable');
   } finally {
-    await mongoConnection.db.admin().command({
-      configureFailPoint: 'failCommand',
-      mode: 'off',
-    });
+    setMongoProxyAvailable(true);
   }
+  await waitForMongoRecovery();
   const afterMongoFailure = await applicationModel.findById(applicationId).lean();
-  assert.equal(afterMongoFailure.revision, beforeMongoFailure.revision, 'MongoDB write failure must not partially commit the draft');
+  assert.equal(afterMongoFailure.revision, beforeMongoFailure.revision, 'MongoDB network failure must not partially commit the draft');
   assert.notEqual(afterMongoFailure.profile.storefrontName, 'Must Not Persist During Mongo Failure');
 
   // Disconnect the real Redis client used by Nest. Upload admission must fail

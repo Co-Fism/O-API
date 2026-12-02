@@ -1,13 +1,14 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
 import { MasterProductStatus } from '../../Domain/Enums/MasterProductStatus.enum.js';
-import { MasterProductCreatorRole, MasterProductIdentifierType } from '../../Domain/Entities/MasterProduct.props.js';
+import { MasterProductCreatorRole } from '../../Domain/Enums/MasterProductCreatorRole.enum.js';
+import { MasterProductIdentifierType } from '../../Domain/Enums/MasterProductIdentifierType.enum.js';
 
 type MasterProductDocument = HydratedDocument<MasterProductSchema>;
 
 @Schema({ _id: false })
 class MasterProductIdentifierSchema {
-    @Prop({ type: String, required: true, enum: ['GTIN', 'EAN', 'UPC', 'ISBN', 'MPN', 'BRAND_SKU', 'OTHER'] })
+    @Prop({ type: String, required: true, enum: Object.values(MasterProductIdentifierType) })
     type!: MasterProductIdentifierType;
     @Prop({ type: String, required: true, trim: true, maxlength: 128 })
     value!: string;
@@ -40,7 +41,7 @@ class MasterProductSchema {
     status!: MasterProductStatus;
     @Prop({ type: String, required: true, trim: true })
     createdByActorId!: string;
-    @Prop({ type: String, required: true, enum: ['ADMIN', 'DEVELOPER'] })
+    @Prop({ type: String, required: true, enum: Object.values(MasterProductCreatorRole) })
     createdByRole!: MasterProductCreatorRole;
     createdAt?: Date;
     updatedAt?: Date;

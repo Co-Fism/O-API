@@ -17,7 +17,7 @@ class CartSchema {
     @Prop({ type: String, required: true, unique: true })
     userId!: string;
 
-    @Prop({ type: [CartItemSchema], default: [] })
+    @Prop({ type: [SchemaFactory.createForClass(CartItemSchema)], default: [] })
     items!: CartItemSchema[];
 
     createdAt?: Date;

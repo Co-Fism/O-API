@@ -25,11 +25,11 @@ Attribute definitions are a separate domain module, not hard-coded fields on Mas
 
 ## Persistence
 
-MongoDB collection: `master_products`. Initial indexes support category/status browsing, brand/model lookup and identifier lookup. Identifier uniqueness across different master products will be enforced by the matching/approval workflow rather than a naïve multikey unique index. Domain validation uses the shared `DomainException` hierarchy. Inventory synchronization raises a typed domain event through the existing AggregateRoot event collection; the application service publishes it with Nest EventEmitter2 after persistence.
+MongoDB collections: `master_products` and `master_product_tags`. Product indexes cover full-text search, category/status/date filtering, normalized brand/model/series facets, tag filtering, supported sort orders and identifier lookup. Tag indexes cover unique slug, group/active/name browsing and full-text search. Identifier uniqueness across different master products will be enforced by the matching/approval workflow rather than a naïve multikey unique index. Domain validation uses the shared `DomainException` hierarchy. Inventory synchronization raises a typed domain event through the existing AggregateRoot event collection; the application service publishes it with Nest EventEmitter2 after persistence.
 
 ## Deliberately deferred
 
-Variants, seller profiles, offers, tagging, matching/approval queues, public API controllers and client-specific presentation are separate iterations. This module is independent of mobile, web and other client applications.
+Variants, seller profiles/offers, matching and approval queues, and dynamic category-attribute definition management remain separate iterations. The Master Product and Tag administration APIs are implemented. The module remains independent of mobile, web and other client applications.
 
 ## HTTP API
 

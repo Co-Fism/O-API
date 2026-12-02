@@ -2518,7 +2518,7 @@ export class SellerApplicationService {
         { notificationOutbox: { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },
         { status: SellerApplicationStatus.REJECTED, notificationOutbox: { $elemMatch: { type: 'REAPPLY_ALLOWED', status: 'DELIVERED' } } },
       ],
-    }).select({ _id: 1 }).lean();
+    }).select({ _id: 1 }).limit(100).lean();
     for (const candidate of readyForRetentionDeletion as any[]) {
       // Remove access records first: if this fails, the application remains
       // queued and this finalizer retries on the next scheduled pass.

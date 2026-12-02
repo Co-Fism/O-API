@@ -11,7 +11,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { isValidObjectId, Model } from 'mongoose';
 import { Redis } from 'ioredis';
 import { createHash, createHmac, randomInt, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
@@ -858,12 +858,27 @@ export class SellerApplicationService {
 
   async cancelMyApplication(userId: string, applicationId: string) {
     await this.getApplicant(userId);
+    if (!isValidObjectId(applicationId)) {
+      throw new NotFoundException('Seller application not found.');
+    }
+
+    // Layer a user-scoped Redis limit over the route-level IP throttle. This
+    // remains effective when a client rotates IP addresses.
+    const rateLimitKey = 'seller-application:cancel-rate:' + userId;
+    const attempts = Number(await this.redis.eval(
+      "local current = redis.call('INCR', KEYS[1]); if current == 1 then redis.call('EXPIRE', KEYS[1], 600) end; return current",
+      1,
+      rateLimitKey,
+    ));
+    if (attempts > 5) {
+      throw new HttpException('Too many cancellation attempts. Please try again later.', HttpStatus.TOO_MANY_REQUESTS);
+    }
 
     // Serialize cancellation against uploads and seller activation. Both locks are
     // owner-token released, so a failed request cannot release another request's lease.
     const mutationLockKey = 'seller-application:mutation:' + applicationId;
     const mutationLockToken = randomUUID();
-    const mutationLock = await this.redis.set(mutationLockKey, mutationLockToken, 'EX', 120, 'NX');
+    const mutationLock = await this.redis.set(mutationLockKey, mutationLockToken, 'EX', 300, 'NX');
     if (mutationLock !== 'OK') {
       throw new ConflictException('Another application operation is in progress. Please retry shortly.');
     }

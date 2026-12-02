@@ -99,6 +99,9 @@ export class SellerApplicationService {
   private publicView(app: SellerApplicationDocument) {
     const value = app.toObject();
     delete (value as any).audit;
+    if (Array.isArray((value as any).documentRefs)) {
+      (value as any).documentRefs = (value as any).documentRefs.map(({ storageKey, ...document }: Record<string, unknown>) => document);
+    }
     return value;
   }
 
@@ -378,7 +381,8 @@ export class SellerApplicationService {
   async completeActivation(userId: string, dto: CompleteSellerActivationDto) {
     const app = await this.model.findOne({ applicantUserId: userId, status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING });
     if (!app) throw new NotFoundException('Approved seller activation not found.');
-    if (!app.activationExpiresAt || app.activationExpiresAt.getTime() <= Date.now()) {
+    if (!app.activationExpiresAt) throw new ConflictException('Seller activation expiry is missing; administrator reconciliation is required.');
+    if (app.activationExpiresAt.getTime() <= Date.now()) {
       const expiredAggregate = this.toDomain(app); expiredAggregate.expire();
       app.status = expiredAggregate.getStatus();
       this.audit(app, 'ACTIVATION_EXPIRED', userId);

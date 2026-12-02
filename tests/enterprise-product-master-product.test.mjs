@@ -8,6 +8,9 @@ import { MasterProductCreator } from '../src/Modules/EnterpriseProduct/Domain/Va
 import { MasterProductIdentifier } from '../src/Modules/EnterpriseProduct/Domain/ValueObjects/MasterProductIdentifier.value-object.ts';
 import { MasterProductTag } from '../src/Modules/EnterpriseProduct/Domain/Entities/MasterProductTag.entity.ts';
 import { MasterProductTagSlug } from '../src/Modules/EnterpriseProduct/Domain/ValueObjects/MasterProductTagSlug.value-object.ts';
+import { MasterProductApplicationService } from '../src/Modules/EnterpriseProduct/Application/Services/MasterProduct.application.service.ts';
+import { UserRole } from '../src/Modules/User/Domain/Enums/Role.enum.ts';
+import { AdminLevel } from '../src/Modules/User/Domain/Enums/AdminLevel.enum.ts';
 
 const creator = { actorId: 'admin-1', role: MasterProductCreatorRole.ADMIN };
 const base = {
@@ -126,4 +129,21 @@ test('master product tags are domain entities with normalized Unicode slugs', ()
     assert.equal(MasterProductTagSlug.create('Premium / New').value, 'premium-new');
     tag.update({ isActive: false });
     assert.equal(tag.getIsActive(), false);
+});
+
+test('catalog access is granted to every admin level except TRAINEE', async () => {
+    const repository = { findById: async () => null };
+    const events = { emit: () => true };
+    const tags = { assertActiveTagIds: async () => undefined };
+    const service = new MasterProductApplicationService(repository, events, tags);
+    for (const adminLevel of [AdminLevel.STANDARD, AdminLevel.HIGH_ACCESS, AdminLevel.OWNER]) {
+        await assert.rejects(
+            service.getById('not-found', { id: 'admin-1', role: UserRole.ADMIN, adminLevel }),
+            /Master product not found/,
+        );
+    }
+    await assert.rejects(
+        service.getById('not-found', { id: 'trainee-1', role: UserRole.ADMIN, adminLevel: AdminLevel.TRAINEE }),
+        /Master Product access requires/,
+    );
 });

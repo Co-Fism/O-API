@@ -81,6 +81,9 @@ export class SellerSchema {
   })
   verificationStatus!: SellerVerificationStatus;
 
+  @Prop({ type: [Object], default: () => [] })
+  tags!: Array<{ key: string; label: string; source: string; assignedBy: string; assignedAt: Date }>;
+
   @Prop({
     type: Object,
     default: () => ({ average: 0, count: 0 }),

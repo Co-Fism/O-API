@@ -6,6 +6,10 @@ import {
   SellerVerificationStatus,
 } from '../Enums/SellerStatus.enum.js';
 import { SellerException } from '../Exceptions/Seller.exception.js';
+import { SellerTag } from '../ValueObjects/SellerTag.value-object.js';
+import { SellerTagSource } from '../Enums/SellerTagSource.enum.js';
+import { SellerTagAssignedEvent } from '../Events/SellerTagAssigned.event.js';
+import { SellerTagRemovedEvent } from '../Events/SellerTagRemoved.event.js';
 
 interface SellerCreateProps {
   ownerUserId: string;
@@ -26,6 +30,7 @@ interface SellerRestoreProps extends SellerCreateProps {
   status: SellerStatus;
   verificationStatus: SellerVerificationStatus;
   rating?: { average: number; count: number };
+  tags?: Array<ReturnType<SellerTag['toPrimitives']>>;
   metrics?: {
     completedOrders: number;
     cancelledOrders: number;
@@ -58,6 +63,7 @@ export class Seller extends AggregateRoot {
       responseRate: number | null;
       onTimeFulfillmentRate: number | null;
     },
+    private tags: SellerTag[],
     private readonly createdAt: Date,
     private updatedAt: Date,
   ) {
@@ -90,6 +96,7 @@ export class Seller extends AggregateRoot {
         responseRate: null,
         onTimeFulfillmentRate: null,
       },
+      [],
       now,
       now,
     );
@@ -126,6 +133,7 @@ export class Seller extends AggregateRoot {
         responseRate: null,
         onTimeFulfillmentRate: null,
       },
+      (props.tags ?? []).map((tag) => SellerTag.restore(tag)),
       createdAt,
       updatedAt,
     );
@@ -190,6 +198,30 @@ export class Seller extends AggregateRoot {
   setVerification(status: SellerVerificationStatus): void {
     this.verificationStatus = status;
     this.updatedAt = new Date();
+  }
+
+  assignTag(key: string, label: string, source: SellerTagSource, assignedBy: string): void {
+    if (this.status === SellerStatus.CLOSED) {
+      throw new SellerException('Closed seller cannot receive tags');
+    }
+    const tag = SellerTag.create({ key, label, source, assignedBy });
+    if (this.tags.some((item) => item.getKey() === tag.getKey())) {
+      throw new SellerException('Seller already has this tag');
+    }
+    this.tags.push(tag);
+    this.updatedAt = new Date();
+    this.addEvent(new SellerTagAssignedEvent(this.getId(), tag.toPrimitives()));
+  }
+
+  removeTag(key: string, removedBy: string): void {
+    const normalizedKey = key?.trim().toLowerCase();
+    const existing = this.tags.find((tag) => tag.getKey() === normalizedKey);
+    if (!existing) {
+      throw new SellerException('Seller tag not found');
+    }
+    this.tags = this.tags.filter((tag) => tag.getKey() !== normalizedKey);
+    this.updatedAt = new Date();
+    this.addEvent(new SellerTagRemovedEvent(this.getId(), normalizedKey, removedBy));
   }
 
   private static required(value: string, maxLength: number): string {
@@ -259,6 +291,7 @@ export class Seller extends AggregateRoot {
       verificationStatus: this.verificationStatus,
       rating: this.rating,
       metrics: this.metrics,
+      tags: this.tags.map((tag) => tag.toPrimitives()),
       createdAt: this.createdAt,
       updatedAt: this.updatedAt,
     };

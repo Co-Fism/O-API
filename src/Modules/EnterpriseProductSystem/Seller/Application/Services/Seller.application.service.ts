@@ -1,3 +1,4 @@
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import {
   ConflictException, ForbiddenException, Inject, Injectable, NotFoundException,
 } from '@nestjs/common';
@@ -33,6 +34,7 @@ export class SellerApplicationService {
   constructor(
     @Inject('ISellerRepository')
     private readonly sellerRepository: ISellerRepository,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   async create(input: CreateSellerInput, actor: SellerActor) {
@@ -90,6 +92,27 @@ export class SellerApplicationService {
     return seller.toJSON();
   }
 
+  async assignTag(sellerId: string, key: string, label: string, actor: SellerActor) {
+    this.assertCanManageTags(actor);
+    const seller = await this.findOrFail(sellerId);
+    const source = actor.role === UserRole.DEVELOPER
+      ? SellerTagSource.DEVELOPER
+      : SellerTagSource.ADMIN;
+    seller.assignTag(key, label, source, actor.id);
+    await this.sellerRepository.save(seller);
+    this.publishEvents(seller);
+    return seller.toJSON();
+  }
+
+  async removeTag(sellerId: string, key: string, actor: SellerActor) {
+    this.assertCanManageTags(actor);
+    const seller = await this.findOrFail(sellerId);
+    seller.removeTag(key, actor.id);
+    await this.sellerRepository.save(seller);
+    this.publishEvents(seller);
+    return seller.toJSON();
+  }
+
   async verification(
     sellerId: string,
     status: SellerVerificationStatus,
@@ -115,6 +138,7 @@ export class SellerApplicationService {
       address: value.address,
       rating: value.rating,
       metrics: value.metrics,
+      tags: value.tags,
       createdAt: value.createdAt,
     };
   }
@@ -138,6 +162,19 @@ export class SellerApplicationService {
     ].includes(actor.role);
     if (seller.getOwnerUserId() !== actor.id && !isPrivileged) {
       throw new NotFoundException('Seller not found');
+    }
+  }
+
+  private publishEvents(seller: Seller): void {
+    for (const event of seller.getDomainEvents()) {
+      this.eventEmitter.emit(event.constructor.name, event);
+    }
+    seller.clearEvents();
+  }
+
+  private assertCanManageTags(actor: SellerActor): void {
+    if (![UserRole.ADMIN, UserRole.DEVELOPER].includes(actor.role)) {
+      throw new ForbiddenException('Only admins and developers can manage seller tags');
     }
   }
 

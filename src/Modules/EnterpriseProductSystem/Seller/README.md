@@ -53,3 +53,26 @@ seller catalog integration.
 
 Rating and performance metrics are modeled as platform-derived values.
 They are not yet calculated or synchronized from orders and seller activity.
+
+
+## Seller tags
+
+Seller tags are descriptive labels managed by platform admins and developers.
+They are not ratings and do not affect the seller's numeric rating or operational
+metrics. AI agents cannot assign or remove tags. Each assignment stores its
+source, actor id, and timestamp. Tags are included in both managed and public
+seller profiles.
+
+| Method | Route | Description |
+| --- | --- | --- |
+| POST | /sellers/:sellerId/tags | Assign a tag (admin/developer only) |
+| DELETE | /sellers/:sellerId/tags/:tagKey | Remove a tag (admin/developer only) |
+
+Example request:
+
+```json
+{
+  "key": "platform-recommended",
+  "label": "پیشنهاد سایت"
+}
+```

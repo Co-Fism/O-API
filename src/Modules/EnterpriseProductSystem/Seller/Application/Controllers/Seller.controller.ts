@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Get, Param, Patch, Post, UseGuards,
+  Body, Controller, Delete, Get, Param, Patch, Post, UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 
@@ -88,6 +88,32 @@ export class SellerController {
     @GetUser() user: AuthenticatedSellerUser,
   ) {
     return this.sellerService.status(sellerId, status, this.toActor(user));
+  }
+
+  @Post(':sellerId/tags')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  assignTag(
+    @Param('sellerId') sellerId: string,
+    @Body() input: AssignSellerTagDto,
+    @GetUser() user: AuthenticatedSellerUser,
+  ) {
+    return this.sellerService.assignTag(
+      sellerId, input.key, input.label, this.toActor(user),
+    );
+  }
+
+  @Delete(':sellerId/tags/:tagKey')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  removeTag(
+    @Param('sellerId') sellerId: string,
+    @Param('tagKey') tagKey: string,
+    @GetUser() user: AuthenticatedSellerUser,
+  ) {
+    return this.sellerService.removeTag(sellerId, tagKey, this.toActor(user));
   }
 
   @Patch(':sellerId/verification')

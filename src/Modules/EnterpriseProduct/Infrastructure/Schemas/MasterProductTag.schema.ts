@@ -33,4 +33,5 @@ export class MasterProductTagSchema {
 export const MasterProductTagSchemaFactory = SchemaFactory.createForClass(MasterProductTagSchema);
 MasterProductTagSchemaFactory.index({ slug: 1 }, { unique: true });
 MasterProductTagSchemaFactory.index({ group: 1, isActive: 1, name: 1 });
+MasterProductTagSchemaFactory.index({ group: 1, name: 1 });
 MasterProductTagSchemaFactory.index({ name: 'text', description: 'text', slug: 'text' });

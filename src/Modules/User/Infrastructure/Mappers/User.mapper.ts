@@ -63,30 +63,31 @@ class UserInfrastructureMapper {
 
     // persistence
     static toPersistence(user: UserTemp): any {
-        const data: any = {
+        const data: Record<string, unknown> = {
             _id: user.getId().getValue(),
             fullName: user.getFullname().getValue(),
-            username: user.getUsername()?.getValue() ?? null,
-            email: user.getEmail()?.getValue() ?? null,
-            password: user.getPassword()?.getValue() ?? null,
-            phoneNumber: user.getPhonenumber()?.getValue() ?? null,
             role: user.getRole().getValue(),
             status: user.getStatus().getValue(),
             customerLevel: user.getCustomerLevel(),
-            sellerLevel: user.getSellerLevel(),   
+            sellerLevel: user.getSellerLevel(),
             adminLevel: user.getAdminLevel(),
             developerLevel: user.getDeveloperLevel(),
             createdAt: user.getCreatedAt(),
             updatedAt: user.getUpdatedAt(),
         };
+
+        // Optional identity and credential fields must be absent when unset.
+        // Persisting null would collide with legacy non-partial unique indexes.
         const username = user.getUsername()?.getValue();
-        if (username) data.username = username;
-
         const email = user.getEmail()?.getValue();
-        if (email) data.email = email;
-
         const password = user.getPassword()?.getValue();
+        const phoneNumber = user.getPhonenumber()?.getValue();
+
+        if (username) data.username = username;
+        if (email) data.email = email;
         if (password) data.password = password;
+        if (phoneNumber) data.phoneNumber = phoneNumber;
+
         return data;
     }
 }

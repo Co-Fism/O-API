@@ -1,4 +1,12 @@
-import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Redis } from 'ioredis';
@@ -13,10 +21,19 @@ import { SellerApplicationSchema, SellerApplicationDocument } from '../../Infras
 import { SellerApplicationStatus } from '../../Domain/Enums/SellerApplicationStatus.enum.js';
 import { SellerApplication, } from '../../Domain/Entities/SellerApplication.entity.js';
 import { SellerApplicationActorType } from '../../Domain/Enums/SellerApplicationActorType.enum.js';
-import { SaveSellerApplicationDto, SellerApplicationDecisionDto, CompleteSellerActivationDto } from '../Dtos/SellerApplication.dto.js';
+import {
+  SaveSellerApplicationDto,
+  SellerApplicationDecisionDto,
+  CompleteSellerActivationDto,
+} from '../Dtos/SellerApplication.dto.js';
 import { PrivateSellerDocumentStorage } from '../../Infrastructure/Storage/PrivateSellerDocumentStorage.service.js';
 
-const TERMINAL = [SellerApplicationStatus.REJECTED, SellerApplicationStatus.COMPLETED, SellerApplicationStatus.DECLINED, SellerApplicationStatus.EXPIRED];
+const TERMINAL = [
+  SellerApplicationStatus.REJECTED,
+  SellerApplicationStatus.COMPLETED,
+  SellerApplicationStatus.DECLINED,
+  SellerApplicationStatus.EXPIRED,
+];
 const OTP_TTL = 300;
 function otpHash(applicationId: string, userId: string, target: string, code: string): string {
   const secret = process.env.OTP_HASH_SECRET ?? process.env.JWT_SECRET;
@@ -102,14 +119,37 @@ export class SellerApplicationService {
 
   async saveDraft(userId: string, dto: SaveSellerApplicationDto) {
     await this.getApplicant(userId);
-    let app = await this.model.findOne({ applicantUserId: userId, status: { $in: [SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED] } }).sort({ createdAt: -1 });
-    if (!app) app = new this.model({ applicantUserId: userId, status: SellerApplicationStatus.DRAFT, profile: {}, documentRefs: [], audit: [] });
+    let app = await this.model
+      .findOne({
+        applicantUserId: userId,
+        status: {
+          $in: [
+            SellerApplicationStatus.DRAFT,
+            SellerApplicationStatus.CONTACT_VERIFICATION_PENDING,
+            SellerApplicationStatus.CHANGES_REQUESTED,
+          ],
+        },
+      })
+      .sort({ createdAt: -1 });
+    if (!app) {
+      app = new this.model({
+        applicantUserId: userId,
+        status: SellerApplicationStatus.DRAFT,
+        profile: {},
+        documentRefs: [],
+        audit: [],
+      });
+    }
     if (
       TERMINAL.includes(app.status) || app.status === SellerApplicationStatus.PENDING_REVIEW
     ) {
       throw new ConflictException('This application can no longer be edited.');
     }
-    if (dto.profile) { const aggregate = this.toDomain(app); aggregate.updateProfile(dto.profile); app.profile = aggregate.getProfile(); }
+    if (dto.profile) {
+      const aggregate = this.toDomain(app);
+      aggregate.updateProfile(dto.profile);
+      app.profile = aggregate.getProfile();
+    }
     app.revision += 1;
     this.audit(app, 'DRAFT_SAVED', userId, { revision: app.revision });
     await app.save();
@@ -120,7 +160,9 @@ export class SellerApplicationService {
     const value = app.toObject();
     delete (value as any).audit;
     if (Array.isArray((value as any).documentRefs)) {
-      (value as any).documentRefs = (value as any).documentRefs.map(({ storageKey, ...document }: Record<string, unknown>) => document);
+      (value as any).documentRefs = (value as any).documentRefs.map(
+        ({ storageKey, ...document }: Record<string, unknown>) => document,
+      );
     }
     return value;
   }
@@ -169,11 +211,24 @@ export class SellerApplicationService {
       throw new BadRequestException('Document content does not match an allowed file type.');
     }
     const stored = await this.documentStorage.put(file.buffer);
-    const document = { id: randomUUID(), storageKey: stored.storageKey, originalName: file.originalname.replace(/[\\/\\r\\n"]/g, '_').slice(0, 180), mimeType: file.mimetype, size: file.size, uploadedAt: new Date() };
+    const document = {
+      id: randomUUID(),
+      storageKey: stored.storageKey,
+      originalName: file.originalname.replace(/[\\\\/\\\\r\\\\n"]/g, '_').slice(0, 180),
+      mimeType: file.mimetype,
+      size: file.size,
+      uploadedAt: new Date(),
+    };
     const aggregate = this.toDomain(app); aggregate.addDocument(document); app.documentRefs.push(document as any);
     this.audit(app, 'DOCUMENT_UPLOADED', userId, { documentId: document.id, mimeType: document.mimeType, size: document.size });
     try { await app.save(); } catch (error) { await this.documentStorage.delete(stored.storageKey); throw error; }
-    return { id: document.id, originalName: document.originalName, mimeType: document.mimeType, size: document.size, uploadedAt: document.uploadedAt };
+    return {
+      id: document.id,
+      originalName: document.originalName,
+      mimeType: document.mimeType,
+      size: document.size,
+      uploadedAt: document.uploadedAt,
+    };
   }
 
   private async readDocument(app: SellerApplicationDocument, documentId: string) {
@@ -183,7 +238,11 @@ export class SellerApplicationService {
     ) {
       throw new NotFoundException('Document not found.');
     }
-    return { buffer: await this.documentStorage.get(document.storageKey), originalName: document.originalName, mimeType: document.mimeType };
+    return {
+      buffer: await this.documentStorage.get(document.storageKey),
+      originalName: document.originalName,
+      mimeType: document.mimeType,
+    };
   }
 
   async getApplicantDocument(userId: string, applicationId: string, documentId: string) {
@@ -235,7 +294,20 @@ export class SellerApplicationService {
     const phone = user.getPhonenumber()?.getValue();
     const priority = (process.env.SELLER_CONTACT_PRIORITY ?? 'EMAIL').toUpperCase();
     let channel: 'EMAIL' | 'SMS' | null = requestedChannel ?? null;
-    if (!channel) channel = priority === 'SMS' ? (phone ? 'SMS' : email ? 'EMAIL' : null) : (email ? 'EMAIL' : phone ? 'SMS' : null);
+    if (!channel) {
+      channel =
+        priority === 'SMS'
+          ? phone
+            ? 'SMS'
+            : email
+              ? 'EMAIL'
+              : null
+          : email
+            ? 'EMAIL'
+            : phone
+              ? 'SMS'
+              : null;
+    }
     const selectedChannel = channel;
     if (
       !selectedChannel
@@ -251,15 +323,53 @@ export class SellerApplicationService {
     const requestId = randomUUID();
     const code = randomInt(100000, 1000000).toString();
     const key = 'seller-application:otp:' + requestId;
-    await this.redis.multi().hset(key, 'userId', userId, 'applicationId', applicationId, 'target', target, 'channel', selectedChannel, 'hash', otpHash(applicationId, userId, target, code), 'attempts', '0').expire(key, OTP_TTL).exec();
+    await this.redis
+      .multi()
+      .hset(
+        key,
+        'userId',
+        userId,
+        'applicationId',
+        applicationId,
+        'target',
+        target,
+        'channel',
+        selectedChannel,
+        'hash',
+        otpHash(applicationId, userId, target, code),
+        'attempts',
+        '0',
+      )
+      .expire(key, OTP_TTL)
+      .exec();
     try {
-      if (selectedChannel === 'EMAIL') await this.notifications.sendEmailStrict(target, 'Seller application verification', 'Your verification code is: ' + code);
+      if (selectedChannel === 'EMAIL') {
+        await this.notifications.sendEmailStrict(
+          target,
+          'Seller application verification',
+          'Your verification code is: ' + code,
+        );
+      } else {
+        await this.notifications.sendSmsStrict(
+          target,
+          'Your seller application verification code is: ' + code,
+        );
+      }
       else await this.notifications.sendSmsStrict(target, 'Your seller application verification code is: ' + code);
     } catch (error) {
       await this.redis.del(key);
       throw error;
     }
-    if (![SellerApplicationStatus.APPROVED_ACTIVATION_PENDING, SellerApplicationStatus.ACTIVATION_IN_PROGRESS].includes(app.status)) { const aggregate = this.toDomain(app);
+    if (
+      ![
+        SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+        SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+      ].includes(app.status)
+    ) {
+      const aggregate = this.toDomain(app);
+      aggregate.requestContactVerification(selectedChannel);
+      app.status = aggregate.getStatus();
+    }
     aggregate.requestContactVerification(selectedChannel);
     app.status = aggregate.getStatus(); }
     this.audit(app, 'CONTACT_OTP_SENT', userId, { channel });
@@ -267,18 +377,37 @@ export class SellerApplicationService {
     return { requestId, channel: selectedChannel, expiresInSeconds: OTP_TTL, message: 'Verification code sent.' };
   }
 
-  private async consumeOtp(userId: string, applicationId: string, requestId: string, code: string): Promise<{ channel: 'EMAIL' | 'SMS'; target: string }> {
+  private async consumeOtp(
+    userId: string,
+    applicationId: string,
+    requestId: string,
+    code: string,
+  ): Promise<{ channel: 'EMAIL' | 'SMS'; target: string }> {
     const key = 'seller-application:otp:' + requestId;
     const raw = await this.redis.hgetall(key);
     if (
-      raw.userId !== userId || raw.applicationId !== applicationId || !raw.hash || !raw.target || (raw.channel !== 'EMAIL' && raw.channel !== 'SMS')
+      raw.userId !== userId ||
+      raw.applicationId !== applicationId ||
+      !raw.hash ||
+      !raw.target ||
+      (raw.channel !== 'EMAIL' && raw.channel !== 'SMS')
     ) {
       throw new UnauthorizedException('Verification challenge is invalid or expired.');
     }
     const supplied = otpHash(applicationId, userId, raw.target, code);
     const result = await this.redis.eval(`local h=redis.call('HGET',KEYS[1],'hash'); if not h then return -1 end
       local a=tonumber(redis.call('HGET',KEYS[1],'attempts') or '0'); if a>=5 then redis.call('DEL',KEYS[1]); return 0 end
-      local x=ARGV[1]; local ok=1; if string.len(h)~=64 or string.len(x)~=64 then ok=0 else for i=1,64 do if string.byte(h,i)~=string.byte(x,i) then ok=0 end end end
+      local x = ARGV[1]
+      local ok = 1
+      if string.len(h) ~= 64 or string.len(x) ~= 64 then
+        ok = 0
+      else
+        for i = 1, 64 do
+          if string.byte(h, i) ~= string.byte(x, i) then
+            ok = 0
+          end
+        end
+      end
       if ok==1 then redis.call('DEL',KEYS[1]); return 1 end
       a=redis.call('HINCRBY',KEYS[1],'attempts',1); if a>=5 then redis.call('DEL',KEYS[1]) end; return 0`, 1, key, supplied);
     if (
@@ -331,7 +460,11 @@ export class SellerApplicationService {
     ) {
       throw new ConflictException('Application cannot be edited in its current state.');
     }
-    if (dto.profile) { const aggregate = this.toDomain(app); aggregate.updateProfile(dto.profile); app.profile = aggregate.getProfile(); }
+    if (dto.profile) {
+      const aggregate = this.toDomain(app);
+      aggregate.updateProfile(dto.profile);
+      app.profile = aggregate.getProfile();
+    }
     app.revision += 1;
     this.audit(app, 'DRAFT_UPDATED', userId, { revision: app.revision });
     await app.save();
@@ -346,7 +479,15 @@ export class SellerApplicationService {
 
   async adminList(actorId: string, status?: SellerApplicationStatus, page = 1, limit = 25) {
     await this.assertReviewer(actorId);
-    const expiredApplications = await this.model.find({ status: { $in: [SellerApplicationStatus.APPROVED_ACTIVATION_PENDING, SellerApplicationStatus.ACTIVATION_IN_PROGRESS] }, activationExpiresAt: { $lte: new Date() } });
+    const expiredApplications = await this.model.find({
+      status: {
+        $in: [
+          SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+          SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+        ],
+      },
+      activationExpiresAt: { $lte: new Date() },
+    });
     for (const expired of expiredApplications) {
       const aggregate = this.toDomain(expired); aggregate.expire();
       expired.status = aggregate.getStatus();
@@ -359,7 +500,15 @@ export class SellerApplicationService {
       this.model.find(query).sort({ submittedAt: 1, createdAt: 1 }).skip((page - 1) * limit).limit(Math.min(limit, 100)),
       this.model.countDocuments(query),
     ]);
-    return { items: items.map(app => this.publicView(app)), total, page, limit: Math.min(limit, 100), pages: Math.ceil(total / Math.min(limit, 100)) };
+    const safeLimit = Math.min(limit, 100);
+
+    return {
+      items: items.map((app) => this.publicView(app)),
+      total,
+      page,
+      limit: safeLimit,
+      pages: Math.ceil(total / safeLimit),
+    };
   }
 
   private async assertReviewer(actorId: string) {
@@ -512,7 +661,17 @@ export class SellerApplicationService {
   }
 
   async activationStatus(userId: string) {
-    const app = await this.model.findOne({ applicantUserId: userId, status: { $in: [SellerApplicationStatus.APPROVED_ACTIVATION_PENDING, SellerApplicationStatus.ACTIVATION_IN_PROGRESS] } }).sort({ decidedAt: -1 });
+    const app = await this.model
+      .findOne({
+        applicantUserId: userId,
+        status: {
+          $in: [
+            SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+            SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+          ],
+        },
+      })
+      .sort({ decidedAt: -1 });
     if (
       !app
     ) {
@@ -540,7 +699,10 @@ export class SellerApplicationService {
   }
 
   async completeActivation(userId: string, dto: CompleteSellerActivationDto) {
-    const app = await this.model.findOne({ applicantUserId: userId, status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING });
+    const app = await this.model.findOne({
+      applicantUserId: userId,
+      status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+    });
     if (
       !app
     ) {
@@ -583,7 +745,15 @@ export class SellerApplicationService {
       current.status = activationAggregate.getStatus();
       this.audit(current, 'ACTIVATION_STARTED', userId, { operationId, channel: proof.channel });
       await current.save();
-      const promoted = await this.userService.promoteUser(current.activationApprovedBy!, userId, { newRole: UserRole.SELLER, username: dto.username, password: dto.password });
+      const promoted = await this.userService.promoteUser(
+        current.activationApprovedBy!,
+        userId,
+        {
+          newRole: UserRole.SELLER,
+          username: dto.username,
+          password: dto.password,
+        },
+      );
       const token = await this.jwt.signAsync({
         sub: userId,
         role: UserRole.SELLER,
@@ -599,7 +769,17 @@ export class SellerApplicationService {
     } catch (error) {
       const currentUser = await this.users.findById(UserId.createFromPlain(userId));
       if (currentUser?.getRole().getValue() !== UserRole.SELLER) {
-        await this.model.updateOne({ _id: app.id, status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS }, { $set: { status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING } });
+        await this.model.updateOne(
+          {
+            _id: app.id,
+            status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+          },
+          {
+            $set: {
+              status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+            },
+          },
+        );
       }
       throw error;
     } finally {
@@ -608,7 +788,10 @@ export class SellerApplicationService {
   }
 
   async declineActivation(userId: string) {
-    const app = await this.model.findOne({ applicantUserId: userId, status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING });
+    const app = await this.model.findOne({
+      applicantUserId: userId,
+      status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+    });
     if (
       !app
     ) {

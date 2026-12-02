@@ -25,7 +25,7 @@ test('Seller activation saga recovers safely after a process crash using MongoDB
     status: String,
     activationExpiresAt: Date,
     activatedAt: Date,
-  }, { timestamps: true, strict: false, versionKey: '__v' });
+  }, { timestamps: false, strict: false, versionKey: '__v' });
   const Model = mongoose.model(modelName, schema);
   const stale = new Date(Date.now() - 20 * 60 * 1000);
   const future = new Date(Date.now() + 24 * 60 * 60 * 1000);
@@ -47,7 +47,7 @@ test('Seller activation saga recovers safely after a process crash using MongoDB
   service.redis = redis;
   service.users = {
     findById: async (id) => {
-      const role = roles.get(id.getValue?.() ?? String(id));
+      const role = roles.get(id?.getValue ? id.getValue().toString() : String(id));
       return role ? { getRole: () => ({ getValue: () => role }) } : null;
     },
   };

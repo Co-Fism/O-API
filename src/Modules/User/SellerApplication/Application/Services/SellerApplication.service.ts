@@ -2309,7 +2309,7 @@ export class SellerApplicationService {
         documentCleanupOutbox: {
           $elemMatch: {
             $or: [
-              { status: 'PENDING', nextAttemptAt: { $lte: now } },
+              { status: { $in: ['PENDING', 'FAILED'] }, nextAttemptAt: { $lte: now } },
               { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
             ],
           },
@@ -2319,7 +2319,7 @@ export class SellerApplicationService {
       if (!application) return;
 
       const candidate = (application.documentCleanupOutbox ?? []).find((item) =>
-        (item.status === 'PENDING' && item.nextAttemptAt <= now) ||
+        ((item.status === 'PENDING' || item.status === 'FAILED') && item.nextAttemptAt <= now) ||
         (item.status === 'PROCESSING' && !!item.lockedAt && item.lockedAt <= staleLockBefore),
       );
       if (!candidate) continue;
@@ -2331,7 +2331,7 @@ export class SellerApplicationService {
             $elemMatch: {
               cleanupId: candidate.cleanupId,
               $or: [
-                { status: 'PENDING', nextAttemptAt: { $lte: now } },
+                { status: { $in: ['PENDING', 'FAILED'] }, nextAttemptAt: { $lte: now } },
                 { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
               ],
             },
@@ -2418,7 +2418,7 @@ export class SellerApplicationService {
         notificationOutbox: {
           $elemMatch: {
             $or: [
-              { status: 'PENDING', nextAttemptAt: { $lte: now } },
+              { status: { $in: ['PENDING', 'FAILED'] }, nextAttemptAt: { $lte: now } },
               { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
             ],
           },
@@ -2428,7 +2428,7 @@ export class SellerApplicationService {
       if (!application) return;
 
       const candidate = (application.notificationOutbox ?? []).find((item) =>
-        (item.status === 'PENDING' && item.nextAttemptAt <= now) ||
+        ((item.status === 'PENDING' || item.status === 'FAILED') && item.nextAttemptAt <= now) ||
         (item.status === 'PROCESSING' && !!item.lockedAt && item.lockedAt <= staleLockBefore),
       );
       if (!candidate) continue;
@@ -2439,7 +2439,7 @@ export class SellerApplicationService {
           $elemMatch: {
             eventId: candidate.eventId,
             $or: [
-              { status: 'PENDING', nextAttemptAt: { $lte: now } },
+              { status: { $in: ['PENDING', 'FAILED'] }, nextAttemptAt: { $lte: now } },
               { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
             ],
           },

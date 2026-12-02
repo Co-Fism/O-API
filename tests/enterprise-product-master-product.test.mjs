@@ -28,6 +28,7 @@ test('creates a normalized canonical product with optional external identifiers'
     assert.equal(product.getManufacturerPartNumber(), 'SM-S931');
     assert.equal(product.getIdentifiers().length, 2);
     assert.equal(product.getStatus(), MasterProductStatus.ACTIVE);
+    assert.equal(MasterProductStatus.OUT_OF_STOCK, undefined);
 });
 
 test('rejects creation by seller and invalid duplicate identifiers', () => {
@@ -45,15 +46,11 @@ test('rejects creation by seller and invalid duplicate identifiers', () => {
     }), /Duplicate product identifier/);
 });
 
-test('supports out-of-stock, available and discontinued lifecycle transitions', () => {
+test('master product lifecycle does not mutate or own inventory status', () => {
     const product = MasterProduct.create(base);
-    product.markOutOfStock();
-    assert.equal(product.getStatus(), MasterProductStatus.OUT_OF_STOCK);
-    product.markAvailable();
-    assert.equal(product.getStatus(), MasterProductStatus.ACTIVE);
     product.discontinue();
     assert.equal(product.getStatus(), MasterProductStatus.DISCONTINUED);
-    assert.throws(() => product.markAvailable(), /cannot be marked available/);
+    assert.throws(() => product.reactivate(), /cannot be changed/);
 });
 
 test('marks products expired when their expiration date has passed', () => {
@@ -62,7 +59,6 @@ test('marks products expired when their expiration date has passed', () => {
         expiresAt: new Date(Date.now() - 60_000),
     });
     assert.equal(product.getStatus(), MasterProductStatus.EXPIRED);
-    assert.throws(() => product.markOutOfStock(), /Terminal product status/);
 });
 
 test('prevents editing discontinued and archived catalog identities', () => {

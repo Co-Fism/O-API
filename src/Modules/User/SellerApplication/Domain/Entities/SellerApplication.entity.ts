@@ -180,6 +180,10 @@ export class SellerApplication extends AggregateRoot {
       throw Error.ex(Reason.CONTACT_PROOF_REQUIRED);
     }
 
+    if (this.props.documentRefs.length === 0) {
+      throw Error.ex(Reason.DOCUMENT_REQUIRED);
+    }
+
     this.props.status = Status.PENDING_REVIEW;
     this.props.submittedAt = new Date();
     this.props.revision++;

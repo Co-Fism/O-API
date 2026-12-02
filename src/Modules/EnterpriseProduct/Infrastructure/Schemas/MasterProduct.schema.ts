@@ -51,6 +51,11 @@ class MasterProductSchema {
 const MasterProductSchemaFactory = SchemaFactory.createForClass(MasterProductSchema);
 MasterProductSchemaFactory.index({ categoryId: 1, status: 1, createdAt: -1 });
 MasterProductSchemaFactory.index({ status: 1, updatedAt: -1, _id: -1 });
+MasterProductSchemaFactory.index({ createdAt: -1, _id: -1 });
+MasterProductSchemaFactory.index({ updatedAt: -1, _id: -1 });
+MasterProductSchemaFactory.index({ title: 1, _id: 1 });
+MasterProductSchemaFactory.index({ brand: 1, _id: 1 });
+MasterProductSchemaFactory.index({ status: 1, _id: 1 });
 MasterProductSchemaFactory.index({ tagIds: 1, status: 1, createdAt: -1 });
 MasterProductSchemaFactory.index({ title: 'text', description: 'text', brand: 'text', model: 'text', series: 'text', manufacturerPartNumber: 'text' });
 MasterProductSchemaFactory.index({ brand: 1, model: 1, status: 1 });

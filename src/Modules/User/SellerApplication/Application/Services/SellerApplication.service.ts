@@ -1539,9 +1539,9 @@ export class SellerApplicationService {
       this.model.find(query).select({ status: 1, lastActivityAt: 1, statusChangedAt: 1, submittedAt: 1, reviewOwnerId: 1, businessType: 1, profile: 1, createdAt: 1, updatedAt: 1 }).sort({ lastActivityAt: 1, statusChangedAt: 1 }).limit(safeLimit).lean(),
       this.model.countDocuments(query),
       this.model.find({ notificationOutbox: { $elemMatch: { status: 'FAILED' } } }).select({ notificationOutbox: 1 }).limit(50).lean(),
-      this.model.aggregate([{ $unwind: '$notificationOutbox' }, { $match: { 'notificationOutbox.status': 'FAILED' } }, { $count: 'count' }]),
+      this.model.aggregate([{ $match: { notificationOutbox: { $elemMatch: { status: 'FAILED' } } } }, { $unwind: '$notificationOutbox' }, { $match: { 'notificationOutbox.status': 'FAILED' } }, { $count: 'count' }]),
       this.model.find({ documentCleanupOutbox: { $elemMatch: { status: 'FAILED' } } }).select({ documentCleanupOutbox: 1 }).limit(50).lean(),
-      this.model.aggregate([{ $unwind: '$documentCleanupOutbox' }, { $match: { 'documentCleanupOutbox.status': 'FAILED' } }, { $count: 'count' }]),
+      this.model.aggregate([{ $match: { documentCleanupOutbox: { $elemMatch: { status: 'FAILED' } } } }, { $unwind: '$documentCleanupOutbox' }, { $match: { 'documentCleanupOutbox.status': 'FAILED' } }, { $count: 'count' }]),
     ]);
     const failedJobs = [
       ...failedNotificationApps.flatMap((app: any) => (app.notificationOutbox ?? []).filter((job: any) => job.status === 'FAILED').map((job: any) => ({

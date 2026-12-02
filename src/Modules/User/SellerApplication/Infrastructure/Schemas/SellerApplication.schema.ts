@@ -66,6 +66,7 @@ export class SellerApplicationSchema {
   @Prop({ type: String, default: null }) activationApprovedBy?: string | null;
   @Prop({ type: Date, default: null }) activatedAt?: Date | null;
   @Prop({ type: Date, default: null }) submittedAt?: Date | null;
+  @Prop({ type: Date, default: null, index: true }) cancelledAt?: Date | null;
   @Prop({ type: Number, default: 1 }) revision!: number;
   @Prop({ type: [Object], default: [] }) audit!: Array<Record<string, unknown>>;
   @Prop({ type: [Object], default: [] }) sensitiveAccessAudit!: Array<Record<string, unknown>>;

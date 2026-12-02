@@ -30,3 +30,34 @@ MongoDB collection: `master_products`. Initial indexes support category/status b
 ## Deliberately deferred
 
 Variants, seller profiles, offers, tagging, matching/approval queues, public API controllers and client-specific presentation are separate iterations. This module is independent of mobile, web and other client applications.
+
+## HTTP API
+
+The module is registered in the root application and exposes authenticated REST endpoints:
+
+- `/master-products`: create, list/search, read by ID, partial update, lifecycle status change and guarded delete.
+- `/master-product-tags`: create, search/list, update/deactivate and delete unused tags.
+
+All endpoints require an authenticated `ADMIN` or `DEVELOPER` role. Application-level authorization additionally rejects `ADMIN` accounts whose `adminLevel` is `TRAINEE`; other admin levels and developers can use the catalog. The access token now carries the administrator level, so administrators must sign in again to receive the new claim. Deletion retains the stricter HIGH_ACCESS/OWNER or DEVELOPER rule and remains fail-closed until the Products inventory deletion policy is connected.
+
+### List/search query
+
+`GET /master-products` supports:
+
+- `page`, `limit` (default 1 / 25; maximum 100 per page)
+- `q` full-text search across title, description, brand, model, series and MPN
+- `categoryId`, `status`, `brand`, `model`, `series`
+- `tagIds=id1,id2` and `tagMatch=any|all`
+- `createdFrom`, `createdTo` (ISO date-time)
+- `sortBy=createdAt|updatedAt|title|brand|status`, `sortOrder=asc|desc`
+- `fields=id,title,status,brand,tagIds` to shape each returned product for a frontend view
+
+The list response includes pagination metadata, applied filters and the available response-field list. Single-item reads accept the same comma-separated `fields` selector. Unknown field names are ignored and `id` is always retained.
+
+### Tag model
+
+Tags are first-class reusable records in `master_product_tags`, not arbitrary strings embedded in a product. Each tag has a unique normalized slug, display name, description, optional hex color, group, active flag, creator and timestamps. Products store tag IDs, allowing many-to-many reuse and fast tag filtering. Inactive tags cannot be newly assigned but remain readable on existing products. A tag in use cannot be hard-deleted; deactivate it instead. Tag list and product list queries have text and compound indexes for their supported access patterns.
+
+### Index strategy
+
+Master products have text search plus compound indexes for category/status/creation time, status/update time, tag/status/creation time, and brand/model/status. Tags have unique slug, group/active/name, and text indexes. Query sorting is allowlisted to fields with defined API semantics; arbitrary client-provided MongoDB sort/projection expressions are never passed through.

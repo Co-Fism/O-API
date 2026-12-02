@@ -58,3 +58,20 @@ test('document kinds are restricted to the selected business type', () => {
   assert.equal(isDocumentKindAllowedForBusiness(individual, SellerDocumentKind.IDENTITY_FRONT), true);
   assert.equal(isDocumentKindAllowedForBusiness(individual, SellerDocumentKind.BUSINESS_LICENSE), false);
 });
+
+test('business-specific profile fields cannot cross business types', () => {
+  assert.throws(() => validateSellerApplicationProfile({
+    ...common,
+    businessType: SellerBusinessType.INDIVIDUAL,
+    nationalId: '0123456789',
+    registrationNumber: '12345',
+  }), /not allowed for business type/);
+  assert.throws(() => validateSellerApplicationProfile({
+    ...common,
+    businessType: SellerBusinessType.REGISTERED_COMPANY,
+    registrationNumber: '12345',
+    representativeName: 'مدیر نمونه',
+    representativeNationalId: '0123456789',
+    licenseNumber: 'LICENSE-1',
+  }), /not allowed for business type/);
+});

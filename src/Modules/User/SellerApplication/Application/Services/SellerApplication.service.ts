@@ -774,13 +774,16 @@ export class SellerApplicationService {
       throw new BadRequestException('No verified contact method is available for the selected channel.');
     }
     const rateLimitKey = 'seller-application:contact-otp:rate:' + userId;
-    const requestCount = Number(
-      await this.redis.eval(
+    let requestCount: number;
+    try {
+      requestCount = Number(await this.redis.eval(
         "local count = redis.call('INCR', KEYS[1]); if count == 1 then redis.call('EXPIRE', KEYS[1], 60) end; return count",
         1,
         rateLimitKey,
-      ),
-    );
+      ));
+    } catch {
+      throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
+    }
     if (requestCount > 3) {
       throw new HttpException(
         'Too many seller application verification requests. Try again later.',
@@ -791,7 +794,8 @@ export class SellerApplicationService {
     const requestId = randomUUID();
     const code = randomInt(100000, 1000000).toString();
     const key = 'seller-application:otp:' + requestId;
-    await this.redis
+    try {
+      const result = await this.redis
       .multi()
       .hset(
         key,
@@ -810,7 +814,12 @@ export class SellerApplicationService {
       )
       .expire(key, OTP_TTL)
       .exec();
-    try {
+      if (!result || result.some(([error]) => error !== null)) throw new Error('OTP challenge persistence failed.');
+
+    } catch {
+      await this.redis.del(key).catch(() => undefined);
+      throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
+    }    try {
       if (selectedChannel === 'EMAIL') {
         await this.notifications.sendEmailStrict(
           target,
@@ -824,7 +833,7 @@ export class SellerApplicationService {
         );
       }
     } catch (error) {
-      await this.redis.del(key);
+      await this.redis.del(key).catch(() => undefined);
       throw error;
     }
     if (
@@ -850,7 +859,12 @@ export class SellerApplicationService {
     code: string,
   ): Promise<{ channel: 'EMAIL' | 'SMS'; target: string }> {
     const key = 'seller-application:otp:' + requestId;
-    const raw = await this.redis.hgetall(key);
+    let raw: Record<string, string>;
+    try {
+      raw = await this.redis.hgetall(key);
+    } catch {
+      throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
+    }
     if (
       raw.userId !== userId ||
       raw.applicationId !== applicationId ||
@@ -861,7 +875,9 @@ export class SellerApplicationService {
       throw new UnauthorizedException('Verification challenge is invalid or expired.');
     }
     const supplied = otpHash(applicationId, userId, raw.target, code);
-    const result = await this.redis.eval(`local h=redis.call('HGET',KEYS[1],'hash'); if not h then return -1 end
+    let result: number | string;
+    try {
+      result = await this.redis.eval(`local h=redis.call('HGET',KEYS[1],'hash'); if not h then return -1 end
       local a=tonumber(redis.call('HGET',KEYS[1],'attempts') or '0'); if a>=5 then redis.call('DEL',KEYS[1]); return 0 end
       local x = ARGV[1]
       local ok = 1
@@ -876,6 +892,9 @@ export class SellerApplicationService {
       end
       if ok==1 then redis.call('DEL',KEYS[1]); return 1 end
       a=redis.call('HINCRBY',KEYS[1],'attempts',1); if a>=5 then redis.call('DEL',KEYS[1]) end; return 0`, 1, key, supplied);
+    } catch {
+      throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
+    }
     if (
       Number(result) !== 1
     ) {

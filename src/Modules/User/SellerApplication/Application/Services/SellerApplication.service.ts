@@ -39,6 +39,14 @@ const TERMINAL = [
   SellerApplicationStatus.EXPIRED,
 ];
 const OTP_TTL = 300;
+function sanitizeDecisionReason(value: string): string {
+  return value
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi, '[redacted-email]')
+    .replace(/\\b\\d{10}\\b/g, '[redacted-id]')
+    .replace(/\\+?\\d[\\d\\s().-]{7,}\\d/g, '[redacted-number]')
+    .slice(0, 1000);
+}
+
 function otpHash(applicationId: string, userId: string, target: string, code: string): string {
   const secret = process.env.OTP_HASH_SECRET ?? process.env.JWT_SECRET;
   if (
@@ -906,7 +914,7 @@ export class SellerApplicationService {
       reviewer.getRole().getValue() === UserRole.DEVELOPER
         ? SellerApplicationActorType.DEVELOPER
         : SellerApplicationActorType.ADMIN;
-    const reason = dto.reason?.trim() || 'Application rejected.';
+    const reason = sanitizeDecisionReason(dto.reason?.trim() || 'Application rejected.');
     const aggregate = this.toDomain(app);
     aggregate.reject(actorId, actorType, reason);
 
@@ -936,18 +944,23 @@ export class SellerApplicationService {
           verifiedContact: null,
           reviewOwnerId: null,
         },
-        $push: {
-          audit: {
-            action: 'REJECTED',
-            actorId,
-            details: {
-              reason,
-              submittedDocumentRefsCleared: true,
-              applicantProfileCleared: true,
-              verifiedContactCleared: true,
+        $set: {
+          audit: [
+            {
+              action: 'REJECTED',
+              actorId,
+              details: {
+                reason,
+                submittedDocumentRefsCleared: true,
+                applicantProfileCleared: true,
+                verifiedContactCleared: true,
+                priorApplicantAuditCleared: true,
+              },
+              at: now,
             },
-            at: now,
-          },
+          ],
+        },
+        $push: {
           notificationOutbox: {
             eventId: randomUUID(),
             type: 'REJECTED',

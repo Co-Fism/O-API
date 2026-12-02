@@ -176,7 +176,7 @@ class MasterProduct extends AggregateRoot {
 
     private static normalizeTagIds(values: string[]): string[] {
         const normalized = [...new Set((values ?? []).map((value) => value?.trim().toLowerCase()))];
-        if (normalized.some((value) => !value || value.length > 64 || !/^[a-f\\d]{24}$/i.test(value))) {
+        if (normalized.some((value) => !value || value.length > 64 || !/^[a-f\d]{24}$/i.test(value))) {
             throw MasterProductException.ex(MasterProductErrorReason.INVALID_TAG);
         }
         return normalized;

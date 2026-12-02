@@ -9,6 +9,7 @@ import {
   SellerStatus, SellerVerificationStatus,
 } from '../../Domain/Enums/SellerStatus.enum.js';
 import { ISellerRepository } from '../../Domain/Repositories/Seller.repository.interface.js';
+import { SellerTagSource } from '../../Domain/Enums/SellerTagSource.enum.js';
 
 export interface SellerActor {
   id: string;
@@ -95,9 +96,7 @@ export class SellerApplicationService {
   async assignTag(sellerId: string, key: string, label: string, actor: SellerActor) {
     this.assertCanManageTags(actor);
     const seller = await this.findOrFail(sellerId);
-    const source = actor.role === UserRole.DEVELOPER
-      ? SellerTagSource.DEVELOPER
-      : SellerTagSource.ADMIN;
+    const source = actor.role === UserRole.DEVELOPER? SellerTagSource.DEVELOPER: SellerTagSource.ADMIN;
     seller.assignTag(key, label, source, actor.id);
     await this.sellerRepository.save(seller);
     this.publishEvents(seller);

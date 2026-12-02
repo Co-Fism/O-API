@@ -15,6 +15,7 @@ import { SellerApplicationService } from '../Services/Seller.application.service
 import type {
   CreateSellerInput, SellerActor, UpdateSellerInput,
 } from '../Services/Seller.application.service.js';
+import { AssignSellerTagDto } from '../Dtos/AssignSellerTag.dto.js';
 
 interface AuthenticatedSellerUser {
   sub: string;

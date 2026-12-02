@@ -1,6 +1,6 @@
-import { IsEnum, IsNotEmpty, IsString, Matches, MaxLength } from 'class-validator';
+import { IsNotEmpty, IsString, Matches, MaxLength } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
-import { SellerTagSource } from '../../Domain/Enums/SellerTagSource.enum.js';
+
 
 export class AssignSellerTagDto {
   @ApiProperty({ example: 'platform-recommended', description: 'Stable lowercase tag key' })

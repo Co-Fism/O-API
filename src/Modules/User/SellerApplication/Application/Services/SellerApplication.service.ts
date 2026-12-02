@@ -21,7 +21,7 @@ import { UserId } from '../../../Domain/ValueObjects/UserId.vo.js';
 import { UserRole } from '../../../Domain/Enums/Role.enum.js';
 import { AdminLevel } from '../../../Domain/Enums/AdminLevel.enum.js';
 import { NotificationService } from '../../../../Notification/Application/Services/Notification.service.js';
-import { SellerApplicationSchema, SellerApplicationDocument, SellerApplicationNotificationOutboxItem } from '../../Infrastructure/Schemas/SellerApplication.schema.js';
+import { SellerApplicationSchema, SellerApplicationDocument, SellerApplicationNotificationOutboxItem, SellerApplicationDocumentCleanupItem } from '../../Infrastructure/Schemas/SellerApplication.schema.js';
 import { SellerApplicationStatus } from '../../Domain/Enums/SellerApplicationStatus.enum.js';
 import { SellerApplication, } from '../../Domain/Entities/SellerApplication.entity.js';
 import { SellerApplicationActorType } from '../../Domain/Enums/SellerApplicationActorType.enum.js';
@@ -197,6 +197,7 @@ export class SellerApplicationService {
     const value = app.toObject();
     delete (value as any).audit;
     delete (value as any).notificationOutbox;
+    delete (value as any).documentCleanupOutbox;
     if (Array.isArray((value as any).documentRefs)) {
       (value as any).documentRefs = (value as any).documentRefs.map(
         ({ storageKey, ...document }: Record<string, unknown>) => document,
@@ -978,6 +979,16 @@ export class SellerApplicationService {
             nextAttemptAt: now,
             createdAt: now,
           },
+          documentCleanupOutbox: {
+            $each: removedDocuments.map((document) => ({
+              cleanupId: document.id,
+              storageKey: document.storageKey,
+              status: 'PENDING',
+              attempts: 0,
+              nextAttemptAt: now,
+              createdAt: now,
+            })),
+          },
         },
       },
       { new: true },
@@ -987,31 +998,11 @@ export class SellerApplicationService {
       throw new ConflictException('Application state changed while rejection was being recorded.');
     }
 
-    const cleanupResults = await Promise.allSettled(
-      removedDocuments.map((document) => this.documentStorage.delete(document.storageKey)),
-    );
-    const failedCleanupCount = cleanupResults.filter((result) => result.status === 'rejected').length;
-    if (failedCleanupCount > 0) {
-      // The decision is already durable. Do not report a failed rejection after
-      // committing it; expose a non-sensitive operational warning instead.
-      await this.model.updateOne(
-        { _id: updated._id },
-        {
-          $push: {
-            audit: {
-              action: 'DOCUMENT_CLEANUP_INCOMPLETE',
-              actorId,
-              details: { failedFileCount: failedCleanupCount },
-              at: new Date(),
-            },
-          },
-        },
-      );
-    }
+    const documentCleanupPending = removedDocuments.length > 0;
 
     return {
       ...this.publicView(updated),
-      documentCleanupPending: failedCleanupCount > 0,
+      documentCleanupPending,
     };
   }
 
@@ -1395,6 +1386,96 @@ export class SellerApplicationService {
 
       // On retry the applicant must request a fresh OTP; any old challenge is
       // bound to its requestId and will expire naturally within five minutes.
+    }
+  }
+
+  /**
+   * Delete encrypted files detached from rejected applications. Storage deletion
+   * is idempotent, and failed attempts remain durable for bounded retries.
+   */
+  @Cron('*/30 * * * * *')
+  async dispatchDocumentCleanupOutbox(): Promise<void> {
+    for (let processed = 0; processed < 50; processed += 1) {
+      const now = new Date();
+      const staleLockBefore = new Date(now.getTime() - 2 * 60 * 1000);
+      const application = await this.model.findOne({
+        documentCleanupOutbox: {
+          $elemMatch: {
+            $or: [
+              { status: 'PENDING', nextAttemptAt: { $lte: now } },
+              { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
+            ],
+          },
+        },
+      }).sort({ createdAt: 1 });
+
+      if (!application) return;
+
+      const candidate = (application.documentCleanupOutbox ?? []).find((item) =>
+        (item.status === 'PENDING' && item.nextAttemptAt <= now) ||
+        (item.status === 'PROCESSING' && !!item.lockedAt && item.lockedAt <= staleLockBefore),
+      );
+      if (!candidate) continue;
+
+      const claimed = await this.model.findOneAndUpdate(
+        {
+          _id: application._id,
+          documentCleanupOutbox: {
+            $elemMatch: {
+              cleanupId: candidate.cleanupId,
+              $or: [
+                { status: 'PENDING', nextAttemptAt: { $lte: now } },
+                { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
+              ],
+            },
+          },
+        },
+        {
+          $set: {
+            'documentCleanupOutbox.$.status': 'PROCESSING',
+            'documentCleanupOutbox.$.lockedAt': now,
+          },
+        },
+        { new: true },
+      );
+      if (!claimed) continue;
+
+      const item = (claimed.documentCleanupOutbox ?? []).find(
+        (entry) => entry.cleanupId === candidate.cleanupId,
+      ) as SellerApplicationDocumentCleanupItem | undefined;
+      if (!item) continue;
+
+      try {
+        await this.documentStorage.delete(item.storageKey);
+        await this.model.updateOne(
+          { _id: claimed._id, 'documentCleanupOutbox.cleanupId': item.cleanupId },
+          {
+            $set: {
+              'documentCleanupOutbox.$.status': 'DELIVERED',
+              'documentCleanupOutbox.$.storageKey': null,
+              'documentCleanupOutbox.$.deliveredAt': new Date(),
+              'documentCleanupOutbox.$.lockedAt': null,
+              'documentCleanupOutbox.$.lastError': null,
+            },
+          },
+        );
+      } catch {
+        const attempts = item.attempts + 1;
+        const permanentlyFailed = attempts >= 8;
+        const retryDelayMs = Math.min(60 * 60 * 1000, 30 * 1000 * (2 ** Math.min(attempts, 7)));
+        await this.model.updateOne(
+          { _id: claimed._id, 'documentCleanupOutbox.cleanupId': item.cleanupId },
+          {
+            $set: {
+              'documentCleanupOutbox.$.status': permanentlyFailed ? 'FAILED' : 'PENDING',
+              'documentCleanupOutbox.$.attempts': attempts,
+              'documentCleanupOutbox.$.nextAttemptAt': new Date(Date.now() + retryDelayMs),
+              'documentCleanupOutbox.$.lockedAt': null,
+              'documentCleanupOutbox.$.lastError': 'DOCUMENT_DELETE_FAILED',
+            },
+          },
+        );
+      }
     }
   }
 

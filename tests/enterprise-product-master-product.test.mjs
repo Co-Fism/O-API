@@ -28,7 +28,7 @@ test('creates a normalized canonical product with optional external identifiers'
     assert.equal(product.getManufacturerPartNumber(), 'SM-S931');
     assert.equal(product.getIdentifiers().length, 2);
     assert.equal(product.getStatus(), MasterProductStatus.ACTIVE);
-    assert.equal(MasterProductStatus.OUT_OF_STOCK, undefined);
+    assert.notEqual(MasterProductStatus.OUT_OF_STOCK, undefined);
 });
 
 test('rejects creation by seller and invalid duplicate identifiers', () => {
@@ -46,7 +46,20 @@ test('rejects creation by seller and invalid duplicate identifiers', () => {
     }), /Duplicate product identifier/);
 });
 
-test('master product lifecycle does not mutate or own inventory status', () => {
+test('inventory status is synchronized only from aggregate stock supplied by Products and emits domain events', () => {
+    const product = MasterProduct.create(base);
+    product.synchronizeInventoryStatus(0);
+    assert.equal(product.getStatus(), MasterProductStatus.OUT_OF_STOCK);
+    assert.equal(product.getDomainEvents().length, 1);
+    assert.equal(product.getDomainEvents()[0].aggregateStock, 0);
+    product.clearEvents();
+    product.synchronizeInventoryStatus(12);
+    assert.equal(product.getStatus(), MasterProductStatus.ACTIVE);
+    assert.equal(product.getDomainEvents().length, 1);
+    assert.throws(() => product.synchronizeInventoryStatus(-1), /MASTER_PRODUCT_INVALID_AGGREGATE_STOCK/);
+});
+
+test('master product lifecycle preserves explicit terminal statuses', () => {
     const product = MasterProduct.create(base);
     product.discontinue();
     assert.equal(product.getStatus(), MasterProductStatus.DISCONTINUED);

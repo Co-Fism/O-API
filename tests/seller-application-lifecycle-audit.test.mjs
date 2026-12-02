@@ -38,6 +38,8 @@ test('lifecycle audit persists a bounded immutable event with a verifiable HMAC 
   const { integrityHmac, ...immutableEvent } = persisted;
   const expected = createHmac('sha256', SECRET).update(JSON.stringify(immutableEvent)).digest('hex');
   assert.equal(integrityHmac, expected);
+  assert.equal(audit.verifyIntegrity(persisted), true, 'the persisted event must verify against its HMAC');
+  assert.equal(audit.verifyIntegrity({ ...persisted, statusCode: 403 }), false, 'tampering with a signed field must be detected');
   assert.equal('body' in persisted, false);
   assert.equal('otp' in persisted, false);
   assert.equal('file' in persisted, false);

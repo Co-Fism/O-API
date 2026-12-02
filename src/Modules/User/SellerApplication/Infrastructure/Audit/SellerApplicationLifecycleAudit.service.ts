@@ -116,7 +116,7 @@ export class SellerApplicationLifecycleAuditService {
     total: number;
   }> {
     const limit = Math.min(500, Math.max(1, Math.trunc(requestedLimit) || 200));
-    const offset = Math.max(0, Math.trunc(requestedOffset) || 0);
+    const offset = Math.min(10_000, Math.max(0, Math.trunc(requestedOffset) || 0));
     const filter = { applicationId };
     const [records, total] = await Promise.all([
       this.model.find(filter).sort({ occurredAt: -1, eventId: -1 }).skip(offset).limit(limit).lean(),

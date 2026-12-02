@@ -1,42 +1,53 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
 import { MasterProductStatus } from '../../Domain/Enums/MasterProductStatus.enum.js';
-import { MasterProductCreatorRole } from '../../Domain/Entities/MasterProduct.props.js';
+import { MasterProductCreatorRole, MasterProductIdentifierType } from '../../Domain/Entities/MasterProduct.props.js';
 
 type MasterProductDocument = HydratedDocument<MasterProductSchema>;
+
+@Schema({ _id: false })
+class MasterProductIdentifierSchema {
+    @Prop({ type: String, required: true, enum: ['GTIN', 'EAN', 'UPC', 'ISBN', 'MPN', 'BRAND_SKU', 'OTHER'] })
+    type!: MasterProductIdentifierType;
+    @Prop({ type: String, required: true, trim: true, maxlength: 128 })
+    value!: string;
+    @Prop({ type: String, default: null, trim: true })
+    issuer!: string | null;
+}
+const MasterProductIdentifierSchemaFactory = SchemaFactory.createForClass(MasterProductIdentifierSchema);
 
 @Schema({ timestamps: true, collection: 'master_products' })
 class MasterProductSchema {
     @Prop({ type: String, required: true, trim: true, maxlength: 200 })
     title!: string;
-
     @Prop({ type: String, default: '', maxlength: 10000 })
     description!: string;
-
     @Prop({ type: String, required: true, trim: true, index: true })
     categoryId!: string;
-
     @Prop({ type: String, default: null, trim: true, maxlength: 120 })
     brand!: string | null;
-
     @Prop({ type: String, default: null, trim: true, maxlength: 120 })
     model!: string | null;
-
+    @Prop({ type: String, default: null, trim: true, maxlength: 120 })
+    series!: string | null;
+    @Prop({ type: String, default: null, trim: true, maxlength: 120 })
+    manufacturerPartNumber!: string | null;
+    @Prop({ type: [MasterProductIdentifierSchemaFactory], default: [] })
+    identifiers!: MasterProductIdentifierSchema[];
+    @Prop({ type: Date, default: null })
+    expiresAt!: Date | null;
     @Prop({ type: String, enum: MasterProductStatus, default: MasterProductStatus.ACTIVE, index: true })
     status!: MasterProductStatus;
-
     @Prop({ type: String, required: true, trim: true })
     createdByActorId!: string;
-
     @Prop({ type: String, required: true, enum: ['ADMIN', 'DEVELOPER'] })
     createdByRole!: MasterProductCreatorRole;
-
     createdAt?: Date;
     updatedAt?: Date;
 }
-
 const MasterProductSchemaFactory = SchemaFactory.createForClass(MasterProductSchema);
 MasterProductSchemaFactory.index({ categoryId: 1, status: 1, createdAt: -1 });
 MasterProductSchemaFactory.index({ brand: 1, model: 1, status: 1 });
+MasterProductSchemaFactory.index({ 'identifiers.type': 1, 'identifiers.value': 1 }, { sparse: true });
 
 export { MasterProductDocument, MasterProductSchema, MasterProductSchemaFactory };

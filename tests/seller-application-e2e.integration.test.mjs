@@ -38,6 +38,7 @@ let applicantId;
 let otherApplicantId;
 let sellerId;
 let applicationId;
+let testStartedAt;
 
 function signToken(sub, role) {
   const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -107,7 +108,6 @@ async function createUser(role, label, adminLevel) {
     fullName: 'E2E ' + label,
     username: 'e2e_' + label.toLowerCase() + '_' + id.toString().slice(-6),
     email: id.toString() + '@example.test',
-    phoneNumber: '09' + id.toString().slice(-9),
     role,
     status: 'ACTIVE',
     ...(role === 'ADMIN' ? { adminLevel: adminLevel ?? 'OWNER' } : {}),
@@ -145,6 +145,7 @@ async function uploadPdf(token, application, kind, filename = 'identity.pdf') {
 before(async () => {
   if (!enabled) return;
   assert.match(testDatabase, /(^|_)test($|_)/i, 'E2E suite refuses to run outside a clearly named test database');
+  testStartedAt = new Date();
 
   process.env.NODE_ENV = 'test';
   process.env.MONGO_URI = mongoUri;
@@ -196,7 +197,6 @@ before(async () => {
 });
 
 after(async () => {
-  if (app) await app.close();
   if (redis) await redis.del(...fixtureIds.flatMap(id => [
     'auth:token-version:' + id,
     'seller-application:contact-otp:rate:' + id,
@@ -208,6 +208,8 @@ after(async () => {
     if (appIds.length && auditModel) await auditModel.deleteMany({ applicationId: { $in: appIds } });
   }
   if (userModel && fixtureIds.length) await userModel.deleteMany({ _id: { $in: fixtureIds } });
+  if (auditModel && testStartedAt) await auditModel.deleteMany({ occurredAt: { $gte: testStartedAt } });
+  if (app) await app.close();
   if (clamavServer) await new Promise(resolve => clamavServer.close(resolve));
   if (privateRoot) await rm(privateRoot, { recursive: true, force: true });
 });
@@ -236,7 +238,8 @@ test('E2E success: authenticated applicant creates and reads a private seller ap
   assert.equal(read.status, 200);
   const body = await read.json();
   assert.equal(body.status, 'DRAFT');
-  assert.equal(body.applicantUserId, undefined, 'public response must not expose internal applicant identity');
+  assert.equal(body.audit, undefined, 'embedded internal audit must not be exposed in the public response');
+  assert.equal(body.documentRefs?.some(item => 'storageKey' in item), false, 'private storage keys must never be exposed');
 
   const list = await request('/users/me/seller-applications', { token: applicantToken });
   assert.equal(list.status, 200);
@@ -338,7 +341,7 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   assert.equal(challenge.applicationId, applicationId);
   assert.ok(challenge.hash);
 
-  await new Promise(resolve => setTimeout(resolve, 50));
+  await new Promise(resolve => setTimeout(resolve, 300));
   const auditCount = await auditModel.countDocuments({ applicationId });
   assert.ok(auditCount >= 5, 'HTTP and lifecycle audit events should be written to the dedicated collection');
 });

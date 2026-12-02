@@ -29,9 +29,9 @@ Documents are uploaded with Multer (single file, 10 MiB cap). Images are decoded
 
 ## Rejected application retention and re-application
 
-A rejected application remains in the database for 30 days from `decidedAt`. After the retention period, a scheduled worker queues a re-application notice. A privileged administrator may also request early release through `DELETE /users/admin/seller-applications/:applicationId`; the route is restricted to DEVELOPER or ADMIN with HIGH_ACCESS/OWNER.
+A rejected application follows the same 30-day-from-last-meaningful-activity retention policy as every other non-completed application. Its expiry notice includes the previous sanitized rejection reason. A privileged administrator may also request early release through `DELETE /users/admin/seller-applications/:applicationId`; the route is restricted to DEVELOPER or ADMIN with HIGH_ACCESS/OWNER.
 
-The re-application notice includes the previous sanitized rejection reason. The unique applicant record is deleted only after the email/SMS provider accepts the notice, so a failed notification does not silently unlock a new application. Delivery uses the existing durable notification outbox and bounded retry policy; delivery is at-least-once and can duplicate if a provider accepts a message but times out. Once the record is deleted, the applicant can create a new application. The same endpoint cannot release a non-REJECTED application or queue the release twice.
+The unique applicant record is deleted only after the email/SMS provider accepts the applicable notice and all private-document cleanup jobs succeed. Failed notification and cleanup jobs remain retryable through the durable outboxes; delivery is at-least-once and can duplicate if a provider accepts a message but times out. Once the record is deleted, the applicant can create a new application. The early-release endpoint cannot release a non-REJECTED application or queue the release twice.
 
 ## Application retention policy
 
@@ -39,10 +39,23 @@ All application records except `COMPLETED` are retained for 30 days from the las
 
 - `DRAFT`: silently removed after 30 inactive days; no expiry message is sent.
 - Other non-completed statuses: an expiry notice is queued to the applicant's available contact channel (email first, SMS fallback) with the reason. The notice must be accepted by the provider before personal data is detached and the application record is removed.
-- `REJECTED`: remains on the existing re-application workflow, which sends the previous sanitized rejection reason before releasing the record.
+- `REJECTED`: expires under the same 30-day policy; the expiry message includes the previous sanitized rejection reason.
 - `COMPLETED`: retained as a permanent contract-like record.
 
 Private documents are deleted through the durable cleanup outbox. The application record is removed only after all queued file deletions succeed. Failed delivery or file cleanup leaves the record for retry/operational recovery; it is not silently discarded. Expiry workers use compare-and-set conditions so a concurrent meaningful update is not overwritten.
+
+## Operations: review queue, reviewer performance, audit history and alerts
+
+The full operations endpoints require DEVELOPER or ADMIN with HIGH_ACCESS/OWNER; route-level throttling and service-level role checks both apply.
+
+- `GET /users/admin/seller-applications/queue`: work queue for `PENDING_REVIEW` and `IN_REVIEW`, with filters for status, reviewer, unassigned work, overdue work, business type, submitted date range and applicant search. Results are ordered oldest status transition first and include waiting age/SLA state. Queue access is written to the sensitive-access audit collection.
+- `POST /users/admin/seller-applications/:applicationId/assign`: assign to a specific eligible reviewer. Eligible targets are DEVELOPER or ADMIN with HIGH_ACCESS/OWNER. Compare-and-set on the application version prevents two concurrent assignments from silently overwriting one another. Reassignment of work owned by another reviewer is restricted to DEVELOPER.
+- Existing `POST /users/admin/seller-applications/:applicationId/review` remains the self-assignment operation.
+- `GET /users/admin/seller-applications/reviewer-performance`: counts assignments, review decisions, approvals, rejections and change requests in a date range; average duration is calculated only where assignment and decision events belong to the same reviewer.
+- `GET /users/admin/seller-applications/:applicationId/history`: chronological application audit events plus document/application sensitive-access records. Audit output redacts PII-like values and never returns document bytes or storage keys.
+- `GET /users/admin/seller-applications/alerts`: stale-work alerts. Defaults are 24 hours in `PENDING_REVIEW`, 48 hours in `IN_REVIEW`, and 72 hours in `CHANGES_REQUESTED`; thresholds can be overridden in hours (1–720).
+
+Reviewer assignment and decision events are retained in the application audit trail. Rejection and applicant cancellation no longer overwrite earlier operational audit events; personal profile data and document references are still cleared according to the existing privacy policy. The 30-day retention worker eventually removes non-`COMPLETED` application records, so reports are operational reports over retained records, not an indefinite legal archive. `COMPLETED` records remain the contract-like source of truth.
 
 ## Applicant cancellation and application history
 

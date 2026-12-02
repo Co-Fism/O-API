@@ -42,6 +42,8 @@ All application records except `COMPLETED` are retained for 30 days from the las
 - `REJECTED`: expires under the same 30-day policy; the expiry message includes the previous sanitized rejection reason.
 - `COMPLETED`: retained as a permanent contract-like record.
 
+Before deploying this version, rerun `pnpm run migrate:seller-application-unique-applicant`. The idempotent migration backfills legacy activity/status timestamps, marks old privileged re-application outbox records for the unified finalizer, and creates the queue, reviewer and audit query indexes.
+
 Private documents are deleted through the durable cleanup outbox. The application record is removed only after all queued file deletions succeed. Failed delivery or file cleanup leaves the record for retry/operational recovery; it is not silently discarded. Expiry workers use compare-and-set conditions so a concurrent meaningful update is not overwritten.
 
 ## Operations: review queue, reviewer performance, audit history and alerts

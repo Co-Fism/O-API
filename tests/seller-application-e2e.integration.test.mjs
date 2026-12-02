@@ -163,7 +163,9 @@ before(async () => {
   process.env.REDIS_URL = redisUrl;
   process.env.SENTRY_DSN = '';
   process.env.INFRA_METRICS_TO_SENTRY = 'false';
+  console.error('[SELLER_E2E] environment ready');
   const clamavPort = await startClamAvStub();
+  console.error('[SELLER_E2E] ClamAV stub ready');
   process.env.CLAMAV_HOST = '127.0.0.1';
   process.env.CLAMAV_PORT = String(clamavPort);
 
@@ -174,10 +176,19 @@ before(async () => {
     import('../src/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplicationLifecycleAudit.schema.ts'),
   ]);
 
+  console.error('[SELLER_E2E] application modules imported');
   app = await NestFactory.create(AppModule, { logger: false });
+  console.error('[SELLER_E2E] Nest container created');
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
-  await app.init();
+  try {
+    await app.init();
+  } catch (error) {
+    console.error('[SELLER_E2E] app.init failed', error);
+    throw error;
+  }
+  console.error('[SELLER_E2E] Nest application initialized');
   await app.listen(0, '127.0.0.1');
+  console.error('[SELLER_E2E] HTTP listener ready');
   const address = app.getHttpServer().address();
   baseUrl = 'http://127.0.0.1:' + address.port;
 
@@ -188,6 +199,7 @@ before(async () => {
   await redis.ping();
   await mongoose.connection.db.admin().ping();
 
+  console.error('[SELLER_E2E] dependencies connected');
   applicantId = await createUser('USER', 'Applicant');
   otherApplicantId = await createUser('USER', 'OtherApplicant');
   sellerId = await createUser('SELLER', 'Seller');

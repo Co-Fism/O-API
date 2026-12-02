@@ -992,6 +992,7 @@ export class SellerApplicationService {
           $in: [
             SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
             SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+            SellerApplicationStatus.COMPLETED,
           ],
         },
       })
@@ -1288,7 +1289,8 @@ export class SellerApplicationService {
       const applicant = await this.users.findById(
         UserId.createFromPlain(application.applicantUserId),
       );
-      const isSeller = applicant?.getRole().getValue() === UserRole.SELLER;
+      if (!applicant) continue;
+      const isSeller = applicant.getRole().getValue() === UserRole.SELLER;
       const isExpired =
         !application.activationExpiresAt ||
         application.activationExpiresAt.getTime() <= now.getTime();
@@ -1324,10 +1326,8 @@ export class SellerApplicationService {
         },
       );
 
-      if (result.modifiedCount > 0 && !isSeller && !isExpired) {
-        // A fresh OTP is required on retry; the prior challenge may have been consumed.
-        await this.redis.del('seller-application:otp:' + application.id);
-      }
+      // On retry the applicant must request a fresh OTP; any old challenge is
+      // bound to its requestId and will expire naturally within five minutes.
     }
   }
 

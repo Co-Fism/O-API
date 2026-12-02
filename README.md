@@ -102,14 +102,14 @@ Seller onboarding supports four business profiles: `INDIVIDUAL`, `SOLE_PROPRIETO
 | Registered company | Representative identity, company registration, official gazette, representative authority |
 | Other legal entity | Representative identity, legal establishment document, representative authority |
 
-Document uploads must include a `documentKind` multipart field. Images and PDFs remain subject to the existing per-application upload limits. The backend normalizes images, verifies file signatures, and sends the normalized bytes to ClamAV before writing them to private encrypted storage. Uploads fail closed when ClamAV is unavailable or returns an indeterminate result. Clean documents enter `PENDING_REVIEW`; each document can independently become `APPROVED` or `REJECTED` without automatically rejecting the whole application.
+Document uploads must include a `documentKind` multipart field. Images and PDFs remain subject to the existing per-application upload limits. The backend normalizes images, verifies file signatures, and sends the normalized bytes to ClamAV before writing them to private encrypted storage. Uploads fail closed when ClamAV is unavailable or returns an indeterminate result. Clean documents enter `PENDING_REVIEW`; malware-positive uploads are recorded as `SCAN_FAILED` metadata only and their bytes are never stored. Each document can independently become `APPROVED` or `REJECTED` without automatically rejecting the whole application. Submission requires every required document to pass scanning; final application approval requires every required document to be present and every uploaded document to be `APPROVED`.
 
 The API includes:
 - `GET /users/me/seller-applications/:applicationId/verification` — required document list and each document's scan/review state.
 - `POST /users/admin/seller-applications/:applicationId/documents/:documentId/review` — independent document decision; a rejection requires a reason.
-- Existing applicant and reviewer download endpoints — sensitive successful downloads are recorded in a bounded access audit.
+- Existing applicant and reviewer download endpoints — successful, denied, missing, and failed sensitive-document access attempts are recorded in a bounded audit containing actor, operation, application/document IDs, timestamp, and outcome; file contents, OTPs, and secrets are never logged.
 
-Docker Compose includes a persistent ClamAV service. Configure `CLAMAV_HOST=clamav` and `CLAMAV_PORT=3310` in the API environment. The first ClamAV startup may take time while virus definitions are initialized; uploads are intentionally unavailable until the scanner responds cleanly. Keep the private document encryption key stable and back it up separately.
+Docker Compose includes a persistent ClamAV service. Configure `CLAMAV_HOST=clamav` and `CLAMAV_PORT=3310` in the API environment. The first ClamAV startup may take time while virus definitions are initialized; uploads are intentionally unavailable until the scanner responds cleanly. Docker Compose mounts `./private-data/seller-applications` into the API container for persistent encrypted storage. This directory is excluded from Git and Docker build contexts. Keep the private document encryption key stable and back it up separately; losing it makes stored documents unrecoverable.
 
 ## Architecture Overview
 

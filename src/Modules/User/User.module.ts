@@ -12,12 +12,14 @@ import { PrivateSellerDocumentStorage } from './SellerApplication/Infrastructure
 import { SellerDocumentMalwareScanner } from './SellerApplication/Infrastructure/Security/SellerDocumentMalwareScanner.service.js';
 import { SellerApplicationService } from './SellerApplication/Application/Services/SellerApplication.service.js';
 import { SellerApplicationSchema, SellerApplicationSchemaFactory } from './SellerApplication/Infrastructure/Schemas/SellerApplication.schema.js';
+import { SellerDocumentAccessAuditSchema, SellerDocumentAccessAuditSchemaFactory } from './SellerApplication/Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
 @Module({
     
     imports: [
         MongooseModule.forFeature([
             { name: UserSchema.name, schema: UserSchemaFactory },
             { name: SellerApplicationSchema.name, schema: SellerApplicationSchemaFactory },
+            { name: SellerDocumentAccessAuditSchema.name, schema: SellerDocumentAccessAuditSchemaFactory },
         ]),
           AuthSharedModule,
           NotificationModule,

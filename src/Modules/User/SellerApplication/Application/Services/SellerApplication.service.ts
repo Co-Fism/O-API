@@ -32,7 +32,6 @@ import {
   SaveSellerApplicationDto,
   SellerApplicationDecisionDto,
   CompleteSellerActivationDto,
-  AssignSellerApplicationReviewerDto,
 } from '../Dtos/SellerApplication.dto.js';
 import { PrivateSellerDocumentStorage } from '../../Infrastructure/Storage/PrivateSellerDocumentStorage.service.js';
 import { UserSchema, UserDocument } from '../../../Infrastructure/Schemas/User.schema.js';
@@ -140,6 +139,7 @@ export class SellerApplicationService {
   }
 
   private sanitizeAuditDetails(value: unknown): unknown {
+    if (value instanceof Date) return value;
     if (typeof value === 'string') return sanitizeDecisionReason(value);
     if (Array.isArray(value)) return value.map(item => this.sanitizeAuditDetails(item));
     if (!value || typeof value !== 'object') return value;
@@ -1260,6 +1260,9 @@ export class SellerApplicationService {
 
   async assignReview(actorId: string, applicationId: string, reviewerId = actorId) {
     await this.assertReviewer(actorId);
+    if (!isValidObjectId(reviewerId)) throw new BadRequestException('reviewerId must be a valid MongoDB id.');
+    const activeReviewer = await this.userModel.exists({ _id: reviewerId, status: UserStatus.ACTIVE });
+    if (!activeReviewer) throw new ForbiddenException('The assigned reviewer account must be ACTIVE.');
     const targetReviewer = await this.assertReviewer(reviewerId);
     const targetRole = targetReviewer.getRole().getValue();
     if (![UserRole.ADMIN, UserRole.DEVELOPER].includes(targetRole)) {
@@ -1470,10 +1473,14 @@ export class SellerApplicationService {
       ],
     };
     const safeLimit = Math.min(200, Math.max(1, Number(limit) || 100));
-    const apps = await this.model.find(query).select({ status: 1, statusChangedAt: 1, submittedAt: 1, reviewOwnerId: 1, businessType: 1, profile: 1, createdAt: 1, updatedAt: 1 }).sort({ statusChangedAt: 1 }).limit(safeLimit).lean();
+    const [apps, total] = await Promise.all([
+      this.model.find(query).select({ status: 1, statusChangedAt: 1, submittedAt: 1, reviewOwnerId: 1, businessType: 1, profile: 1, createdAt: 1, updatedAt: 1 }).sort({ statusChangedAt: 1 }).limit(safeLimit).lean(),
+      this.model.countDocuments(query),
+    ]);
     return {
       thresholds: { pendingReviewHours: pendingHours, inReviewHours, changesRequestedHours },
-      total: apps.length,
+      total,
+      truncated: total > apps.length,
       items: apps.map((app: any) => ({
         applicationId: String(app._id),
         status: app.status,

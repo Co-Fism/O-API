@@ -351,7 +351,10 @@ export class SellerApplicationService {
       scan = await this.malwareScanner.scan(normalized.buffer);
     } catch (error) {
       if (error instanceof BadRequestException) {
-        const failedTarget = failedScanForKind ?? duplicateImage;
+        if (duplicateImage && failedScanForKind) {
+          app.documentRefs = app.documentRefs.filter((item: any) => item.id !== failedScanForKind.id);
+        }
+        const failedTarget = duplicateImage ?? failedScanForKind;
         const hasFailureSlot = !!failedTarget || (isImageUpload ? imageCount < 5 : pdfCount < 2);
         if (!hasFailureSlot) {
           throw new ConflictException(isImageUpload

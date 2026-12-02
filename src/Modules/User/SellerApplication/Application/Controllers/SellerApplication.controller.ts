@@ -30,7 +30,7 @@ export class SellerApplicationController {
 
   @Get('me/seller-applications')
   @Roles(UserRole.USER, UserRole.CUSTOMER)
-  @ApiOperation({ summary: 'فهرست درخواست‌های فروشندگی من', description: 'حداکثر ۵۰ درخواست متعلق به کاربر جاری را از جدید به قدیم برمی‌گرداند. اطلاعات audit داخلی و کلیدهای ذخیره‌سازی اسناد افشا نمی‌شوند.' })
+  @ApiOperation({ summary: 'فهرست درخواست‌های فروشندگی من', description: 'درخواست متعلق به کاربر جاری را برمی‌گرداند؛ به‌دلیل محدودیت یک درخواست برای هر کاربر، حداکثر یک رکورد وجود دارد. اطلاعات audit داخلی و کلیدهای ذخیره‌سازی اسناد افشا نمی‌شوند.' })
   @ApiResponse({ status: 200, description: 'فهرست درخواست‌ها.' })
   myApplications(@GetUser('sub') userId: string) {
     return this.service.myApplications(userId);
@@ -119,7 +119,7 @@ export class SellerApplicationController {
 
   @Post('me/seller-activation/decline')
   @Roles(UserRole.USER, UserRole.CUSTOMER)
-  @ApiOperation({ summary: 'انصراف از فعال‌سازی فروشندگی', description: 'درخواست تأییدشده را به DECLINED منتقل می‌کند. کاربر همچنان USER/CUSTOMER باقی می‌ماند و می‌تواند درخواست جدیدی ارسال کند.' })
+  @ApiOperation({ summary: 'انصراف از فعال‌سازی فروشندگی', description: 'درخواست تأییدشده را به DECLINED منتقل می‌کند. کاربر همچنان USER/CUSTOMER باقی می‌ماند؛ تا زمانی که رکورد درخواست قبلی در دیتابیس وجود دارد، ثبت درخواست جدید مجاز نیست.' })
   @ApiResponse({ status: 201, description: 'فعال‌سازی لغو شد.' })
   @ApiResponse({ status: 404, description: 'درخواست فعال‌سازی معتبری وجود ندارد.' })
   declineActivation(@GetUser('sub') userId: string) {
@@ -201,7 +201,7 @@ export class SellerApplicationController {
 
   @Post('admin/seller-applications/:applicationId/reject')
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
-  @ApiOperation({ summary: 'رد درخواست فروشندگی', description: 'درخواست را REJECTED می‌کند، ارجاعات مدارک را از رکورد حذف و فایل‌های رمزگذاری‌شده را پاک می‌کند؛ audit تصمیم بدون نگهداری ارجاعات سند باقی می‌ماند.' })
+  @ApiOperation({ summary: 'رد درخواست فروشندگی', description: 'درخواست را REJECTED می‌کند، اطلاعات پروفایل و تماس تأییدشده و ارجاعات مدارک را پاک می‌کند؛ رکورد حداقلی و audit تصمیم برای جلوگیری از درخواست تکراری باقی می‌ماند. اطلاع‌رسانی از طریق outbox با retry انجام می‌شود.' })
   @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
   @ApiResponse({ status: 201, description: 'درخواست رد شد.' })
   @ApiResponse({ status: 409, description: 'درخواست در وضعیت قابل رد نیست.' })

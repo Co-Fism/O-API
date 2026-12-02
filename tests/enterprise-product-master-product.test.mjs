@@ -1,0 +1,76 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { MasterProduct } from '../src/Modules/EnterpriseProduct/Domain/Entities/MasterProduct.entity.ts';
+import { MasterProductStatus } from '../src/Modules/EnterpriseProduct/Domain/Enums/MasterProductStatus.enum.ts';
+
+const creator = { actorId: 'admin-1', role: 'ADMIN' };
+const base = {
+    title: '  Galaxy S25  ',
+    description: '  Canonical product  ',
+    categoryId: 'smartphones',
+    brand: ' Samsung ',
+    model: ' S25 ',
+    series: ' Galaxy S ',
+    manufacturerPartNumber: ' SM-S931 ',
+    identifiers: [
+        { type: 'GTIN', value: '0123456789012', issuer: 'GS1' },
+        { type: 'MPN', value: 'SM-S931' },
+    ],
+    createdBy: creator,
+};
+
+test('creates a normalized canonical product with optional external identifiers', () => {
+    const product = MasterProduct.create(base);
+    assert.equal(product.getTitle(), 'Galaxy S25');
+    assert.equal(product.getBrand(), 'Samsung');
+    assert.equal(product.getModel(), 'S25');
+    assert.equal(product.getSeries(), 'Galaxy S');
+    assert.equal(product.getManufacturerPartNumber(), 'SM-S931');
+    assert.equal(product.getIdentifiers().length, 2);
+    assert.equal(product.getStatus(), MasterProductStatus.ACTIVE);
+});
+
+test('rejects creation by seller and invalid duplicate identifiers', () => {
+    assert.throws(() => MasterProduct.create({
+        ...base,
+        createdBy: { actorId: 'seller-1', role: 'SELLER' },
+    }), /Only ADMIN or DEVELOPER/);
+
+    assert.throws(() => MasterProduct.create({
+        ...base,
+        identifiers: [
+            { type: 'GTIN', value: 'same' },
+            { type: 'GTIN', value: ' SAME ' },
+        ],
+    }), /Duplicate product identifier/);
+});
+
+test('supports out-of-stock, available and discontinued lifecycle transitions', () => {
+    const product = MasterProduct.create(base);
+    product.markOutOfStock();
+    assert.equal(product.getStatus(), MasterProductStatus.OUT_OF_STOCK);
+    product.markAvailable();
+    assert.equal(product.getStatus(), MasterProductStatus.ACTIVE);
+    product.discontinue();
+    assert.equal(product.getStatus(), MasterProductStatus.DISCONTINUED);
+    assert.throws(() => product.markAvailable(), /cannot be marked available/);
+});
+
+test('marks products expired when their expiration date has passed', () => {
+    const product = MasterProduct.create({
+        ...base,
+        expiresAt: new Date(Date.now() - 60_000),
+    });
+    assert.equal(product.getStatus(), MasterProductStatus.EXPIRED);
+    assert.throws(() => product.markOutOfStock(), /Terminal product status/);
+});
+
+test('prevents editing discontinued and archived catalog identities', () => {
+    const product = MasterProduct.create(base);
+    product.archive();
+    assert.throws(() => product.updateDetails({
+        title: 'New title',
+        description: '',
+        categoryId: 'smartphones',
+    }), /cannot be edited/);
+});

@@ -5,7 +5,7 @@ export class SaveSellerApplicationDto {
   @ApiPropertyOptional({
     type: 'object',
     description: 'Snapshot اطلاعات متقاضی و غرفه. فیلدها به‌صورت تدریجی قابل ارسال‌اند؛ ساختار جزئیات وابسته به سیاست فرم احراز هویت است.',
-    example: { legalName: 'شرکت نمونه', nationalId: '0123456789', storefrontName: 'فروشگاه نمونه', businessType: 'COMPANY', province: 'تهران' },
+    example: { legalName: 'شرکت نمونه', nationalId: '0123456789', storefrontName: 'فروشگاه نمونه', businessType: 'REGISTERED_COMPANY', registrationNumber: '12345', representativeName: 'مدیر نمونه', representativeNationalId: '0123456789', province: 'تهران' },
     additionalProperties: true,
   })
   @IsOptional()

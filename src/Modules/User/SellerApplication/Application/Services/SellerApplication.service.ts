@@ -2340,8 +2340,10 @@ export class SellerApplicationService {
         {
           $set: {
             status: nextStatus,
+            statusChangedAt: now,
             ...(isSeller ? { activatedAt: now } : {}),
           },
+          $inc: { __v: 1 },
           $push: {
             audit: {
               action: isSeller

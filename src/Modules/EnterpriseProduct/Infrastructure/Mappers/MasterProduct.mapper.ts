@@ -4,10 +4,7 @@ import { MasterProductDocument } from '../Schemas/MasterProduct.schema.js';
 
 class MasterProductMapper {
     static toDomain(doc: MasterProductDocument): MasterProduct {
-        // Older branch data may contain OUT_OF_STOCK. Inventory status now belongs to Products.
-        const status = doc.status === ('OUT_OF_STOCK' as MasterProductStatus)
-            ? MasterProductStatus.ACTIVE
-            : doc.status as MasterProductStatus;
+        const status = doc.status as MasterProductStatus;
         return MasterProduct.restore({
             id: doc._id.toString(),
             title: doc.title,

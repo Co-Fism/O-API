@@ -7,10 +7,11 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { LoggerModule } from 'nestjs-pino';
 import { InjectThrottlerOptions, InjectThrottlerStorage, ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import type { ThrottlerModuleOptions, ThrottlerStorage } from '@nestjs/throttler';
-import { APP_GUARD, APP_INTERCEPTOR, Reflector } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, Reflector } from '@nestjs/core';
 
 // config
 import { validateEnv } from './Shared/Configs/env.validation.js';
+import { InfrastructureUnavailableFilter } from './Shared/Filters/InfrastructureUnavailable.filter.js';
 
 // modules
 import { UserModule } from './Modules/User/User.module.js';
@@ -168,6 +169,10 @@ class EnvironmentAwareThrottlerGuard extends ThrottlerGuard {
     ],
     controllers: [],
     providers: [
+        {
+            provide: APP_FILTER,
+            useClass: InfrastructureUnavailableFilter,
+        },
         {
             provide: APP_GUARD,
             useClass: EnvironmentAwareThrottlerGuard,

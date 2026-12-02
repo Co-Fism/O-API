@@ -72,10 +72,14 @@ export class RedisCapacityLimiter implements OnModuleDestroy {
     }
     if (acquiredSlot === 0) return null;
 
+    const leaseKey = keys[acquiredSlot - 1];
+    if (!leaseKey) {
+      throw new ServiceUnavailableException('Capacity control returned an invalid reservation key.');
+    }
+
     let released = false;
     let lost = false;
     let renewing = false;
-    const leaseKey = keys[acquiredSlot - 1];
     const heartbeat = setInterval(() => {
       if (released || lost || renewing) return;
       renewing = true;

@@ -56,7 +56,7 @@ The list response includes pagination metadata, applied filters and the availabl
 
 ### Tag model
 
-Tags are first-class reusable records in `master_product_tags`, not arbitrary strings embedded in a product. Slugs support Unicode letters and numbers, including Persian names. Each tag has a unique normalized slug, display name, description, optional hex color, group, active flag, creator and timestamps. Products store tag IDs, allowing many-to-many reuse and fast tag filtering. Inactive tags cannot be newly assigned but remain readable on existing products. A tag in use cannot be hard-deleted; deactivate it instead. Tag list and product list queries have text and compound indexes for their supported access patterns.
+Tags are first-class reusable records backed by a `MasterProductTag` domain entity and a `MasterProductTagSlug` Value Object, persisted in `master_product_tags`, not arbitrary strings embedded in a product. Slugs support Unicode letters and numbers, including Persian names. Each tag has a unique normalized slug, display name, description, optional hex color, group, active flag, creator and timestamps. Products store tag IDs, allowing many-to-many reuse and fast tag filtering. Inactive tags cannot be newly assigned but remain readable on existing products. A tag in use cannot be hard-deleted; deactivate it instead. Tag list and product list queries have text and compound indexes for their supported access patterns.
 
 ### Index strategy
 

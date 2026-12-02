@@ -379,6 +379,10 @@ export class SellerApplicationService {
       throw error;
     }
 
+    // A clean re-upload supersedes any failed scan metadata for this kind.
+    if (duplicateImage && failedScanForKind) {
+      app.documentRefs = app.documentRefs.filter((item: any) => item.id !== failedScanForKind.id);
+    }
     // Identical normalized images replace the existing image instead of
     // consuming another slot. A prior failed scan of this kind is replaceable.
     const duplicate = duplicateImage ?? failedScanForKind;
@@ -409,6 +413,9 @@ export class SellerApplicationService {
       }
       app.documentRefs.push(document as any);
     }
+    if (previousStorageKey && previousStorageKey !== stored.storageKey) {
+      app.documentCleanupOutbox.push({ cleanupId: randomUUID(), storageKey: previousStorageKey, status: 'PENDING', attempts: 0, nextAttemptAt: new Date(), createdAt: new Date() });
+    }
     this.audit(app, duplicate ? 'DOCUMENT_REPLACED' : 'DOCUMENT_UPLOADED', userId, {
       documentId: document.id,
       mimeType: document.mimeType,
@@ -420,9 +427,6 @@ export class SellerApplicationService {
     } catch (error) {
       await this.documentStorage.delete(stored.storageKey);
       throw error;
-    }
-    if (previousStorageKey && previousStorageKey !== stored.storageKey) {
-      await this.documentStorage.delete(previousStorageKey);
     }
     return {
       id: document.id,
@@ -572,10 +576,12 @@ export class SellerApplicationService {
     }
     if (document.storageKey) this.toDomain(app).removeDocument(documentId);
     app.documentRefs = app.documentRefs.filter(item => item.id !== documentId);
+    if (document.storageKey) {
+      app.documentCleanupOutbox.push({ cleanupId: randomUUID(), storageKey: document.storageKey, status: 'PENDING', attempts: 0, nextAttemptAt: new Date(), createdAt: new Date() });
+    }
     this.audit(app, 'DOCUMENT_REMOVED', userId, { documentId });
     await app.save();
-    if (document.storageKey) await this.documentStorage.delete(document.storageKey);
-    return { deleted: true, documentId };
+    return { deleted: true, documentId, cleanupPending: Boolean(document.storageKey) };
   }
 
   async requestContactOtp(userId: string, applicationId: string, requestedChannel?: 'EMAIL' | 'SMS') {

@@ -6,6 +6,7 @@ import Redis from 'ioredis';
 import { UnauthorizedException } from '@nestjs/common';
 import { SellerApplicationService } from '../src/Modules/User/SellerApplication/Application/Services/SellerApplication.service.ts';
 
+process.env.OTP_HASH_SECRET ??= 'seller-application-otp-integration-test-secret';
 const redisUrl = process.env.REDIS_URL;
 const enabled = Boolean(redisUrl);
 

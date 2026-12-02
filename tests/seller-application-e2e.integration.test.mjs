@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import mongoose from 'mongoose';
 import Redis from 'ioredis';
-import { NestFactory } from '@nestjs/core';
+import { HttpAdapterHost, NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 
@@ -346,7 +346,7 @@ async function setup() {
   process.env.CLAMAV_HOST = '127.0.0.1';
   process.env.CLAMAV_PORT = String(clamavPort);
 
-  const [{ AppModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }] = await Promise.all([
+  const [{ AppModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }] = await Promise.all([
     import('../dist/app.module.js'),
     import('../dist/Modules/User/Infrastructure/Schemas/User.schema.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplication.schema.js'),
@@ -354,6 +354,9 @@ async function setup() {
     import('../dist/Modules/Notification/Application/Services/Notification.service.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleAudit.service.js'),
     import('../dist/Shared/Redis/RedisCapacityLimiter.service.js'),
+    import('../dist/Shared/Filters/SentryException.filter.js'),
+    import('../dist/Shared/Filters/DomainException.filter.js'),
+    import('../dist/Shared/Monitoring/StructuredLog.service.js'),
   ]);
   RedisCapacityLimiterClass = RedisCapacityLimiter;
 
@@ -365,6 +368,12 @@ async function setup() {
     throw error;
   }
   console.error('[SELLER_E2E] Nest container created');
+  // Use the same exception filters as the production bootstrap.
+  const structuredLogs = app.get(StructuredLogService);
+  app.useGlobalFilters(
+    new SentryExceptionFilter(app.get(HttpAdapterHost), structuredLogs),
+    new DomainExceptionFilter(structuredLogs),
+  );
   // Mirror the production bootstrap's request validation and public static root.
   app.useGlobalPipes(new ValidationPipe({
     whitelist: true,

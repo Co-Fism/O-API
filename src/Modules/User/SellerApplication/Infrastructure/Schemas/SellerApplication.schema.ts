@@ -37,6 +37,12 @@ export class SellerApplicationSchema {
 }
 export type SellerApplicationDocument = HydratedDocument<SellerApplicationSchema>;
 export const SellerApplicationSchemaFactory = SchemaFactory.createForClass(SellerApplicationSchema);
+// A user may have exactly one SellerApplication record in the collection, regardless of status.
+// A new application is possible only after the previous record has been explicitly removed.
+SellerApplicationSchemaFactory.index(
+  { applicantUserId: 1 },
+  { unique: true, name: 'uniq_seller_application_per_applicant' },
+);
 SellerApplicationSchemaFactory.index({ applicantUserId: 1, createdAt: -1 });
 SellerApplicationSchemaFactory.index({ status: 1, submittedAt: -1 });
 SellerApplicationSchemaFactory.index({ 'profile.nationalId': 1 });

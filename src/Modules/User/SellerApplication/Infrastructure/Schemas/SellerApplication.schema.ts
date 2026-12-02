@@ -2,12 +2,12 @@ import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
 import { SellerApplicationStatus } from '../../Domain/Enums/SellerApplicationStatus.enum.js';
 import { SellerApplicationActorType } from '../../Domain/Enums/SellerApplicationActorType.enum.js';
-import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
+import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus, SellerApplicationProfile } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
 
 @Schema({ _id: false })
 export class SellerApplicationDocumentRef {
   @Prop({ required: true }) id!: string;
-  @Prop({ required: true }) storageKey!: string;
+  @Prop({ type: String, default: null }) storageKey?: string | null;
   @Prop({ required: true }) originalName!: string;
   @Prop({ required: true }) mimeType!: string;
   @Prop({ required: true }) size!: number;
@@ -47,11 +47,11 @@ export interface SellerApplicationDocumentCleanupItem {
   createdAt: Date;
 }
 
-@Schema({ timestamps: true, collection: 'seller_applications' })
+@Schema({ timestamps: true, collection: 'seller_applications', optimisticConcurrency: true })
 export class SellerApplicationSchema {
   @Prop({ required: true }) applicantUserId!: string;
   @Prop({ required: true, enum: SellerApplicationStatus, default: SellerApplicationStatus.DRAFT, index: true }) status!: SellerApplicationStatus;
-  @Prop({ type: Object, default: {} }) profile!: Record<string, unknown>;
+  @Prop({ type: Object, default: {} }) profile!: Partial<SellerApplicationProfile>;
   @Prop({ type: String, enum: SellerBusinessType, default: null, index: true }) businessType?: SellerBusinessType | null;
   @Prop({ type: [SellerApplicationDocumentRef], default: [] }) documentRefs!: SellerApplicationDocumentRef[];
   @Prop({ type: String, enum: ['EMAIL', 'SMS'], default: null }) verifiedChannel?: string | null;

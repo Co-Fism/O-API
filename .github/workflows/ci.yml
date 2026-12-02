@@ -115,4 +115,5 @@ jobs:
 
       - name: Test Seller Application live HTTP E2E and dependency connectivity
         if: hashFiles('tests/seller-application-e2e.integration.test.mjs') != ''
+        timeout-minutes: 8
         run: pnpm run test:seller-application-e2e

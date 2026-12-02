@@ -41,6 +41,7 @@ test('MongoDB enforces applicant uniqueness, version CAS and retention freshness
         isCurrent: true,
         status: 'DRAFT',
         revision: index + 1,
+        __v: 0,
         createdAt: new Date(),
       })),
     );
@@ -65,6 +66,7 @@ test('MongoDB enforces applicant uniqueness, version CAS and retention freshness
       isCurrent: true,
       status: 'DRAFT',
       revision: 1,
+      __v: 0,
       createdAt: new Date(),
     });
     assert.equal(await collection.countDocuments({ applicantUserId, isCurrent: true }), 1);

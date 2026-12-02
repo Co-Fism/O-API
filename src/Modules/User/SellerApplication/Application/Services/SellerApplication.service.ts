@@ -164,15 +164,17 @@ export class SellerApplicationService {
     return result;
   }
 
-  private audit(app: SellerApplicationDocument, action: string, actorId: string, details: Record<string, unknown> = {}) {
+  private async audit(app: SellerApplicationDocument, action: string, actorId: string, details: Record<string, unknown> = {}): Promise<void> {
     const at = new Date();
     app.audit.push({ action, actorId, details: { ...details, status: app.status }, at });
-    const lifecycleAudit = this.lifecycleAudit;
-    if (lifecycleAudit) {
-      const documentId = typeof details.documentId === 'string' && /^[0-9a-f-]{36}$/i.test(details.documentId)
-        ? details.documentId
-        : null;
-      void lifecycleAudit.record({
+    const documentId = typeof details.documentId === 'string' && /^[0-9a-f-]{36}$/i.test(details.documentId)
+      ? details.documentId
+      : null;
+
+    // Lifecycle evidence is a commit prerequisite. If the dedicated audit sink
+    // is unavailable, do not persist the business mutation without its evidence.
+    try {
+      await this.lifecycleAudit.record({
         operation: 'seller_application.lifecycle.' + action.toLowerCase().replace(/[^a-z0-9_.-]/g, '_'),
         applicationId: app.id,
         documentId,
@@ -183,8 +185,11 @@ export class SellerApplicationService {
         statusCode: 102,
         durationMs: 0,
         correlationId: randomUUID(),
-      }).catch(() => undefined);
+      });
+    } catch {
+      throw new ServiceUnavailableException('Seller application audit is unavailable; the operation was not committed.');
     }
+
     // OTP dispatches, reads, failed proofs and background reconciliation are
     // deliberately excluded: they must not let an abandoned application live forever.
     const meaningfulActions = new Set([
@@ -242,7 +247,7 @@ export class SellerApplicationService {
     }
 
     app.revision += 1;
-    this.audit(app, app.isNew ? 'DRAFT_CREATED' : 'DRAFT_SAVED', userId, {
+    await this.audit(app, app.isNew ? 'DRAFT_CREATED' : 'DRAFT_SAVED', userId, {
       revision: app.revision,
     });
 
@@ -513,7 +518,7 @@ export class SellerApplicationService {
           }
           app.documentRefs = app.documentRefs.map((item: any) => item.id === failedTarget.id ? failedDocument as any : item);
         } else app.documentRefs.push(failedDocument as any);
-        this.audit(app, 'DOCUMENT_SCAN_FAILED', userId, { documentId: failedDocument.id, documentKind, reason: 'MALWARE_DETECTED' });
+        await this.audit(app, 'DOCUMENT_SCAN_FAILED', userId, { documentId: failedDocument.id, documentKind, reason: 'MALWARE_DETECTED' });
         lease.assertActive();
         await app.save();
       }
@@ -558,7 +563,7 @@ export class SellerApplicationService {
     if (previousStorageKey && previousStorageKey !== stored.storageKey) {
       app.documentCleanupOutbox.push({ cleanupId: randomUUID(), storageKey: previousStorageKey, status: 'PENDING', attempts: 0, nextAttemptAt: new Date(), createdAt: new Date() });
     }
-    this.audit(app, duplicate ? 'DOCUMENT_REPLACED' : 'DOCUMENT_UPLOADED', userId, {
+    await this.audit(app, duplicate ? 'DOCUMENT_REPLACED' : 'DOCUMENT_UPLOADED', userId, {
       documentId: document.id,
       mimeType: document.mimeType,
       size: document.size,
@@ -700,7 +705,7 @@ export class SellerApplicationService {
     document.reviewReason = safeReason;
     document.reviewedBy = actorId;
     document.reviewedAt = new Date();
-    this.audit(app, 'DOCUMENT_REVIEWED', actorId, { documentId, decision, reason: safeReason });
+    await this.audit(app, 'DOCUMENT_REVIEWED', actorId, { documentId, decision, reason: safeReason });
     await app.save();
     return { documentId, reviewStatus: document.reviewStatus };
   }
@@ -724,7 +729,7 @@ export class SellerApplicationService {
     if (document.storageKey) {
       app.documentCleanupOutbox.push({ cleanupId: randomUUID(), storageKey: document.storageKey, status: 'PENDING', attempts: 0, nextAttemptAt: new Date(), createdAt: new Date() });
     }
-    this.audit(app, 'DOCUMENT_REMOVED', userId, { documentId });
+    await this.audit(app, 'DOCUMENT_REMOVED', userId, { documentId });
     await app.save();
     return { deleted: true, documentId, cleanupPending: Boolean(document.storageKey) };
   }
@@ -833,7 +838,7 @@ export class SellerApplicationService {
       app.status = aggregate.getStatus();
       app.statusChangedAt = new Date();
     }
-    this.audit(app, 'CONTACT_OTP_SENT', userId, { channel });
+    await this.audit(app, 'CONTACT_OTP_SENT', userId, { channel });
     await app.save();
     return { requestId, channel: selectedChannel, expiresInSeconds: OTP_TTL, message: 'Verification code sent.' };
   }
@@ -955,7 +960,7 @@ export class SellerApplicationService {
     app.lastActivityAt = app.statusChangedAt;
     app.submittedAt = aggregate.toPrimitives().submittedAt;
     app.revision = aggregate.toPrimitives().revision;
-    this.audit(app, 'SUBMITTED', userId, { revision: app.revision, channel: proof.channel });
+    await this.audit(app, 'SUBMITTED', userId, { revision: app.revision, channel: proof.channel });
     await app.save();
     return this.publicView(app);
   }
@@ -1193,7 +1198,7 @@ export class SellerApplicationService {
       app.profile = aggregate.getProfile() as Partial<SellerApplicationProfile>;
     }
     app.revision += 1;
-    this.audit(app, 'DRAFT_UPDATED', userId, { revision: app.revision });
+    await this.audit(app, 'DRAFT_UPDATED', userId, { revision: app.revision });
     await app.save();
     return this.publicView(app);
   }
@@ -2172,7 +2177,7 @@ export class SellerApplicationService {
         aggregate.expire();
         app.status = aggregate.getStatus();
         app.statusChangedAt = new Date();
-        this.audit(app, 'ACTIVATION_EXPIRED', userId);
+        await this.audit(app, 'ACTIVATION_EXPIRED', userId);
         await app.save();
       }
       throw new ConflictException('Seller activation is expired or unavailable.');
@@ -2200,7 +2205,7 @@ export class SellerApplicationService {
       const expiredAggregate = this.toDomain(app); expiredAggregate.expire();
       app.status = expiredAggregate.getStatus();
       app.statusChangedAt = new Date();
-      this.audit(app, 'ACTIVATION_EXPIRED', userId);
+      await this.audit(app, 'ACTIVATION_EXPIRED', userId);
       await app.save();
       throw new ConflictException('Seller activation has expired. The existing application record must be removed before a new application can be created.');
     }
@@ -2233,7 +2238,7 @@ export class SellerApplicationService {
       const activationAggregate = this.toDomain(current); activationAggregate.startActivation();
       current.status = activationAggregate.getStatus();
       current.statusChangedAt = new Date();
-      this.audit(current, 'ACTIVATION_STARTED', userId, { operationId, channel: proof.channel });
+      await this.audit(current, 'ACTIVATION_STARTED', userId, { operationId, channel: proof.channel });
       await current.save();
       const promoted = await this.userService.promoteUser(
         current.activationApprovedBy!,
@@ -2254,7 +2259,7 @@ export class SellerApplicationService {
       current.status = completedAggregate.getStatus();
       current.statusChangedAt = new Date();
       current.activatedAt = completedAggregate.toPrimitives().activatedAt;
-      this.audit(current, 'ACTIVATION_COMPLETED', userId, { operationId });
+      await this.audit(current, 'ACTIVATION_COMPLETED', userId, { operationId });
       await current.save();
       return { accessToken: token, user: promoted, application: this.publicView(current) };
     } catch (error) {
@@ -2298,7 +2303,7 @@ export class SellerApplicationService {
     const aggregate = this.toDomain(app); aggregate.declineActivation();
     app.status = aggregate.getStatus();
     app.statusChangedAt = new Date();
-    this.audit(app, 'ACTIVATION_DECLINED', userId);
+    await this.audit(app, 'ACTIVATION_DECLINED', userId);
     await app.save();
     return { status: app.status };
   }
@@ -2540,7 +2545,7 @@ export class SellerApplicationService {
               createdAt: new Date(),
             });
           }
-          this.audit(app, reason ? 'LEGACY_DOCUMENT_SCAN_FAILED' : 'LEGACY_DOCUMENT_RESCAN_CLEAN', 'system', {
+          await this.audit(app, reason ? 'LEGACY_DOCUMENT_SCAN_FAILED' : 'LEGACY_DOCUMENT_RESCAN_CLEAN', 'system', {
             documentId: document.id,
             reason,
           });

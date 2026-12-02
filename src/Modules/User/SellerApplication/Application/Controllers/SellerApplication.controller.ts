@@ -179,6 +179,7 @@ export class SellerApplicationController {
   }
 
   @Get('admin/seller-applications/queue')
+  @Throttle({ short: { limit: 30, ttl: 60000 } })
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
   @ApiOperation({ summary: 'صف بررسی و تخصیص درخواست‌ها', description: 'فقط مدیران HIGH_ACCESS/OWNER و DEVELOPER. صف شامل درخواست‌های PENDING_REVIEW و IN_REVIEW است و امکان فیلتر مسئول، بدون مسئول، وضعیت تأخیر، نوع کسب‌وکار، بازه ارسال و جست‌وجو دارد.' })
   @ApiQuery({ name: 'status', required: false, enum: [SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW] })
@@ -211,6 +212,7 @@ export class SellerApplicationController {
   }
 
   @Get('admin/seller-applications/reviewer-performance')
+  @Throttle({ short: { limit: 10, ttl: 60000 } })
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
   @ApiOperation({ summary: 'گزارش عملکرد بررسی‌کنندگان', description: 'تعداد تخصیص‌ها، بررسی‌های نهایی، تأیید، رد، درخواست اصلاح و میانگین زمان بررسی را در بازه زمانی برمی‌گرداند.' })
   @ApiQuery({ name: 'from', required: false, description: 'ISO date; default is 30 days ago' })
@@ -220,6 +222,7 @@ export class SellerApplicationController {
   }
 
   @Get('admin/seller-applications/alerts')
+  @Throttle({ short: { limit: 20, ttl: 60000 } })
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
   @ApiOperation({ summary: 'هشدار درخواست‌های معطل‌مانده', description: 'آستانه پیش‌فرض: ۲۴ ساعت در صف بررسی، ۴۸ ساعت در حال بررسی و ۷۲ ساعت منتظر اصلاح متقاضی. آستانه‌ها برحسب ساعت قابل تنظیم‌اند.' })
   @ApiQuery({ name: 'pendingHours', required: false, type: Number })
@@ -237,6 +240,7 @@ export class SellerApplicationController {
   }
 
   @Post('admin/seller-applications/:applicationId/assign')
+  @Throttle({ short: { limit: 10, ttl: 60000 } })
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
   @ApiOperation({ summary: 'تخصیص یا واگذاری مجدد Reviewer', description: 'فقط به ADMIN سطح HIGH_ACCESS/OWNER یا DEVELOPER تخصیص داده می‌شود. تصاحب یا واگذاری مجدد درخواست در حال بررسی توسط DEVELOPER کنترل می‌شود.' })
   @ApiParam({ name: 'applicationId' })
@@ -254,6 +258,7 @@ export class SellerApplicationController {
   }
 
   @Get('admin/seller-applications/:applicationId/history')
+  @Throttle({ short: { limit: 20, ttl: 60000 } })
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
   @ApiOperation({ summary: 'تاریخچه کامل رویدادها و دسترسی‌های حساس', description: 'تاریخچه تغییر وضعیت، تخصیص و تصمیم‌ها را همراه با ثبت مشاهده/دانلود اطلاعات حساس نمایش می‌دهد. اطلاعات هویتی و محتوای مدارک در رویدادها بازگردانده نمی‌شود.' })
   @ApiParam({ name: 'applicationId' })

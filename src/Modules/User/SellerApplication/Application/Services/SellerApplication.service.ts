@@ -542,7 +542,7 @@ export class SellerApplicationService {
       businessType: app.profile?.businessType ?? null,
       requiredDocuments: required,
       missingDocuments,
-      unapprovedDocuments,
+      unapprovedDocuments: unapprovedDocumentIds,
       profileValid,
       readyForSubmission: profileValid && required.length > 0 && missingDocuments.length === 0 && scanProblemDocumentIds.length === 0,
       scanProblemDocumentIds,

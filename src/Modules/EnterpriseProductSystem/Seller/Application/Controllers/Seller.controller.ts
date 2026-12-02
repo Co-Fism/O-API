@@ -47,7 +47,7 @@ export class SellerController {
     return this.sellerService.create(input, this.toActor(user));
   }
 
-  @Get('mine')
+  @Get('owner/mine')
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SELLER, UserRole.ADMIN, UserRole.DEVELOPER)

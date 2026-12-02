@@ -203,6 +203,13 @@ async function setup() {
     throw error;
   }
   console.error('[SELLER_E2E] Nest container created');
+  // Mirror the production bootstrap's request validation and public static root.
+  app.useGlobalPipes(new ValidationPipe({
+    whitelist: true,
+    forbidNonWhitelisted: true,
+    transform: true,
+  }));
+  app.useStaticAssets(path.join(process.cwd(), 'public'), { prefix: '/' });
   try {
     await app.init();
   } catch (error) {
@@ -362,7 +369,16 @@ test('E2E negative matrix: authentication, role, ownership, route authorization 
     ['POST', '/users/me/seller-applications/' + applicationId + '/submit'],
   ];
   for (const [method, route] of wrongOwnerCases) {
-    const response = await request(route, { method, token: otherApplicantToken });
+    const body = route.endsWith('/contact-otp')
+      ? JSON.stringify({ channel: 'EMAIL' })
+      : route.endsWith('/submit')
+        ? JSON.stringify({ requestId: 'invalid-request', code: '000000' })
+        : undefined;
+    const response = await request(route, {
+      method,
+      token: otherApplicantToken,
+      ...(body ? { headers: { 'Content-Type': 'application/json' }, body } : {}),
+    });
     assert.equal(response.status, 404, 'cross-applicant access must be hidden as not found: ' + method + ' ' + route);
   }
   const crossOwnerUpload = await uploadPdf(otherApplicantToken, applicationId, 'IDENTITY_FRONT', 'cross-owner.pdf');
@@ -476,6 +492,8 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
 
   const storedFiles = await readdir(privateRoot);
   assert.ok(storedFiles.some(name => name.endsWith('.enc')), 'document must be stored encrypted outside public assets');
+  const publicProbe = await request('/' + encodeURIComponent(storedFiles[0]));
+  assert.equal(publicProbe.status, 404, 'private encrypted blobs must not be exposed through the public static root');
 
   const download = await request('/users/me/seller-applications/' + applicationId + '/documents/' + identityFrontId, { token: applicantToken });
   assert.equal(download.status, 200);

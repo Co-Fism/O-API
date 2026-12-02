@@ -77,7 +77,7 @@ const TYPE_SPECIFIC_FIELDS: Record<SellerBusinessType, readonly string[]> = {
 };
 function assertFieldsAllowedForBusinessType(value: Record<string, unknown>, type: SellerBusinessType): void {
   const allowed = new Set<string>(['businessType', ...COMMON_REQUIRED, ...COMMON_OPTIONAL, ...TYPE_SPECIFIC_FIELDS[type]]);
-  const invalid = Object.keys(value).find(key => !allowed.has(key) && value[key] !== undefined && value[key] !== '');
+  const invalid = Object.keys(value).find(key => !allowed.has(key) && value[key] !== undefined);
   if (invalid) throw new Error(`Profile field "${invalid}" is not allowed for business type ${type}.`);
 }
 const isNonEmptyString = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;

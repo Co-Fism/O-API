@@ -58,3 +58,4 @@ SellerApplicationSchemaFactory.index(
 SellerApplicationSchemaFactory.index({ applicantUserId: 1, createdAt: -1 });
 SellerApplicationSchemaFactory.index({ status: 1, submittedAt: -1 });
 SellerApplicationSchemaFactory.index({ 'profile.nationalId': 1 });
+SellerApplicationSchemaFactory.index({ 'notificationOutbox.status': 1, 'notificationOutbox.nextAttemptAt': 1 });

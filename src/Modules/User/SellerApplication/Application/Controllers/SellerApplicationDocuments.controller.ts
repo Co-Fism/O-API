@@ -7,6 +7,7 @@ import {
   Inject,
   Param,
   Post,
+  Query,
   Res,
   UploadedFile,
   UseGuards,
@@ -19,6 +20,7 @@ import {
   ApiConsumes,
   ApiOperation,
   ApiParam,
+  ApiQuery,
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
@@ -61,6 +63,7 @@ export class SellerApplicationDocumentsController {
       'هر بار یک فایل PDF/JPEG/PNG/WebP حداکثر ۱۰ مگابایت دریافت می‌کند؛ هر درخواست حداکثر ۵ تصویر و ۲ فایل PDF دارد. تصاویر تکراری بر اساس SHA-256 پس از نرمال‌سازی جایگزین می‌شوند و فایل‌های PDF جداگانه هستند. تصاویر با Sharp از نظر خرابی، ابعاد و سقف ۲۰ مگاپیکسل بررسی، چرخش EXIF اصلاح، به حداکثر ۳۰۰۰×۳۰۰۰ محدود و به JPEG بهینه تبدیل می‌شوند؛ PDF بدون تغییر می‌ماند. سپس محتوا با AES-256-GCM خارج از public ذخیره می‌شود.',
   })
   @ApiParam({ name: 'applicationId', description: 'شناسه درخواست فروشندگی' })
+  @ApiQuery({ name: 'documentKind', enum: SellerDocumentKind, required: true, description: 'نوع مدرک؛ برای سازگاری با Swagger UI علاوه بر multipart body از query نیز پذیرفته می‌شود.' })
   @ApiBody({
     schema: {
       type: 'object',
@@ -111,10 +114,16 @@ export class SellerApplicationDocumentsController {
     @GetUser('sub') userId: string,
     @Param('applicationId') applicationId: string,
     @UploadedFile() file: Express.Multer.File,
-    @Body('documentKind') documentKind: SellerDocumentKind,
+    @Body('documentKind') bodyDocumentKind: SellerDocumentKind,
+    @Query('documentKind') queryDocumentKind: SellerDocumentKind,
   ) {
     if (!file) {
       throw new BadRequestException('A document file is required.');
+    }
+
+    const documentKind = bodyDocumentKind ?? queryDocumentKind;
+    if (!Object.values(SellerDocumentKind).includes(documentKind)) {
+      throw new BadRequestException('A valid documentKind is required.');
     }
 
     return this.service.uploadDocument(userId, applicationId, file, documentKind);

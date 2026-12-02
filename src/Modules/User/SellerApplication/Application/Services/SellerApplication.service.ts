@@ -240,7 +240,13 @@ export class SellerApplicationService {
 
   async adminList(actorId: string, status?: SellerApplicationStatus, page = 1, limit = 25) {
     await this.assertReviewer(actorId);
-    await this.model.updateMany({ status: { $in: [SellerApplicationStatus.APPROVED_ACTIVATION_PENDING, SellerApplicationStatus.ACTIVATION_IN_PROGRESS] }, activationExpiresAt: { $lte: new Date() } }, { $set: { status: SellerApplicationStatus.EXPIRED } });
+    const expiredApplications = await this.model.find({ status: { $in: [SellerApplicationStatus.APPROVED_ACTIVATION_PENDING, SellerApplicationStatus.ACTIVATION_IN_PROGRESS] }, activationExpiresAt: { $lte: new Date() } });
+    for (const expired of expiredApplications) {
+      const aggregate = this.toDomain(expired); aggregate.expire();
+      expired.status = aggregate.getStatus();
+      this.audit(expired, 'ACTIVATION_EXPIRED', 'system');
+      await expired.save();
+    }
     const query: any = {};
     if (status) query.status = status;
     const [items, total] = await Promise.all([
@@ -351,15 +357,17 @@ export class SellerApplicationService {
     if (app.status === SellerApplicationStatus.ACTIVATION_IN_PROGRESS) {
       const currentUser = await this.users.findById(UserId.createFromPlain(userId));
       if (currentUser?.getRole().getValue() === UserRole.SELLER) {
-        app.status = SellerApplicationStatus.COMPLETED;
-        app.activatedAt = app.activatedAt ?? new Date();
+        const recoveredAggregate = this.toDomain(app); recoveredAggregate.completeActivation();
+        app.status = recoveredAggregate.getStatus();
+        app.activatedAt = recoveredAggregate.toPrimitives().activatedAt;
         this.audit(app, 'ACTIVATION_RECOVERED', userId);
         await app.save();
         return { status: app.status, activatedAt: app.activatedAt };
       }
     }
     if (app.activationExpiresAt && app.activationExpiresAt.getTime() <= Date.now()) {
-      app.status = SellerApplicationStatus.EXPIRED;
+      const expiredAggregate = this.toDomain(app); expiredAggregate.expire();
+      app.status = expiredAggregate.getStatus();
       this.audit(app, 'ACTIVATION_EXPIRED', userId);
       await app.save();
       return { status: app.status, canReapply: true };
@@ -371,7 +379,8 @@ export class SellerApplicationService {
     const app = await this.model.findOne({ applicantUserId: userId, status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING });
     if (!app) throw new NotFoundException('Approved seller activation not found.');
     if (!app.activationExpiresAt || app.activationExpiresAt.getTime() <= Date.now()) {
-      app.status = SellerApplicationStatus.EXPIRED;
+      const expiredAggregate = this.toDomain(app); expiredAggregate.expire();
+      app.status = expiredAggregate.getStatus();
       this.audit(app, 'ACTIVATION_EXPIRED', userId);
       await app.save();
       throw new ConflictException('Seller activation has expired. You may submit a new application.');

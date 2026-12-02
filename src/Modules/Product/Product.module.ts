@@ -8,6 +8,8 @@ import { ProductRepositoryImpl } from './Infrastructure/Repositories/Product.rep
 import { AuthSharedModule } from '../../Shared/AuthShared.module.js';
 import { CategoryModule } from './Category.module.js';
 import { LocalStorageService } from '../../Shared/Storage/LocalStorage.service.js';
+import { UploadAdmissionGuard } from '../../Shared/Guards/UploadAdmission.guard.js';
+import { RedisCapacityLimiter } from '../../Shared/Redis/RedisCapacityLimiter.service.js';
 
 @Module({
     imports: [
@@ -20,6 +22,8 @@ import { LocalStorageService } from '../../Shared/Storage/LocalStorage.service.j
     controllers: [ProductController],
     providers: [
         ProductService,
+        UploadAdmissionGuard,
+        RedisCapacityLimiter,
         {
             provide: 'IProductRepository',
             useClass: ProductRepositoryImpl,

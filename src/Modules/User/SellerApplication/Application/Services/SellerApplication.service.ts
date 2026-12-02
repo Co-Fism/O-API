@@ -258,6 +258,9 @@ export class SellerApplicationService {
     const normalized = isImage
       ? await this.normalizeUploadedImage(file)
       : { buffer: file.buffer, mimeType: file.mimetype };
+    if (normalized.buffer.length > 10 * 1024 * 1024) {
+      throw new BadRequestException('Processed document exceeds the 10 MB storage limit.');
+    }
     const stored = await this.documentStorage.put(normalized.buffer);
     const document = {
       id: randomUUID(),
@@ -478,12 +481,10 @@ export class SellerApplicationService {
     if (!Array.isArray(app.documentRefs) || app.documentRefs.length === 0) {
       throw new BadRequestException('Upload at least one required document before final submission.');
     }
-    // Validate lifecycle requirements before consuming the one-time OTP.
-    const aggregate = this.toDomain(app);
-    aggregate.submitForReview();
+    // Profile and required documents are validated before the one-time OTP is consumed.
     const proof = await this.consumeOtp(userId, applicationId, requestId, code);
+    const aggregate = this.toDomain(app);
     aggregate.verifyContact(proof.channel, proof.target);
-    // Re-run the transition after attaching the verified contact proof.
     aggregate.submitForReview();
     app.verifiedChannel = proof.channel;
     app.verifiedContact = proof.target;

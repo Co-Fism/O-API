@@ -6,6 +6,8 @@ const ACQUIRE_SCRIPT = [
   "for i = 1, #KEYS do",
   "  local result = redis.call('SET', KEYS[i], ARGV[1], 'PX', ARGV[2], 'NX')",
   "  if result == 'OK' then return i end",
+  "  -- Make a retried acquisition idempotent if its first response was lost.",
+  "  if redis.call('GET', KEYS[i]) == ARGV[1] then return i end",
   "end",
   "return 0",
 ].join('\n');

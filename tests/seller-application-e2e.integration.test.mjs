@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { createServer as createTcpServer } from 'node:net';
-import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, stat, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import mongoose from 'mongoose';
@@ -508,6 +508,18 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   assert.equal(encryptedFileStat.mode & 0o777, 0o600, 'encrypted document must have owner-only permissions');
   const publicProbe = await request('/' + encodeURIComponent(storedFiles[0]));
   assert.equal(publicProbe.status, 404, 'private encrypted blobs must not be exposed through the public static root');
+
+  const encryptedPath = path.join(privateRoot, encryptedFile);
+  const originalCiphertext = await readFile(encryptedPath);
+  const tamperedCiphertext = Buffer.from(originalCiphertext);
+  tamperedCiphertext[tamperedCiphertext.length - 1] ^= 0x01;
+  await writeFile(encryptedPath, tamperedCiphertext);
+  try {
+    const tamperedDownload = await request('/users/me/seller-applications/' + applicationId + '/documents/' + identityFrontId, { token: applicantToken });
+    assert.equal(tamperedDownload.status, 500, 'AES-GCM authentication failure must prevent corrupted document delivery');
+  } finally {
+    await writeFile(encryptedPath, originalCiphertext);
+  }
 
   const download = await request('/users/me/seller-applications/' + applicationId + '/documents/' + identityFrontId, { token: applicantToken });
   assert.equal(download.status, 200);

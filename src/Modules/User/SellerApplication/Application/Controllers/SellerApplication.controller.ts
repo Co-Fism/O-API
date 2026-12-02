@@ -128,7 +128,7 @@ export class SellerApplicationController {
 
   @Get('admin/seller-applications')
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
-  @ApiOperation({ summary: 'فهرست درخواست‌ها برای پنل مدیریت', description: 'فقط ADMIN/DEVELOPER. امکان فیلتر وضعیت و صفحه‌بندی دارد؛ ترتیب پیش‌فرض قدیمی‌ترین درخواست ارسالی در ابتداست. حداکثر limit برابر ۱۰۰ است.' })
+  @ApiOperation({ summary: 'فهرست درخواست‌ها برای پنل مدیریت', description: 'ADMIN/DEVELOPER. پیش‌نویس DRAFT فقط برای DEVELOPER قابل مشاهده است؛ ADMIN فقط درخواست‌های غیرپیش‌نویس را می‌بیند. امکان فیلتر وضعیت و صفحه‌بندی دارد.' })
   @ApiQuery({ name: 'status', required: false, enum: SellerApplicationStatus, description: 'فیلتر وضعیت چرخه درخواست' })
   @ApiQuery({ name: 'page', required: false, type: Number, example: 1, description: 'شماره صفحه؛ از ۱ شروع می‌شود.' })
   @ApiQuery({ name: 'limit', required: false, type: Number, example: 25, description: 'تعداد در صفحه؛ حداکثر ۱۰۰.' })
@@ -139,7 +139,7 @@ export class SellerApplicationController {
 
   @Get('admin/seller-applications/:applicationId')
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
-  @ApiOperation({ summary: 'جزئیات مدیریتی درخواست', description: 'اطلاعات درخواست به‌همراه audit trail مدیریتی را نمایش می‌دهد. محتوای فایل خصوصی از endpoint دانلود مجزا دریافت می‌شود.' })
+  @ApiOperation({ summary: 'جزئیات مدیریتی درخواست', description: 'اطلاعات درخواست به‌همراه audit trail مدیریتی را نمایش می‌دهد. DRAFT برای ADMIN مخفی است و فقط DEVELOPER به آن دسترسی دارد. محتوای فایل خصوصی از endpoint دانلود مجزا دریافت می‌شود.' })
   @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
   @ApiResponse({ status: 200, description: 'جزئیات مدیریتی و audit trail.' })
   adminDetail(@GetUser('sub') actorId: string, @Param('applicationId') id: string) {

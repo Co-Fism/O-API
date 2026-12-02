@@ -51,6 +51,7 @@ export interface SellerApplicationDocumentCleanupItem {
 @Schema({ timestamps: true, collection: 'seller_applications', optimisticConcurrency: true })
 export class SellerApplicationSchema {
   @Prop({ required: true }) applicantUserId!: string;
+  @Prop({ type: Boolean, default: true, index: true }) isCurrent!: boolean;
   @Prop({ required: true, enum: SellerApplicationStatus, default: SellerApplicationStatus.DRAFT, index: true }) status!: SellerApplicationStatus;
   @Prop({ type: Object, default: {} }) profile!: Partial<SellerApplicationProfile>;
   @Prop({ type: String, enum: SellerBusinessType, default: null, index: true }) businessType?: SellerBusinessType | null;
@@ -81,7 +82,11 @@ export const SellerApplicationSchemaFactory = SchemaFactory.createForClass(Selle
 // A new application is possible only after the previous record has been explicitly removed.
 SellerApplicationSchemaFactory.index(
   { applicantUserId: 1 },
-  { unique: true, name: 'uniq_seller_application_per_applicant' },
+  {
+    unique: true,
+    name: 'uniq_seller_application_per_applicant',
+    partialFilterExpression: { isCurrent: true },
+  },
 );
 SellerApplicationSchemaFactory.index({ applicantUserId: 1, createdAt: -1 });
 SellerApplicationSchemaFactory.index({ status: 1, submittedAt: -1 });

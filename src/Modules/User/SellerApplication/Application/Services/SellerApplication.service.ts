@@ -954,8 +954,8 @@ export class SellerApplicationService {
         if (deleted.deletedCount !== 1) {
           throw new ConflictException('The draft changed while it was being deleted. Please retry.');
         }
-        await this.accessAuditModel.deleteMany({ applicationId });
-        return { applicationId, status: 'DRAFT_DELETED', deleted: true, documentCleanupPending: false };
+        await this.accessAuditModel.deleteMany({ applicationId: app.id });
+        return { applicationId: app.id, status: 'DRAFT_DELETED', deleted: true, documentCleanupPending: false };
       }
 
       const cancellableStatuses = [
@@ -1553,12 +1553,12 @@ export class SellerApplicationService {
     const safeLimit = Math.min(500, Math.max(1, Number(limit) || 200));
     const safeOffset = Math.max(0, Number(offset) || 0);
     const [accessHistory, accessHistoryTotal] = await Promise.all([
-      this.accessAuditModel.find({ applicationId }).sort({ occurredAt: -1 }).skip(safeOffset).limit(safeLimit).lean(),
-      this.accessAuditModel.countDocuments({ applicationId }),
+      this.accessAuditModel.find({ applicationId: app.id }).sort({ occurredAt: -1 }).skip(safeOffset).limit(safeLimit).lean(),
+      this.accessAuditModel.countDocuments({ applicationId: app.id }),
     ]);
     const auditEvents = app.audit ?? [];
     return {
-      applicationId,
+      applicationId: app.id,
       totalEvents: auditEvents.length,
       eventsTruncated: safeOffset + safeLimit < auditEvents.length,
       nextOffset: safeOffset + safeLimit < auditEvents.length || safeOffset + safeLimit < accessHistoryTotal ? safeOffset + safeLimit : null,

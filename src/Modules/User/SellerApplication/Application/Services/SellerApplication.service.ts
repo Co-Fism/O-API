@@ -308,11 +308,10 @@ export class SellerApplicationService {
     if (normalized.buffer.length > 10 * 1024 * 1024) {
       throw new BadRequestException('Processed document exceeds the 10 MB storage limit.');
     }
-    // Scan the normalized bytes before they enter private storage or become downloadable.
-    const scan = await this.malwareScanner.scan(normalized.buffer);
     if (!Object.values(SellerDocumentKind).includes(documentKind)) {
       throw new BadRequestException('A valid documentKind is required.');
     }
+    // Scan the normalized bytes before they enter private storage or become downloadable.
     const scan = await this.malwareScanner.scan(normalized.buffer);
     const isImageUpload = normalized.mimeType.startsWith('image/');
     const contentHash = isImageUpload
@@ -658,7 +657,6 @@ export class SellerApplicationService {
     const aggregate = this.toDomain(app);
     aggregate.verifyContact(proof.channel, proof.target);
     aggregate.submitForReview();
-    app.businessType = app.profile.businessType as SellerBusinessType;
     app.businessType = app.profile.businessType as SellerBusinessType;
     app.verifiedChannel = proof.channel;
     app.verifiedContact = proof.target;

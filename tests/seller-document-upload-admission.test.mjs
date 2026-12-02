@@ -33,6 +33,24 @@ test('upload admission rejects overload before multipart parsing can start', asy
   assert.equal(response['Retry-After'], '2');
 });
 
+test('Redis outage is propagated as 503 and does not grant upload admission', async () => {
+  let responseStarted = false;
+  const response = new EventEmitter();
+  response.setHeader = () => {};
+  response.status = () => { responseStarted = true; return response; };
+  response.json = () => { responseStarted = true; return response; };
+  const guard = new UploadAdmissionGuard({
+    acquire: async () => {
+      throw new ServiceUnavailableException('Capacity control is temporarily unavailable.');
+    },
+  });
+  await assert.rejects(
+    () => guard.canActivate(contextFor(response)),
+    error => error instanceof ServiceUnavailableException && error.getStatus() === 503,
+  );
+  assert.equal(responseStarted, false, 'guard must reject before upload parsing or response-side processing');
+});
+
 test('upload admission releases the distributed slot after the response closes', async () => {
   const response = new EventEmitter();
   response.setHeader = () => {};

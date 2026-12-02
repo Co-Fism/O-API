@@ -172,7 +172,7 @@ export class SellerApplicationService {
     await this.assertReviewer(actorId, true);
     const app = await this.model.findById(applicationId);
     if (!app) throw new NotFoundException('Seller application not found.');
-    return this.publicView(app);
+    return { ...this.publicView(app), audit: app.audit };
   }
 
   async assignReview(actorId: string, applicationId: string) {

@@ -138,7 +138,10 @@ export class SellerApplicationService {
   }
 
   private audit(app: SellerApplicationDocument, action: string, actorId: string, details: Record<string, unknown> = {}) {
-    app.audit.push({ action, actorId, details, at: new Date() });
+    const at = new Date();
+    app.audit.push({ action, actorId, details, at });
+    // Only meaningful human/application activity extends the retention window.
+    if (actorId !== 'system') app.lastActivityAt = at;
   }
 
   async saveDraft(userId: string, dto: SaveSellerApplicationDto) {
@@ -170,6 +173,7 @@ export class SellerApplicationService {
       app = new this.model({
         applicantUserId: userId,
         isCurrent: true,
+        lastActivityAt: new Date(),
         status: SellerApplicationStatus.DRAFT,
         profile: {},
         documentRefs: [],
@@ -1913,6 +1917,70 @@ export class SellerApplicationService {
   }
 
   /**
+   * Retention policy: all non-completed applications expire 30 days after
+   * their last meaningful activity. DRAFTs are silently removed; every other
+   * status receives an expiry notice before PII/files are detached.
+   */
+  @Cron('0 */5 * * * *')
+  async expireInactiveSellerApplications(): Promise<void> {
+    const now = new Date();
+    const cutoff = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const candidates = await this.model.find({
+      status: { $ne: SellerApplicationStatus.COMPLETED },
+      retentionCleanupQueued: { $ne: true },
+      $or: [
+        { lastActivityAt: { $lte: cutoff } },
+        { lastActivityAt: { $exists: false }, updatedAt: { $lte: cutoff } },
+        { lastActivityAt: { $exists: false }, updatedAt: { $exists: false }, createdAt: { $lte: cutoff } },
+      ],
+    }).limit(100);
+
+    for (const app of candidates) {
+      const currentStatus = app.status;
+      if (currentStatus === SellerApplicationStatus.COMPLETED) continue;
+      const isDraft = currentStatus === SellerApplicationStatus.DRAFT;
+      const nowForRecord = new Date();
+      const cleanupItems = (app.documentRefs ?? [])
+        .filter((document: any) => typeof document.storageKey === 'string' && document.storageKey.length > 0)
+        .map((document: any) => ({ cleanupId: randomUUID(), storageKey: document.storageKey, status: 'PENDING', attempts: 0, nextAttemptAt: nowForRecord, createdAt: nowForRecord }));
+
+      if (isDraft) {
+        const updated = await this.model.updateOne(
+          { _id: app._id, status: SellerApplicationStatus.DRAFT, retentionCleanupQueued: { $ne: true }, lastActivityAt: app.lastActivityAt ?? { $exists: false } },
+          {
+            $set: { profile: {}, documentRefs: [], verifiedChannel: null, verifiedContact: null, retentionCleanupQueued: true },
+            ...(cleanupItems.length ? { $push: { documentCleanupOutbox: { $each: cleanupItems } } } : {}),
+          },
+        );
+        if (updated.modifiedCount && cleanupItems.length === 0) {
+          await this.model.deleteOne({ _id: app._id, status: SellerApplicationStatus.DRAFT, retentionCleanupQueued: true, documentCleanupOutbox: { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } } });
+        }
+        continue;
+      }
+
+      const alreadyQueued = (app.notificationOutbox ?? []).some((event: any) => event.type === 'EXPIRED');
+      if (alreadyQueued) continue;
+      await this.model.updateOne(
+        { _id: app._id, status: currentStatus, retentionCleanupQueued: { $ne: true }, lastActivityAt: app.lastActivityAt ?? { $exists: false }, notificationOutbox: { $not: { $elemMatch: { type: 'EXPIRED' } } } },
+        {
+          $push: {
+            notificationOutbox: {
+              eventId: randomUUID(),
+              type: 'EXPIRED',
+              messageReason: 'The application was not updated or acted upon for 30 days.',
+              status: 'PENDING',
+              attempts: 0,
+              nextAttemptAt: nowForRecord,
+              createdAt: nowForRecord,
+            },
+          },
+          $set: { retentionCleanupQueued: true },
+        },
+      );
+    }
+  }
+
+  /**
    * Reconcile activation sagas abandoned by a process crash. A long lease and
    * an age check prevent a healthy in-flight request from being reset.
    */
@@ -2133,6 +2201,25 @@ export class SellerApplicationService {
         );
       }
     }
+
+    // Finalize retention deletions only after every queued private-file cleanup
+    // has succeeded. Failed items remain visible for operational recovery.
+    await this.model.deleteMany({
+      retentionCleanupQueued: true,
+      'documentCleanupOutbox.0': { $exists: false },
+      $or: [
+        { status: SellerApplicationStatus.DRAFT },
+        { 'notificationOutbox': { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },
+      ],
+    });
+    await this.model.deleteMany({
+      retentionCleanupQueued: true,
+      'documentCleanupOutbox': { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } },
+      $or: [
+        { status: SellerApplicationStatus.DRAFT },
+        { 'notificationOutbox': { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },
+      ],
+    });
   }
 
   /**
@@ -2200,18 +2287,23 @@ export class SellerApplicationService {
         const email = applicant?.getEmail()?.getValue();
         const phone = applicant?.getPhonenumber()?.getValue();
 
+        const expiryMessage = 'Your seller application has expired because there was no meaningful activity for 30 days. Reason: ' + (event.messageReason || 'The application was inactive for 30 days. You may submit a new application if you still wish to become a seller.');
         const reapplyMessage = 'You may submit a new seller application now. ' +
           (event.messageReason || 'Please review the previous rejection reason and address it in your new application.');
         const message = event.type === 'APPROVED'
           ? 'Your seller application is approved. Sign in to your account and complete seller activation within 15 days.'
           : event.type === 'REAPPLY_ALLOWED'
             ? reapplyMessage
-            : 'Your seller application was rejected. Sign in to view the decision.';
+            : event.type === 'EXPIRED'
+              ? expiryMessage
+              : 'Your seller application was rejected. Sign in to view the decision.';
         const subject = event.type === 'REAPPLY_ALLOWED'
           ? 'You may apply again as a seller'
-          : event.type === 'APPROVED'
-            ? 'Seller activation approved'
-            : 'Seller application update';
+          : event.type === 'EXPIRED'
+            ? 'Seller application expired'
+            : event.type === 'APPROVED'
+              ? 'Seller activation approved'
+              : 'Seller application update';
         if (email) {
           await this.notifications.sendEmailStrict(email, subject, message);
         } else if (phone) {
@@ -2240,6 +2332,20 @@ export class SellerApplicationService {
             'notificationOutbox.eventId': event.eventId,
             'notificationOutbox.status': 'DELIVERED',
           });
+        } else if (event.type === 'EXPIRED') {
+          // Keep the record until the expiry notice is accepted. Then detach
+          // private data and enqueue idempotent file deletion before final removal.
+          const now = new Date();
+          const cleanupItems = (claimed.documentRefs ?? [])
+            .filter((document: any) => typeof document.storageKey === 'string' && document.storageKey.length > 0)
+            .map((document: any) => ({ cleanupId: randomUUID(), storageKey: document.storageKey, status: 'PENDING', attempts: 0, nextAttemptAt: now, createdAt: now }));
+          await this.model.updateOne(
+            { _id: claimed._id, status: { $ne: SellerApplicationStatus.COMPLETED }, 'notificationOutbox.eventId': event.eventId, 'notificationOutbox.status': 'DELIVERED' },
+            {
+              $set: { profile: {}, businessType: null, documentRefs: [], verifiedChannel: null, verifiedContact: null, reviewOwnerId: null, decisionActorId: null, decisionActorType: null, decisionReason: null, decidedAt: null, activationExpiresAt: null, activationApprovedBy: null, activatedAt: null, retentionCleanupQueued: true },
+              ...(cleanupItems.length ? { $push: { documentCleanupOutbox: { $each: cleanupItems } } } : {}),
+            },
+          );
         }
       } catch {
         const attempts = event.attempts + 1;

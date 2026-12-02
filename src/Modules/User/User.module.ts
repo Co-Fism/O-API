@@ -7,6 +7,8 @@ import { UserRepositoryImpl } from './Infrastructure/Repositories/User.repsitory
 import { AuthSharedModule } from '../../Shared/AuthShared.module.js';
 import { NotificationModule } from '../Notification/Notification.module.js';
 import { SellerApplicationController } from './SellerApplication/Application/Controllers/SellerApplication.controller.js';
+import { SellerApplicationDocumentsController } from './SellerApplication/Application/Controllers/SellerApplicationDocuments.controller.js';
+import { PrivateSellerDocumentStorage } from './SellerApplication/Infrastructure/Storage/PrivateSellerDocumentStorage.service.js';
 import { SellerApplicationService } from './SellerApplication/Application/Services/SellerApplication.service.js';
 import { SellerApplicationSchema, SellerApplicationSchemaFactory } from './SellerApplication/Infrastructure/Schemas/SellerApplication.schema.js';
 @Module({
@@ -20,10 +22,11 @@ import { SellerApplicationSchema, SellerApplicationSchemaFactory } from './Selle
           NotificationModule,
     ],
     
-    controllers: [UserController, SellerApplicationController],
+    controllers: [UserController, SellerApplicationController, SellerApplicationDocumentsController],
     providers: [
         UserService,
         SellerApplicationService,
+        PrivateSellerDocumentStorage,
         {
             provide: 'IUserRepository',
             useClass: UserRepositoryImpl,

@@ -16,13 +16,13 @@ export enum SellerApplicationStatus {
 }
 
 @Schema({ _id: false })
-export class SellerApplicationMessage {
+export class SellerApplicationDocumentRef {
   @Prop({ required: true }) id!: string;
-  @Prop({ required: true, enum: ['APPLICANT', 'ADMIN', 'SUPPORT', 'SYSTEM'] }) senderType!: string;
-  @Prop({ required: true }) senderId!: string;
-  @Prop({ required: true, maxlength: 4000 }) body!: string;
-  @Prop({ default: Date.now }) createdAt!: Date;
-  @Prop({ default: false }) internal!: boolean;
+  @Prop({ required: true }) storageKey!: string;
+  @Prop({ required: true }) originalName!: string;
+  @Prop({ required: true }) mimeType!: string;
+  @Prop({ required: true }) size!: number;
+  @Prop({ required: true, default: Date.now }) uploadedAt!: Date;
 }
 
 @Schema({ timestamps: true, collection: 'seller_applications' })
@@ -30,7 +30,7 @@ export class SellerApplicationSchema {
   @Prop({ required: true, index: true }) applicantUserId!: string;
   @Prop({ required: true, enum: SellerApplicationStatus, default: SellerApplicationStatus.DRAFT, index: true }) status!: SellerApplicationStatus;
   @Prop({ type: Object, default: {} }) profile!: Record<string, unknown>;
-  @Prop({ type: [String], default: [] }) documentRefs!: string[];
+  @Prop({ type: [SellerApplicationDocumentRef], default: [] }) documentRefs!: SellerApplicationDocumentRef[];
   @Prop({ type: String, enum: ['EMAIL', 'SMS'], default: null }) verifiedChannel?: string | null;
   @Prop({ type: String, default: null }) verifiedContact?: string | null;
   @Prop({ type: String, default: null }) reviewOwnerId?: string | null;
@@ -42,7 +42,6 @@ export class SellerApplicationSchema {
   @Prop({ type: Date, default: null }) activatedAt?: Date | null;
   @Prop({ type: Date, default: null }) submittedAt?: Date | null;
   @Prop({ type: Number, default: 1 }) revision!: number;
-  @Prop({ type: [SellerApplicationMessage], default: [] }) messages!: SellerApplicationMessage[];
   @Prop({ type: [Object], default: [] }) audit!: Array<Record<string, unknown>>;
   createdAt!: Date;
   updatedAt!: Date;

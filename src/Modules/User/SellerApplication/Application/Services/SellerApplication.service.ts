@@ -10,7 +10,8 @@ import { UserId } from '../../../Domain/ValueObjects/UserId.vo.js';
 import { UserRole } from '../../../Domain/Enums/Role.enum.js';
 import { NotificationService } from '../../../../Notification/Application/Services/Notification.service.js';
 import { SellerApplicationSchema, SellerApplicationDocument, SellerApplicationStatus } from '../../Infrastructure/Schemas/SellerApplication.schema.js';
-import { SaveSellerApplicationDto, SellerApplicationDecisionDto, SellerApplicationMessageDto, CompleteSellerActivationDto } from '../Dtos/SellerApplication.dto.js';
+import { SaveSellerApplicationDto, SellerApplicationDecisionDto, CompleteSellerActivationDto } from '../Dtos/SellerApplication.dto.js';
+import { PrivateSellerDocumentStorage } from '../../Infrastructure/Storage/PrivateSellerDocumentStorage.service.js';
 
 const TERMINAL = [SellerApplicationStatus.REJECTED, SellerApplicationStatus.COMPLETED, SellerApplicationStatus.DECLINED, SellerApplicationStatus.EXPIRED];
 const OTP_TTL = 300;
@@ -29,6 +30,7 @@ export class SellerApplicationService {
     private readonly userService: UserService,
     private readonly jwt: JwtService,
     private readonly notifications: NotificationService,
+    private readonly documentStorage: PrivateSellerDocumentStorage,
   ) {}
 
   private async getApplicant(userId: string) {
@@ -51,10 +53,9 @@ export class SellerApplicationService {
   async saveDraft(userId: string, dto: SaveSellerApplicationDto) {
     await this.getApplicant(userId);
     let app = await this.model.findOne({ applicantUserId: userId, status: { $in: [SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED] } }).sort({ createdAt: -1 });
-    if (!app) app = new this.model({ applicantUserId: userId, status: SellerApplicationStatus.DRAFT, profile: {}, documentRefs: [], messages: [], audit: [] });
+    if (!app) app = new this.model({ applicantUserId: userId, status: SellerApplicationStatus.DRAFT, profile: {}, documentRefs: [], audit: [] });
     if (TERMINAL.includes(app.status) || app.status === SellerApplicationStatus.PENDING_REVIEW) throw new ConflictException('This application can no longer be edited.');
     if (dto.profile) app.profile = { ...(app.profile ?? {}), ...dto.profile };
-    if (dto.documentRefs) app.documentRefs = [...new Set([...(app.documentRefs ?? []), ...dto.documentRefs])];
     app.revision += 1;
     this.audit(app, 'DRAFT_SAVED', userId, { revision: app.revision });
     await app.save();
@@ -65,6 +66,59 @@ export class SellerApplicationService {
     const value = app.toObject();
     delete (value as any).audit;
     return value;
+  }
+
+  private matchesDocumentSignature(buffer: Buffer, mimeType: string): boolean {
+    if (mimeType === 'application/pdf') return buffer.subarray(0, 5).toString() === '%PDF-';
+    if (mimeType === 'image/jpeg') return buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+    if (mimeType === 'image/png') return buffer.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
+    if (mimeType === 'image/webp') return buffer.length >= 12 && buffer.subarray(0, 4).toString() === 'RIFF' && buffer.subarray(8, 12).toString() === 'WEBP';
+    return false;
+  }
+
+  async uploadDocument(userId: string, applicationId: string, file: Express.Multer.File) {
+    await this.getApplicant(userId);
+    const app = await this.getOwned(applicationId, userId);
+    if (![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED].includes(app.status)) throw new ConflictException('Documents cannot be changed in the current application state.');
+    if (!file?.buffer?.length || file.size > 10 * 1024 * 1024) throw new BadRequestException('Invalid document or file exceeds 10 MB.');
+    const allowed = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
+    if (!allowed.has(file.mimetype) || !this.matchesDocumentSignature(file.buffer, file.mimetype)) throw new BadRequestException('Document content does not match an allowed file type.');
+    const stored = await this.documentStorage.put(file.buffer);
+    const document = { id: randomUUID(), storageKey: stored.storageKey, originalName: file.originalname.replace(/[\\/\\r\\n"]/g, '_').slice(0, 180), mimeType: file.mimetype, size: file.size, uploadedAt: new Date() };
+    app.documentRefs.push(document as any);
+    this.audit(app, 'DOCUMENT_UPLOADED', userId, { documentId: document.id, mimeType: document.mimeType, size: document.size });
+    try { await app.save(); } catch (error) { await this.documentStorage.delete(stored.storageKey); throw error; }
+    return { id: document.id, originalName: document.originalName, mimeType: document.mimeType, size: document.size, uploadedAt: document.uploadedAt };
+  }
+
+  private async readDocument(app: SellerApplicationDocument, documentId: string) {
+    const document = app.documentRefs.find(item => item.id === documentId);
+    if (!document) throw new NotFoundException('Document not found.');
+    return { buffer: await this.documentStorage.get(document.storageKey), originalName: document.originalName, mimeType: document.mimeType };
+  }
+
+  async getApplicantDocument(userId: string, applicationId: string, documentId: string) {
+    const app = await this.getOwned(applicationId, userId);
+    return this.readDocument(app, documentId);
+  }
+
+  async getAdminDocument(actorId: string, applicationId: string, documentId: string) {
+    await this.assertReviewer(actorId);
+    const app = await this.model.findById(applicationId);
+    if (!app) throw new NotFoundException('Seller application not found.');
+    return this.readDocument(app, documentId);
+  }
+
+  async deleteApplicantDocument(userId: string, applicationId: string, documentId: string) {
+    const app = await this.getOwned(applicationId, userId);
+    if (![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED].includes(app.status)) throw new ConflictException('Documents cannot be changed in the current application state.');
+    const document = app.documentRefs.find(item => item.id === documentId);
+    if (!document) throw new NotFoundException('Document not found.');
+    app.documentRefs = app.documentRefs.filter(item => item.id !== documentId);
+    this.audit(app, 'DOCUMENT_REMOVED', userId, { documentId });
+    await app.save();
+    await this.documentStorage.delete(document.storageKey);
+    return { deleted: true, documentId };
   }
 
   async requestContactOtp(userId: string, applicationId: string, requestedChannel?: 'EMAIL' | 'SMS') {
@@ -159,24 +213,24 @@ export class SellerApplicationService {
     return { items: items.map(app => this.publicView(app)), total, page, limit: Math.min(limit, 100), pages: Math.ceil(total / Math.min(limit, 100)) };
   }
 
-  private async assertReviewer(actorId: string, supportAllowed = false) {
+  private async assertReviewer(actorId: string) {
     const actor = await this.users.findById(UserId.createFromPlain(actorId));
     if (!actor) throw new ForbiddenException();
     const role = actor.getRole().getValue();
-    const allowed = supportAllowed ? [UserRole.ADMIN, UserRole.DEVELOPER, UserRole.SUPPORT] : [UserRole.ADMIN, UserRole.DEVELOPER];
+    const allowed = [UserRole.ADMIN, UserRole.DEVELOPER];
     if (!allowed.includes(role)) throw new ForbiddenException('Insufficient permissions.');
     return actor;
   }
 
   async adminDetail(actorId: string, applicationId: string) {
-    await this.assertReviewer(actorId, true);
+    await this.assertReviewer(actorId);
     const app = await this.model.findById(applicationId);
     if (!app) throw new NotFoundException('Seller application not found.');
     return { ...this.publicView(app), audit: app.audit };
   }
 
   async assignReview(actorId: string, applicationId: string) {
-    await this.assertReviewer(actorId, true);
+    await this.assertReviewer(actorId);
     const app = await this.model.findById(applicationId);
     if (!app) throw new NotFoundException('Seller application not found.');
     if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW, SellerApplicationStatus.CHANGES_REQUESTED].includes(app.status)) throw new ConflictException('Application cannot enter review.');
@@ -230,9 +284,11 @@ export class SellerApplicationService {
     app.decisionActorId = actorId;
     app.decisionReason = dto.reason?.trim() ?? 'Application rejected.';
     app.decidedAt = new Date();
+    const removedDocuments = [...(app.documentRefs ?? [])];
     app.documentRefs = [];
     this.audit(app, 'REJECTED', actorId, { reason: app.decisionReason, submittedDocumentRefsCleared: true });
     await app.save();
+    await Promise.all(removedDocuments.map(document => this.documentStorage.delete(document.storageKey)));
     const applicant = await this.users.findById(UserId.createFromPlain(app.applicantUserId));
     const email = applicant?.getEmail()?.getValue();
     const phone = applicant?.getPhonenumber()?.getValue();
@@ -316,20 +372,4 @@ export class SellerApplicationService {
     return { status: app.status };
   }
 
-  async sendMessage(actorId: string, applicationId: string, dto: SellerApplicationMessageDto, actorType: 'APPLICANT' | 'ADMIN' | 'SUPPORT') {
-    const app = actorType === 'APPLICANT' ? await this.getOwned(applicationId, actorId) : await this.model.findById(applicationId);
-    if (!app) throw new NotFoundException('Seller application not found.');
-    // Support conversations remain available after decisions so applicants can ask follow-up questions.
-    if (dto.body.trim().length === 0) throw new BadRequestException('Message cannot be empty.');
-    app.messages.push({ id: randomUUID(), senderType: actorType, senderId: actorId, body: dto.body.trim(), createdAt: new Date(), internal: false } as any);
-    this.audit(app, 'MESSAGE_SENT', actorId, { actorType });
-    await app.save();
-    return { applicationId, messages: app.messages.filter(m => !m.internal) };
-  }
-
-  async conversation(actorId: string, applicationId: string, actorType: 'APPLICANT' | 'ADMIN' | 'SUPPORT') {
-    const app = actorType === 'APPLICANT' ? await this.getOwned(applicationId, actorId) : await this.model.findById(applicationId);
-    if (!app) throw new NotFoundException('Seller application not found.');
-    return { applicationId, messages: app.messages.filter(m => !m.internal) };
-  }
 }

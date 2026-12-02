@@ -1,12 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsArray, IsEmail, IsIn, IsObject, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import { IsIn, IsObject, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 
 export class SaveSellerApplicationDto {
   @ApiPropertyOptional({ type: Object, description: 'Partial applicant/storefront profile. Drafts may be saved incrementally.' })
   @IsOptional() @IsObject() profile?: Record<string, unknown>;
 
-  @ApiPropertyOptional({ type: [String], description: 'Opaque private-storage document references; never send Base64 or public URLs.' })
-  @IsOptional() @IsArray() @IsString({ each: true }) documentRefs?: string[];
 }
 
 export class RequestSellerContactOtpDto {

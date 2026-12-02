@@ -25,6 +25,18 @@ export interface SellerApplicationNotificationOutboxItem {
   createdAt: Date;
 }
 
+export interface SellerApplicationDocumentCleanupItem {
+  cleanupId: string;
+  storageKey: string;
+  status: 'PENDING' | 'PROCESSING' | 'DELIVERED' | 'FAILED';
+  attempts: number;
+  nextAttemptAt: Date;
+  lockedAt?: Date | null;
+  deliveredAt?: Date | null;
+  lastError?: string | null;
+  createdAt: Date;
+}
+
 @Schema({ timestamps: true, collection: 'seller_applications' })
 export class SellerApplicationSchema {
   @Prop({ required: true, index: true }) applicantUserId!: string;
@@ -44,6 +56,7 @@ export class SellerApplicationSchema {
   @Prop({ type: Date, default: null }) submittedAt?: Date | null;
   @Prop({ type: Number, default: 1 }) revision!: number;
   @Prop({ type: [Object], default: [] }) audit!: Array<Record<string, unknown>>;\n  @Prop({ type: [Object], default: [] }) notificationOutbox!: SellerApplicationNotificationOutboxItem[];
+  @Prop({ type: [Object], default: [] }) documentCleanupOutbox!: SellerApplicationDocumentCleanupItem[];
   createdAt!: Date;
   updatedAt!: Date;
 }

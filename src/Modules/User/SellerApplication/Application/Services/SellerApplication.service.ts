@@ -1529,6 +1529,7 @@ export class SellerApplicationService {
       throw new BadRequestException('Alert thresholds must be between 1 and 720 hours.');
     }
     const now = Date.now();
+    const staleJobLockBefore = new Date(now - 2 * 60 * 1000);
     const query = {
       $or: [
         { status: SellerApplicationStatus.PENDING_REVIEW, lastActivityAt: { $lte: new Date(now - pendingHours * 3600000) } },
@@ -1544,20 +1545,20 @@ export class SellerApplicationService {
     ] = await Promise.all([
       this.model.find(query).select({ status: 1, lastActivityAt: 1, statusChangedAt: 1, submittedAt: 1, reviewOwnerId: 1, businessType: 1, profile: 1, createdAt: 1, updatedAt: 1 }).sort({ lastActivityAt: 1, statusChangedAt: 1 }).limit(safeLimit).lean(),
       this.model.countDocuments(query),
-      this.model.find({ notificationOutbox: { $elemMatch: { status: 'FAILED' } } }).select({ notificationOutbox: 1 }).limit(50).lean(),
-      this.model.aggregate([{ $match: { notificationOutbox: { $elemMatch: { status: 'FAILED' } } } }, { $unwind: '$notificationOutbox' }, { $match: { 'notificationOutbox.status': 'FAILED' } }, { $count: 'count' }]),
-      this.model.find({ documentCleanupOutbox: { $elemMatch: { status: 'FAILED' } } }).select({ documentCleanupOutbox: 1 }).limit(50).lean(),
-      this.model.aggregate([{ $match: { documentCleanupOutbox: { $elemMatch: { status: 'FAILED' } } } }, { $unwind: '$documentCleanupOutbox' }, { $match: { 'documentCleanupOutbox.status': 'FAILED' } }, { $count: 'count' }]),
+      this.model.find({ notificationOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', lockedAt: { $lte: staleJobLockBefore } }] } } }).select({ notificationOutbox: 1 }).limit(50).lean(),
+      this.model.aggregate([{ $match: { notificationOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', lockedAt: { $lte: staleJobLockBefore } }] } } } }, { $unwind: '$notificationOutbox' }, { $match: { $or: [{ 'notificationOutbox.status': 'FAILED' }, { 'notificationOutbox.status': 'PROCESSING', 'notificationOutbox.lockedAt': { $lte: staleJobLockBefore } }] } }, { $count: 'count' }]),
+      this.model.find({ documentCleanupOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', lockedAt: { $lte: staleJobLockBefore } }] } } }).select({ documentCleanupOutbox: 1 }).limit(50).lean(),
+      this.model.aggregate([{ $match: { documentCleanupOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', lockedAt: { $lte: staleJobLockBefore } }] } } } }, { $unwind: '$documentCleanupOutbox' }, { $match: { $or: [{ 'documentCleanupOutbox.status': 'FAILED' }, { 'documentCleanupOutbox.status': 'PROCESSING', 'documentCleanupOutbox.lockedAt': { $lte: staleJobLockBefore } }] } }, { $count: 'count' }]),
     ]);
     const failedJobs = [
-      ...failedNotificationApps.flatMap((app: any) => (app.notificationOutbox ?? []).filter((job: any) => job.status === 'FAILED').map((job: any) => ({
-        applicationId: String(app._id), jobType: 'NOTIFICATION', eventType: job.type,
-        jobId: job.eventId, attempts: job.attempts, nextAttemptAt: job.nextAttemptAt,
+      ...failedNotificationApps.flatMap((app: any) => (app.notificationOutbox ?? []).filter((job: any) => job.status === 'FAILED' || (job.status === 'PROCESSING' && job.lockedAt && job.lockedAt <= staleJobLockBefore)).map((job: any) => ({
+        applicationId: String(app._id), jobType: 'NOTIFICATION', eventType: job.type, status: job.status,
+        jobId: job.eventId, attempts: job.attempts, nextAttemptAt: job.nextAttemptAt, lockedAt: job.lockedAt ?? null,
         lastError: job.lastError ? sanitizeDecisionReason(String(job.lastError)).slice(0, 500) : null,
       }))),
-      ...failedCleanupApps.flatMap((app: any) => (app.documentCleanupOutbox ?? []).filter((job: any) => job.status === 'FAILED').map((job: any) => ({
-        applicationId: String(app._id), jobType: 'DOCUMENT_CLEANUP',
-        jobId: job.cleanupId, attempts: job.attempts, nextAttemptAt: job.nextAttemptAt,
+      ...failedCleanupApps.flatMap((app: any) => (app.documentCleanupOutbox ?? []).filter((job: any) => job.status === 'FAILED' || (job.status === 'PROCESSING' && job.lockedAt && job.lockedAt <= staleJobLockBefore)).map((job: any) => ({
+        applicationId: String(app._id), jobType: 'DOCUMENT_CLEANUP', status: job.status,
+        jobId: job.cleanupId, attempts: job.attempts, nextAttemptAt: job.nextAttemptAt, lockedAt: job.lockedAt ?? null,
         lastError: job.lastError ?? null,
       }))),
     ];

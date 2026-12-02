@@ -97,7 +97,7 @@ export class RedisCapacityLimiter implements OnModuleDestroy {
           }
         })
         .finally(() => { renewing = false; });
-    }, Math.max(500, Math.min(2000, Math.floor(leaseMs / 3)));
+    }, Math.max(500, Math.min(2000, Math.floor(leaseMs / 3))));
     heartbeat.unref();
 
     return {

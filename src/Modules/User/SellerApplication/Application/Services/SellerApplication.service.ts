@@ -189,7 +189,7 @@ export class SellerApplicationService {
     return { requestId, channel: selectedChannel, expiresInSeconds: OTP_TTL, message: 'Verification code sent.' };
   }
 
-  private async consumeOtp(userId: string, applicationId: string, requestId: string, code: string) {
+  private async consumeOtp(userId: string, applicationId: string, requestId: string, code: string): Promise<{ channel: 'EMAIL' | 'SMS'; target: string }> {
     const key = 'seller-application:otp:' + requestId;
     const raw = await this.redis.hgetall(key);
     if (raw.userId !== userId || raw.applicationId !== applicationId || !raw.hash || !raw.target || (raw.channel !== 'EMAIL' && raw.channel !== 'SMS')) throw new UnauthorizedException('Verification challenge is invalid or expired.');

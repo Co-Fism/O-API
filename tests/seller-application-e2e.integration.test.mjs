@@ -228,7 +228,9 @@ async function setup() {
   otherApplicantToken = signToken(otherApplicantId, 'USER');
   sellerToken = signToken(sellerId, 'SELLER');
   adminToken = signToken(adminId, 'ADMIN');
-});
+}
+
+const setupPromise = setup();
 
 async function cleanup() {
   if (redis) await redis.del(...fixtureIds.flatMap(id => [
@@ -248,7 +250,7 @@ async function cleanup() {
   if (redis) await redis.quit().catch(() => undefined);
   if (clamavServer) await new Promise(resolve => clamavServer.close(resolve));
   if (privateRoot) await rm(privateRoot, { recursive: true, force: true });
-});
+}
 
 test('E2E success: authenticated applicant creates and reads a private seller application draft', { skip: !enabled, timeout: 60000 }, async () => {
   const create = await request('/users/me/seller-applications', {

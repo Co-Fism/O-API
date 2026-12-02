@@ -305,6 +305,7 @@ class UserService {
         const payload = {
             sub: userIdValue,
             role: user.getRole().getValue(),
+            adminLevel: user.getAdminLevel(),
             jti: randomUUID(),
             ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
         };

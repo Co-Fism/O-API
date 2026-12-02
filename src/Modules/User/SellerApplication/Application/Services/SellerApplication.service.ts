@@ -667,12 +667,7 @@ export class SellerApplicationService {
     const reviewer = await this.assertReviewer(actorId);
     const isDeveloper = reviewer.getRole().getValue() === UserRole.DEVELOPER;
     const expiredApplications = await this.model.find({
-      status: {
-        $in: [
-          SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
-          SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
-        ],
-      },
+      status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
       activationExpiresAt: { $lte: new Date() },
     });
     for (const expired of expiredApplications) {
@@ -1185,7 +1180,8 @@ export class SellerApplicationService {
     await this.userService.validateSellerActivationCredentials(userId, dto.username, dto.password);
 
     const lockKey = 'seller-activation:lock:' + app.id;
-    const lock = await this.redis.set(lockKey, randomUUID(), 'EX', 60, 'NX');
+    const lockToken = randomUUID();
+    const lock = await this.redis.set(lockKey, lockToken, 'EX', 600, 'NX');
     if (
       lock !== 'OK'
     ) {
@@ -1243,7 +1239,13 @@ export class SellerApplicationService {
       }
       throw error;
     } finally {
-      await this.redis.del(lockKey);
+      // Only the owner of this lease may release it; never delete a newer worker's lock.
+      await this.redis.eval(
+        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+        1,
+        lockKey,
+        lockToken,
+      );
     }
   }
 
@@ -1262,6 +1264,71 @@ export class SellerApplicationService {
     this.audit(app, 'ACTIVATION_DECLINED', userId);
     await app.save();
     return { status: app.status };
+  }
+
+  /**
+   * Reconcile activation sagas abandoned by a process crash. A long lease and
+   * an age check prevent a healthy in-flight request from being reset.
+   */
+  @Cron('*/60 * * * * *')
+  async reconcileStaleActivations(): Promise<void> {
+    const now = new Date();
+    const staleBefore = new Date(now.getTime() - 12 * 60 * 1000);
+    const candidates = await this.model.find({
+      status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+      updatedAt: { $lte: staleBefore },
+    }).limit(50);
+
+    for (const application of candidates) {
+      const lockExists = await this.redis.exists(
+        'seller-activation:lock:' + application.id,
+      );
+      if (lockExists > 0) continue;
+
+      const applicant = await this.users.findById(
+        UserId.createFromPlain(application.applicantUserId),
+      );
+      const isSeller = applicant?.getRole().getValue() === UserRole.SELLER;
+      const isExpired =
+        !application.activationExpiresAt ||
+        application.activationExpiresAt.getTime() <= now.getTime();
+      const nextStatus = isSeller
+        ? SellerApplicationStatus.COMPLETED
+        : isExpired
+          ? SellerApplicationStatus.EXPIRED
+          : SellerApplicationStatus.APPROVED_ACTIVATION_PENDING;
+
+      const result = await this.model.updateOne(
+        {
+          _id: application._id,
+          status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+          updatedAt: { $lte: staleBefore },
+        },
+        {
+          $set: {
+            status: nextStatus,
+            ...(isSeller ? { activatedAt: now } : {}),
+          },
+          $push: {
+            audit: {
+              action: isSeller
+                ? 'ACTIVATION_RECOVERED'
+                : isExpired
+                  ? 'ACTIVATION_EXPIRED'
+                  : 'ACTIVATION_RECOVERABLE_RETRY',
+              actorId: 'system',
+              details: { recoveredStaleActivation: true },
+              at: now,
+            },
+          },
+        },
+      );
+
+      if (result.modifiedCount > 0 && !isSeller && !isExpired) {
+        // A fresh OTP is required on retry; the prior challenge may have been consumed.
+        await this.redis.del('seller-application:otp:' + application.id);
+      }
+    }
   }
 
   /**

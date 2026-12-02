@@ -20,7 +20,14 @@ const indexName = 'uniq_seller_application_per_applicant';
 
 try {
   await mongoose.connect(uri);
-  const collection = mongoose.connection.db.collection(collectionName);
+  const database = mongoose.connection.db;
+  const existingCollection = await database
+    .listCollections({ name: collectionName }, { nameOnly: true })
+    .toArray();
+  if (existingCollection.length === 0) {
+    await database.createCollection(collectionName);
+  }
+  const collection = database.collection(collectionName);
 
   const duplicates = await collection
     .aggregate([
@@ -59,9 +66,7 @@ try {
   );
 
   for (const index of singleFieldIndexes) {
-    if (index.unique !== true) {
-      await collection.dropIndex(index.name);
-    }
+    await collection.dropIndex(index.name);
   }
 
   await collection.createIndex(

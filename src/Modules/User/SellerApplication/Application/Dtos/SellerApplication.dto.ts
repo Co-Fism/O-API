@@ -41,7 +41,7 @@ export class SellerApplicationDecisionDto {
 }
 
 export class CompleteSellerActivationDto {
-  @ApiProperty({ minLength: 5, maxLength: 30, example: 'sample.seller', description: 'نام کاربری جدید حساب فروشنده؛ باید با قواعد یکتایی و اعتبارسنجی User module سازگار باشد.' })
+  @ApiProperty({ minLength: 5, maxLength: 30, example: 'sample_seller', description: 'نام کاربری جدید حساب فروشنده؛ فقط حروف انگلیسی، عدد و زیرخط مجاز است؛ نقطه و خط تیره پذیرفته نیستند.' })
   @IsString()
   @MinLength(5)
   @MaxLength(30)

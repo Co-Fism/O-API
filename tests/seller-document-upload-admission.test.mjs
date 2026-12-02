@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { ServiceUnavailableException } from '@nestjs/common';
-import { SellerDocumentUploadAdmissionGuard } from '../src/Modules/User/SellerApplication/Application/Guards/SellerDocumentUploadAdmission.guard.ts';
+import { UploadAdmissionGuard } from '../src/Shared/Guards/UploadAdmission.guard.ts';
 
 function contextFor(response) {
   return { switchToHttp: () => ({ getResponse: () => response }) };

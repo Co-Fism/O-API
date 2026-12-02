@@ -134,9 +134,13 @@ export class SellerApplicationService {
   async saveDraft(userId: string, dto: SaveSellerApplicationDto) {
     await this.getApplicant(userId);
 
-    // Wait for the collection indexes (including the unique applicant index) before
-    // accepting writes. The unique index is the final protection against concurrent requests.
+    // Ensure the unique index even when production disables Mongoose autoIndex.
+    // The deployment migration checks for duplicates before this index is created.
     await this.model.init();
+    await this.model.collection.createIndex(
+      { applicantUserId: 1 },
+      { unique: true, name: 'uniq_seller_application_per_applicant' },
+    );
 
     let app = await this.model.findOne({ applicantUserId: userId }).sort({ createdAt: -1 });
 

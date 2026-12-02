@@ -489,6 +489,10 @@ class UserService {
 
         await this.userRepository.save(targetUser);
         this.publishEvents(targetUser);
+        // Admin-level claims are embedded in access tokens; revoke stale tokens immediately after a level change.
+        if (dto.adminLevel !== undefined) {
+            await this.tokenRevocation.revokeAllUserTokens(targetUserId);
+        }
 
         return UserResponseMapper.toResponse(targetUser);
     }

@@ -317,7 +317,15 @@ export class SellerApplicationService {
     }
     if (!Object.values(SellerDocumentKind).includes(documentKind)) throw new BadRequestException('A valid documentKind is required.');
     const businessType = app.profile?.businessType as SellerBusinessType | undefined;
-    if (!businessType || !documentKindsForBusinessType(businessType).includes(documentKind)) {
+    // The profile is a partial draft until the applicant selects a supported business type.
+    // Validate the persisted value before calling policy helpers: those helpers intentionally
+    // throw generic domain errors for unknown enum values, which must never escape as HTTP 500.
+    if (!businessType || !Object.values(SellerBusinessType).includes(businessType)) {
+      throw new BadRequestException(
+        'Select and save a supported businessType in the seller application profile before uploading documents.',
+      );
+    }
+    if (!documentKindsForBusinessType(businessType).includes(documentKind)) {
       throw new BadRequestException('documentKind is not applicable to the selected business type.');
     }
     const failedScanForKind = app.documentRefs.find((item: any) =>

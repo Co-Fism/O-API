@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  Body,
   Controller,
   Delete,
   Get,
@@ -29,7 +30,8 @@ import { RolesGuard } from '../../../../../Shared/Guards/Roles.guard.js';
 import { GetUser } from '../../../../../Shared/Decorators/GetUser.decorator.js';
 import { Roles } from '../../../../../Shared/Decorators/Roles.decorator.js';
 import { UserRole } from '../../../Domain/Enums/Role.enum.js';
-import { SellerApplicationService } from '../Services/SellerApplication.service.js';\nimport { SellerDocumentKind } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
+import { SellerApplicationService } from '../Services/SellerApplication.service.js';
+import { SellerDocumentKind } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const ALLOWED = new Set([
@@ -69,6 +71,7 @@ export class SellerApplicationDocumentsController {
           format: 'binary',
           description: 'PDF/JPEG/PNG/WebP؛ حداکثر ۱۰ مگابایت؛ تصاویر حداقل ۶۴×۶۴ و حداکثر ۲۰ مگاپیکسل؛ سقف ۵ تصویر و ۲ PDF در هر درخواست',
         },
+        documentKind: { type: 'string', enum: Object.values(SellerDocumentKind) },
       },
     },
   })
@@ -108,6 +111,7 @@ export class SellerApplicationDocumentsController {
     @GetUser('sub') userId: string,
     @Param('applicationId') applicationId: string,
     @UploadedFile() file: Express.Multer.File,
+    @Body('documentKind') documentKind: SellerDocumentKind,
   ) {
     if (!file) {
       throw new BadRequestException('A document file is required.');

@@ -515,7 +515,7 @@ export class SellerApplicationService {
       profileValid,
       readyForSubmission: profileValid && required.length > 0 && missingDocuments.length === 0 && scanProblemDocumentIds.length === 0,
       scanProblemDocumentIds,
-      readyForApplicationApproval: profileValid && required.length > 0 && missingApprovedKinds.length === 0 && unapprovedDocumentIds.length === 0,
+      readyForApplicationApproval: profileValid && required.length > 0 && missingApprovedKinds.length === 0 && unapprovedDocumentIds.length === 0 && scanProblemDocumentIds.length === 0,
       unapprovedDocumentIds,
       documents,
     };
@@ -531,9 +531,10 @@ export class SellerApplicationService {
     if (!document) throw new NotFoundException('Document not found.');
     if (document.reviewStatus !== SellerDocumentReviewStatus.PENDING_REVIEW) throw new ConflictException('Document is not awaiting review.');
     if (reason !== undefined && typeof reason !== 'string') throw new BadRequestException('Document review reason must be a string.');
-    if (decision === 'REJECTED' && !reason?.trim()) throw new BadRequestException('A rejection reason is required.');
+    const safeReason = reason?.trim() ? sanitizeDecisionReason(reason.trim()).slice(0, 1000) : null;
+    if (decision === 'REJECTED' && !safeReason) throw new BadRequestException('A rejection reason is required.');
     document.reviewStatus = decision === 'APPROVED' ? SellerDocumentReviewStatus.APPROVED : SellerDocumentReviewStatus.REJECTED;
-    document.reviewReason = reason?.trim().slice(0, 1000) ?? null;
+    document.reviewReason = safeReason;
     document.reviewedBy = actorId;
     document.reviewedAt = new Date();
     this.audit(app, 'DOCUMENT_REVIEWED', actorId, { documentId, decision });

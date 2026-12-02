@@ -1441,8 +1441,8 @@ export class SellerApplicationService {
         approved: { $sum: '$approved' },
         rejected: { $sum: '$rejected' },
         changesRequested: { $sum: '$changesRequested' },
-        totalReviewMs: { $sum: { $cond: [{ $and: [{ $ne: ['$assignedAt', null] }, { $ne: ['$decisionAt', null] }] }, { $subtract: ['$decisionAt', '$assignedAt'] }, 0] } },
-        timedReviews: { $sum: { $cond: [{ $and: [{ $ne: ['$assignedAt', null] }, { $ne: ['$decisionAt', null] }] }, 1, 0] } },
+        totalReviewMs: { $sum: { $cond: [{ $and: [{ $ne: ['$assignedAt', null] }, { $ne: ['$decisionAt', null] }, { $gte: ['$decisionAt', '$assignedAt'] }] }, { $subtract: ['$decisionAt', '$assignedAt'] }, 0] } },
+        timedReviews: { $sum: { $cond: [{ $and: [{ $ne: ['$assignedAt', null] }, { $ne: ['$decisionAt', null] }, { $gte: ['$decisionAt', '$assignedAt'] }] }, 1, 0] } },
       } },
       { $sort: { reviewed: -1, assigned: -1, _id: 1 } },
     ]);
@@ -1481,15 +1481,15 @@ export class SellerApplicationService {
     const safeLimit = Math.min(200, Math.max(1, Number(limit) || 100));
     const [
       apps, total,
-      failedNotificationApps, failedNotificationCount,
-      failedCleanupApps, failedCleanupCount,
+      failedNotificationApps, failedNotificationCounts,
+      failedCleanupApps, failedCleanupCounts,
     ] = await Promise.all([
       this.model.find(query).select({ status: 1, lastActivityAt: 1, statusChangedAt: 1, submittedAt: 1, reviewOwnerId: 1, businessType: 1, profile: 1, createdAt: 1, updatedAt: 1 }).sort({ lastActivityAt: 1, statusChangedAt: 1 }).limit(safeLimit).lean(),
       this.model.countDocuments(query),
       this.model.find({ notificationOutbox: { $elemMatch: { status: 'FAILED' } } }).select({ notificationOutbox: 1 }).limit(50).lean(),
-      this.model.countDocuments({ notificationOutbox: { $elemMatch: { status: 'FAILED' } } }),
+      this.model.aggregate([{ $unwind: '$notificationOutbox' }, { $match: { 'notificationOutbox.status': 'FAILED' } }, { $count: 'count' }]),
       this.model.find({ documentCleanupOutbox: { $elemMatch: { status: 'FAILED' } } }).select({ documentCleanupOutbox: 1 }).limit(50).lean(),
-      this.model.countDocuments({ documentCleanupOutbox: { $elemMatch: { status: 'FAILED' } } }),
+      this.model.aggregate([{ $unwind: '$documentCleanupOutbox' }, { $match: { 'documentCleanupOutbox.status': 'FAILED' } }, { $count: 'count' }]),
     ]);
     const failedJobs = [
       ...failedNotificationApps.flatMap((app: any) => (app.notificationOutbox ?? []).filter((job: any) => job.status === 'FAILED').map((job: any) => ({
@@ -1506,8 +1506,9 @@ export class SellerApplicationService {
     return {
       thresholds: { pendingReviewHours: pendingHours, inReviewHours, changesRequestedHours },
       deliveryFailures: {
-        notificationJobs: failedNotificationCount,
-        documentCleanupJobs: failedCleanupCount,
+        notificationJobs: failedNotificationCounts[0]?.count ?? 0,
+        documentCleanupJobs: failedCleanupCounts[0]?.count ?? 0,
+        itemsTruncated: (failedNotificationCounts[0]?.count ?? 0) + (failedCleanupCounts[0]?.count ?? 0) > Math.min(100, failedJobs.length),
         items: failedJobs.slice(0, 100),
       },
       total,

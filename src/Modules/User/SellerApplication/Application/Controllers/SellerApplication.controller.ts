@@ -214,8 +214,16 @@ export class SellerApplicationController {
     @Query('limit', new ParseIntPipe({ optional: true })) limit = 25,
   ) {
     return this.service.reviewQueue(actorId, {
-      status, reviewerId, unassigned: unassigned === 'true', overdue: overdue === 'true',
-      businessType, from, to, q, page, limit,
+      ...(status !== undefined ? { status } : {}),
+      ...(reviewerId !== undefined ? { reviewerId } : {}),
+      unassigned: unassigned === 'true',
+      overdue: overdue === 'true',
+      ...(businessType !== undefined ? { businessType } : {}),
+      ...(from !== undefined ? { from } : {}),
+      ...(to !== undefined ? { to } : {}),
+      ...(q !== undefined ? { q } : {}),
+      page,
+      limit,
     });
   }
 

@@ -2,8 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MasterProduct } from '../src/Modules/EnterpriseProduct/Domain/Entities/MasterProduct.entity.ts';
 import { MasterProductStatus } from '../src/Modules/EnterpriseProduct/Domain/Enums/MasterProductStatus.enum.ts';
+import { MasterProductCreatorRole } from '../src/Modules/EnterpriseProduct/Domain/Enums/MasterProductCreatorRole.enum.ts';
+import { MasterProductIdentifierType } from '../src/Modules/EnterpriseProduct/Domain/Enums/MasterProductIdentifierType.enum.ts';
+import { MasterProductCreator } from '../src/Modules/EnterpriseProduct/Domain/ValueObjects/MasterProductCreator.value-object.ts';
+import { MasterProductIdentifier } from '../src/Modules/EnterpriseProduct/Domain/ValueObjects/MasterProductIdentifier.value-object.ts';
 
-const creator = { actorId: 'admin-1', role: 'ADMIN' };
+const creator = { actorId: 'admin-1', role: MasterProductCreatorRole.ADMIN };
 const base = {
     title: '  Galaxy S25  ',
     description: '  Canonical product  ',
@@ -82,4 +86,16 @@ test('prevents editing discontinued and archived catalog identities', () => {
         description: '',
         categoryId: 'smartphones',
     }), /MASTER_PRODUCT_IMMUTABLE_LIFECYCLE/);
+});
+
+test('creator and identifier values are immutable value objects with enum-backed types', () => {
+    const product = MasterProduct.create(base);
+    assert.ok(product.getCreatedBy() instanceof MasterProductCreator);
+    assert.ok(product.getIdentifiers()[0] instanceof MasterProductIdentifier);
+    assert.equal(product.getCreatedBy().role, MasterProductCreatorRole.ADMIN);
+    assert.equal(product.getIdentifiers()[0].type, MasterProductIdentifierType.GTIN);
+    assert.equal(product.getIdentifiers()[0].equals(
+        MasterProductIdentifier.create(MasterProductIdentifierType.GTIN, '0123456789012', 'GS1'),
+    ), true);
+    assert.throws(() => MasterProductCreator.create('', MasterProductCreatorRole.ADMIN), /MASTER_PRODUCT_CREATOR_REQUIRED/);
 });

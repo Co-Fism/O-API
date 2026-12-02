@@ -27,10 +27,16 @@ class MasterProductSchema {
     categoryId!: string;
     @Prop({ type: String, default: null, trim: true, maxlength: 120 })
     brand!: string | null;
+    @Prop({ type: String, default: null, lowercase: true, trim: true, index: true })
+    brandNormalized!: string | null;
     @Prop({ type: String, default: null, trim: true, maxlength: 120 })
     model!: string | null;
+    @Prop({ type: String, default: null, lowercase: true, trim: true, index: true })
+    modelNormalized!: string | null;
     @Prop({ type: String, default: null, trim: true, maxlength: 120 })
     series!: string | null;
+    @Prop({ type: String, default: null, lowercase: true, trim: true, index: true })
+    seriesNormalized!: string | null;
     @Prop({ type: String, default: null, trim: true, maxlength: 120 })
     manufacturerPartNumber!: string | null;
     @Prop({ type: [MasterProductIdentifierSchemaFactory], default: [] })
@@ -58,7 +64,8 @@ MasterProductSchemaFactory.index({ brand: 1, _id: 1 });
 MasterProductSchemaFactory.index({ status: 1, _id: 1 });
 MasterProductSchemaFactory.index({ tagIds: 1, status: 1, createdAt: -1 });
 MasterProductSchemaFactory.index({ title: 'text', description: 'text', brand: 'text', model: 'text', series: 'text', manufacturerPartNumber: 'text' });
-MasterProductSchemaFactory.index({ brand: 1, model: 1, status: 1 });
+MasterProductSchemaFactory.index({ brandNormalized: 1, modelNormalized: 1, status: 1 });
+MasterProductSchemaFactory.index({ seriesNormalized: 1, status: 1, createdAt: -1 });
 MasterProductSchemaFactory.index({ 'identifiers.type': 1, 'identifiers.value': 1 }, { sparse: true });
 
 export { MasterProductDocument, MasterProductSchema, MasterProductSchemaFactory };

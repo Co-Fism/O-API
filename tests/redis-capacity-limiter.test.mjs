@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ServiceUnavailableException } from '@nestjs/common';
+import { setTimeout as delay } from 'node:timers/promises';
 import { RedisCapacityLimiter } from '../src/Shared/Redis/RedisCapacityLimiter.service.ts';
 
 function fakeRedis() {
@@ -71,17 +72,17 @@ test('run releases capacity after success and after an operation error', async (
   assert.equal(redis.values.size, 0);
 });
 
-test('lost lease stops the operation instead of allowing an unbounded local fallback', async () => {
+test('heartbeat detects lease takeover and stops the operation', async () => {
   const redis = fakeRedis();
   const limiter = new RedisCapacityLimiter(redis);
-  const lease = await limiter.acquire('test', 1, 3000);
+  const lease = await limiter.acquire('test', 1, 1000);
   assert.ok(lease);
   const key = [...redis.values.keys()][0];
   redis.values.set(key, 'other-owner');
-  // Force a failed renewal through the same token-checked Lua contract.
-  const renewal = await redis.eval("if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('PEXPIRE', KEYS[1], ARGV[2]) else return 0 end", 1, key, 'old-token', '3000');
-  assert.equal(renewal, 0);
-  // A lease can never release another worker's token.
+  await delay(1100);
+  assert.throws(() => lease.assertActive(), error =>
+    error instanceof ServiceUnavailableException && error.getStatus() === 503,
+  );
   await lease.release();
   assert.equal(redis.values.get(key), 'other-owner');
 });

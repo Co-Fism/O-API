@@ -1,10 +1,10 @@
 import { Body, Controller, Get, Inject, Param, ParseIntPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import { JwtAuthGuard } from '../../../../Shared/Guards/JwtAuth.guard.js';
-import { RolesGuard } from '../../../../Shared/Guards/Roles.guard.js';
-import { GetUser } from '../../../../Shared/Decorators/GetUser.decorator.js';
-import { Roles } from '../../../../Shared/Decorators/Roles.decorator.js';
+import { JwtAuthGuard } from '../../../../../Shared/Guards/JwtAuth.guard.js';
+import { RolesGuard } from '../../../../../Shared/Guards/Roles.guard.js';
+import { GetUser } from '../../../../../Shared/Decorators/GetUser.decorator.js';
+import { Roles } from '../../../../../Shared/Decorators/Roles.decorator.js';
 import { UserRole } from '../../../Domain/Enums/Role.enum.js';
 import { SellerApplicationService } from '../Services/SellerApplication.service.js';
 import { SaveSellerApplicationDto, RequestSellerContactOtpDto, VerifySellerContactDto, SellerApplicationDecisionDto, CompleteSellerActivationDto } from '../Dtos/SellerApplication.dto.js';

@@ -4,10 +4,10 @@ import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagg
 import { Throttle } from '@nestjs/throttler';
 import { Response } from 'express';
 import { memoryStorage } from 'multer';
-import { JwtAuthGuard } from '../../../../Shared/Guards/JwtAuth.guard.js';
-import { RolesGuard } from '../../../../Shared/Guards/Roles.guard.js';
-import { GetUser } from '../../../../Shared/Decorators/GetUser.decorator.js';
-import { Roles } from '../../../../Shared/Decorators/Roles.decorator.js';
+import { JwtAuthGuard } from '../../../../../Shared/Guards/JwtAuth.guard.js';
+import { RolesGuard } from '../../../../../Shared/Guards/Roles.guard.js';
+import { GetUser } from '../../../../../Shared/Decorators/GetUser.decorator.js';
+import { Roles } from '../../../../../Shared/Decorators/Roles.decorator.js';
 import { UserRole } from '../../../Domain/Enums/Role.enum.js';
 import { SellerApplicationService } from '../Services/SellerApplication.service.js';
 

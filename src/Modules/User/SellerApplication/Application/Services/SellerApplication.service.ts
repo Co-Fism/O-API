@@ -1029,8 +1029,10 @@ export class SellerApplicationService {
       {
         _id: applicationId,
         status: SellerApplicationStatus.PENDING_REVIEW,
+        __v: app.__v,
       },
       {
+        $inc: { __v: 1 },
         $set: {
           status: SellerApplicationStatus.IN_REVIEW,
           reviewOwnerId: actorId,
@@ -1076,13 +1078,12 @@ export class SellerApplicationService {
       {
         _id: applicationId,
         status: {
-          $in: [
-            SellerApplicationStatus.PENDING_REVIEW,
-            SellerApplicationStatus.IN_REVIEW,
-          ],
+          $in: [SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW],
         },
+        __v: app.__v,
       },
       {
+        $inc: { __v: 1 },
         $set: {
           status: SellerApplicationStatus.CHANGES_REQUESTED,
           decisionActorId: actorId,
@@ -1199,14 +1200,12 @@ export class SellerApplicationService {
       {
         _id: applicationId,
         status: {
-          $in: [
-            SellerApplicationStatus.PENDING_REVIEW,
-            SellerApplicationStatus.IN_REVIEW,
-            SellerApplicationStatus.CHANGES_REQUESTED,
-          ],
+          $in: [SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW, SellerApplicationStatus.CHANGES_REQUESTED],
         },
+        __v: app.__v,
       },
       {
+        $inc: { __v: 1 },
         $set: {
           status: SellerApplicationStatus.REJECTED,
           decisionActorId: actorId,

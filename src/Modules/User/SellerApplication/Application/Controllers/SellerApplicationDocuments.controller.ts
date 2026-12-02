@@ -62,7 +62,7 @@ export class SellerApplicationDocumentsController {
   @ApiBody({
     schema: {
       type: 'object',
-      required: ['file'],
+      required: ['file', 'documentKind'],
       properties: {
         file: {
           type: 'string',

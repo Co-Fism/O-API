@@ -87,3 +87,7 @@ jobs:
       - name: Test Seller Application domain, security, OTP and recovery
         if: hashFiles('tests/seller-application-domain.test.mjs') != ''
         run: pnpm run test:seller-application
+
+      - name: Test Seller Application live HTTP E2E and dependency connectivity
+        if: hashFiles('tests/seller-application-e2e.integration.test.mjs') != ''
+        run: pnpm run test:seller-application-e2e

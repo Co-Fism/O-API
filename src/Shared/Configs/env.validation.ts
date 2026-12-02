@@ -34,6 +34,7 @@ const envSchema = z.object({
     REDIS_PORT: z.coerce.number().default(6379),
     PRIVATE_SELLER_DOCUMENT_KEY: z.string().regex(/^[a-fA-F0-9]{64}$/, 'PRIVATE_SELLER_DOCUMENT_KEY must be 64 hexadecimal characters'),
     PRIVATE_SELLER_DOCUMENT_DIR: z.string().min(1).optional(),
+    SELLER_APPLICATION_AUDIT_HMAC_KEY: z.string().min(32).optional(),
     CLAMAV_HOST: z.string().min(1),
     CLAMAV_PORT: z.coerce.number().int().min(1).max(65535).default(3310),
     // Global Redis-backed limits are shared by every API replica.
@@ -76,6 +77,14 @@ const envSchema = z.object({
                 message: `${outageKey} must be greater than ${degradedKey}.`,
             });
         }
+    }
+
+    if (config.NODE_ENV === 'production' && !config.SELLER_APPLICATION_AUDIT_HMAC_KEY) {
+        ctx.addIssue({
+            code: 'custom',
+            path: ['SELLER_APPLICATION_AUDIT_HMAC_KEY'],
+            message: 'Production requires a dedicated Seller Application audit HMAC key of at least 32 characters.',
+        });
     }
 
     if (config.NODE_ENV === 'production' && !['smtp', 'brevo-smtp'].includes(config.NOTIFICATION_PROVIDER)) {

@@ -39,6 +39,10 @@ import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus, req
 import { SELLER_DOCUMENT_MALWARE_SCANNER } from '../Ports/SellerDocumentMalwareScanner.port.js';
 import type { SellerDocumentMalwareScannerPort } from '../Ports/SellerDocumentMalwareScanner.port.js';
 import { SellerDocumentAccessAuditSchema, SellerDocumentAccessOperation, SellerDocumentAccessOutcome } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
+import { RedisCapacityLimiter, type RedisCapacityLease } from '../../../../../Shared/Redis/RedisCapacityLimiter.service.js';
+
+// Keep libvips from creating a large per-process worker pool under upload load.
+sharp.concurrency(1);
 import type { SellerDocumentAccessAuditDocument } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
 
 const TERMINAL = [
@@ -75,6 +79,7 @@ export class SellerApplicationService {
     @InjectModel(SellerDocumentAccessAuditSchema.name) private readonly accessAuditModel: Model<SellerDocumentAccessAuditDocument>,
     @Inject('IUserRepository') private readonly users: IUserRepository,
     @Inject('REDIS_CLIENT') private readonly redis: Redis,
+    private readonly capacity: RedisCapacityLimiter,
     private readonly userService: UserService,
     private readonly jwt: JwtService,
     private readonly notifications: NotificationService,
@@ -279,42 +284,68 @@ export class SellerApplicationService {
   }
 
   private async normalizeUploadedImage(file: Express.Multer.File): Promise<{ buffer: Buffer; mimeType: string; width: number; height: number }> {
+    const configuredCapacity = Number.parseInt(process.env.SELLER_IMAGE_MAX_CONCURRENT ?? '2', 10);
+    if (!Number.isInteger(configuredCapacity) || configuredCapacity < 1 || configuredCapacity > 32) {
+      throw new ServiceUnavailableException('Image processing capacity is misconfigured.');
+    }
+    let image: ReturnType<typeof sharp> | undefined;
+    return this.capacity.run('seller-image-normalize', configuredCapacity, async lease => {
+      try {
+        image = sharp(file.buffer, {
+          failOn: 'warning',
+          limitInputPixels: 20_000_000,
+          sequentialRead: true,
+        });
+        const metadata = await image.metadata();
+        lease.assertActive();
+        if (!metadata.width || !metadata.height || metadata.width < 64 || metadata.height < 64) {
+          throw new BadRequestException('Image dimensions must be at least 64x64 pixels.');
+        }
+        if (metadata.width > 8000 || metadata.height > 8000 || metadata.width * metadata.height > 20_000_000) {
+          throw new BadRequestException('Image dimensions exceed the safe processing limit.');
+        }
+        const result = await image
+          .rotate()
+          .resize({
+            width: 3000,
+            height: 3000,
+            fit: 'inside',
+            withoutEnlargement: true,
+          })
+          .flatten({ background: '#ffffff' })
+          .jpeg({ quality: 90, mozjpeg: true })
+          .toBuffer({ resolveWithObject: true });
+        lease.assertActive();
+        if (!result.data.length || result.info.width < 1 || result.info.height < 1) {
+          throw new BadRequestException('Image could not be normalized.');
+        }
+        return {
+          buffer: result.data,
+          mimeType: 'image/jpeg',
+          width: result.info.width,
+          height: result.info.height,
+        };
+      } catch (error) {
+        lease.assertActive();
+        if (error instanceof BadRequestException || error instanceof ServiceUnavailableException) throw error;
+        throw new BadRequestException('Image is corrupted, unsupported, or cannot be safely processed.');
+      }
+    }, 120_000, () => image?.destroy());
+  }
+
+  async uploadDocument(userId: string, applicationId: string, file: Express.Multer.File, documentKind: SellerDocumentKind) {
+    // Authorization must precede acquiring the shared application mutation lease.
+    await this.getApplicant(userId);
+    await this.getOwned(applicationId, userId);
+    const lease = await this.capacity.acquire('seller-application-mutation:' + applicationId, 1, 120_000);
+    if (!lease) {
+      throw new ConflictException('Another application document operation is in progress.');
+    }
     try {
-      const image = sharp(file.buffer, {
-        failOn: 'warning',
-        limitInputPixels: 20_000_000,
-        sequentialRead: true,
-      });
-      const metadata = await image.metadata();
-      if (!metadata.width || !metadata.height || metadata.width < 64 || metadata.height < 64) {
-        throw new BadRequestException('Image dimensions must be at least 64x64 pixels.');
-      }
-      if (metadata.width > 8000 || metadata.height > 8000 || metadata.width * metadata.height > 20_000_000) {
-        throw new BadRequestException('Image dimensions exceed the safe processing limit.');
-      }
-      const result = await image
-        .rotate()
-        .resize({
-          width: 3000,
-          height: 3000,
-          fit: 'inside',
-          withoutEnlargement: true,
-        })
-        .flatten({ background: '#ffffff' })
-        .jpeg({ quality: 90, mozjpeg: true })
-        .toBuffer({ resolveWithObject: true });
-      if (!result.data.length || result.info.width < 1 || result.info.height < 1) {
-        throw new BadRequestException('Image could not be normalized.');
-      }
-      return {
-        buffer: result.data,
-        mimeType: 'image/jpeg',
-        width: result.info.width,
-        height: result.info.height,
-      };
-    } catch (error) {
-      if (error instanceof BadRequestException) throw error;
-      throw new BadRequestException('Image is corrupted, unsupported, or cannot be safely processed.');
+      lease.assertActive();
+      return await this.performUploadDocument(userId, applicationId, file, documentKind, lease);
+    } finally {
+      await lease.release();
     }
   }
 
@@ -342,7 +373,7 @@ export class SellerApplicationService {
     }
   }
 
-  private async performUploadDocument(userId: string, applicationId: string, file: Express.Multer.File, documentKind: SellerDocumentKind) {
+  private async performUploadDocument(userId: string, applicationId: string, file: Express.Multer.File, documentKind: SellerDocumentKind, lease: RedisCapacityLease) {
     await this.getApplicant(userId);
     const app = await this.getOwned(applicationId, userId);
     if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
@@ -370,6 +401,7 @@ export class SellerApplicationService {
     const normalized = isImage
       ? await this.normalizeUploadedImage(file)
       : { buffer: file.buffer, mimeType: file.mimetype };
+    lease.assertActive();
     if (normalized.buffer.length > 10 * 1024 * 1024) {
       throw new BadRequestException('Processed document exceeds the 10 MB storage limit.');
     }
@@ -419,7 +451,9 @@ export class SellerApplicationService {
 
     let scan: { clean: true; engine: string };
     try {
+      lease.assertActive();
       scan = await this.malwareScanner.scan(normalized.buffer);
+      lease.assertActive();
     } catch (error) {
       if (error instanceof BadRequestException) {
         if (duplicateImage && failedScanForKind) {
@@ -452,6 +486,7 @@ export class SellerApplicationService {
           app.documentRefs = app.documentRefs.map((item: any) => item.id === failedTarget.id ? failedDocument as any : item);
         } else app.documentRefs.push(failedDocument as any);
         this.audit(app, 'DOCUMENT_SCAN_FAILED', userId, { documentId: failedDocument.id, documentKind, reason: 'MALWARE_DETECTED' });
+        lease.assertActive();
         await app.save();
       }
       throw error;
@@ -465,6 +500,7 @@ export class SellerApplicationService {
     // consuming another slot. A prior failed scan of this kind is replaceable.
     const duplicate = duplicateImage ?? failedScanForKind;
 
+    lease.assertActive();
     const stored = await this.documentStorage.put(normalized.buffer);
     const document = {
       id: duplicate?.id ?? randomUUID(),
@@ -501,6 +537,7 @@ export class SellerApplicationService {
       ...(contentHash ? { contentHash } : {}),
     });
     try {
+      lease.assertActive();
       await app.save();
     } catch (error) {
       await this.documentStorage.delete(stored.storageKey);

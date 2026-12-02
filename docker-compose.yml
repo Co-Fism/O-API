@@ -18,6 +18,15 @@ services:
       - redis-data:/data
     restart: always
 
+  clamav:
+    image: clamav/clamav:stable
+    container_name: shop-clamav
+    ports:
+      - "3310:3310"
+    volumes:
+      - clamav-data:/var/lib/clamav
+    restart: always
+
   api:
     build: .
     container_name: shop-api
@@ -28,6 +37,7 @@ services:
     depends_on:
       - mongodb
       - redis
+      - clamav
     volumes:
       - ./logs:/app/logs
     restart: always
@@ -35,3 +45,4 @@ services:
 volumes:
   mongo-data:
   redis-data:
+  clamav-data:

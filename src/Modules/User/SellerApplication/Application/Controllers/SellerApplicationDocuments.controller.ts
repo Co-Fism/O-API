@@ -184,13 +184,13 @@ export class SellerApplicationDocumentsController {
   @ApiOperation({
     summary: 'حذف مدرک بارگذاری‌شده',
     description:
-      'فقط در وضعیت‌های DRAFT، CONTACT_VERIFICATION_PENDING و CHANGES_REQUESTED؛ ابتدا مرجع سند از درخواست حذف و سپس فایل خصوصی پاک می‌شود.',
+      'فقط در وضعیت‌های DRAFT، CONTACT_VERIFICATION_PENDING و CHANGES_REQUESTED؛ مرجع سند حذف و پاک‌سازی فایل رمزگذاری‌شده از طریق outbox پایدار و قابل retry انجام می‌شود.',
   })
   @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
   @ApiParam({ name: 'documentId', description: 'شناسه سند' })
   @ApiResponse({
     status: 200,
-    description: 'deleted=true در صورت موفقیت.',
+    description: 'deleted=true؛ cleanupPending نشان می‌دهد حذف فایل خصوصی در صف پاک‌سازی پایدار قرار گرفته است.',
   })
   @ApiResponse({
     status: 409,

@@ -43,13 +43,6 @@ export class MasterProductTagRepository implements IMasterProductTagRepository {
         await this.tagModel.replaceOne({ _id: tag.getId() }, MasterProductTagMapper.toPersistence(tag), { upsert: true, runValidators: true }).exec();
     }
 
-    async deleteById(id: string): Promise<void> {
-        await this.tagModel.deleteOne({ _id: id }).exec();
-    }
-
-    async countProductsUsingTag(id: string): Promise<number> {
-        return this.productModel.countDocuments({ tagIds: id }).exec();
-    }
 
     async countActiveByIds(ids: string[]): Promise<number> {
         return this.tagModel.countDocuments({ _id: { $in: ids }, isActive: true }).exec();

@@ -130,14 +130,16 @@ export class SellerApplicationService {
     const priority = (process.env.SELLER_CONTACT_PRIORITY ?? 'EMAIL').toUpperCase();
     let channel: 'EMAIL' | 'SMS' | null = requestedChannel ?? null;
     if (!channel) channel = priority === 'SMS' ? (phone ? 'SMS' : email ? 'EMAIL' : null) : (email ? 'EMAIL' : phone ? 'SMS' : null);
-    const target = channel === 'EMAIL' ? email : phone;
-    if (!target) throw new BadRequestException('No verified contact method is available for the selected channel.');
+    const selectedChannel = channel;
+    if (!selectedChannel) throw new BadRequestException('No verified contact method is available.');
+    const target = selectedChannel === 'EMAIL' ? email : phone;
+    if (typeof target !== 'string' || target.length === 0) throw new BadRequestException('No verified contact method is available for the selected channel.');
     const requestId = randomUUID();
     const code = randomInt(100000, 1000000).toString();
     const key = 'seller-application:otp:' + requestId;
-    await this.redis.multi().hset(key, 'userId', userId, 'applicationId', applicationId, 'target', target, 'channel', channel, 'hash', otpHash(applicationId, userId, target, code), 'attempts', '0').expire(key, OTP_TTL).exec();
+    await this.redis.multi().hset(key, 'userId', userId, 'applicationId', applicationId, 'target', target, 'channel', selectedChannel, 'hash', otpHash(applicationId, userId, target, code), 'attempts', '0').expire(key, OTP_TTL).exec();
     try {
-      if (channel === 'EMAIL') await this.notifications.sendEmailStrict(target, 'Seller application verification', 'Your verification code is: ' + code);
+      if (selectedChannel === 'EMAIL') await this.notifications.sendEmailStrict(target, 'Seller application verification', 'Your verification code is: ' + code);
       else await this.notifications.sendSmsStrict(target, 'Your seller application verification code is: ' + code);
     } catch (error) {
       await this.redis.del(key);
@@ -146,13 +148,13 @@ export class SellerApplicationService {
     if (![SellerApplicationStatus.APPROVED_ACTIVATION_PENDING, SellerApplicationStatus.ACTIVATION_IN_PROGRESS].includes(app.status)) app.status = SellerApplicationStatus.CONTACT_VERIFICATION_PENDING;
     this.audit(app, 'CONTACT_OTP_SENT', userId, { channel });
     await app.save();
-    return { requestId, channel, expiresInSeconds: OTP_TTL, message: 'Verification code sent.' };
+    return { requestId, channel: selectedChannel, expiresInSeconds: OTP_TTL, message: 'Verification code sent.' };
   }
 
   private async consumeOtp(userId: string, applicationId: string, requestId: string, code: string) {
     const key = 'seller-application:otp:' + requestId;
     const raw = await this.redis.hgetall(key);
-    if (raw.userId !== userId || raw.applicationId !== applicationId || !raw.hash) throw new UnauthorizedException('Verification challenge is invalid or expired.');
+    if (raw.userId !== userId || raw.applicationId !== applicationId || !raw.hash || !raw.target || (raw.channel !== 'EMAIL' && raw.channel !== 'SMS')) throw new UnauthorizedException('Verification challenge is invalid or expired.');
     const supplied = otpHash(applicationId, userId, raw.target, code);
     const result = await this.redis.eval(`local h=redis.call('HGET',KEYS[1],'hash'); if not h then return -1 end
       local a=tonumber(redis.call('HGET',KEYS[1],'attempts') or '0'); if a>=5 then redis.call('DEL',KEYS[1]); return 0 end
@@ -188,7 +190,6 @@ export class SellerApplicationService {
     const app = await this.getOwned(applicationId, userId);
     if (![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CHANGES_REQUESTED, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING].includes(app.status)) throw new ConflictException('Application cannot be edited in its current state.');
     if (dto.profile) app.profile = { ...(app.profile ?? {}), ...dto.profile };
-    if (dto.documentRefs) app.documentRefs = [...new Set([...(app.documentRefs ?? []), ...dto.documentRefs])];
     app.revision += 1;
     this.audit(app, 'DRAFT_UPDATED', userId, { revision: app.revision });
     await app.save();
@@ -242,7 +243,7 @@ export class SellerApplicationService {
   }
 
   async requestChanges(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
-    await this.assertReviewer(actorId, true);
+    await this.assertReviewer(actorId);
     const app = await this.model.findById(applicationId);
     if (!app) throw new NotFoundException('Seller application not found.');
     if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) throw new ConflictException('Application cannot be returned for changes.');

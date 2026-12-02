@@ -49,7 +49,7 @@ export class CreateSellerDto {
   @MaxLength(32)
   supportPhone?: string | null;
 
-  @ApiPropertyOptional({ description: 'نشانی عمومی غرفه به‌صورت شیء ساختاریافته', type: 'object', example: { country: 'IR', city: 'Tehran', addressLine: 'خیابان نمونه' } })
+  @ApiPropertyOptional({ description: 'نشانی عمومی غرفه به‌صورت شیء ساختاریافته', type: 'object', properties: { country: { type: 'string', example: 'IR' }, city: { type: 'string', example: 'Tehran' }, addressLine: { type: 'string', example: 'خیابان نمونه' } }, additionalProperties: false, example: { country: 'IR', city: 'Tehran', addressLine: 'خیابان نمونه' } })
   @IsOptional()
   @IsObject()
   address?: Record<string, unknown>;

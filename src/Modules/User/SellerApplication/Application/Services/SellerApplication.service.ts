@@ -2480,6 +2480,7 @@ export class SellerApplicationService {
             'documentCleanupOutbox.$.status': 'PROCESSING',
             'documentCleanupOutbox.$.lockedAt': now,
           },
+          $inc: { __v: 1 },
         },
         { new: true },
       );
@@ -2501,6 +2502,7 @@ export class SellerApplicationService {
               'documentCleanupOutbox.$.lockedAt': null,
               'documentCleanupOutbox.$.lastError': null,
             },
+            $inc: { __v: 1 },
           },
         );
       } catch {
@@ -2517,6 +2519,7 @@ export class SellerApplicationService {
               'documentCleanupOutbox.$.lockedAt': null,
               'documentCleanupOutbox.$.lastError': 'DOCUMENT_DELETE_FAILED',
             },
+            $inc: { __v: 1 },
           },
         );
       }
@@ -2603,6 +2606,7 @@ export class SellerApplicationService {
             'notificationOutbox.$.status': 'PROCESSING',
             'notificationOutbox.$.lockedAt': now,
           },
+          $inc: { __v: 1 },
         },
         { new: true },
       );
@@ -2692,6 +2696,7 @@ export class SellerApplicationService {
                 retentionCleanupQueued: true,
               },
               ...(cleanupItems.length ? { $push: { documentCleanupOutbox: { $each: cleanupItems } } } : {}),
+              $inc: { __v: 1 },
             },
           );
           if (!finalized.matchedCount) throw new Error('Expired application changed before secure cleanup was queued.');
@@ -2706,6 +2711,7 @@ export class SellerApplicationService {
                 'notificationOutbox.$.lockedAt': null,
                 'notificationOutbox.$.lastError': null,
               },
+              $inc: { __v: 1 },
             },
           );
           if (!delivered.matchedCount) throw new Error('Notification outbox event changed before delivery could be recorded.');
@@ -2726,6 +2732,7 @@ export class SellerApplicationService {
               'notificationOutbox.$.lockedAt': null,
               'notificationOutbox.$.lastError': 'DELIVERY_FAILED',
             },
+            $inc: { __v: 1 },
           },
         );
       }

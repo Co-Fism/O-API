@@ -583,6 +583,7 @@ class UserService {
         const accessToken = await this.jwtService.signAsync({
             sub: userIdValue,
             role: user.getRole().getValue(),
+            adminLevel: user.getAdminLevel(),
             jti: randomUUID(),
             ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
         });

@@ -308,7 +308,9 @@ export class SellerApplicationService {
     if (normalized.buffer.length > 10 * 1024 * 1024) {
       throw new BadRequestException('Processed document exceeds the 10 MB storage limit.');
     }
-    // Scan the normalized bytes before they enter private storage or become downloadable.\n    const scan = await this.malwareScanner.scan(normalized.buffer);\n    if (!Object.values(SellerDocumentKind).includes(documentKind)) {
+    // Scan the normalized bytes before they enter private storage or become downloadable.
+    const scan = await this.malwareScanner.scan(normalized.buffer);
+    if (!Object.values(SellerDocumentKind).includes(documentKind)) {
       throw new BadRequestException('A valid documentKind is required.');
     }
     const scan = await this.malwareScanner.scan(normalized.buffer);
@@ -336,7 +338,8 @@ export class SellerApplicationService {
     const document = {
       id: duplicate?.id ?? randomUUID(),
       storageKey: stored.storageKey,
-      originalName: file.originalname.replace(/[\\\\\\/\\r\\n"]/g, '_').slice(0, 180),
+      originalName: file.originalname.replace(/[\\\\\\/\\r\
+"]/g, '_').slice(0, 180),
       mimeType: normalized.mimeType,
       size: normalized.buffer.length,
       uploadedAt: new Date(),
@@ -655,7 +658,8 @@ export class SellerApplicationService {
     const aggregate = this.toDomain(app);
     aggregate.verifyContact(proof.channel, proof.target);
     aggregate.submitForReview();
-    app.businessType = app.profile.businessType as SellerBusinessType;\n    app.businessType = app.profile.businessType as SellerBusinessType;
+    app.businessType = app.profile.businessType as SellerBusinessType;
+    app.businessType = app.profile.businessType as SellerBusinessType;
     app.verifiedChannel = proof.channel;
     app.verifiedContact = proof.target;
     app.decisionActorId = null;

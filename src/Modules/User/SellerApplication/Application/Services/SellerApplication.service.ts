@@ -322,11 +322,41 @@ export class SellerApplicationService {
     const failedScanForKind = app.documentRefs.find((item: any) =>
       item.documentKind === documentKind && item.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED,
     );
+    const isImageUpload = normalized.mimeType.startsWith('image/');
+    const isPdfUpload = normalized.mimeType === 'application/pdf';
+    const contentHash = isImageUpload
+      ? createHash('sha256').update(normalized.buffer).digest('hex')
+      : null;
+    const duplicateImage = contentHash
+      ? app.documentRefs.find((item: any) => item.contentHash === contentHash && item.documentKind === documentKind)
+      : undefined;
+    const imageCount = app.documentRefs.filter((item: any) =>
+      item.mimeType?.startsWith('image/') && item.id !== failedScanForKind?.id,
+    ).length;
+    const pdfCount = app.documentRefs.filter((item: any) =>
+      item.mimeType === 'application/pdf' && item.id !== failedScanForKind?.id,
+    ).length;
+
+    // Enforce quotas before sending bytes to the scanner. An identical image
+    // may replace its prior clean copy; a failed-scan entry may be replaced.
+    if (isImageUpload && !duplicateImage && !failedScanForKind && imageCount >= 5) {
+      throw new ConflictException('A maximum of 5 images is allowed per seller application.');
+    }
+    if (isPdfUpload && !failedScanForKind && pdfCount >= 2) {
+      throw new ConflictException('A maximum of 2 PDF files is allowed per seller application.');
+    }
+
     let scan: { clean: true; engine: 'CLAMAV' };
     try {
       scan = await this.malwareScanner.scan(normalized.buffer);
     } catch (error) {
       if (error instanceof BadRequestException) {
+        const hasFailureSlot = !!failedScanForKind || (isImageUpload ? imageCount < 5 : pdfCount < 2);
+        if (!hasFailureSlot) {
+          throw new ConflictException(isImageUpload
+            ? 'A maximum of 5 images is allowed per seller application.'
+            : 'A maximum of 2 PDF files is allowed per seller application.');
+        }
         const failedDocument = {
           id: failedScanForKind?.id ?? randomUUID(),
           storageKey: null,
@@ -348,25 +378,10 @@ export class SellerApplicationService {
       }
       throw error;
     }
-    const isImageUpload = normalized.mimeType.startsWith('image/');
-    const contentHash = isImageUpload
-      ? createHash('sha256').update(normalized.buffer).digest('hex')
-      : null;
 
     // Identical normalized images replace the existing image instead of
-    // consuming another slot. PDFs remain separate documents.
-    const duplicate = (contentHash
-      ? app.documentRefs.find((item: any) => item.contentHash === contentHash && item.documentKind === documentKind)
-      : undefined) ?? failedScanForKind;
-    const imageCount = app.documentRefs.filter((item: any) => item.mimeType?.startsWith('image/') && item.id !== failedScanForKind?.id).length;
-    if (isImageUpload && !duplicate && imageCount >= 5) {
-      throw new ConflictException('A maximum of 5 images is allowed per seller application.');
-    }
-    const isPdfUpload = normalized.mimeType === 'application/pdf';
-    const pdfCount = app.documentRefs.filter((item: any) => item.mimeType === 'application/pdf' && item.id !== failedScanForKind?.id).length;
-    if (isPdfUpload && pdfCount >= 2) {
-      throw new ConflictException('A maximum of 2 PDF files is allowed per seller application.');
-    }
+    // consuming another slot. A prior failed scan of this kind is replaceable.
+    const duplicate = duplicateImage ?? failedScanForKind;
 
     const stored = await this.documentStorage.put(normalized.buffer);
     const document = {

@@ -897,7 +897,7 @@ export class SellerApplicationService {
   }
 
   async activationStatus(userId: string) {
-    const app = await this.model
+    let app = await this.model
       .findOne({
         applicantUserId: userId,
         status: {
@@ -908,30 +908,128 @@ export class SellerApplicationService {
         },
       })
       .sort({ decidedAt: -1 });
-    if (
-      !app
-    ) {
+
+    if (!app) {
       return { status: 'NOT_AVAILABLE' };
     }
+
     if (app.status === SellerApplicationStatus.ACTIVATION_IN_PROGRESS) {
       const currentUser = await this.users.findById(UserId.createFromPlain(userId));
+
       if (currentUser?.getRole().getValue() === UserRole.SELLER) {
-        const recoveredAggregate = this.toDomain(app); recoveredAggregate.completeActivation();
-        app.status = recoveredAggregate.getStatus();
-        app.activatedAt = recoveredAggregate.toPrimitives().activatedAt;
-        this.audit(app, 'ACTIVATION_RECOVERED', userId);
-        await app.save();
-        return { status: app.status, activatedAt: app.activatedAt };
+        const recoveredAt = new Date();
+        const result = await this.model.updateOne(
+          {
+            _id: app.id,
+            status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+          },
+          {
+            $set: {
+              status: SellerApplicationStatus.COMPLETED,
+              activatedAt: recoveredAt,
+            },
+            $push: {
+              audit: {
+                action: 'ACTIVATION_RECOVERED',
+                actorId: userId,
+                details: { recoveredFromPersistedSellerRole: true },
+                at: recoveredAt,
+              },
+            },
+          },
+        );
+
+        app = await this.model.findById(app.id);
+        if (!app) return { status: 'NOT_AVAILABLE' };
+        if (result.modifiedCount > 0 || app.status === SellerApplicationStatus.COMPLETED) {
+          return { status: app.status, activatedAt: app.activatedAt };
+        }
+      } else {
+        // Do not recover while another API replica still owns the activation lock.
+        const lockExists = await this.redis.exists('seller-activation:lock:' + app.id);
+        if (lockExists === 0) {
+          const now = new Date();
+          if (app.activationExpiresAt && app.activationExpiresAt.getTime() <= now.getTime()) {
+            await this.model.updateOne(
+              {
+                _id: app.id,
+                status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+                activationExpiresAt: { $lte: now },
+              },
+              {
+                $set: { status: SellerApplicationStatus.EXPIRED },
+                $push: {
+                  audit: {
+                    action: 'ACTIVATION_EXPIRED',
+                    actorId: userId,
+                    details: { recoveredStaleActivation: true },
+                    at: now,
+                  },
+                },
+              },
+            );
+          } else {
+            await this.model.updateOne(
+              {
+                _id: app.id,
+                status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+              },
+              {
+                $set: { status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING },
+                $push: {
+                  audit: {
+                    action: 'ACTIVATION_RECOVERABLE_RETRY',
+                    actorId: userId,
+                    details: { reason: 'No active processing lock and account is not yet a seller.' },
+                    at: now,
+                  },
+                },
+              },
+            );
+          }
+
+          app = await this.model.findById(app.id);
+          if (!app) return { status: 'NOT_AVAILABLE' };
+        }
       }
     }
-    if (app.activationExpiresAt && app.activationExpiresAt.getTime() <= Date.now()) {
-      const expiredAggregate = this.toDomain(app); expiredAggregate.expire();
-      app.status = expiredAggregate.getStatus();
-      this.audit(app, 'ACTIVATION_EXPIRED', userId);
-      await app.save();
-      return { status: app.status, canReapply: true };
+
+    if (
+      app.status === SellerApplicationStatus.APPROVED_ACTIVATION_PENDING &&
+      app.activationExpiresAt &&
+      app.activationExpiresAt.getTime() <= Date.now()
+    ) {
+      const now = new Date();
+      await this.model.updateOne(
+        {
+          _id: app.id,
+          status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+          activationExpiresAt: { $lte: now },
+        },
+        {
+          $set: { status: SellerApplicationStatus.EXPIRED },
+          $push: {
+            audit: {
+              action: 'ACTIVATION_EXPIRED',
+              actorId: userId,
+              details: {},
+              at: now,
+            },
+          },
+        },
+      );
+      app = await this.model.findById(app.id);
+      if (!app) return { status: 'NOT_AVAILABLE' };
+      if (app.status === SellerApplicationStatus.EXPIRED) {
+        return { status: app.status, canReapply: false };
+      }
     }
-    return { status: app.status, expiresAt: app.activationExpiresAt, approvedAt: app.decidedAt };
+
+    return {
+      status: app.status,
+      expiresAt: app.activationExpiresAt,
+      approvedAt: app.decidedAt,
+    };
   }
 
   async requestActivationOtp(userId: string, requestedChannel?: 'EMAIL' | 'SMS') {

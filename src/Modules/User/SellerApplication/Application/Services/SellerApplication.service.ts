@@ -2185,7 +2185,7 @@ export class SellerApplicationService {
         .map((document: any) => ({ cleanupId: randomUUID(), storageKey: document.storageKey, status: 'PENDING', attempts: 0, nextAttemptAt: nowForRecord, createdAt: nowForRecord }));
 
       if (isDraft) {
-        const updated = await this.model.updateOne(
+        await this.model.updateOne(
           { _id: app._id, status: SellerApplicationStatus.DRAFT, retentionCleanupQueued: { $ne: true }, $or: [
             { lastActivityAt: { $lte: cutoff } },
             { lastActivityAt: { $exists: false }, updatedAt: { $lte: cutoff } },

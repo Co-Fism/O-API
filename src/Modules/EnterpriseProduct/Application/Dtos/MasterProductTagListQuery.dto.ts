@@ -1,5 +1,5 @@
 import { Transform, Type } from 'class-transformer';
-import { IsBoolean, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsBoolean, IsInt, IsOptional, IsString, Max, Min, MaxLength } from 'class-validator';
 
 export class MasterProductTagListQueryDto {
     @IsOptional() @Type(() => Number) @IsInt() @Min(1)
@@ -8,7 +8,7 @@ export class MasterProductTagListQueryDto {
     @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100)
     limit = 50;
 
-    @IsOptional() @IsString()
+    @IsOptional() @IsString() @MaxLength(256)
     q?: string;
 
     @IsOptional() @IsString()

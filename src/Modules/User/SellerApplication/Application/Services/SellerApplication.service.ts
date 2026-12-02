@@ -45,6 +45,7 @@ const TERMINAL = [
   SellerApplicationStatus.COMPLETED,
   SellerApplicationStatus.DECLINED,
   SellerApplicationStatus.EXPIRED,
+  SellerApplicationStatus.CANCELLED_BY_APPLICANT,
 ];
 const OTP_TTL = 300;
 function sanitizeDecisionReason(value: string): string {
@@ -148,10 +149,10 @@ export class SellerApplicationService {
     await this.model.init();
     await this.model.collection.createIndex(
       { applicantUserId: 1 },
-      { unique: true, name: 'uniq_seller_application_per_applicant' },
+      { unique: true, name: 'uniq_seller_application_per_applicant', partialFilterExpression: { isCurrent: true } },
     );
 
-    let app = await this.model.findOne({ applicantUserId: userId }).sort({ createdAt: -1 });
+    let app = await this.model.findOne({ applicantUserId: userId, isCurrent: true }).sort({ createdAt: -1 });
 
     if (app) {
       const editableStatuses = [
@@ -168,6 +169,7 @@ export class SellerApplicationService {
     } else {
       app = new this.model({
         applicantUserId: userId,
+        isCurrent: true,
         status: SellerApplicationStatus.DRAFT,
         profile: {},
         documentRefs: [],
@@ -772,6 +774,25 @@ export class SellerApplicationService {
   }
 
   async submit(userId: string, applicationId: string, requestId: string, code: string) {
+    const lockKey = 'seller-application:mutation:' + applicationId;
+    const lockToken = randomUUID();
+    const acquired = await this.redis.set(lockKey, lockToken, 'EX', 120, 'NX');
+    if (acquired !== 'OK') {
+      throw new ConflictException('Another application operation is in progress. Please retry shortly.');
+    }
+    try {
+      return await this.performSubmit(userId, applicationId, requestId, code);
+    } finally {
+      await this.redis.eval(
+        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+        1,
+        lockKey,
+        lockToken,
+      );
+    }
+  }
+
+  private async performSubmit(userId: string, applicationId: string, requestId: string, code: string) {
     const app = await this.getOwned(applicationId, userId);
     if (
       ![
@@ -927,6 +948,7 @@ export class SellerApplicationService {
         {
           $set: {
             status: SellerApplicationStatus.CANCELLED_BY_APPLICANT,
+            isCurrent: false,
             cancelledAt: now,
             profile: {},
             businessType: null,

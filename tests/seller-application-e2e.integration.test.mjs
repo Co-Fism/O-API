@@ -31,6 +31,9 @@ let lifecycleAuditService;
 let redis;
 let clamavServer;
 let clamavMode = 'clean';
+let smtpServer;
+let smtpMode = 'accept';
+const smtpAcceptedMessages = [];
 let mongoProxyServer;
 let mongoProxyAvailable = true;
 const mongoProxySockets = new Set();
@@ -133,6 +136,77 @@ async function waitForMongoRecovery(timeoutMs = 15000) {
     }
   }
   throw lastError ?? new Error('MongoDB did not recover through the E2E proxy.');
+}
+
+async function startSmtpStub() {
+  smtpServer = createTcpServer(socket => {
+    let buffer = '';
+    let dataMode = false;
+    let authStep = '';
+    let message = '';
+    socket.write('220 e2e-smtp.local ESMTP ready\\r\\n');
+
+    socket.on('data', chunk => {
+      buffer += chunk.toString('utf8');
+      while (true) {
+        if (dataMode) {
+          const terminator = buffer.indexOf('\\r\\n.\\r\\n');
+          if (terminator < 0) return;
+          message += buffer.slice(0, terminator);
+          buffer = buffer.slice(terminator + 5);
+          dataMode = false;
+          if (smtpMode === 'reject') {
+            socket.write('451 4.3.0 injected temporary SMTP outage\\r\\n');
+          } else {
+            smtpAcceptedMessages.push(message);
+            socket.write('250 2.0.0 message accepted\\r\\n');
+          }
+          message = '';
+          continue;
+        }
+
+        const lineEnd = buffer.indexOf('\\r\\n');
+        if (lineEnd < 0) return;
+        const line = buffer.slice(0, lineEnd);
+        buffer = buffer.slice(lineEnd + 2);
+
+        if (line.startsWith('EHLO') || line.startsWith('HELO')) {
+          socket.write('250-e2e-smtp.local\\r\\n250-AUTH PLAIN LOGIN\\r\\n250 SIZE 10485760\\r\\n');
+        } else if (line.startsWith('AUTH PLAIN')) {
+          socket.write('235 2.7.0 authenticated\\r\\n');
+        } else if (line === 'AUTH LOGIN') {
+          authStep = 'username';
+          socket.write('334 VXNlcm5hbWU6\\r\\n');
+        } else if (authStep === 'username') {
+          authStep = 'password';
+          socket.write('334 UGFzc3dvcmQ6\\r\\n');
+        } else if (authStep === 'password') {
+          authStep = '';
+          socket.write('235 2.7.0 authenticated\\r\\n');
+        } else if (line.startsWith('MAIL FROM:') || line.startsWith('RCPT TO:')) {
+          socket.write('250 2.1.0 accepted\\r\\n');
+        } else if (line === 'DATA') {
+          dataMode = true;
+          socket.write('354 End data with <CR><LF>.<CR><LF>\\r\\n');
+        } else if (line === 'RSET' || line === 'NOOP') {
+          socket.write('250 2.0.0 ok\\r\\n');
+        } else if (line === 'QUIT') {
+          socket.write('221 2.0.0 bye\\r\\n');
+          socket.end();
+        } else {
+          socket.write('250 2.0.0 ok\\r\\n');
+        }
+      }
+    });
+  });
+
+  await new Promise((resolve, reject) => {
+    smtpServer.once('error', reject);
+    smtpServer.listen(0, '127.0.0.1', resolve);
+  });
+  const address = smtpServer.address();
+  if (!address || typeof address === 'string') throw new Error('SMTP stub failed to bind.');
+  return address.port;
 }
 
 async function startClamAvStub() {
@@ -240,7 +314,16 @@ async function setup() {
   process.env.PRIVATE_SELLER_DOCUMENT_KEY = privateKey;
   privateRoot = await mkdtemp(path.join(tmpdir(), 'seller-application-e2e-'));
   process.env.PRIVATE_SELLER_DOCUMENT_DIR = privateRoot;
-  process.env.NOTIFICATION_PROVIDER = 'mock';
+  const smtpPort = await startSmtpStub();
+  process.env.NOTIFICATION_PROVIDER = 'smtp';
+  process.env.SMTP_HOST = '127.0.0.1';
+  process.env.SMTP_PORT = String(smtpPort);
+  process.env.SMTP_SECURE = 'false';
+  process.env.SMTP_REQUIRE_TLS = 'false';
+  process.env.SMTP_USER = 'e2e-user';
+  process.env.SMTP_PASS = 'e2e-password';
+  process.env.SMTP_FROM_EMAIL = 'no-reply@example.test';
+  process.env.SMTP_FROM_NAME = 'Seller Application E2E';
   process.env.THROTTLE_DISABLE_FOR_LOADTEST = 'false';
   const redisAddress = new URL(redisUrl);
   process.env.REDIS_HOST = redisAddress.hostname;
@@ -345,6 +428,7 @@ async function cleanup() {
   // RedisModule owns a raw ioredis client and does not register a shutdown hook.
   if (redis) await redis.quit().catch(() => undefined);
   if (clamavServer) await new Promise(resolve => clamavServer.close(resolve));
+  if (smtpServer) await new Promise(resolve => smtpServer.close(resolve));
   setMongoProxyAvailable(false);
   if (mongoProxyServer) await new Promise(resolve => mongoProxyServer.close(resolve));
   if (privateRoot) await rm(privateRoot, { recursive: true, force: true });
@@ -645,8 +729,7 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
 
   clamavMode = 'clean';
   const otpKeysBeforeFailure = (await redis.keys('seller-application:otp:*')).sort();
-  const originalProviderSendEmail = notificationProvider.sendEmail;
-  notificationProvider.sendEmail = async () => { throw new Error('injected notification provider outage'); };
+  smtpMode = 'reject';
   try {
     const failedNotification = await request('/users/me/seller-applications/' + applicationId + '/contact-otp', {
       method: 'POST',
@@ -654,9 +737,9 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ channel: 'EMAIL' }),
     });
-    assert.equal(failedNotification.status, 503, 'strict OTP notification failure must be surfaced as dependency unavailability, not reported as sent');
+    assert.equal(failedNotification.status, 503, 'real SMTP adapter failure must be surfaced as dependency unavailability, not reported as sent');
   } finally {
-    notificationProvider.sendEmail = wrappedSendEmail ?? originalProviderSendEmail;
+    smtpMode = 'accept';
   }
   const otpKeysAfterFailure = (await redis.keys('seller-application:otp:*')).sort();
   assert.deepEqual(otpKeysAfterFailure, otpKeysBeforeFailure, 'failed notification must invalidate its Redis OTP challenge');
@@ -671,7 +754,8 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   const otpResult = await otpRequest.json();
   contactOtpRequestId = otpResult.requestId;
   contactOtpCode = capturedOtpCodes.at(-1);
-  assert.match(contactOtpCode ?? '', /^\d{6}$/, 'test notification adapter must capture the generated OTP');
+  assert.match(contactOtpCode ?? '', /^\d{6}$/, 'test SMTP adapter must capture the generated OTP');
+  assert.ok(smtpAcceptedMessages.some(message => message.includes(contactOtpCode)), 'successful OTP must be accepted by the SMTP server');
   const challenge = await redis.hgetall('seller-application:otp:' + otpResult.requestId);
   assert.equal(challenge.userId, applicantId);
   assert.equal(challenge.applicationId, applicationId);

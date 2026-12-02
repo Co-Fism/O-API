@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { INotificationProvider } from '../../Domain/Interfaces/INotificationProvider.js';
 import { NotificationChannel } from '../../Domain/Enums/NotificationChannel.enum.js';
 import { StructuredLogService } from '../../../../Shared/Monitoring/StructuredLog.service.js';

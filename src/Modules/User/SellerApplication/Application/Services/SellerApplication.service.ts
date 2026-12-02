@@ -1930,6 +1930,7 @@ export class SellerApplicationService {
                 at: recoveredAt,
               },
             },
+            $inc: { __v: 1 },
           },
         );
 
@@ -1964,6 +1965,7 @@ export class SellerApplicationService {
                     at: now,
                   },
                 },
+                $inc: { __v: 1 },
               },
             );
           } else {
@@ -1982,6 +1984,7 @@ export class SellerApplicationService {
                     at: now,
                   },
                 },
+                $inc: { __v: 1 },
               },
             );
           }
@@ -2017,6 +2020,7 @@ export class SellerApplicationService {
               at: now,
             },
           },
+          $inc: { __v: 1 },
         },
       );
       app = await this.model.findById(app.id);

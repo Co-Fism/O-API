@@ -113,7 +113,7 @@ async function createUser(role, label, adminLevel) {
   const id = new mongoose.Types.ObjectId();
   const user = await userModel.create({
     _id: id,
-    fullName: 'E2E ' + label,
+    fullName: 'Test ' + label,
     username: 'e2e_' + label.toLowerCase() + '_' + id.toString().slice(-6),
     email: id.toString() + '@example.test',
     role,

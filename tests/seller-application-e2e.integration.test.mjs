@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { createServer as createTcpServer } from 'node:net';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import mongoose from 'mongoose';
@@ -498,6 +498,14 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
 
   const storedFiles = await readdir(privateRoot);
   assert.ok(storedFiles.some(name => name.endsWith('.enc')), 'document must be stored encrypted outside public assets');
+  const encryptedFile = storedFiles.find(name => name.endsWith('.enc'));
+  assert.ok(encryptedFile);
+  const [privateRootStat, encryptedFileStat] = await Promise.all([
+    stat(privateRoot),
+    stat(path.join(privateRoot, encryptedFile)),
+  ]);
+  assert.equal(privateRootStat.mode & 0o777, 0o700, 'private storage directory must have owner-only permissions');
+  assert.equal(encryptedFileStat.mode & 0o777, 0o600, 'encrypted document must have owner-only permissions');
   const publicProbe = await request('/' + encodeURIComponent(storedFiles[0]));
   assert.equal(publicProbe.status, 404, 'private encrypted blobs must not be exposed through the public static root');
 

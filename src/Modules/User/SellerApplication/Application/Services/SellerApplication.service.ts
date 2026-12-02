@@ -1422,6 +1422,7 @@ export class SellerApplicationService {
       throw new BadRequestException('Invalid performance report date range.');
     }
     const rows = await this.model.aggregate([
+      { $match: { audit: { $elemMatch: { at: { $gte: start, $lte: end } } } } },
       { $unwind: '$audit' },
       { $match: { 'audit.at': { $gte: start, $lte: end }, 'audit.actorId': { $type: 'string' } } },
       { $group: {

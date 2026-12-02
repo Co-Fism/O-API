@@ -33,6 +33,7 @@ import { GetUser } from '../../../../../Shared/Decorators/GetUser.decorator.js';
 import { Roles } from '../../../../../Shared/Decorators/Roles.decorator.js';
 import { UserRole } from '../../../Domain/Enums/Role.enum.js';
 import { SellerApplicationService } from '../Services/SellerApplication.service.js';
+import { SellerDocumentUploadAdmissionGuard } from '../Guards/SellerDocumentUploadAdmission.guard.js';
 import { SellerDocumentKind } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
@@ -91,10 +92,13 @@ export class SellerApplicationDocumentsController {
     status: 409,
     description: 'وضعیت درخواست اجازه تغییر مدارک نمی‌دهد.',
   })
+  @UseGuards(SellerDocumentUploadAdmissionGuard)
   @UseInterceptors(
     FileInterceptor('file', {
       storage: memoryStorage(),
-      limits: { fileSize: MAX_FILE_SIZE, files: 1 },
+      // The distributed admission guard runs before this interceptor, so the
+      // aggregate in-memory multipart footprint is globally bounded.
+      limits: { fileSize: MAX_FILE_SIZE, files: 1, fields: 2, parts: 4, fieldSize: 16 * 1024, fieldNameSize: 100, headerPairs: 100 },
       fileFilter: (_request, file, callback) => {
         if (ALLOWED.has(file.mimetype)) {
           callback(null, true);

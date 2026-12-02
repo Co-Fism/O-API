@@ -7,8 +7,9 @@ import { GetUser } from '../../../../../Shared/Decorators/GetUser.decorator.js';
 import { Roles } from '../../../../../Shared/Decorators/Roles.decorator.js';
 import { UserRole } from '../../../Domain/Enums/Role.enum.js';
 import { SellerApplicationService } from '../Services/SellerApplication.service.js';
-import { SaveSellerApplicationDto, RequestSellerContactOtpDto, VerifySellerContactDto, SellerApplicationDecisionDto, CompleteSellerActivationDto } from '../Dtos/SellerApplication.dto.js';
+import { SaveSellerApplicationDto, RequestSellerContactOtpDto, VerifySellerContactDto, SellerApplicationDecisionDto, CompleteSellerActivationDto, AssignSellerApplicationReviewerDto } from '../Dtos/SellerApplication.dto.js';
 import { SellerApplicationStatus } from '../../Domain/Enums/SellerApplicationStatus.enum.js';
+import { SellerBusinessType } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
 
 @ApiTags('User / Seller Application')
 @ApiBearerAuth()
@@ -177,6 +178,72 @@ export class SellerApplicationController {
     return this.service.adminList(actorId, status, Math.max(1, page), Math.max(1, limit), search);
   }
 
+  @Get('admin/seller-applications/queue')
+  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @ApiOperation({ summary: 'صف بررسی و تخصیص درخواست‌ها', description: 'فقط مدیران HIGH_ACCESS/OWNER و DEVELOPER. صف شامل درخواست‌های PENDING_REVIEW و IN_REVIEW است و امکان فیلتر مسئول، بدون مسئول، وضعیت تأخیر، نوع کسب‌وکار، بازه ارسال و جست‌وجو دارد.' })
+  @ApiQuery({ name: 'status', required: false, enum: [SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW] })
+  @ApiQuery({ name: 'reviewerId', required: false })
+  @ApiQuery({ name: 'unassigned', required: false, type: Boolean })
+  @ApiQuery({ name: 'overdue', required: false, type: Boolean })
+  @ApiQuery({ name: 'businessType', required: false, enum: SellerBusinessType })
+  @ApiQuery({ name: 'from', required: false, description: 'ISO date for submittedAt lower bound' })
+  @ApiQuery({ name: 'to', required: false, description: 'ISO date for submittedAt upper bound' })
+  @ApiQuery({ name: 'q', required: false })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  reviewQueue(
+    @GetUser('sub') actorId: string,
+    @Query('status') status?: SellerApplicationStatus,
+    @Query('reviewerId') reviewerId?: string,
+    @Query('unassigned') unassigned?: string,
+    @Query('overdue') overdue?: string,
+    @Query('businessType') businessType?: SellerBusinessType,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('q') q?: string,
+    @Query('page', new ParseIntPipe({ optional: true })) page = 1,
+    @Query('limit', new ParseIntPipe({ optional: true })) limit = 25,
+  ) {
+    return this.service.reviewQueue(actorId, {
+      status, reviewerId, unassigned: unassigned === 'true', overdue: overdue === 'true',
+      businessType, from, to, q, page, limit,
+    });
+  }
+
+  @Get('admin/seller-applications/reviewer-performance')
+  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @ApiOperation({ summary: 'گزارش عملکرد بررسی‌کنندگان', description: 'تعداد تخصیص‌ها، بررسی‌های نهایی، تأیید، رد، درخواست اصلاح و میانگین زمان بررسی را در بازه زمانی برمی‌گرداند.' })
+  @ApiQuery({ name: 'from', required: false, description: 'ISO date; default is 30 days ago' })
+  @ApiQuery({ name: 'to', required: false, description: 'ISO date; default is now' })
+  reviewerPerformance(@GetUser('sub') actorId: string, @Query('from') from?: string, @Query('to') to?: string) {
+    return this.service.reviewerPerformance(actorId, from, to);
+  }
+
+  @Get('admin/seller-applications/alerts')
+  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @ApiOperation({ summary: 'هشدار درخواست‌های معطل‌مانده', description: 'آستانه پیش‌فرض: ۲۴ ساعت در صف بررسی، ۴۸ ساعت در حال بررسی و ۷۲ ساعت منتظر اصلاح متقاضی. آستانه‌ها برحسب ساعت قابل تنظیم‌اند.' })
+  @ApiQuery({ name: 'pendingHours', required: false, type: Number })
+  @ApiQuery({ name: 'inReviewHours', required: false, type: Number })
+  @ApiQuery({ name: 'changesRequestedHours', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  reviewAlerts(
+    @GetUser('sub') actorId: string,
+    @Query('pendingHours', new ParseIntPipe({ optional: true })) pendingHours = 24,
+    @Query('inReviewHours', new ParseIntPipe({ optional: true })) inReviewHours = 48,
+    @Query('changesRequestedHours', new ParseIntPipe({ optional: true })) changesRequestedHours = 72,
+    @Query('limit', new ParseIntPipe({ optional: true })) limit = 100,
+  ) {
+    return this.service.reviewAlerts(actorId, pendingHours, inReviewHours, changesRequestedHours, limit);
+  }
+
+  @Post('admin/seller-applications/:applicationId/assign')
+  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @ApiOperation({ summary: 'تخصیص یا واگذاری مجدد Reviewer', description: 'فقط به ADMIN سطح HIGH_ACCESS/OWNER یا DEVELOPER تخصیص داده می‌شود. تصاحب یا واگذاری مجدد درخواست در حال بررسی توسط DEVELOPER کنترل می‌شود.' })
+  @ApiParam({ name: 'applicationId' })
+  assignReviewer(@GetUser('sub') actorId: string, @Param('applicationId') id: string, @Body() dto: AssignSellerApplicationReviewerDto) {
+    return this.service.assignReview(actorId, id, dto.reviewerId);
+  }
+
   @Get('admin/seller-applications/:applicationId')
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
   @ApiOperation({ summary: 'جزئیات مدیریتی درخواست', description: 'اطلاعات درخواست به‌همراه audit trail مدیریتی را نمایش می‌دهد. DRAFT برای ADMIN مخفی است و فقط DEVELOPER به آن دسترسی دارد. محتوای فایل خصوصی از endpoint دانلود مجزا دریافت می‌شود.' })
@@ -184,6 +251,15 @@ export class SellerApplicationController {
   @ApiResponse({ status: 200, description: 'جزئیات مدیریتی و audit trail.' })
   adminDetail(@GetUser('sub') actorId: string, @Param('applicationId') id: string) {
     return this.service.adminDetail(actorId, id);
+  }
+
+  @Get('admin/seller-applications/:applicationId/history')
+  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @ApiOperation({ summary: 'تاریخچه کامل رویدادها و دسترسی‌های حساس', description: 'تاریخچه تغییر وضعیت، تخصیص و تصمیم‌ها را همراه با ثبت مشاهده/دانلود اطلاعات حساس نمایش می‌دهد. اطلاعات هویتی و محتوای مدارک در رویدادها بازگردانده نمی‌شود.' })
+  @ApiParam({ name: 'applicationId' })
+  @ApiQuery({ name: 'limit', required: false, type: Number, description: 'حداکثر ۵۰۰ رویداد از هر منبع' })
+  applicationHistory(@GetUser('sub') actorId: string, @Param('applicationId') id: string, @Query('limit', new ParseIntPipe({ optional: true })) limit = 200) {
+    return this.service.adminHistory(actorId, id, limit);
   }
 
   @Post('admin/seller-applications/:applicationId/review')

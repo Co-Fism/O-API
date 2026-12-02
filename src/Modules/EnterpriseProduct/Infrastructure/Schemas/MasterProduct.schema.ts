@@ -35,6 +35,8 @@ class MasterProductSchema {
     manufacturerPartNumber!: string | null;
     @Prop({ type: [MasterProductIdentifierSchemaFactory], default: [] })
     identifiers!: MasterProductIdentifierSchema[];
+    @Prop({ type: [{ type: String, lowercase: true, trim: true }], default: [], index: true })
+    tagIds!: string[];
     @Prop({ type: Date, default: null })
     expiresAt!: Date | null;
     @Prop({ type: String, enum: MasterProductStatus, default: MasterProductStatus.ACTIVE, index: true })

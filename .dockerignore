@@ -4,3 +4,7 @@ dist
 .env
 *.log
 public/uploads
+# Never bake private seller documents or encryption material into images
+private-data
+private
+seller-documents

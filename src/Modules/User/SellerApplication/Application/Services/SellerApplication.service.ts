@@ -946,15 +946,17 @@ export class SellerApplicationService {
           throw new ServiceUnavailableException('Draft documents could not be securely deleted. The draft was kept; please retry.');
         }
 
+        await this.accessAuditModel.deleteMany({ applicationId: app.id });
         const deleted = await this.model.deleteOne({
           _id: app._id,
           applicantUserId: userId,
           status: SellerApplicationStatus.DRAFT,
+          __v: app.__v,
+          retentionCleanupQueued: { $ne: true },
         });
         if (deleted.deletedCount !== 1) {
           throw new ConflictException('The draft changed while it was being deleted. Please retry.');
         }
-        await this.accessAuditModel.deleteMany({ applicationId: app.id });
         return { applicationId: app.id, status: 'DRAFT_DELETED', deleted: true, documentCleanupPending: false };
       }
 
@@ -2490,6 +2492,9 @@ export class SellerApplicationService {
       ],
     }).select({ _id: 1 }).lean();
     for (const candidate of readyForRetentionDeletion as any[]) {
+      // Remove access records first: if this fails, the application remains
+      // queued and this finalizer retries on the next scheduled pass.
+      await this.accessAuditModel.deleteMany({ applicationId: String(candidate._id) });
       const deleted = await this.model.deleteOne({
         _id: candidate._id,
         retentionCleanupQueued: true,
@@ -2500,8 +2505,10 @@ export class SellerApplicationService {
           { status: SellerApplicationStatus.REJECTED, notificationOutbox: { $elemMatch: { type: 'REAPPLY_ALLOWED', status: 'DELIVERED' } } },
         ],
       });
-      if (deleted.deletedCount) {
-        await this.accessAuditModel.deleteMany({ applicationId: String(candidate._id) });
+      if (!deleted.deletedCount) {
+        // The record may have been removed by another replica; no audit rows
+        // remain because the idempotent delete above already ran.
+        continue;
       }
     }
   }

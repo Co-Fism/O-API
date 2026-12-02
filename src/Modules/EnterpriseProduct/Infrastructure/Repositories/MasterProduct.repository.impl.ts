@@ -43,8 +43,8 @@ export class MasterProductRepository implements IMasterProductRepository {
 
         const sortField = query.sortBy === 'relevance' && query.q?.trim() ? 'relevance' : (query.sortBy === 'relevance' ? 'createdAt' : query.sortBy ?? 'createdAt');
         const sortDirection = query.sortOrder === 'asc' ? 1 : -1;
-        const sort = sortField === 'relevance'
-            ? { score: { $meta: 'textScore' as const }, _id: -1 as const }
+        const sort: Record<string, any> = sortField === 'relevance'
+            ? { score: { $meta: 'textScore' }, _id: -1 }
             : { [sortField]: sortDirection, _id: sortDirection };
         const skip = (query.page - 1) * query.limit;
         const [documents, total] = await Promise.all([

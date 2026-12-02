@@ -10,6 +10,7 @@ import { SellerApplicationController } from './SellerApplication/Application/Con
 import { SellerApplicationDocumentsController } from './SellerApplication/Application/Controllers/SellerApplicationDocuments.controller.js';
 import { PrivateSellerDocumentStorage } from './SellerApplication/Infrastructure/Storage/PrivateSellerDocumentStorage.service.js';
 import { SellerDocumentMalwareScanner } from './SellerApplication/Infrastructure/Security/SellerDocumentMalwareScanner.service.js';
+import { SELLER_DOCUMENT_MALWARE_SCANNER } from './SellerApplication/Application/Ports/SellerDocumentMalwareScanner.port.js';
 import { SellerApplicationService } from './SellerApplication/Application/Services/SellerApplication.service.js';
 import { SellerApplicationSchema, SellerApplicationSchemaFactory } from './SellerApplication/Infrastructure/Schemas/SellerApplication.schema.js';
 import { SellerDocumentAccessAuditSchema, SellerDocumentAccessAuditSchemaFactory } from './SellerApplication/Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
@@ -30,7 +31,7 @@ import { SellerDocumentAccessAuditSchema, SellerDocumentAccessAuditSchemaFactory
         UserService,
         SellerApplicationService,
         PrivateSellerDocumentStorage,
-        SellerDocumentMalwareScanner,
+        { provide: SELLER_DOCUMENT_MALWARE_SCANNER, useClass: SellerDocumentMalwareScanner },
         {
             provide: 'IUserRepository',
             useClass: UserRepositoryImpl,

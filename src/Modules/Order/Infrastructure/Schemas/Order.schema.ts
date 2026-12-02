@@ -34,7 +34,7 @@ class OrderSchema {
     @Prop({ type: String, required: true, index: true })
     userId!: string;
 
-    @Prop({ type: [OrderItemSchema], required: true })
+    @Prop({ type: [SchemaFactory.createForClass(OrderItemSchema)], required: true })
     items!: OrderItemSchema[];
 
     @Prop({ type: Number, required: true })
@@ -43,7 +43,7 @@ class OrderSchema {
     @Prop({ type: String, required: true })
     addressId!: string;
 
-    @Prop({ type: ShippingAddressSchema, required: true })
+    @Prop({ type: SchemaFactory.createForClass(ShippingAddressSchema), required: true })
     shippingAddress!: ShippingAddressSchema;
 
     @Prop({ type: String, enum: OrderStatus, default: OrderStatus.PENDING })

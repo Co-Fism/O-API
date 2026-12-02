@@ -38,10 +38,10 @@ class NotificationService {
         try {
             await this.provider.sendEmail(to, subject, body);
             this.logger.log(`[${NotificationChannel.EMAIL}] Security message delivered to provider.`);
-        } catch (error) {
-            void this.structuredLogs.record('external', 'error', 'notification.email.security_delivery_failed', { channel: 'email' }, 'Security email delivery failed');
+        } catch {
+            void this.structuredLogs.record('external', 'error', 'notification.email.security_delivery_failed', { channel: 'email' }, 'Security email delivery failed').catch(() => undefined);
             this.logger.error(`[${NotificationChannel.EMAIL}] Security message delivery failed.`);
-            throw error;
+            throw new ServiceUnavailableException('Notification provider is temporarily unavailable.');
         }
     }
 
@@ -49,10 +49,10 @@ class NotificationService {
         try {
             await this.provider.sendSms(to, message);
             this.logger.log(`[${NotificationChannel.SMS}] Security message delivered to provider.`);
-        } catch (error) {
-            void this.structuredLogs.record('external', 'error', 'notification.sms.security_delivery_failed', { channel: 'sms' }, 'Security SMS delivery failed');
+        } catch {
+            void this.structuredLogs.record('external', 'error', 'notification.sms.security_delivery_failed', { channel: 'sms' }, 'Security SMS delivery failed').catch(() => undefined);
             this.logger.error(`[${NotificationChannel.SMS}] Security message delivery failed.`);
-            throw error;
+            throw new ServiceUnavailableException('Notification provider is temporarily unavailable.');
         }
     }
 }

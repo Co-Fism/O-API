@@ -888,7 +888,7 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
     { token: applicantToken },
   );
   assert.equal(applicantImageDownload.status, 200);
-  assert.match(applicantImageDownload.headers.get('content-type') ?? '', /image\\/jpeg/i);
+  assert.match(applicantImageDownload.headers.get('content-type') ?? '', /image\/jpeg/i);
   assert.equal(applicantImageDownload.headers.get('x-content-type-options'), 'nosniff');
   assert.match(applicantImageDownload.headers.get('cache-control') ?? '', /no-store/i);
 

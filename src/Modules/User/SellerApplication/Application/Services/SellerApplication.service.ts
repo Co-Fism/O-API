@@ -740,23 +740,45 @@ export class SellerApplicationService {
 
   async assignReview(actorId: string, applicationId: string) {
     await this.assertReviewer(actorId);
+
     const app = await this.model.findById(applicationId);
-    if (
-      !app
-    ) {
+    if (!app) {
       throw new NotFoundException('Seller application not found.');
     }
-    if (
-      ![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)
-    ) {
-      throw new ConflictException('Application must be resubmitted before review can begin.');
+
+    const aggregate = this.toDomain(app);
+    aggregate.beginReview(actorId);
+
+    const now = new Date();
+    const updated = await this.model.findOneAndUpdate(
+      {
+        _id: applicationId,
+        status: SellerApplicationStatus.PENDING_REVIEW,
+      },
+      {
+        $set: {
+          status: SellerApplicationStatus.IN_REVIEW,
+          reviewOwnerId: actorId,
+        },
+        $push: {
+          audit: {
+            action: 'REVIEW_STARTED',
+            actorId,
+            details: {},
+            at: now,
+          },
+        },
+      },
+      { new: true },
+    );
+
+    if (!updated) {
+      throw new ConflictException(
+        'This application has already been assigned or is no longer waiting for review.',
+      );
     }
-    const aggregate = this.toDomain(app); aggregate.beginReview(actorId);
-    app.status = aggregate.getStatus();
-    app.reviewOwnerId = actorId;
-    this.audit(app, 'REVIEW_STARTED', actorId);
-    await app.save();
-    return { ...this.publicView(app), audit: app.audit };
+
+    return { ...this.publicView(updated), audit: updated.audit };
   }
 
   async requestChanges(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {

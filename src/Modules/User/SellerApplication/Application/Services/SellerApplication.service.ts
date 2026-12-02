@@ -819,7 +819,8 @@ export class SellerApplicationService {
     } catch {
       await this.redis.del(key).catch(() => undefined);
       throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
-    }    try {
+    }
+    try {
       if (selectedChannel === 'EMAIL') {
         await this.notifications.sendEmailStrict(
           target,
@@ -906,7 +907,12 @@ export class SellerApplicationService {
   async submit(userId: string, applicationId: string, requestId: string, code: string) {
     const lockKey = 'seller-application:mutation:' + applicationId;
     const lockToken = randomUUID();
-    const acquired = await this.redis.set(lockKey, lockToken, 'EX', 120, 'NX');
+    let acquired: string | null;
+    try {
+      acquired = await this.redis.set(lockKey, lockToken, 'EX', 120, 'NX');
+    } catch {
+      throw new ServiceUnavailableException('Application mutation service is temporarily unavailable.');
+    }
     if (acquired !== 'OK') {
       throw new ConflictException('Another application operation is in progress. Please retry shortly.');
     }
@@ -918,7 +924,7 @@ export class SellerApplicationService {
         1,
         lockKey,
         lockToken,
-      );
+      ).catch(() => undefined);
     }
   }
 

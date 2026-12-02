@@ -5,7 +5,14 @@ import { EventEmitter } from 'node:events';
 import { ServiceUnavailableException } from '@nestjs/common';
 import { UploadAdmissionGuard } from '../src/Shared/Guards/UploadAdmission.guard.ts';
 
-function contextFor(response, request = { destroyed: false, destroy() { this.destroyed = true; } }) {
+function createRequest() {
+  const request = new EventEmitter();
+  request.destroyed = false;
+  request.destroy = () => { request.destroyed = true; };
+  return request;
+}
+
+function contextFor(response, request = createRequest()) {
   return { switchToHttp: () => ({ getResponse: () => response, getRequest: () => request }) };
 }
 
@@ -57,7 +64,7 @@ test('lost upload admission lease terminates the response instead of continuing 
       return { assertActive() {}, async release() {} };
     },
   });
-  const request = { destroyed: false, destroy() { this.destroyed = true; } };
+  const request = createRequest();
   await guard.canActivate(contextFor(response, request));
   onLost();
   assert.equal(response.statusCode, 503);

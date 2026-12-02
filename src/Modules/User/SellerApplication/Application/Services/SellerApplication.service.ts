@@ -319,6 +319,11 @@ export class SellerApplicationService {
     if (isImageUpload && !duplicate && imageCount >= 5) {
       throw new ConflictException('A maximum of 5 images is allowed per seller application.');
     }
+    const isPdfUpload = normalized.mimeType === 'application/pdf';
+    const pdfCount = app.documentRefs.filter((item: any) => item.mimeType === 'application/pdf').length;
+    if (isPdfUpload && pdfCount >= 2) {
+      throw new ConflictException('A maximum of 2 PDF files is allowed per seller application.');
+    }
 
     const stored = await this.documentStorage.put(normalized.buffer);
     const document = {

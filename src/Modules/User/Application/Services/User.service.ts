@@ -342,6 +342,30 @@ class UserService {
     }
 
     // admin
+    async validateSellerActivationCredentials(targetUserId: string, username: string, password: string): Promise<void> {
+        const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
+        if (!targetUser) throw new UserNotFoundException(targetUserId);
+        if (![UserRole.USER, UserRole.CUSTOMER].includes(targetUser.getRole().getValue())) {
+            throw new BadRequestException('Only USER or CUSTOMER accounts can complete seller activation.');
+        }
+        const hasUsername = targetUser.getUsername() !== null;
+        const hasPassword = targetUser.getPassword() !== null;
+        if (hasUsername !== hasPassword) {
+            throw new BadRequestException('Target account has incomplete credentials and must be reviewed.');
+        }
+        if (hasUsername && hasPassword) {
+            throw new BadRequestException('Target account already has credentials.');
+        }
+        const usernameValue = Username.create(username);
+        if (!usernameValue) throw new BadRequestException('Username is required.');
+        if (await this.userRepository.existsByUsername(usernameValue)) {
+            throw InvalidUsernameException.ex(UsernameErrorReason.EXISTS, username);
+        }
+        // Run the same domain password validation before consuming the OTP.
+        const { Password } = await import('../../Domain/ValueObjects/Password.vo.js');
+        await Password.create(password);
+    }
+
     async promoteUser(adminId: string, targetUserId: string, dto: PromoteUserDto): Promise<UserResponseDto> {
         const admin = await this.userRepository.findById(UserId.createFromPlain(adminId));
         const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));

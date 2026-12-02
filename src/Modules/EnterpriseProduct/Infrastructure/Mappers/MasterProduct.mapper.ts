@@ -15,6 +15,7 @@ class MasterProductMapper {
             model: doc.model ?? null,
             series: doc.series ?? null,
             manufacturerPartNumber: doc.manufacturerPartNumber ?? null,
+            tagIds: doc.tagIds ?? [],
             identifiers: (doc.identifiers ?? []).map((item) => ({
                 type: item.type as MasterProductIdentifierType,
                 value: item.value,
@@ -40,6 +41,7 @@ class MasterProductMapper {
             series: product.getSeries(),
             manufacturerPartNumber: product.getManufacturerPartNumber(),
             identifiers: product.getIdentifiers().map((identifier) => identifier.toPrimitives()),
+            tagIds: product.getTagIds(),
             expiresAt: product.getExpiresAt(),
             status: product.getStatus(),
             createdByActorId: creator.actorId,

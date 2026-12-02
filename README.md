@@ -90,6 +90,27 @@ The staged network load workflow is manually triggered and requires explicit sta
 
 ---
 
+
+## Seller Application Verification Engine
+
+Seller onboarding supports four business profiles: `INDIVIDUAL`, `SOLE_PROPRIETOR`, `REGISTERED_COMPANY`, and `OTHER_LEGAL_ENTITY`. Each profile is validated before submission and has a distinct required-document policy:
+
+| Business type | Required documents |
+|---|---|
+| Individual | Identity front and back |
+| Sole proprietor / trade | Identity front and back, business license |
+| Registered company | Representative identity, company registration, official gazette, representative authority |
+| Other legal entity | Representative identity, legal establishment document, representative authority |
+
+Document uploads must include a `documentKind` multipart field. Images and PDFs remain subject to the existing per-application upload limits. The backend normalizes images, verifies file signatures, and sends the normalized bytes to ClamAV before writing them to private encrypted storage. Uploads fail closed when ClamAV is unavailable or returns an indeterminate result. Clean documents enter `PENDING_REVIEW`; each document can independently become `APPROVED` or `REJECTED` without automatically rejecting the whole application.
+
+The API includes:
+- `GET /users/me/seller-applications/:applicationId/verification` — required document list and each document's scan/review state.
+- `POST /users/admin/seller-applications/:applicationId/documents/:documentId/review` — independent document decision; a rejection requires a reason.
+- Existing applicant and reviewer download endpoints — sensitive successful downloads are recorded in a bounded access audit.
+
+Docker Compose includes a persistent ClamAV service. Configure `CLAMAV_HOST=clamav` and `CLAMAV_PORT=3310` in the API environment. The first ClamAV startup may take time while virus definitions are initialized; uploads are intentionally unavailable until the scanner responds cleanly. Keep the private document encryption key stable and back it up separately.
+
 ## Architecture Overview
 
 The project is organized into three main layers:

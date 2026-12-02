@@ -30,9 +30,11 @@ export class SellerApplicationLifecycleAuditMiddleware implements NestMiddleware
       const elapsed = Number((process.hrtime.bigint() - startedAt) / 1_000_000n);
       const statusCode = aborted ? 499 : response.statusCode;
       const outcome = statusCode >= 500 || aborted ? 'ERROR' : statusCode >= 400 ? 'REJECTED' : 'SUCCESS';
+      // Never persist raw unmatched URL segments: they may contain attacker-controlled
+      // identifiers, PII, or arbitrary payload fragments.
       const routePath = typeof request.route?.path === 'string'
         ? request.route.path
-        : request.path.split('/').filter(Boolean).slice(0, 6).join('/');
+        : 'unmatched';
       const route = (routePath.startsWith('/') ? routePath : '/' + routePath).slice(0, 240);
       const method = request.method.toUpperCase();
       const actorId = request.user?.sub ?? request.user?.id ?? null;

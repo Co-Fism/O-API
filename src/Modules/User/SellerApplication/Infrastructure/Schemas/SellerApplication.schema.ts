@@ -55,7 +55,8 @@ export class SellerApplicationSchema {
   @Prop({ type: Date, default: null }) activatedAt?: Date | null;
   @Prop({ type: Date, default: null }) submittedAt?: Date | null;
   @Prop({ type: Number, default: 1 }) revision!: number;
-  @Prop({ type: [Object], default: [] }) audit!: Array<Record<string, unknown>>;\n  @Prop({ type: [Object], default: [] }) notificationOutbox!: SellerApplicationNotificationOutboxItem[];
+  @Prop({ type: [Object], default: [] }) audit!: Array<Record<string, unknown>>;
+  @Prop({ type: [Object], default: [] }) notificationOutbox!: SellerApplicationNotificationOutboxItem[];
   @Prop({ type: [Object], default: [] }) documentCleanupOutbox!: SellerApplicationDocumentCleanupItem[];
   createdAt!: Date;
   updatedAt!: Date;

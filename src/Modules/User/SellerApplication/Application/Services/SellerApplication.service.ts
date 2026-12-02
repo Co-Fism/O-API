@@ -493,16 +493,18 @@ export class SellerApplicationService {
     const missingDocuments = required.filter(kind => !documents.some(doc =>
       doc.documentKind === kind && doc.reviewStatus !== SellerDocumentReviewStatus.SCAN_FAILED && doc.reviewStatus !== SellerDocumentReviewStatus.REJECTED,
     ));
-    const unapprovedDocuments = required.filter(kind => !documents.some(doc =>
+    const missingApprovedKinds = required.filter(kind => !documents.some(doc =>
       doc.documentKind === kind && doc.reviewStatus === SellerDocumentReviewStatus.APPROVED,
     ));
+    const unapprovedDocumentIds = documents.filter(doc => doc.reviewStatus !== SellerDocumentReviewStatus.APPROVED).map(doc => doc.id);
     return {
       businessType: app.profile?.businessType ?? null,
       requiredDocuments: required,
       missingDocuments,
       unapprovedDocuments,
       readyForSubmission: required.length > 0 && missingDocuments.length === 0,
-      readyForApplicationApproval: required.length > 0 && unapprovedDocuments.length === 0,
+      readyForApplicationApproval: required.length > 0 && missingApprovedKinds.length === 0 && unapprovedDocumentIds.length === 0,
+      unapprovedDocumentIds,
       documents,
     };
   }
@@ -713,6 +715,11 @@ export class SellerApplicationService {
       requiredDocuments = requiredSellerDocuments(app.profile);
     } catch (error) {
       throw new BadRequestException(error instanceof Error ? error.message : 'Application profile is incomplete.');
+    }
+    const allowedDocumentKinds = new Set(documentKindsForBusinessType(app.profile.businessType as SellerBusinessType));
+    const incompatibleDocuments = (app.documentRefs ?? []).filter((doc: any) => !allowedDocumentKinds.has(doc.documentKind));
+    if (incompatibleDocuments.length) {
+      throw new BadRequestException({ message: 'Remove documents that do not match the selected business type.', documentIds: incompatibleDocuments.map((doc: any) => doc.id) });
     }
     const cleanDocuments = (app.documentRefs ?? []).filter((doc: any) =>
       doc.scannedAt && [SellerDocumentReviewStatus.PENDING_REVIEW, SellerDocumentReviewStatus.APPROVED].includes(doc.reviewStatus),
@@ -1062,7 +1069,8 @@ export class SellerApplicationService {
     try { requiredKinds = requiredSellerDocuments(app.profile); }
     catch { throw new ConflictException('Application profile is no longer valid for approval.'); }
     const notApproved = requiredKinds.filter(kind => !app.documentRefs.some((doc: any) => doc.documentKind === kind && doc.reviewStatus === SellerDocumentReviewStatus.APPROVED));
-    if (notApproved.length) throw new ConflictException({ message: 'All required documents must be approved before application approval.', pendingOrRejectedDocuments: notApproved });
+    const unapprovedDocumentIds = app.documentRefs.filter((doc: any) => doc.reviewStatus !== SellerDocumentReviewStatus.APPROVED).map((doc: any) => doc.id);
+    if (notApproved.length || unapprovedDocumentIds.length) throw new ConflictException({ message: 'Every required document must be present and every uploaded document must be approved before application approval.', missingRequiredKinds: notApproved, unapprovedDocumentIds });
     const aggregate = this.toDomain(app);
     aggregate.approve(actorId, actorType, activationExpiry, reason);
 

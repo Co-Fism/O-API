@@ -19,17 +19,26 @@ export class PrivateSellerDocumentStorage {
       path.join(process.cwd(), 'private-data', 'seller-applications'),
   );
 
-  private ensurePrivateRoot(): void {
+  private async ensurePrivateRoot(): Promise<void> {
     const publicRoot = path.resolve(process.cwd(), 'public');
     const isInsidePublicDirectory =
-      this.root === publicRoot ||
-      this.root.startsWith(publicRoot + path.sep);
-
+      this.root === publicRoot || this.root.startsWith(publicRoot + path.sep);
     if (isInsidePublicDirectory) {
       throw new InternalServerErrorException(
         'Private seller documents directory must not be inside the public directory.',
       );
     }
+    await fs.mkdir(this.root, { recursive: true, mode: 0o700 });
+    const [actualRoot, actualPublicRoot] = await Promise.all([
+      fs.realpath(this.root),
+      fs.realpath(publicRoot).catch(() => publicRoot),
+    ]);
+    if (actualRoot === actualPublicRoot || actualRoot.startsWith(actualPublicRoot + path.sep)) {
+      throw new InternalServerErrorException(
+        'Private seller documents directory resolves inside the public directory.',
+      );
+    }
+    await fs.chmod(actualRoot, 0o700);
   }
 
   private key(): Buffer {
@@ -45,7 +54,7 @@ export class PrivateSellerDocumentStorage {
   }
 
   async put(buffer: Buffer): Promise<{ storageKey: string }> {
-    this.ensurePrivateRoot();
+    await this.ensurePrivateRoot();
 
     const id = randomUUID();
     const iv = randomBytes(12);
@@ -62,14 +71,11 @@ export class PrivateSellerDocumentStorage {
     ]);
     const file = path.join(this.root, id + '.enc');
 
-    await fs.mkdir(this.root, {
-      recursive: true,
-      mode: 0o700,
-    });
     await fs.writeFile(file, payload, {
       flag: 'wx',
       mode: 0o600,
     });
+    await fs.chmod(file, 0o600);
 
     return { storageKey: id };
   }
@@ -77,7 +83,7 @@ export class PrivateSellerDocumentStorage {
   async get(storageKey: string): Promise<Buffer> {
     this.ensurePrivateRoot();
 
-    if (!/^[0-9a-f-]{36}$/i.test(storageKey)) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(storageKey)) {
       throw new NotFoundException('Document not found.');
     }
 

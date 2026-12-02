@@ -1354,9 +1354,10 @@ export class SellerApplicationService {
     const searchFilter = await this.buildApplicantSearchFilter(filters.q);
     if (searchFilter) query.$and = [...(query.$and ?? []), searchFilter];
     const [apps, total] = await Promise.all([
-      this.model.find(query).select({ applicantUserId: 1, status: 1, businessType: 1, profile: 1, submittedAt: 1, statusChangedAt: 1, lastActivityAt: 1, reviewOwnerId: 1, reviewAssignedAt: 1, reviewStartedAt: 1, createdAt: 1 }).sort({ statusChangedAt: 1, submittedAt: 1 }).skip((page - 1) * limit).limit(limit).lean(),
+      this.model.find(query).select({ applicantUserId: 1, status: 1, businessType: 1, profile: 1, submittedAt: 1, statusChangedAt: 1, lastActivityAt: 1, reviewOwnerId: 1, reviewAssignedAt: 1, reviewStartedAt: 1, createdAt: 1, updatedAt: 1 }).sort({ statusChangedAt: 1, submittedAt: 1 }).skip((page - 1) * limit).limit(limit).lean(),
       this.model.countDocuments(query),
     ]);
+    await this.accessAuditModel.insertMany(apps.map((app: any) => ({ applicationId: String(app._id), actorId, operation: SellerDocumentAccessOperation.ADMIN_APPLICATION_LIST, outcome: SellerDocumentAccessOutcome.SUCCESS, occurredAt: new Date() })));
     const now = Date.now();
     return {
       items: apps.map((app: any) => ({
@@ -1437,7 +1438,7 @@ export class SellerApplicationService {
       ],
     };
     const safeLimit = Math.min(200, Math.max(1, Number(limit) || 100));
-    const apps = await this.model.find(query).select({ status: 1, statusChangedAt: 1, submittedAt: 1, reviewOwnerId: 1, businessType: 1, profile: 1 }).sort({ statusChangedAt: 1 }).limit(safeLimit).lean();
+    const apps = await this.model.find(query).select({ status: 1, statusChangedAt: 1, submittedAt: 1, reviewOwnerId: 1, businessType: 1, profile: 1, createdAt: 1, updatedAt: 1 }).sort({ statusChangedAt: 1 }).limit(safeLimit).lean();
     return {
       thresholds: { pendingReviewHours: pendingHours, inReviewHours, changesRequestedHours },
       total: apps.length,

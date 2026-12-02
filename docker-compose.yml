@@ -31,6 +31,10 @@ services:
       - "3000:3000"
     env_file:
       - .env
+    environment:
+      # Compose service DNS name; keeps ClamAV reachable even when an older .env lacks these keys.
+      CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
+      CLAMAV_PORT: ${CLAMAV_PORT:-3310}
     depends_on:
       - mongodb
       - redis

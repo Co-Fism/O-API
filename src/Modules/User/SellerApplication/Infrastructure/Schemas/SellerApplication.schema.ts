@@ -25,7 +25,7 @@ export class SellerApplicationDocumentRef {
 
 export interface SellerApplicationNotificationOutboxItem {
   eventId: string;
-  type: 'APPROVED' | 'REJECTED' | 'REAPPLY_ALLOWED';
+  type: 'APPROVED' | 'REJECTED' | 'REAPPLY_ALLOWED' | 'EXPIRED';
   messageReason?: string;
   status: 'PENDING' | 'PROCESSING' | 'DELIVERED' | 'FAILED';
   attempts: number;
@@ -52,6 +52,8 @@ export interface SellerApplicationDocumentCleanupItem {
 export class SellerApplicationSchema {
   @Prop({ required: true }) applicantUserId!: string;
   @Prop({ type: Boolean, default: true, index: true }) isCurrent!: boolean;
+  @Prop({ type: Date, default: Date.now, index: true }) lastActivityAt!: Date;
+  @Prop({ type: Boolean, default: false, index: true }) retentionCleanupQueued!: boolean;
   @Prop({ required: true, enum: SellerApplicationStatus, default: SellerApplicationStatus.DRAFT, index: true }) status!: SellerApplicationStatus;
   @Prop({ type: Object, default: {} }) profile!: Partial<SellerApplicationProfile>;
   @Prop({ type: String, enum: SellerBusinessType, default: null, index: true }) businessType?: SellerBusinessType | null;

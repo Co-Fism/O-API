@@ -220,7 +220,7 @@ before(async () => {
   const provider = notificationService.provider;
   const originalSendEmail = provider.sendEmail.bind(provider);
   provider.sendEmail = async (to, subject, body) => {
-    const match = typeof body === 'string' ? body.match(/code is: (\\d{6})/i) : null;
+    const match = typeof body === 'string' ? body.match(/code is: (\d{6})/i) : null;
     if (match) capturedOtpCodes.push(match[1]);
     return originalSendEmail(to, subject, body);
   };
@@ -372,7 +372,7 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   const otpResult = await otpRequest.json();
   contactOtpRequestId = otpResult.requestId;
   contactOtpCode = capturedOtpCodes.at(-1);
-  assert.match(contactOtpCode ?? '', /^\\d{6}$/, 'test notification adapter must capture the generated OTP');
+  assert.match(contactOtpCode ?? '', /^\d{6}$/, 'test notification adapter must capture the generated OTP');
   const challenge = await redis.hgetall('seller-application:otp:' + otpResult.requestId);
   assert.equal(challenge.userId, applicantId);
   assert.equal(challenge.applicationId, applicationId);
@@ -438,7 +438,7 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   assert.equal(activationOtp.status, 201, await activationOtp.text());
   const activationChallenge = await activationOtp.json();
   const activationCode = capturedOtpCodes.at(-1);
-  assert.match(activationCode ?? '', /^\\d{6}$/);
+  assert.match(activationCode ?? '', /^\d{6}$/);
 
   const complete = await request('/users/me/seller-activation/complete', {
     method: 'POST',

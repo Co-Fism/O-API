@@ -344,7 +344,7 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   await setupPromise;
   assert.ok(applicationId);
   assert.equal((await redis.ping()), 'PONG');
-  assert.equal((await mongoose.connection.db.admin().ping()).ok, 1);
+  assert.equal((await mongoConnection.db.admin().ping()).ok, 1);
 
   clamavMode = 'clean';
   const cleanUpload = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT');

@@ -49,14 +49,14 @@ All endpoints require an authenticated `ADMIN` or `DEVELOPER` role. Application-
 - `categoryId`, `status`, `brand`, `model`, `series`
 - `tagIds=id1,id2` and `tagMatch=any|all`
 - `createdFrom`, `createdTo` (ISO date-time)
-- `sortBy=createdAt|updatedAt|title|brand|status`, `sortOrder=asc|desc`
+- `sortBy=createdAt|updatedAt|title|brand|status|relevance`, `sortOrder=asc|desc` (relevance requires `q`)
 - `fields=id,title,status,brand,tagIds` to shape each returned product for a frontend view
 
 The list response includes pagination metadata, applied filters and the available response-field list. Single-item reads accept the same comma-separated `fields` selector. Unknown field names are ignored and `id` is always retained.
 
 ### Tag model
 
-Tags are first-class reusable records in `master_product_tags`, not arbitrary strings embedded in a product. Each tag has a unique normalized slug, display name, description, optional hex color, group, active flag, creator and timestamps. Products store tag IDs, allowing many-to-many reuse and fast tag filtering. Inactive tags cannot be newly assigned but remain readable on existing products. A tag in use cannot be hard-deleted; deactivate it instead. Tag list and product list queries have text and compound indexes for their supported access patterns.
+Tags are first-class reusable records in `master_product_tags`, not arbitrary strings embedded in a product. Slugs support Unicode letters and numbers, including Persian names. Each tag has a unique normalized slug, display name, description, optional hex color, group, active flag, creator and timestamps. Products store tag IDs, allowing many-to-many reuse and fast tag filtering. Inactive tags cannot be newly assigned but remain readable on existing products. A tag in use cannot be hard-deleted; deactivate it instead. Tag list and product list queries have text and compound indexes for their supported access patterns.
 
 ### Index strategy
 

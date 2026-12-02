@@ -1782,8 +1782,11 @@ export class SellerApplicationService {
         _id: applicationId,
         status: SellerApplicationStatus.REJECTED,
         notificationOutbox: { $not: { $elemMatch: { type: 'REAPPLY_ALLOWED' } } },
+        retentionCleanupQueued: { $ne: true },
       },
       {
+        $inc: { __v: 1 },
+        $set: { retentionCleanupQueued: true },
         $push: {
           notificationOutbox: {
             eventId,
@@ -1814,55 +1817,10 @@ export class SellerApplicationService {
     return {
       applicationId,
       status: 'REAPPLICATION_RELEASE_PENDING',
-      message: 'The applicant will be notified. The application record will be deleted after successful message delivery.',
+      message: 'The applicant will be notified. The application record will be deleted after successful message delivery and private-document cleanup.',
     };
   }
 
-  /**
-   * Rejected records are retained for 30 days. After that, queue a durable
-   * re-application notification; the record is deleted only after delivery.
-   */
-  @Cron('0 * * * * *')
-  async queueExpiredRejectedApplications(): Promise<void> {
-    const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-    const candidates = await this.model.find({
-      status: SellerApplicationStatus.REJECTED,
-      decidedAt: { $lte: cutoff },
-      notificationOutbox: { $not: { $elemMatch: { type: 'REAPPLY_ALLOWED' } } },
-    }).select({ _id: 1, decisionReason: 1 }).limit(100);
-    for (const app of candidates) {
-      const now = new Date();
-      await this.model.updateOne(
-        {
-          _id: app._id,
-          status: SellerApplicationStatus.REJECTED,
-          decidedAt: { $lte: cutoff },
-          notificationOutbox: { $not: { $elemMatch: { type: 'REAPPLY_ALLOWED' } } },
-        },
-        {
-          $push: {
-            notificationOutbox: {
-              eventId: randomUUID(),
-              type: 'REAPPLY_ALLOWED',
-              messageReason: 'Your previous rejection reason: ' + sanitizeDecisionReason(
-                app.decisionReason || 'Please review the previous application requirements before applying again.',
-              ),
-              status: 'PENDING',
-              attempts: 0,
-              nextAttemptAt: now,
-              createdAt: now,
-            },
-            audit: {
-              action: 'REAPPLICATION_RELEASE_30_DAY_RETENTION',
-              actorId: 'system',
-              details: { notificationQueued: true },
-              at: now,
-            },
-          },
-        },
-      );
-    }
-  }
 
   async activationStatus(userId: string) {
     let app = await this.model
@@ -2503,6 +2461,8 @@ export class SellerApplicationService {
       $or: [
         { status: SellerApplicationStatus.DRAFT },
         { notificationOutbox: { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },
+        { status: SellerApplicationStatus.REJECTED, notificationOutbox: { $elemMatch: { type: 'REAPPLY_ALLOWED', status: 'DELIVERED' } } },
+        { status: SellerApplicationStatus.REJECTED, notificationOutbox: { $elemMatch: { type: 'REAPPLY_ALLOWED', status: 'DELIVERED' } } },
       ],
     }).select({ _id: 1 }).lean();
     for (const candidate of readyForRetentionDeletion as any[]) {
@@ -2628,16 +2588,8 @@ export class SellerApplicationService {
           },
         );
         if (event.type === 'REAPPLY_ALLOWED') {
-          // The message must be accepted by the provider before the unique
-          // applicant record is removed and a new application becomes possible.
-          const deleted = await this.model.deleteOne({
-            _id: claimed._id,
-            status: SellerApplicationStatus.REJECTED,
-            notificationOutbox: { $elemMatch: { eventId: event.eventId, status: 'DELIVERED' } },
-          });
-          if (deleted.deletedCount) {
-            await this.accessAuditModel.deleteMany({ applicationId: String(claimed._id) });
-          }
+          // The retention finalizer removes the record only after both notice
+          // delivery and every queued encrypted-file deletion have succeeded.
         } else if (event.type === 'EXPIRED') {
           // Keep the record until the expiry notice is accepted. Then detach
           // private data and enqueue idempotent file deletion before final removal.

@@ -33,7 +33,7 @@ export class SellerApplicationLifecycleAuditMiddleware implements NestMiddleware
       const routePath = typeof request.route?.path === 'string'
         ? request.route.path
         : request.path.split('/').filter(Boolean).slice(0, 6).join('/');
-      const route = ('/' + routePath).slice(0, 240);
+      const route = (routePath.startsWith('/') ? routePath : '/' + routePath).slice(0, 240);
       const method = request.method.toUpperCase();
       const actorId = request.user?.sub ?? request.user?.id ?? null;
       const actorRole = request.user?.role ?? (Array.isArray(request.user?.roles) ? request.user.roles.join(',').slice(0, 80) : null);

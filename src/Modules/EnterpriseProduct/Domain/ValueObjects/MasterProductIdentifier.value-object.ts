@@ -6,7 +6,7 @@ export class MasterProductIdentifier {
         public readonly type: MasterProductIdentifierType,
         public readonly value: string,
         public readonly issuer: string | null,
-    ) {}
+    ) { Object.freeze(this); }
 
     static create(type: MasterProductIdentifierType, value: string, issuer?: string | null): MasterProductIdentifier {
         const normalizedValue = value?.trim();

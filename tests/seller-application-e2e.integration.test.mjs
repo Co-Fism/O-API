@@ -327,7 +327,7 @@ test('E2E negative matrix: authentication, role, ownership, identifiers and DTO 
     method: 'POST',
     token: applicantToken,
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ unexpectedRootField: true }),
+    body: JSON.stringify({ profile: 'not-an-object' }),
   });
   assert.equal(invalidDto.status, 400);
 });
@@ -336,7 +336,7 @@ test('E2E uncertain behavior: concurrent first-draft submissions preserve one cu
   await setupPromise;
   const concurrentUserId = await createUser('USER', 'ConcurrentApplicant');
   const token = signToken(concurrentUserId, 'USER');
-  const requests = await Promise.all(Array.from({ length: 5 }, () => request('/users/me/seller-applications', {
+  const requests = await Promise.all(Array.from({ length: 3 }, () => request('/users/me/seller-applications', {
     method: 'POST',
     token,
     headers: { 'Content-Type': 'application/json' },

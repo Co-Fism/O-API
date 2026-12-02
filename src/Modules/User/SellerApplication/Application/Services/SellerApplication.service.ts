@@ -1015,6 +1015,97 @@ export class SellerApplicationService {
     };
   }
 
+  async releaseRejectedApplication(actorId: string, applicationId: string) {
+    await this.assertReviewer(actorId);
+    const now = new Date();
+    const eventId = randomUUID();
+    const updated = await this.model.findOneAndUpdate(
+      {
+        _id: applicationId,
+        status: SellerApplicationStatus.REJECTED,
+        notificationOutbox: { $not: { $elemMatch: { type: 'REAPPLY_ALLOWED' } } },
+      },
+      {
+        $push: {
+          notificationOutbox: {
+            eventId,
+            type: 'REAPPLY_ALLOWED',
+            messageReason: 'Your previous rejection reason: ' + sanitizeDecisionReason(
+              (await this.model.findById(applicationId))?.decisionReason || 'Please review the previous application requirements before applying again.',
+            ),
+            status: 'PENDING',
+            attempts: 0,
+            nextAttemptAt: now,
+            createdAt: now,
+          },
+          audit: {
+            action: 'REAPPLICATION_RELEASE_REQUESTED',
+            actorId,
+            details: { notificationQueued: true },
+            at: now,
+          },
+        },
+      },
+      { new: true },
+    );
+    if (!updated) {
+      const exists = await this.model.exists({ _id: applicationId });
+      if (!exists) throw new NotFoundException('Seller application not found.');
+      throw new ConflictException('Only a rejected application can be released, and release can be requested only once.');
+    }
+    return {
+      applicationId,
+      status: 'REAPPLICATION_RELEASE_PENDING',
+      message: 'The applicant will be notified. The application record will be deleted after successful message delivery.',
+    };
+  }
+
+  /**
+   * Rejected records are retained for 30 days. After that, queue a durable
+   * re-application notification; the record is deleted only after delivery.
+   */
+  @Cron('0 * * * * *')
+  async queueExpiredRejectedApplications(): Promise<void> {
+    const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const candidates = await this.model.find({
+      status: SellerApplicationStatus.REJECTED,
+      decidedAt: { $lte: cutoff },
+      notificationOutbox: { $not: { $elemMatch: { type: 'REAPPLY_ALLOWED' } } },
+    }).select({ _id: 1, decisionReason: 1 }).limit(100);
+    for (const app of candidates) {
+      const now = new Date();
+      await this.model.updateOne(
+        {
+          _id: app._id,
+          status: SellerApplicationStatus.REJECTED,
+          decidedAt: { $lte: cutoff },
+          notificationOutbox: { $not: { $elemMatch: { type: 'REAPPLY_ALLOWED' } } },
+        },
+        {
+          $push: {
+            notificationOutbox: {
+              eventId: randomUUID(),
+              type: 'REAPPLY_ALLOWED',
+              messageReason: 'Your previous rejection reason: ' + sanitizeDecisionReason(
+                app.decisionReason || 'Please review the previous application requirements before applying again.',
+              ),
+              status: 'PENDING',
+              attempts: 0,
+              nextAttemptAt: now,
+              createdAt: now,
+            },
+            audit: {
+              action: 'REAPPLICATION_RELEASE_30_DAY_RETENTION',
+              actorId: 'system',
+              details: { notificationQueued: true },
+              at: now,
+            },
+          },
+        },
+      );
+    }
+  }
+
   async activationStatus(userId: string) {
     let app = await this.model
       .findOne({
@@ -1561,32 +1652,22 @@ export class SellerApplicationService {
         const email = applicant?.getEmail()?.getValue();
         const phone = applicant?.getPhonenumber()?.getValue();
 
+        const reapplyMessage = 'You may submit a new seller application now. ' +
+          (event.messageReason || 'Please review the previous rejection reason and address it in your new application.');
+        const message = event.type === 'APPROVED'
+          ? 'Your seller application is approved. Sign in to your account and complete seller activation within 15 days.'
+          : event.type === 'REAPPLY_ALLOWED'
+            ? reapplyMessage
+            : 'Your seller application was rejected. Sign in to view the decision.';
+        const subject = event.type === 'REAPPLY_ALLOWED'
+          ? 'You may apply again as a seller'
+          : event.type === 'APPROVED'
+            ? 'Seller activation approved'
+            : 'Seller application update';
         if (email) {
-          if (event.type === 'APPROVED') {
-            await this.notifications.sendEmailStrict(
-              email,
-              'Seller activation approved',
-              'Your seller application is approved. Sign in to your account and complete seller activation within 15 days.',
-            );
-          } else {
-            await this.notifications.sendEmailStrict(
-              email,
-              'Seller application update',
-              'Your seller application was rejected. Sign in to view the decision.',
-            );
-          }
+          await this.notifications.sendEmailStrict(email, subject, message);
         } else if (phone) {
-          if (event.type === 'APPROVED') {
-            await this.notifications.sendSmsStrict(
-              phone,
-              'Your seller application is approved. Sign in and complete activation within 15 days.',
-            );
-          } else {
-            await this.notifications.sendSmsStrict(
-              phone,
-              'Your seller application was rejected. Sign in to view the decision.',
-            );
-          }
+          await this.notifications.sendSmsStrict(phone, message);
         } else {
           throw new Error('No applicant contact channel is available.');
         }
@@ -1602,6 +1683,16 @@ export class SellerApplicationService {
             },
           },
         );
+        if (event.type === 'REAPPLY_ALLOWED') {
+          // The message must be accepted by the provider before the unique
+          // applicant record is removed and a new application becomes possible.
+          await this.model.deleteOne({
+            _id: claimed._id,
+            status: SellerApplicationStatus.REJECTED,
+            'notificationOutbox.eventId': event.eventId,
+            'notificationOutbox.status': 'DELIVERED',
+          });
+        }
       } catch {
         const attempts = event.attempts + 1;
         const permanentlyFailed = attempts >= 8;

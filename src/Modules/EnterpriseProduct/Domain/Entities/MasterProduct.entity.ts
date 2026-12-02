@@ -23,6 +23,7 @@ class MasterProduct extends AggregateRoot {
         private series: string | null,
         private manufacturerPartNumber: string | null,
         private identifiers: MasterProductIdentifier[],
+        private tagIds: string[],
         private expiresAt: Date | null,
         private status: MasterProductStatus,
         private readonly createdBy: MasterProductCreator,
@@ -46,6 +47,7 @@ class MasterProduct extends AggregateRoot {
             this.normalizeOptional(props.series, 120),
             this.normalizeOptional(props.manufacturerPartNumber, 120),
             this.normalizeIdentifiers(props.identifiers ?? []),
+            this.normalizeTagIds(props.tagIds ?? []),
             this.normalizeDate(props.expiresAt),
             MasterProductStatus.ACTIVE,
             createdBy,
@@ -68,6 +70,7 @@ class MasterProduct extends AggregateRoot {
             this.normalizeOptional(props.series, 120),
             this.normalizeOptional(props.manufacturerPartNumber, 120),
             this.normalizeIdentifiers(props.identifiers ?? []),
+            this.normalizeTagIds(props.tagIds ?? []),
             this.normalizeDate(props.expiresAt),
             props.status,
             MasterProductCreator.create(props.createdBy.actorId, props.createdBy.role),
@@ -86,6 +89,7 @@ class MasterProduct extends AggregateRoot {
         const mpn = MasterProduct.normalizeOptional(props.manufacturerPartNumber, 120);
         const identifiers = MasterProduct.normalizeIdentifiers(props.identifiers ?? []);
         const expiresAt = MasterProduct.normalizeDate(props.expiresAt);
+        const tagIds = props.tagIds === undefined ? this.tagIds : MasterProduct.normalizeTagIds(props.tagIds);
         if (this.status === MasterProductStatus.DISCONTINUED || this.status === MasterProductStatus.ARCHIVED) {
             throw MasterProductException.ex(MasterProductErrorReason.IMMUTABLE_LIFECYCLE);
         }
@@ -97,6 +101,7 @@ class MasterProduct extends AggregateRoot {
         this.series = series;
         this.manufacturerPartNumber = mpn;
         this.identifiers = identifiers;
+        this.tagIds = tagIds;
         this.expiresAt = expiresAt;
         this.status = expiresAt && expiresAt.getTime() <= Date.now()
             ? MasterProductStatus.EXPIRED
@@ -169,6 +174,14 @@ class MasterProduct extends AggregateRoot {
         return normalized;
     }
 
+    private static normalizeTagIds(values: string[]): string[] {
+        const normalized = [...new Set((values ?? []).map((value) => value?.trim().toLowerCase()))];
+        if (normalized.some((value) => !value || value.length > 64 || !/^[a-f\\d]{24}$/i.test(value))) {
+            throw MasterProductException.ex(MasterProductErrorReason.INVALID_TAG);
+        }
+        return normalized;
+    }
+
     private static normalizeDate(value: Date | null | undefined): Date | null {
         if (value == null) return null;
         const date = new Date(value);
@@ -198,6 +211,7 @@ class MasterProduct extends AggregateRoot {
     getSeries(): string | null { return this.series; }
     getManufacturerPartNumber(): string | null { return this.manufacturerPartNumber; }
     getIdentifiers(): MasterProductIdentifier[] { return [...this.identifiers]; }
+    getTagIds(): string[] { return [...this.tagIds]; }
     getExpiresAt(): Date | null { return this.expiresAt ? new Date(this.expiresAt) : null; }
     getStatus(): MasterProductStatus { return this.status; }
     getCreatedBy(): MasterProductCreator { return this.createdBy; }

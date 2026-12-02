@@ -132,7 +132,7 @@ export class SellerSchema {
 export const SellerSchemaFactory =
   SchemaFactory.createForClass(SellerSchema);
 
-SellerSchemaFactory.index({
-  ownerUserId: 1,
-  createdAt: -1,
-});
+SellerSchemaFactory.index({ ownerUserId: 1, createdAt: -1 });
+SellerSchemaFactory.index({ status: 1, 'rating.average': -1, createdAt: -1 });
+SellerSchemaFactory.index({ status: 1, 'metrics.completedOrders': -1 });
+SellerSchemaFactory.index({ status: 1, 'tags.key': 1 });

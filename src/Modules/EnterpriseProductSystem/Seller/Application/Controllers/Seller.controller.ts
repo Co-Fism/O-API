@@ -1,7 +1,7 @@
 import {
-  Body, Controller, Delete, Get, Param, Patch, Post, UseGuards,
+  Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import { GetUser } from '../../../../../Shared/Decorators/GetUser.decorator.js';
 import { Roles } from '../../../../../Shared/Decorators/Roles.decorator.js';
@@ -16,6 +16,7 @@ import type {
   CreateSellerInput, SellerActor, UpdateSellerInput,
 } from '../Services/Seller.application.service.js';
 import { AssignSellerTagDto } from '../Dtos/AssignSellerTag.dto.js';
+import { SellerListQueryDto } from '../Dtos/SellerListQuery.dto.js';
 
 interface AuthenticatedSellerUser {
   sub: string;
@@ -28,8 +29,14 @@ export class SellerController {
   constructor(private readonly sellerService: SellerApplicationService) {}
 
   @Get()
-  listPublic() {
-    return this.sellerService.listPublic();
+  @ApiOperation({ summary: 'Search public storefronts with filters, sorting, pagination and field selection' })
+  listPublic(@Query() query: SellerListQueryDto) {
+    const { createdFrom, createdTo, ...filters } = query;
+    return this.sellerService.listPublic({
+      ...filters,
+      ...(createdFrom ? { createdFrom: new Date(createdFrom) } : {}),
+      ...(createdTo ? { createdTo: new Date(createdTo) } : {}),
+    });
   }
 
   @Get(':sellerIdOrSlug')
@@ -41,10 +48,7 @@ export class SellerController {
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SELLER, UserRole.ADMIN, UserRole.DEVELOPER)
-  create(
-    @Body() input: CreateSellerInput,
-    @GetUser() user: AuthenticatedSellerUser,
-  ) {
+  create(@Body() input: CreateSellerInput, @GetUser() user: AuthenticatedSellerUser) {
     return this.sellerService.create(input, this.toActor(user));
   }
 
@@ -52,18 +56,23 @@ export class SellerController {
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SELLER, UserRole.ADMIN, UserRole.DEVELOPER)
-  listMine(@GetUser() user: AuthenticatedSellerUser) {
-    return this.sellerService.list(this.toActor(user));
+  listMine(
+    @Query() query: SellerListQueryDto,
+    @GetUser() user: AuthenticatedSellerUser,
+  ) {
+    const { createdFrom, createdTo, ...filters } = query;
+    return this.sellerService.list(this.toActor(user), {
+      ...filters,
+      ...(createdFrom ? { createdFrom: new Date(createdFrom) } : {}),
+      ...(createdTo ? { createdTo: new Date(createdTo) } : {}),
+    });
   }
 
   @Get(':sellerId/manage')
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SELLER, UserRole.ADMIN, UserRole.DEVELOPER, UserRole.SUPPORT)
-  getManaged(
-    @Param('sellerId') sellerId: string,
-    @GetUser() user: AuthenticatedSellerUser,
-  ) {
+  getManaged(@Param('sellerId') sellerId: string, @GetUser() user: AuthenticatedSellerUser) {
     return this.sellerService.get(sellerId, this.toActor(user));
   }
 
@@ -100,9 +109,7 @@ export class SellerController {
     @Body() input: AssignSellerTagDto,
     @GetUser() user: AuthenticatedSellerUser,
   ) {
-    return this.sellerService.assignTag(
-      sellerId, input.key, input.label, this.toActor(user),
-    );
+    return this.sellerService.assignTag(sellerId, input.key, input.label, this.toActor(user));
   }
 
   @Delete(':sellerId/tags/:tagKey')
@@ -126,9 +133,7 @@ export class SellerController {
     @Body('status') status: SellerVerificationStatus,
     @GetUser() user: AuthenticatedSellerUser,
   ) {
-    return this.sellerService.verification(
-      sellerId, status, this.toActor(user),
-    );
+    return this.sellerService.verification(sellerId, status, this.toActor(user));
   }
 
   private toActor(user: AuthenticatedSellerUser): SellerActor {

@@ -1,6 +1,6 @@
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import {
-  ConflictException, ForbiddenException, Inject, Injectable, NotFoundException,
+  BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException,
 } from '@nestjs/common';
 
 import { UserRole } from '../../../../User/Domain/Enums/Role.enum.js';
@@ -8,7 +8,9 @@ import { Seller } from '../../Domain/Entities/Seller.entity.js';
 import {
   SellerStatus, SellerVerificationStatus,
 } from '../../Domain/Enums/SellerStatus.enum.js';
-import { ISellerRepository } from '../../Domain/Repositories/Seller.repository.interface.js';
+import {
+  ISellerRepository, SellerListQuery,
+} from '../../Domain/Repositories/Seller.repository.interface.js';
 import { SellerTagSource } from '../../Domain/Enums/SellerTagSource.enum.js';
 
 export interface SellerActor {
@@ -29,6 +31,12 @@ export interface CreateSellerInput {
 }
 
 export type UpdateSellerInput = Partial<CreateSellerInput>;
+
+const PUBLIC_FIELDS = [
+  'id', 'name', 'slug', 'description', 'logoUrl', 'coverUrl',
+  'websiteUrl', 'address', 'rating', 'metrics', 'tags', 'createdAt',
+  'updatedAt', 'productsCount',
+] as const;
 
 @Injectable()
 export class SellerApplicationService {
@@ -53,24 +61,25 @@ export class SellerApplicationService {
     return seller.toJSON();
   }
 
-  async list(actor: SellerActor) {
-    const ownerUserId =
-      actor.role === UserRole.SELLER ? actor.id : undefined;
-    const sellers = await this.sellerRepository.findMany(ownerUserId);
-    return sellers.map((seller) => seller.toJSON());
+  async list(actor: SellerActor, query: SellerListQuery) {
+    this.validateListQuery(query);
+    const ownerUserId = actor.role === UserRole.SELLER ? actor.id : undefined;
+    const result = await this.sellerRepository.findMany(query, ownerUserId);
+    return this.toListResponse(result, query, false);
   }
 
   async getPublic(sellerIdOrSlug: string) {
-    const seller = /^[a-f\d]{24}$/i.test(sellerIdOrSlug)
+    const seller = /^[a-f\\d]{24}$/i.test(sellerIdOrSlug)
       ? await this.sellerRepository.findPublicById(sellerIdOrSlug)
       : await this.sellerRepository.findPublicBySlug(sellerIdOrSlug);
     if (!seller) throw new NotFoundException('Seller not found');
     return this.toPublicProfile(seller);
   }
 
-  async listPublic() {
-    const sellers = await this.sellerRepository.findPublicMany();
-    return sellers.map((seller) => this.toPublicProfile(seller));
+  async listPublic(query: SellerListQuery) {
+    this.validateListQuery(query);
+    const result = await this.sellerRepository.findPublicMany(query);
+    return this.toListResponse(result, query, true);
   }
 
   async update(
@@ -96,7 +105,7 @@ export class SellerApplicationService {
   async assignTag(sellerId: string, key: string, label: string, actor: SellerActor) {
     this.assertCanManageTags(actor);
     const seller = await this.findOrFail(sellerId);
-    const source = actor.role === UserRole.DEVELOPER? SellerTagSource.DEVELOPER: SellerTagSource.ADMIN;
+    const source = actor.role === UserRole.DEVELOPER ? SellerTagSource.DEVELOPER : SellerTagSource.ADMIN;
     seller.assignTag(key, label, source, actor.id);
     await this.sellerRepository.save(seller);
     this.publishEvents(seller);
@@ -124,6 +133,64 @@ export class SellerApplicationService {
     return seller.toJSON();
   }
 
+  private validateListQuery(query: SellerListQuery): void {
+    if (query.minRating !== undefined && query.maxRating !== undefined && query.minRating > query.maxRating) throw new BadRequestException('minRating must be <= maxRating');
+    if (query.minProducts !== undefined && query.maxProducts !== undefined && query.minProducts > query.maxProducts) throw new BadRequestException('minProducts must be <= maxProducts');
+    if (query.minCompletedOrders !== undefined && query.maxCompletedOrders !== undefined && query.minCompletedOrders > query.maxCompletedOrders) throw new BadRequestException('minCompletedOrders must be <= maxCompletedOrders');
+    if (query.createdFrom && query.createdTo && query.createdFrom.getTime() > query.createdTo.getTime()) throw new BadRequestException('createdFrom must be <= createdTo');
+  }
+
+  private toListResponse(
+    result: Awaited<ReturnType<ISellerRepository['findMany']>>,
+    query: SellerListQuery,
+    publicOnly: boolean,
+  ) {
+    const items = result.items.map(({ seller, productsCount }) => {
+      const profile = publicOnly ? this.toPublicProfile(seller) : seller.toJSON();
+      return { ...this.selectFields(profile, query.fields, publicOnly), productsCount };
+    });
+    return {
+      items,
+      total: result.total,
+      page: result.page,
+      limit: result.limit,
+      pages: result.pages,
+      filters: {
+        applied: {
+          q: query.q ?? null,
+          status: query.status ?? (publicOnly ? SellerStatus.ACTIVE : null),
+          verificationStatus: query.verificationStatus ?? null,
+          minRating: query.minRating ?? null,
+          maxRating: query.maxRating ?? null,
+          minProducts: query.minProducts ?? null,
+          maxProducts: query.maxProducts ?? null,
+          minCompletedOrders: query.minCompletedOrders ?? null,
+          maxCompletedOrders: query.maxCompletedOrders ?? null,
+          tags: query.tags ?? [],
+          createdFrom: query.createdFrom ?? null,
+          createdTo: query.createdTo ?? null,
+        },
+        sort: { by: query.sortBy ?? 'createdAt', order: query.sortOrder ?? 'desc' },
+        availableFields: publicOnly ? PUBLIC_FIELDS : undefined,
+      },
+    };
+  }
+
+  private selectFields(
+    value: Record<string, any>,
+    fields: string[] | undefined,
+    publicOnly: boolean,
+  ): Record<string, unknown> {
+    if (!fields?.length) return value;
+    const allowed = new Set<string>(publicOnly ? PUBLIC_FIELDS : [
+      ...PUBLIC_FIELDS, 'ownerUserId', 'supportEmail', 'supportPhone',
+      'status', 'verificationStatus',
+    ]);
+    const selected = fields.filter((field) => allowed.has(field));
+    if (!selected.includes('id')) selected.unshift('id');
+    return Object.fromEntries(selected.map((field) => [field, value[field]]));
+  }
+
   private toPublicProfile(seller: Seller) {
     const value = seller.toJSON();
     return {
@@ -139,6 +206,7 @@ export class SellerApplicationService {
       metrics: value.metrics,
       tags: value.tags,
       createdAt: value.createdAt,
+      updatedAt: value.updatedAt,
     };
   }
 
@@ -149,16 +217,12 @@ export class SellerApplicationService {
   }
 
   private assertCanCreate(actor: SellerActor): void {
-    const allowedRoles = [
-      UserRole.SELLER, UserRole.ADMIN, UserRole.DEVELOPER,
-    ];
+    const allowedRoles = [UserRole.SELLER, UserRole.ADMIN, UserRole.DEVELOPER];
     if (!allowedRoles.includes(actor.role)) throw new ForbiddenException();
   }
 
   private assertCanAccess(seller: Seller, actor: SellerActor): void {
-    const isPrivileged = [
-      UserRole.ADMIN, UserRole.DEVELOPER,
-    ].includes(actor.role);
+    const isPrivileged = [UserRole.ADMIN, UserRole.DEVELOPER].includes(actor.role);
     if (seller.getOwnerUserId() !== actor.id && !isPrivileged) {
       throw new NotFoundException('Seller not found');
     }
@@ -178,9 +242,7 @@ export class SellerApplicationService {
   }
 
   private assertIsOperator(actor: SellerActor): void {
-    const allowedRoles = [
-      UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT,
-    ];
+    const allowedRoles = [UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT];
     if (!allowedRoles.includes(actor.role)) throw new ForbiddenException();
   }
 }

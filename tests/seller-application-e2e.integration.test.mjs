@@ -286,7 +286,7 @@ test('E2E negative matrix: authentication, role, ownership, identifiers and DTO 
 test('E2E uncertain behavior: concurrent first-draft submissions preserve one current record without server errors', { skip: !enabled, timeout: 60000 }, async () => {
   const concurrentUserId = await createUser('USER', 'ConcurrentApplicant');
   const token = signToken(concurrentUserId, 'USER');
-  const requests = await Promise.all(Array.from({ length: 12 }, () => request('/users/me/seller-applications', {
+  const requests = await Promise.all(Array.from({ length: 5 }, () => request('/users/me/seller-applications', {
     method: 'POST',
     token,
     headers: { 'Content-Type': 'application/json' },

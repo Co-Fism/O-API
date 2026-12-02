@@ -6,8 +6,8 @@ This module introduces the channel-agnostic canonical **Master Product** identit
 
 - Canonical identity: title, category, brand, model, series and manufacturer part number (MPN).
 - Optional external identifiers: GTIN, EAN, UPC, ISBN, brand SKU and other issuer-scoped identifiers. They are optional because not every product category has a globally assigned barcode.
-- Master lifecycle: ACTIVE, EXPIRED, DISCONTINUED and ARCHIVED.
-- **OUT_OF_STOCK is not a Master Product status.** Availability and stock are owned by the core Products/inventory domain and are derived from seller listings/offers. A catalog product can remain ACTIVE while its current sellable stock is zero.
+- Master lifecycle: ACTIVE, OUT_OF_STOCK, EXPIRED, DISCONTINUED and ARCHIVED.
+- **OUT_OF_STOCK is an inventory-derived status, not a manually editable lifecycle state.** The core Products domain calculates aggregate stock across all linked seller products and calls the Master Product inventory synchronization operation. Zero aggregate stock sets OUT_OF_STOCK; positive stock restores ACTIVE unless the product is EXPIRED, DISCONTINUED or ARCHIVED. Master Product never calculates or mutates seller stock itself.
 - Expiration is represented by `expiresAt`; lifecycle transitions are explicit domain operations.
 - Creation and catalog editing are restricted in the application layer to ADMIN and DEVELOPER actors.
 
@@ -15,7 +15,7 @@ This module introduces the channel-agnostic canonical **Master Product** identit
 
 The core Products module is the source of truth for seller-level stock. A future inventory integration must calculate aggregate stock across every seller listing/offer linked to the canonical Master Product.
 
-Deletion is intentionally fail-closed. It requires a high-access admin/owner or developer and an injected `IMasterProductDeletionPolicy`. The Products/Inventory implementation must verify aggregate stock is exactly zero and coordinate the check with concurrent stock mutations (for example, through a shared transaction/lock or a versioned deletion reservation). A check-then-delete without concurrency protection is not sufficient. Until that integration exists, deletion remains disabled.
+Deletion is exposed through the application service and restricted to a high-access admin/owner or developer. It requires an `IMasterProductDeletionPolicy` supplied by the core Products/Inventory domain. That policy must verify aggregate stock is exactly zero and coordinate the check with concurrent stock mutations (for example, through a shared transaction/lock or versioned deletion reservation). A check-then-delete without concurrency protection is not sufficient. Until the Products domain supplies this policy and links seller products to MasterProduct, the service deliberately rejects deletion (fail-closed).
 
 ## Dynamic category attributes
 
@@ -23,7 +23,7 @@ Attribute definitions are a separate domain module, not hard-coded fields on Mas
 
 ## Persistence
 
-MongoDB collection: `master_products`. Initial indexes support category/status browsing, brand/model lookup and identifier lookup. Identifier uniqueness across different master products will be enforced by the matching/approval workflow rather than a naïve multikey unique index.
+MongoDB collection: `master_products`. Initial indexes support category/status browsing, brand/model lookup and identifier lookup. Identifier uniqueness across different master products will be enforced by the matching/approval workflow rather than a naïve multikey unique index. Domain validation uses the shared `DomainException` hierarchy. Inventory synchronization raises a typed domain event through the existing AggregateRoot event collection; the application service publishes it with Nest EventEmitter2 after persistence.
 
 ## Deliberately deferred
 

@@ -18,7 +18,7 @@ The applicant remains USER/CUSTOMER until activation completes. Rejected, declin
 MongoDB schema is persistence-only; HTTP DTOs are transport contracts, not domain models.
 
 ## Documents and security
-Documents are uploaded with Multer (single file, 10 MiB cap). Images are decoded and normalized with Sharp (minimum 64×64, maximum 20 MP / 8000 px per side, resized within 3000×3000, EXIF orientation applied, JPEG quality 90); PDFs remain unchanged. All stored bytes use AES-256-GCM and private storage outside public/. At least one document is mandatory before final submission. ADMIN cannot list, inspect, or download DRAFT applications; DEVELOPER can. Configure PRIVATE_SELLER_DOCUMENT_KEY as 64 hex characters and PRIVATE_SELLER_DOCUMENT_DIR as a persistent private volume. Virus/malware scanning is not implemented and must be added before production document intake. Notification delivery is not backed by a transactional outbox yet. MongoDB/Redis promotion and token revocation require operational reconciliation for crash recovery.
+Documents are uploaded with Multer (single file, 10 MiB cap). Images are decoded and normalized with Sharp (minimum 64×64, maximum 20 MP / 8000 px per side, resized within 3000×3000, EXIF orientation applied, JPEG quality 90); PDFs remain unchanged. All stored bytes use AES-256-GCM and private storage outside public/. At least one document is mandatory before final submission. ADMIN cannot list, inspect, or download DRAFT applications; DEVELOPER can. Configure PRIVATE_SELLER_DOCUMENT_KEY as 64 hex characters and PRIVATE_SELLER_DOCUMENT_DIR as a persistent private volume. Virus/malware scanning is not implemented and must be added before production document intake. Decision notifications are persisted in an embedded MongoDB outbox with bounded retries; delivery is at-least-once, so a provider timeout after acceptance can still produce a duplicate notification. Interrupted activation operations are reconciled after the processing lease expires.
 
 ## Operational visibility and review permissions
 
@@ -26,3 +26,15 @@ Documents are uploaded with Multer (single file, 10 MiB cap). Images are decoded
 - The tracking response contains only application ID, applicant name, national ID, phone number, status, submission time, and creation time. It never returns profile payloads, documents/document references, audit history, decision notes, or draft applications.
 - `DRAFT` records are excluded even when requested as a status filter. The route is for submitted/operational follow-up, not draft or preview access.
 - Full application review routes and administrative document downloads require `ADMIN` level `HIGH_ACCESS` or `OWNER`, or `DEVELOPER`. `DEVELOPER` retains draft visibility; privileged admins do not.
+
+## One application per applicant
+
+Each applicant may have exactly one record in `seller_applications`, regardless of lifecycle status (including DRAFT, REJECTED, DECLINED, EXPIRED, or COMPLETED). Saving a draft reuses the applicant's existing editable record; any non-editable existing record blocks creation of another one. A new application is allowed only after the previous record has been explicitly removed from this collection.
+
+The unique MongoDB index is named `uniq_seller_application_per_applicant`. Before deploying this version to an existing database, run:
+
+```bash
+MONGO_URI="..." pnpm run migrate:seller-application-unique-applicant
+```
+
+The migration reports duplicate applicant groups and aborts without deleting or merging data. Resolve any duplicates deliberately, then rerun the migration. Rejection clears the applicant profile, verified contact, and document references while retaining the minimal application record and decision audit; encrypted document files are deleted from private storage.

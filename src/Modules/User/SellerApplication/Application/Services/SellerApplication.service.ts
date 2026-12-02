@@ -1415,7 +1415,7 @@ export class SellerApplicationService {
               'Your seller application is approved. Sign in to your account and complete seller activation within 15 days.',
             );
           } else {
-            await this.notifications.sendEmail(
+            await this.notifications.sendEmailStrict(
               email,
               'Seller application update',
               'Your seller application was rejected. Sign in to view the decision.',
@@ -1428,7 +1428,7 @@ export class SellerApplicationService {
               'Your seller application is approved. Sign in and complete activation within 15 days.',
             );
           } else {
-            await this.notifications.sendSms(
+            await this.notifications.sendSmsStrict(
               phone,
               'Your seller application was rejected. Sign in to view the decision.',
             );

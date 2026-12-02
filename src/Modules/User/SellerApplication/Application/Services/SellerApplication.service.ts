@@ -1610,6 +1610,7 @@ export class SellerApplicationService {
         notifications: (app.notificationOutbox ?? []).map((event: any) => ({
           eventId: event.eventId, type: event.type, status: event.status,
           attempts: event.attempts, createdAt: event.createdAt,
+          deliveredChannel: event.deliveredChannel ?? null,
           deliveredAt: event.deliveredAt ?? null, lastError: event.lastError ? sanitizeDecisionReason(String(event.lastError)).slice(0, 500) : null,
         })),
         documentCleanup: (app.documentCleanupOutbox ?? []).map((item: any) => ({
@@ -2631,11 +2632,15 @@ export class SellerApplicationService {
         // Prefer email. After repeated definitive/ambiguous delivery failures,
         // fall back to SMS when available; at-least-once delivery may duplicate
         // across channels if the email provider accepted but timed out.
+        let deliveredChannel: 'EMAIL' | 'SMS';
         if (email && (event.attempts < 3 || !phone)) {
+          deliveredChannel = 'EMAIL';
           await this.notifications.sendEmailStrict(email, subject, message);
         } else if (phone) {
+          deliveredChannel = 'SMS';
           await this.notifications.sendSmsStrict(phone, message);
         } else if (email) {
+          deliveredChannel = 'EMAIL';
           await this.notifications.sendEmailStrict(email, subject, message);
         } else {
           throw new Error('No applicant contact channel is available.');
@@ -2660,6 +2665,7 @@ export class SellerApplicationService {
               $set: {
                 'notificationOutbox.$.status': 'DELIVERED',
                 'notificationOutbox.$.deliveredAt': deliveredAt,
+                'notificationOutbox.$.deliveredChannel': deliveredChannel,
                 'notificationOutbox.$.lockedAt': null,
                 'notificationOutbox.$.lastError': null,
                 profile: {},
@@ -2688,6 +2694,7 @@ export class SellerApplicationService {
               $set: {
                 'notificationOutbox.$.status': 'DELIVERED',
                 'notificationOutbox.$.deliveredAt': new Date(),
+                'notificationOutbox.$.deliveredChannel': deliveredChannel,
                 'notificationOutbox.$.lockedAt': null,
                 'notificationOutbox.$.lastError': null,
               },

@@ -67,7 +67,7 @@ export class SellerApplicationDocumentsController {
         file: {
           type: 'string',
           format: 'binary',
-          description: 'PDF/JPEG/PNG/WebP؛ حداکثر ۱۰ مگابایت؛ تصاویر حداقل ۳۰۰×۳۰۰ و حداکثر ۲۰ مگاپیکسل',
+          description: 'PDF/JPEG/PNG/WebP؛ حداکثر ۱۰ مگابایت؛ تصاویر حداقل ۶۴×۶۴ و حداکثر ۲۰ مگاپیکسل',
         },
       },
     },

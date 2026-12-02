@@ -38,6 +38,9 @@ const smtpAcceptedMessages = [];
 let mongoProxyServer;
 let mongoProxyAvailable = true;
 const mongoProxySockets = new Set();
+let redisProxyServer;
+let redisProxyAvailable = true;
+const redisProxySockets = new Set();
 let privateRoot;
 let fixtureIds = [];
 let applicantToken;
@@ -124,6 +127,64 @@ function setMongoProxyAvailable(available) {
   if (!available) {
     for (const socket of mongoProxySockets) socket.destroy();
   }
+}
+
+async function startRedisProxy(targetUrl) {
+  const target = new URL(targetUrl);
+  if (!['redis:', 'rediss:'].includes(target.protocol) || target.protocol === 'rediss:') {
+    throw new Error('E2E Redis proxy currently requires a standard redis:// URI.');
+  }
+  const targetHost = target.hostname;
+  const targetPort = Number(target.port || 6379);
+
+  redisProxyServer = createTcpServer(client => {
+    redisProxySockets.add(client);
+    client.once('close', () => redisProxySockets.delete(client));
+    if (!redisProxyAvailable) {
+      client.destroy();
+      return;
+    }
+
+    const upstream = createTcpConnection({ host: targetHost, port: targetPort });
+    redisProxySockets.add(upstream);
+    upstream.once('close', () => redisProxySockets.delete(upstream));
+    const closePair = () => {
+      client.destroy();
+      upstream.destroy();
+    };
+    client.once('error', closePair);
+    upstream.once('error', closePair);
+    client.once('close', () => upstream.destroy());
+    upstream.once('close', () => client.destroy());
+    client.pipe(upstream);
+    upstream.pipe(client);
+  });
+
+  await new Promise((resolve, reject) => {
+    redisProxyServer.once('error', reject);
+    redisProxyServer.listen(0, '127.0.0.1', resolve);
+  });
+  const address = redisProxyServer.address();
+  if (!address || typeof address === 'string') throw new Error('Redis proxy failed to bind.');
+  const proxyUrl = new URL(targetUrl);
+  proxyUrl.hostname = '127.0.0.1';
+  proxyUrl.port = String(address.port);
+  return proxyUrl.toString();
+}
+
+function setRedisProxyAvailable(available) {
+  redisProxyAvailable = available;
+  if (!available) {
+    for (const socket of redisProxySockets) socket.destroy();
+  }
+}
+
+async function closeTcpServer(server) {
+  if (!server?.listening) return;
+  server.closeAllConnections?.();
+  await new Promise((resolve, reject) => {
+    server.close(error => error ? reject(error) : resolve());
+  });
 }
 
 async function waitForMongoRecovery(timeoutMs = 15000) {
@@ -291,6 +352,7 @@ async function expectStatus(response, expected) {
 async function request(route, options = {}) {
   return fetch(baseUrl + route, {
     ...options,
+    signal: options.signal ?? AbortSignal.timeout(15_000),
     headers: {
       ...(options.token ? { Authorization: 'Bearer ' + options.token } : {}),
       ...(options.headers ?? {}),
@@ -440,32 +502,56 @@ async function setup() {
 const setupPromise = setup();
 
 async function cleanup() {
-  if (redis) await redis.del(...fixtureIds.flatMap(id => [
-    'auth:token-version:' + id,
-    'seller-application:contact-otp:rate:' + id,
-  ])).catch(() => undefined);
+  const failures = [];
+  const attempt = async (label, operation) => {
+    try {
+      await operation();
+    } catch (error) {
+      failures.push(new Error(`E2E cleanup failed at ${label}: ${error instanceof Error ? error.message : String(error)}`, { cause: error }));
+    }
+  };
+
+  // Remove test data while dependencies are still available. Cleanup failures
+  // are reported, but never prevent the remaining resources from being closed.
+  if (redis && fixtureIds.length) {
+    await attempt('Redis fixture keys', () => redis.del(...fixtureIds.flatMap(id => [
+      'auth:token-version:' + id,
+      'seller-application:contact-otp:rate:' + id,
+    ])));
+  }
   if (applicationModel && fixtureIds.length) {
-    const apps = await applicationModel.find({ applicantUserId: { $in: fixtureIds } }).select({ _id: 1 }).lean();
-    const appIds = apps.map(item => String(item._id));
-    await applicationModel.deleteMany({ applicantUserId: { $in: fixtureIds } });
+    let appIds = [];
+    await attempt('application fixture lookup', async () => {
+      const apps = await applicationModel.find({ applicantUserId: { $in: fixtureIds } }).select({ _id: 1 }).lean();
+      appIds = apps.map(item => String(item._id));
+    });
+    await attempt('application fixture deletion', () => applicationModel.deleteMany({ applicantUserId: { $in: fixtureIds } }));
     if (auditModel) {
-      await auditModel.deleteMany({
+      await attempt('audit fixture deletion', () => auditModel.deleteMany({
         $or: [
           ...(appIds.length ? [{ applicationId: { $in: appIds } }] : []),
           { actorId: { $in: fixtureIds } },
         ],
-      });
+      }));
     }
   }
-  if (userModel && fixtureIds.length) await userModel.deleteMany({ _id: { $in: fixtureIds } });
-  if (app) await app.close();
+  if (userModel && fixtureIds.length) {
+    await attempt('user fixture deletion', () => userModel.deleteMany({ _id: { $in: fixtureIds } }));
+  }
+
+  if (app) await attempt('Nest application close', () => app.close());
   // RedisModule owns a raw ioredis client and does not register a shutdown hook.
-  if (redis) await redis.quit().catch(() => undefined);
-  if (clamavServer) await new Promise(resolve => clamavServer.close(resolve));
-  if (smtpServer) await new Promise(resolve => smtpServer.close(resolve));
+  if (redis) await attempt('Redis client close', () => redis.quit());
+  if (clamavServer) await attempt('ClamAV stub close', () => closeTcpServer(clamavServer));
+  if (smtpServer) await attempt('SMTP stub close', () => closeTcpServer(smtpServer));
   setMongoProxyAvailable(false);
-  if (mongoProxyServer) await new Promise(resolve => mongoProxyServer.close(resolve));
-  if (privateRoot) await rm(privateRoot, { recursive: true, force: true });
+  if (mongoProxyServer) await attempt('Mongo proxy close', () => closeTcpServer(mongoProxyServer));
+  setRedisProxyAvailable(false);
+  for (const socket of redisProxySockets) socket.destroy();
+  if (redisProxyServer) await attempt('Redis proxy close', () => closeTcpServer(redisProxyServer));
+  if (privateRoot) await attempt('private test storage removal', () => rm(privateRoot, { recursive: true, force: true }));
+
+  if (failures.length) throw new AggregateError(failures, 'Seller Application E2E teardown was incomplete.');
 }
 
 test('E2E success: authenticated applicant creates and reads a private seller application draft', { skip: !enabled, timeout: 60000 }, async () => {
@@ -734,25 +820,30 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   assert.equal(afterMongoFailure.revision, beforeMongoFailure.revision, 'MongoDB network failure must not partially commit the draft');
   assert.notEqual(afterMongoFailure.profile.storefrontName, 'Must Not Persist During Mongo Failure');
 
-  // Isolate the upload-admission Redis connection from the authentication
-  // connection. This preserves a valid authenticated request while proving that
-  // a Redis outage in the capacity limiter fails closed before Multer buffers.
+  // Route only the upload-admission client through a dedicated TCP proxy.
+  // Dropping that proxy's sockets simulates a real network outage without
+  // disconnecting the shared authentication Redis client.
   const capacityLimiter = app.get(RedisCapacityLimiterClass);
   const originalCapacityRedis = capacityLimiter.redis;
-  const isolatedCapacityRedis = new Redis(redisUrl, {
+  const isolatedCapacityRedis = new Redis(await startRedisProxy(redisUrl), {
     maxRetriesPerRequest: 1,
     enableOfflineQueue: false,
     connectTimeout: 5000,
+    retryStrategy: () => 100,
   });
-  await isolatedCapacityRedis.ping();
-  isolatedCapacityRedis.disconnect();
-  capacityLimiter.redis = isolatedCapacityRedis;
+  isolatedCapacityRedis.on('error', () => undefined);
   try {
+    assert.equal(await isolatedCapacityRedis.ping(), 'PONG', 'isolated upload-admission Redis path must be healthy before fault injection');
+    capacityLimiter.redis = isolatedCapacityRedis;
+    setRedisProxyAvailable(false);
     const redisOutageUpload = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT', 'redis-outage.pdf');
-    assert.equal(redisOutageUpload.status, 503, 'upload admission Redis outage must reject before Multer buffers the file');
+    assert.equal(redisOutageUpload.status, 503, 'upload admission Redis network outage must reject before Multer buffers the file');
   } finally {
     capacityLimiter.redis = originalCapacityRedis;
+    setRedisProxyAvailable(true);
     isolatedCapacityRedis.disconnect();
+    await closeTcpServer(redisProxyServer);
+    redisProxyServer = undefined;
   }
   assert.equal(await redis.ping(), 'PONG', 'authentication Redis must remain available during the isolated upload-admission outage');
 

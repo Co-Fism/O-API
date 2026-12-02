@@ -16,7 +16,8 @@
     "test:monitoring-lock": "tsx --test tests/monitoring-lock.integration.test.mjs",
     "test:monitoring-redis": "tsx --test tests/monitoring-redis.integration.test.mjs",
     "test:monitoring-reliability": "tsx --test tests/monitoring-reliability.integration.test.mjs",
-    "test:api-load": "node --test tests/api-load-test.test.mjs"
+    "test:api-load": "node --test tests/api-load-test.test.mjs",
+    "test:enterprise-product": "tsx --test tests/enterprise-product-master-product.test.mjs"
   },
   "dependencies": {
     "@mirad-work/sms-core": "^0.5.1",

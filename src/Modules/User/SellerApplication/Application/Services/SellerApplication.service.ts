@@ -1300,7 +1300,7 @@ export class SellerApplicationService {
           ? SellerApplicationStatus.EXPIRED
           : SellerApplicationStatus.APPROVED_ACTIVATION_PENDING;
 
-      const result = await this.model.updateOne(
+      await this.model.updateOne(
         {
           _id: application._id,
           status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
@@ -1398,7 +1398,7 @@ export class SellerApplicationService {
 
         if (email) {
           if (event.type === 'APPROVED') {
-            await this.notifications.sendEmail(
+            await this.notifications.sendEmailStrict(
               email,
               'Seller activation approved',
               'Your seller application is approved. Sign in to your account and complete seller activation within 15 days.',
@@ -1412,7 +1412,7 @@ export class SellerApplicationService {
           }
         } else if (phone) {
           if (event.type === 'APPROVED') {
-            await this.notifications.sendSms(
+            await this.notifications.sendSmsStrict(
               phone,
               'Your seller application is approved. Sign in and complete activation within 15 days.',
             );

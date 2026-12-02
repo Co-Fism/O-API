@@ -27,7 +27,7 @@ export interface SellerApplicationNotificationOutboxItem {
   eventId: string;
   type: 'APPROVED' | 'REJECTED' | 'REAPPLY_ALLOWED' | 'EXPIRED';
   messageReason?: string;
-  status: 'PENDING' | 'PROCESSING' | 'DELIVERED' | 'FAILED';
+  status: 'PENDING' | 'PROCESSING' | 'DELIVERED' | 'FAILED' | 'CANCELLED';
   attempts: number;
   nextAttemptAt: Date;
   lockedAt?: Date | null;

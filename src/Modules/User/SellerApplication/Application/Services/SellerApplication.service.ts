@@ -983,10 +983,19 @@ export class SellerApplicationService {
     if (failedCleanupCount > 0) {
       // The decision is already durable. Do not report a failed rejection after
       // committing it; expose a non-sensitive operational warning instead.
-      this.audit(updated, 'DOCUMENT_CLEANUP_INCOMPLETE', actorId, {
-        failedFileCount: failedCleanupCount,
-      });
-      await updated.save();
+      await this.model.updateOne(
+        { _id: updated._id },
+        {
+          $push: {
+            audit: {
+              action: 'DOCUMENT_CLEANUP_INCOMPLETE',
+              actorId,
+              details: { failedFileCount: failedCleanupCount },
+              at: new Date(),
+            },
+          },
+        },
+      );
     }
 
     return {

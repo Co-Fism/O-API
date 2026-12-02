@@ -1261,7 +1261,7 @@ export class SellerApplicationService {
       throw new ConflictException('Application state changed while rejection was being recorded.');
     }
 
-    const documentCleanupPending = removedDocuments.length > 0;
+    const documentCleanupPending = removedDocuments.some(document => typeof document.storageKey === 'string' && document.storageKey.length > 0);
 
     return {
       ...this.publicView(updated),

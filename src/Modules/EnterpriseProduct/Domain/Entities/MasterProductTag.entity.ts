@@ -46,7 +46,7 @@ export class MasterProductTag {
             MasterProductTagSlug.create(props.slug || props.name),
             this.normalizeDescription(props.description ?? ''),
             this.normalizeColor(props.color),
-            MasterProductTagSlug.create(props.group || 'general').value,
+            this.normalizeGroup(props.group || 'general'),
             true,
             this.normalizeRequired(props.createdBy),
             now,
@@ -62,7 +62,7 @@ export class MasterProductTag {
             MasterProductTagSlug.create(props.slug),
             this.normalizeDescription(props.description),
             this.normalizeColor(props.color),
-            MasterProductTagSlug.create(props.group).value,
+            this.normalizeGroup(props.group),
             props.isActive,
             this.normalizeRequired(props.createdBy),
             props.createdAt,
@@ -75,7 +75,7 @@ export class MasterProductTag {
         if (props.slug !== undefined) this.slug = MasterProductTagSlug.create(props.slug);
         if (props.description !== undefined) this.description = MasterProductTag.normalizeDescription(props.description);
         if (props.color !== undefined) this.color = MasterProductTag.normalizeColor(props.color);
-        if (props.group !== undefined) this.group = MasterProductTagSlug.create(props.group).value;
+        if (props.group !== undefined) this.group = MasterProductTag.normalizeGroup(props.group);
         if (props.isActive !== undefined) this.isActive = props.isActive;
         this.updatedAt = new Date();
     }
@@ -89,6 +89,12 @@ export class MasterProductTag {
     private static normalizeName(value: string): string {
         const normalized = value?.trim();
         if (!normalized || normalized.length > 80) throw MasterProductException.ex(MasterProductErrorReason.INVALID_TAG, 'name');
+        return normalized;
+    }
+
+    private static normalizeGroup(value: string): string {
+        const normalized = MasterProductTagSlug.create(value).value;
+        if (normalized.length > 64) throw MasterProductException.ex(MasterProductErrorReason.INVALID_TAG, 'group');
         return normalized;
     }
 

@@ -31,6 +31,7 @@ import {
   SaveSellerApplicationDto,
   SellerApplicationDecisionDto,
   CompleteSellerActivationDto,
+  AssignSellerApplicationReviewerDto,
 } from '../Dtos/SellerApplication.dto.js';
 import { PrivateSellerDocumentStorage } from '../../Infrastructure/Storage/PrivateSellerDocumentStorage.service.js';
 import { UserSchema, UserDocument } from '../../../Infrastructure/Schemas/User.schema.js';
@@ -1242,50 +1243,230 @@ export class SellerApplicationService {
     return { ...this.publicView(app), audit: app.audit, sensitiveAccessAudit };
   }
 
-  async assignReview(actorId: string, applicationId: string) {
+  async assignReview(actorId: string, applicationId: string, reviewerId = actorId) {
     await this.assertReviewer(actorId);
-
-    const app = await this.model.findById(applicationId);
-    if (!app) {
-      throw new NotFoundException('Seller application not found.');
+    const targetReviewer = await this.assertReviewer(reviewerId);
+    const targetRole = targetReviewer.getRole().getValue();
+    if (![UserRole.ADMIN, UserRole.DEVELOPER].includes(targetRole)) {
+      throw new ForbiddenException('The assigned reviewer must be an authorized ADMIN or DEVELOPER.');
     }
 
-    const aggregate = this.toDomain(app);
-    aggregate.beginReview(actorId);
+    const app = await this.model.findById(applicationId);
+    if (!app) throw new NotFoundException('Seller application not found.');
+    if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) {
+      throw new ConflictException('Only applications waiting for review can be assigned.');
+    }
+    if (app.status === SellerApplicationStatus.IN_REVIEW && app.reviewOwnerId && app.reviewOwnerId !== actorId) {
+      // Reassignment is deliberately restricted to DEVELOPER to prevent a
+      // reviewer from silently taking work already owned by another reviewer.
+      const actor = await this.users.findById(UserId.createFromPlain(actorId));
+      if (actor?.getRole().getValue() !== UserRole.DEVELOPER) {
+        throw new ConflictException('This application is already assigned. Only a DEVELOPER may reassign it.');
+      }
+    }
 
     const now = new Date();
+    const previousReviewerId = app.reviewOwnerId ?? null;
     const updated = await this.model.findOneAndUpdate(
       {
         _id: applicationId,
-        status: SellerApplicationStatus.PENDING_REVIEW,
+        status: app.status,
         __v: app.__v,
+        ...(app.status === SellerApplicationStatus.IN_REVIEW && previousReviewerId ? { reviewOwnerId: previousReviewerId } : {}),
       },
       {
         $inc: { __v: 1 },
         $set: {
           status: SellerApplicationStatus.IN_REVIEW,
-          reviewOwnerId: actorId,
+          reviewOwnerId: reviewerId,
+          reviewAssignedAt: now,
+          reviewStartedAt: app.reviewStartedAt ?? now,
+          statusChangedAt: now,
+          lastActivityAt: now,
         },
         $push: {
           audit: {
-            action: 'REVIEW_STARTED',
-            actorId,
-            details: {},
+            action: previousReviewerId && previousReviewerId !== reviewerId ? 'REVIEW_REASSIGNED' : 'REVIEW_ASSIGNED',
+            actorId: reviewerId,
+            details: { assignedBy: actorId, previousReviewerId, reviewerId },
             at: now,
           },
         },
       },
       { new: true },
     );
-
-    if (!updated) {
-      throw new ConflictException(
-        'This application has already been assigned or is no longer waiting for review.',
-      );
-    }
-
+    if (!updated) throw new ConflictException('Application assignment changed concurrently. Refresh the queue and retry.');
     return { ...this.publicView(updated), audit: updated.audit };
   }
+
+  async reviewQueue(actorId: string, filters: {
+    status?: SellerApplicationStatus;
+    reviewerId?: string;
+    unassigned?: boolean;
+    overdue?: boolean;
+    businessType?: SellerBusinessType;
+    from?: string;
+    to?: string;
+    q?: string;
+    page?: number;
+    limit?: number;
+  } = {}) {
+    await this.assertReviewer(actorId);
+    const page = Math.max(1, Number(filters.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(filters.limit) || 25));
+    const allowedStatuses = [SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW];
+    if (filters.status && !allowedStatuses.includes(filters.status)) {
+      throw new BadRequestException('Review queue supports only PENDING_REVIEW and IN_REVIEW statuses.');
+    }
+    const query: Record<string, any> = { status: filters.status ?? { $in: allowedStatuses } };
+    if (filters.reviewerId) {
+      if (!isValidObjectId(filters.reviewerId)) throw new BadRequestException('reviewerId must be a valid MongoDB id.');
+      query.reviewOwnerId = filters.reviewerId;
+    } else if (filters.unassigned) {
+      query.$or = [{ reviewOwnerId: null }, { reviewOwnerId: { $exists: false } }];
+    }
+    if (filters.businessType) {
+      if (!Object.values(SellerBusinessType).includes(filters.businessType)) throw new BadRequestException('Invalid businessType filter.');
+      query.businessType = filters.businessType;
+    }
+    const from = filters.from ? new Date(filters.from) : null;
+    const to = filters.to ? new Date(filters.to) : null;
+    if ((from && Number.isNaN(from.getTime())) || (to && Number.isNaN(to.getTime())) || (from && to && from > to)) {
+      throw new BadRequestException('Invalid submitted date range.');
+    }
+    if (from || to) query.submittedAt = { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) };
+    if (filters.overdue) {
+      const now = Date.now();
+      query.$and = [
+        { $or: [
+          { status: SellerApplicationStatus.PENDING_REVIEW, statusChangedAt: { $lte: new Date(now - 24 * 60 * 60 * 1000) } },
+          { status: SellerApplicationStatus.IN_REVIEW, statusChangedAt: { $lte: new Date(now - 48 * 60 * 60 * 1000) } },
+        ] },
+      ];
+    }
+    const searchFilter = await this.buildApplicantSearchFilter(filters.q);
+    if (searchFilter) query.$and = [...(query.$and ?? []), searchFilter];
+    const [apps, total] = await Promise.all([
+      this.model.find(query).select({ applicantUserId: 1, status: 1, businessType: 1, profile: 1, submittedAt: 1, statusChangedAt: 1, lastActivityAt: 1, reviewOwnerId: 1, reviewAssignedAt: 1, reviewStartedAt: 1, createdAt: 1 }).sort({ statusChangedAt: 1, submittedAt: 1 }).skip((page - 1) * limit).limit(limit).lean(),
+      this.model.countDocuments(query),
+    ]);
+    const now = Date.now();
+    return {
+      items: apps.map((app: any) => ({
+        applicationId: String(app._id),
+        status: app.status,
+        businessType: app.businessType ?? app.profile?.businessType ?? null,
+        applicantName: app.profile?.legalName ?? app.profile?.storefrontName ?? null,
+        submittedAt: app.submittedAt ?? null,
+        statusChangedAt: app.statusChangedAt ?? app.updatedAt ?? app.createdAt,
+        lastActivityAt: app.lastActivityAt ?? app.updatedAt ?? app.createdAt,
+        reviewerId: app.reviewOwnerId ?? null,
+        assignedAt: app.reviewAssignedAt ?? null,
+        waitingHours: Math.max(0, Math.round((now - new Date(app.statusChangedAt ?? app.updatedAt ?? app.createdAt).getTime()) / 360000) / 10),
+        overdue: app.status === SellerApplicationStatus.PENDING_REVIEW
+          ? now - new Date(app.statusChangedAt ?? app.createdAt).getTime() >= 24 * 3600000
+          : now - new Date(app.statusChangedAt ?? app.createdAt).getTime() >= 48 * 3600000,
+      })),
+      total, page, limit, pages: Math.ceil(total / limit),
+    };
+  }
+
+  async reviewerPerformance(actorId: string, from?: string, to?: string) {
+    await this.assertReviewer(actorId);
+    const start = from ? new Date(from) : new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const end = to ? new Date(to) : new Date();
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) {
+      throw new BadRequestException('Invalid performance report date range.');
+    }
+    const rows = await this.model.aggregate([
+      { $unwind: '$audit' },
+      { $match: { 'audit.at': { $gte: start, $lte: end }, 'audit.actorId': { $type: 'string' } } },
+      { $group: {
+        _id: { applicationId: '$_id', actorId: '$audit.actorId' },
+        assignedAt: { $min: { $cond: [{ $in: ['$audit.action', ['REVIEW_ASSIGNED', 'REVIEW_REASSIGNED', 'REVIEW_STARTED']] }, '$audit.at', null] } },
+        decisionAt: { $min: { $cond: [{ $in: ['$audit.action', ['CHANGES_REQUESTED', 'APPROVED_ACTIVATION_PENDING', 'REJECTED']] }, '$audit.at', null] } },
+        approved: { $max: { $cond: [{ $eq: ['$audit.action', 'APPROVED_ACTIVATION_PENDING'] }, 1, 0] } },
+        rejected: { $max: { $cond: [{ $eq: ['$audit.action', 'REJECTED'] }, 1, 0] } },
+        changesRequested: { $max: { $cond: [{ $eq: ['$audit.action', 'CHANGES_REQUESTED'] }, 1, 0] } },
+      } },
+      { $group: {
+        _id: '$_id.actorId',
+        assigned: { $sum: { $cond: [{ $ne: ['$assignedAt', null] }, 1, 0] } },
+        reviewed: { $sum: { $cond: [{ $ne: ['$decisionAt', null] }, 1, 0] } },
+        approved: { $sum: '$approved' },
+        rejected: { $sum: '$rejected' },
+        changesRequested: { $sum: '$changesRequested' },
+        totalReviewMs: { $sum: { $cond: [{ $and: [{ $ne: ['$assignedAt', null] }, { $ne: ['$decisionAt', null] }] }, { $subtract: ['$decisionAt', '$assignedAt'] }, 0] } },
+        timedReviews: { $sum: { $cond: [{ $and: [{ $ne: ['$assignedAt', null] }, { $ne: ['$decisionAt', null] }] }, 1, 0] } },
+      } },
+      { $sort: { reviewed: -1, assigned: -1, _id: 1 } },
+    ]);
+    return {
+      from: start, to: end,
+      items: rows.map((row: any) => ({
+        reviewerId: row._id,
+        assigned: row.assigned,
+        reviewed: row.reviewed,
+        approved: row.approved,
+        rejected: row.rejected,
+        changesRequested: row.changesRequested,
+        averageReviewHours: row.timedReviews ? Math.round((row.totalReviewMs / row.timedReviews / 3600000) * 100) / 100 : null,
+      })),
+    };
+  }
+
+  async reviewAlerts(actorId: string, pendingHours = 24, inReviewHours = 48, changesRequestedHours = 72, limit = 100) {
+    await this.assertReviewer(actorId);
+    const thresholds = [pendingHours, inReviewHours, changesRequestedHours];
+    if (thresholds.some(value => !Number.isFinite(value) || value < 1 || value > 720)) {
+      throw new BadRequestException('Alert thresholds must be between 1 and 720 hours.');
+    }
+    const now = Date.now();
+    const query = {
+      $or: [
+        { status: SellerApplicationStatus.PENDING_REVIEW, statusChangedAt: { $lte: new Date(now - pendingHours * 3600000) } },
+        { status: SellerApplicationStatus.IN_REVIEW, statusChangedAt: { $lte: new Date(now - inReviewHours * 3600000) } },
+        { status: SellerApplicationStatus.CHANGES_REQUESTED, statusChangedAt: { $lte: new Date(now - changesRequestedHours * 3600000) } },
+      ],
+    };
+    const safeLimit = Math.min(200, Math.max(1, Number(limit) || 100));
+    const apps = await this.model.find(query).select({ status: 1, statusChangedAt: 1, submittedAt: 1, reviewOwnerId: 1, businessType: 1, profile: 1 }).sort({ statusChangedAt: 1 }).limit(safeLimit).lean();
+    return {
+      thresholds: { pendingReviewHours: pendingHours, inReviewHours, changesRequestedHours },
+      total: apps.length,
+      items: apps.map((app: any) => ({
+        applicationId: String(app._id),
+        status: app.status,
+        reviewerId: app.reviewOwnerId ?? null,
+        businessType: app.businessType ?? app.profile?.businessType ?? null,
+        statusChangedAt: app.statusChangedAt ?? app.submittedAt ?? app.createdAt,
+        waitingHours: Math.max(0, Math.round((now - new Date(app.statusChangedAt ?? app.submittedAt ?? app.createdAt).getTime()) / 360000) / 10),
+      })),
+    };
+  }
+
+  async adminHistory(actorId: string, applicationId: string, limit = 200) {
+    const app = await this.model.findById(applicationId);
+    if (!app) throw new NotFoundException('Seller application not found.');
+    const reviewer = await this.assertReviewer(actorId);
+    if (app.status === SellerApplicationStatus.DRAFT && reviewer.getRole().getValue() !== UserRole.DEVELOPER) {
+      throw new NotFoundException('Seller application not found.');
+    }
+    await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_APPLICATION_DETAIL);
+    const safeLimit = Math.min(500, Math.max(1, Number(limit) || 200));
+    const accessHistory = await this.accessAuditModel.find({ applicationId }).sort({ occurredAt: -1 }).limit(safeLimit).lean();
+    return {
+      applicationId,
+      events: (app.audit ?? []).slice(-safeLimit).reverse().map((event: any) => ({
+        action: event.action,
+        actorId: event.actorId,
+        at: event.at,
+        details: event.details ?? {},
+      })),
+      sensitiveAccess: accessHistory,
+    };
+  }
+
 
   async requestChanges(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
     const reviewer = await this.assertReviewer(actorId);

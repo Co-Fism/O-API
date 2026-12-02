@@ -1,9 +1,15 @@
 import { Global, Module } from '@nestjs/common';
 import { Redis } from 'ioredis';
+import { UploadAdmissionGuard } from '../Guards/UploadAdmission.guard.js';
+import { RedisCapacityLimiter } from './RedisCapacityLimiter.service.js';
 
 @Global()
 @Module({
     providers: [
+        // One application-wide admission guard/limiter pair must arbitrate every
+        // multipart endpoint. Local registrations create isolated semaphores.
+        UploadAdmissionGuard,
+        RedisCapacityLimiter,
         {
             provide: 'REDIS_CLIENT',
             useFactory: () => {
@@ -32,6 +38,6 @@ import { Redis } from 'ioredis';
             },
         },
     ],
-    exports: ['REDIS_CLIENT', 'UPLOAD_CAPACITY_REDIS_CLIENT'],
+    exports: ['REDIS_CLIENT', 'UPLOAD_CAPACITY_REDIS_CLIENT', UploadAdmissionGuard, RedisCapacityLimiter],
 })
 export class RedisModule { }

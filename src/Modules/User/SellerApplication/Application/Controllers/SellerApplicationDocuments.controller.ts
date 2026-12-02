@@ -33,7 +33,7 @@ import { GetUser } from '../../../../../Shared/Decorators/GetUser.decorator.js';
 import { Roles } from '../../../../../Shared/Decorators/Roles.decorator.js';
 import { UserRole } from '../../../Domain/Enums/Role.enum.js';
 import { SellerApplicationService } from '../Services/SellerApplication.service.js';
-import { SellerDocumentUploadAdmissionGuard } from '../Guards/SellerDocumentUploadAdmission.guard.js';
+import { UploadAdmissionGuard } from '../../../../../Shared/Guards/UploadAdmission.guard.js';
 import { SellerDocumentKind } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
@@ -92,7 +92,7 @@ export class SellerApplicationDocumentsController {
     status: 409,
     description: 'وضعیت درخواست اجازه تغییر مدارک نمی‌دهد.',
   })
-  @UseGuards(SellerDocumentUploadAdmissionGuard)
+  @UseGuards(UploadAdmissionGuard)
   @UseInterceptors(
     FileInterceptor('file', {
       storage: memoryStorage(),

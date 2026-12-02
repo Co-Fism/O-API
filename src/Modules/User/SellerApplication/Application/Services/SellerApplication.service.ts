@@ -123,19 +123,26 @@ export class SellerApplicationService {
 
   async saveDraft(userId: string, dto: SaveSellerApplicationDto) {
     await this.getApplicant(userId);
-    let app = await this.model
-      .findOne({
-        applicantUserId: userId,
-        status: {
-          $in: [
-            SellerApplicationStatus.DRAFT,
-            SellerApplicationStatus.CONTACT_VERIFICATION_PENDING,
-            SellerApplicationStatus.CHANGES_REQUESTED,
-          ],
-        },
-      })
-      .sort({ createdAt: -1 });
-    if (!app) {
+
+    // Wait for the collection indexes (including the unique applicant index) before
+    // accepting writes. The unique index is the final protection against concurrent requests.
+    await this.model.init();
+
+    let app = await this.model.findOne({ applicantUserId: userId }).sort({ createdAt: -1 });
+
+    if (app) {
+      const editableStatuses = [
+        SellerApplicationStatus.DRAFT,
+        SellerApplicationStatus.CONTACT_VERIFICATION_PENDING,
+        SellerApplicationStatus.CHANGES_REQUESTED,
+      ];
+
+      if (!editableStatuses.includes(app.status)) {
+        throw new ConflictException(
+          'An application record already exists for this account and cannot be replaced.',
+        );
+      }
+    } else {
       app = new this.model({
         applicantUserId: userId,
         status: SellerApplicationStatus.DRAFT,
@@ -144,19 +151,35 @@ export class SellerApplicationService {
         audit: [],
       });
     }
-    if (
-      TERMINAL.includes(app.status) || app.status === SellerApplicationStatus.PENDING_REVIEW
-    ) {
-      throw new ConflictException('This application can no longer be edited.');
-    }
+
     if (dto.profile) {
       const aggregate = this.toDomain(app);
       aggregate.updateProfile(dto.profile);
       app.profile = aggregate.getProfile();
     }
+
     app.revision += 1;
-    this.audit(app, 'DRAFT_SAVED', userId, { revision: app.revision });
-    await app.save();
+    this.audit(app, app.isNew ? 'DRAFT_CREATED' : 'DRAFT_SAVED', userId, {
+      revision: app.revision,
+    });
+
+    try {
+      await app.save();
+    } catch (error) {
+      // Concurrent first submissions are serialized by the unique MongoDB index.
+      if (
+        error &&
+        typeof error === 'object' &&
+        'code' in error &&
+        Number((error as { code?: unknown }).code) === 11000
+      ) {
+        throw new ConflictException(
+          'An application record already exists for this account.',
+        );
+      }
+      throw error;
+    }
+
     return this.publicView(app);
   }
 

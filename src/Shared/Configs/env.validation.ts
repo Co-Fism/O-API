@@ -32,6 +32,10 @@ const envSchema = z.object({
     INFRA_EVIDENCE_HMAC_SECRET: z.string().min(32).optional(),
     REDIS_HOST: z.string().default('localhost'),
     REDIS_PORT: z.coerce.number().default(6379),
+    PRIVATE_SELLER_DOCUMENT_KEY: z.string().regex(/^[a-fA-F0-9]{64}$/, 'PRIVATE_SELLER_DOCUMENT_KEY must be 64 hexadecimal characters'),
+    PRIVATE_SELLER_DOCUMENT_DIR: z.string().min(1).optional(),
+    CLAMAV_HOST: z.string().min(1),
+    CLAMAV_PORT: z.coerce.number().int().min(1).max(65535).default(3310),
 
     NOTIFICATION_PROVIDER: z.enum(['mock', 'smtp', 'brevo-smtp']).default('mock'),
     SMTP_HOST: z.string().optional(),

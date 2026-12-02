@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  Body,
   Controller,
   Delete,
   Get,
@@ -30,6 +31,7 @@ import { GetUser } from '../../../../../Shared/Decorators/GetUser.decorator.js';
 import { Roles } from '../../../../../Shared/Decorators/Roles.decorator.js';
 import { UserRole } from '../../../Domain/Enums/Role.enum.js';
 import { SellerApplicationService } from '../Services/SellerApplication.service.js';
+import { SellerDocumentKind } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const ALLOWED = new Set([
@@ -62,13 +64,14 @@ export class SellerApplicationDocumentsController {
   @ApiBody({
     schema: {
       type: 'object',
-      required: ['file'],
+      required: ['file', 'documentKind'],
       properties: {
         file: {
           type: 'string',
           format: 'binary',
           description: 'PDF/JPEG/PNG/WebP؛ حداکثر ۱۰ مگابایت؛ تصاویر حداقل ۶۴×۶۴ و حداکثر ۲۰ مگاپیکسل؛ سقف ۵ تصویر و ۲ PDF در هر درخواست',
         },
+        documentKind: { type: 'string', enum: Object.values(SellerDocumentKind) },
       },
     },
   })
@@ -108,12 +111,32 @@ export class SellerApplicationDocumentsController {
     @GetUser('sub') userId: string,
     @Param('applicationId') applicationId: string,
     @UploadedFile() file: Express.Multer.File,
+    @Body('documentKind') documentKind: SellerDocumentKind,
   ) {
     if (!file) {
       throw new BadRequestException('A document file is required.');
     }
 
-    return this.service.uploadDocument(userId, applicationId, file);
+    return this.service.uploadDocument(userId, applicationId, file, documentKind);
+  }
+
+  @Get('me/seller-applications/:applicationId/verification')
+  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @ApiOperation({ summary: 'وضعیت مدارک و الزامات احراز هویت', description: 'مدارک موردنیاز براساس نوع کسب‌وکار و وضعیت اسکن/بررسی هر مدرک را نمایش می‌دهد.' })
+  verificationRequirements(@GetUser('sub') userId: string, @Param('applicationId') applicationId: string) {
+    return this.service.getVerificationRequirements(userId, applicationId);
+  }
+
+  @Post('admin/seller-applications/:applicationId/documents/:documentId/review')
+  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @ApiOperation({ summary: 'بررسی مستقل یک مدرک', description: 'هر مدرک جداگانه تأیید یا رد می‌شود؛ برای رد، reason الزامی است. این تصمیم به‌تنهایی وضعیت کل درخواست را تغییر نمی‌دهد.' })
+  reviewDocument(
+    @GetUser('sub') actorId: string,
+    @Param('applicationId') applicationId: string,
+    @Param('documentId') documentId: string,
+    @Body() body: { decision: 'APPROVED' | 'REJECTED'; reason?: string },
+  ) {
+    return this.service.reviewDocument(actorId, applicationId, documentId, body?.decision, body?.reason);
   }
 
   @Get('me/seller-applications/:applicationId/documents/:documentId')
@@ -161,13 +184,13 @@ export class SellerApplicationDocumentsController {
   @ApiOperation({
     summary: 'حذف مدرک بارگذاری‌شده',
     description:
-      'فقط در وضعیت‌های DRAFT، CONTACT_VERIFICATION_PENDING و CHANGES_REQUESTED؛ ابتدا مرجع سند از درخواست حذف و سپس فایل خصوصی پاک می‌شود.',
+      'فقط در وضعیت‌های DRAFT، CONTACT_VERIFICATION_PENDING و CHANGES_REQUESTED؛ مرجع سند حذف و پاک‌سازی فایل رمزگذاری‌شده از طریق outbox پایدار و قابل retry انجام می‌شود.',
   })
   @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
   @ApiParam({ name: 'documentId', description: 'شناسه سند' })
   @ApiResponse({
     status: 200,
-    description: 'deleted=true در صورت موفقیت.',
+    description: 'deleted=true؛ cleanupPending نشان می‌دهد حذف فایل خصوصی در صف پاک‌سازی پایدار قرار گرفته است.',
   })
   @ApiResponse({
     status: 409,

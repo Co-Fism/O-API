@@ -7,7 +7,6 @@ services:
     volumes:
       - mongo-data:/data/db
     restart: always
-
   redis:
     image: redis:alpine
     container_name: shop-redis
@@ -17,7 +16,14 @@ services:
     volumes:
       - redis-data:/data
     restart: always
-
+  clamav:
+    image: clamav/clamav:stable
+    container_name: shop-clamav
+    ports:
+      - "3310:3310"
+    volumes:
+      - clamav-data:/var/lib/clamav
+    restart: always
   api:
     build: .
     container_name: shop-api
@@ -28,11 +34,13 @@ services:
     depends_on:
       - mongodb
       - redis
+      - clamav
     volumes:
       - ./logs:/app/logs
       - ./private/seller-documents:/app/private/seller-documents
+      - ./private-data/seller-applications:/app/private-data/seller-applications
     restart: always
-
 volumes:
   mongo-data:
   redis-data:
+  clamav-data:

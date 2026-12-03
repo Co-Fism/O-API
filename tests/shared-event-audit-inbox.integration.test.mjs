@@ -16,6 +16,7 @@ function policy(overrides = {}) {
     policyId: 'inbox-test-policy',
     policyVersion: 1,
     retention: { mode: 'PERMANENT' },
+    requireTenantId: false,
     maxEnvelopeBytes: 64 * 1024,
     admissionWindowSeconds: 60,
     maxEventsPerWindow: 100,
@@ -167,7 +168,7 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
 
     const ttlPolicy = policy({
       policyId: 'inbox-short-retention',
-      retention: { mode: 'TTL', ttlSeconds: 60, maxRedeliveryWindowSeconds: 59 },
+      retention: { mode: 'TTL', ttlSeconds: 120, maxRedeliveryWindowSeconds: 60 },
     });
     const ttlEvent = event();
     eventIds.push(ttlEvent.eventId);
@@ -207,6 +208,14 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
     assert.equal(await receipts.countDocuments({ consumerName: consumers[3], status: 'PROCESSING' }), 1,
       'in-flight receipts cannot be purged');
 
+    const requiredTenantConsumer = 'inbox-tenant-required-' + randomUUID();
+    const tenantRequiredEvent = event({ tenantId: undefined });
+    eventIds.push(tenantRequiredEvent.eventId);
+    await assert.rejects(
+      () => store.consume(requiredTenantConsumer, tenantRequiredEvent, policy({ requireTenantId: true }), async () => undefined),
+      /INBOX_TENANT_ID_REQUIRED/,
+    );
+
     const registry = new InboxConsumerPolicyRegistry();
     registry.register('orders-ledger-consumer', {
       ...policy(),
@@ -227,7 +236,7 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
   } finally {
     await receipts.deleteMany({ consumerName: { $in: consumers } }).catch(() => undefined);
     await admission.deleteMany({ consumerName: { $in: consumers } }).catch(() => undefined);
-    await effects.deleteMany({}).catch(() => undefined);
+    await effects.deleteMany({ _id: { $in: [firstEvent?.eventId, rollbackEffect, concurrentEffect].filter(Boolean) } }).catch(() => undefined);
     await mongoose.disconnect();
   }
 });

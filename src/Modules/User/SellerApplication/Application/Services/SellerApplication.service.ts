@@ -1223,23 +1223,28 @@ export class SellerApplicationService {
               statusChangedAt: now,
             },
             $inc: { __v: 1 },
-            ...(cleanupItems.length ? { $push: { documentCleanupOutbox: { $each: cleanupItems } } } : {}),
+            $push: {
+              domainEventOutbox: this.createLifecycleDomainEventOutboxItem(
+                app.id, 'CANCELLED_BY_APPLICANT', userId, currentStatus,
+                'DRAFT_DELETION_QUEUED', now,
+              ),
+              ...(cleanupItems.length ? { documentCleanupOutbox: { $each: cleanupItems } } : {}),
+            },
           },
           { new: true },
         );
         if (!queued) throw new ConflictException('The draft changed while it was being deleted. Please retry.');
-        if (hasPendingCleanup) {
-          return { applicationId: app.id, status: 'DRAFT_DELETION_PENDING', deleted: false, documentCleanupPending: true };
-        }
-        await this.accessAuditModel.deleteMany({ applicationId: app.id });
-        const deleted = await this.model.deleteOne({
-          _id: app._id,
-          status: SellerApplicationStatus.DRAFT,
-          retentionCleanupQueued: true,
-          __v: queued.__v,
-        });
-        if (deleted.deletedCount !== 1) throw new ConflictException('Draft deletion is queued and will be completed by the cleanup worker.');
-        return { applicationId: app.id, status: 'DRAFT_DELETED', deleted: true, documentCleanupPending: false };
+        // Keep the minimal tombstone until both private-file cleanup and the
+        // cancellation event have completed. The existing bounded background
+        // finalizer performs the eventual deletion; never erase an unpublished
+        // outbox item in the request path.
+        return {
+          applicationId: app.id,
+          status: 'DRAFT_DELETION_PENDING',
+          deleted: false,
+          documentCleanupPending: hasPendingCleanup || cleanupItems.length > 0,
+          domainEventPending: true,
+        };
       }
 
       const cancellableStatuses = [

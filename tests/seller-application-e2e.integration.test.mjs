@@ -1493,8 +1493,12 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
   const createdIds = [];
   const emitted = [];
   const originalEmitAsync = sellerApplicationService.eventEmitter.emitAsync.bind(sellerApplicationService.eventEmitter);
+  const originalDispatch = sellerApplicationService.dispatchDomainEventOutbox;
+  const runDispatcher = originalDispatch.bind(sellerApplicationService);
   const originalUpdateOne = applicationModel.updateOne;
   const originalFindOne = applicationModel.findOne;
+  // Prevent the scheduled cron callback from racing the explicit worker calls in this test.
+  sellerApplicationService.dispatchDomainEventOutbox = async () => undefined;
   sellerApplicationService.eventEmitter.emitAsync = async (eventName, payload) => {
     emitted.push({ eventName, eventId: payload.eventId });
     return originalEmitAsync(eventName, payload);
@@ -1543,8 +1547,8 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
     // The database's atomic $elemMatch + positional update must grant one claim.
     const competing = await createOutboxRecord();
     await Promise.all([
-      sellerApplicationService.dispatchDomainEventOutbox(),
-      sellerApplicationService.dispatchDomainEventOutbox(),
+      runDispatcher(),
+      runDispatcher(),
     ]);
     const afterCompetition = await applicationModel.findById(competing.record._id).lean();
     assert.equal(afterCompetition.domainEventOutbox[0].status, 'PUBLISHED');
@@ -1557,7 +1561,7 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
       status: 'PROCESSING',
       lockedAt: new Date(Date.now() - 5 * 60 * 1000),
     });
-    await sellerApplicationService.dispatchDomainEventOutbox();
+    await runDispatcher();
     const afterStaleRecovery = await applicationModel.findById(stale.record._id).lean();
     assert.equal(afterStaleRecovery.domainEventOutbox[0].status, 'PUBLISHED');
     assert.equal(emitted.filter(item => item.eventId === stale.eventId).length, 1);
@@ -1573,7 +1577,7 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
       return originalUpdateOne.call(this, filter, update, ...args);
     };
     await assert.rejects(
-      () => sellerApplicationService.dispatchDomainEventOutbox(),
+      () => runDispatcher(),
       /simulated process death at acknowledgement boundary/,
     );
     applicationModel.updateOne = originalUpdateOne;
@@ -1587,7 +1591,7 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
       { _id: crash.record._id, 'domainEventOutbox.eventId': crash.eventId },
       { $set: { 'domainEventOutbox.$.lockedAt': new Date(Date.now() - 5 * 60 * 1000) } },
     );
-    await sellerApplicationService.dispatchDomainEventOutbox();
+    await runDispatcher();
     const afterRedelivery = await applicationModel.findById(crash.record._id).lean();
     assert.equal(afterRedelivery.domainEventOutbox[0].status, 'PUBLISHED');
     const crashDeliveries = emitted.filter(item => item.eventId === crash.eventId);
@@ -1598,6 +1602,7 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
     applicationModel.updateOne = originalUpdateOne;
     applicationModel.findOne = originalFindOne;
     sellerApplicationService.eventEmitter.emitAsync = originalEmitAsync;
+    sellerApplicationService.dispatchDomainEventOutbox = originalDispatch;
     await applicationModel.deleteMany({ _id: { $in: createdIds } });
   }
 });

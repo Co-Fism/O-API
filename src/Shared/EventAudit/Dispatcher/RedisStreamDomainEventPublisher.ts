@@ -1,4 +1,4 @@
-import type Redis from 'ioredis';
+import Redis from 'ioredis';
 import { parseDomainEventEnvelope, type DomainEventEnvelope } from '../Contracts/DomainEventEnvelope.js';
 import {
   NonRetryablePublishError,
@@ -20,7 +20,7 @@ export class RedisStreamDomainEventPublisher implements DomainEventPublisher {
   private readonly streamKey: string;
 
   constructor(
-    private readonly redis: Pick<Redis, 'xadd'>,
+    private readonly redis: Pick<InstanceType<typeof Redis>, 'xadd'>,
     streamKey = 'oapi:domain-events:v1',
   ) {
     if (!/^[A-Za-z0-9][A-Za-z0-9:_-]{0,127}$/.test(streamKey)) {

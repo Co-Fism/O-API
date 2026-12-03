@@ -1490,6 +1490,10 @@ test('E2E OTHER document title can be mapped by an assigned reviewer to one miss
 
 test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers and crash recovery', { skip: !enabled, timeout: 60000 }, async () => {
   await setupPromise;
+  const { SchedulerRegistry } = await import('@nestjs/schedule');
+  const schedulerRegistry = app.get(SchedulerRegistry, { strict: false });
+  const pausedCronJobs = [...schedulerRegistry.getCronJobs().values()];
+  pausedCronJobs.forEach(job => job.stop());
   const createdIds = [];
   const emitted = [];
   const originalEmitAsync = sellerApplicationService.eventEmitter.emitAsync.bind(sellerApplicationService.eventEmitter);
@@ -1605,6 +1609,7 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
     applicationModel.findOne = originalFindOne;
     sellerApplicationService.eventEmitter.emitAsync = originalEmitAsync;
     sellerApplicationService.dispatchDomainEventOutbox = originalDispatch;
+    pausedCronJobs.forEach(job => job.start());
     await applicationModel.deleteMany({ _id: { $in: createdIds } });
   }
 });

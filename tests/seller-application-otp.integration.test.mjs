@@ -84,7 +84,7 @@ test('Seller Application OTP is bound to owner/application, single-use and brute
       const challenge = await createChallenge(redis, { userId, applicationId, target: 'owner@example.test', code });
       const results = await Promise.allSettled([
         service.consumeOtp(userId, applicationId, challenge.requestId, code, 'CONTACT_VERIFICATION'),
-        service.consumeOtp(userId, applicationId, challenge.requestId, code),
+        service.consumeOtp(userId, applicationId, challenge.requestId, code, 'CONTACT_VERIFICATION'),
       ]);
       assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
       assert.equal(results.filter(result => result.status === 'rejected' && result.reason instanceof UnauthorizedException).length, 1);
@@ -101,7 +101,7 @@ test('Seller Application OTP is bound to owner/application, single-use and brute
       }
       assert.equal(await redis.exists(challenge.key), 0);
       await assert.rejects(
-        () => service.consumeOtp(userId, applicationId, challenge.requestId, code),
+        () => service.consumeOtp(userId, applicationId, challenge.requestId, code, 'CONTACT_VERIFICATION'),
         UnauthorizedException,
       );
     });
@@ -110,7 +110,7 @@ test('Seller Application OTP is bound to owner/application, single-use and brute
       const challenge = await createChallenge(redis, { userId, applicationId, target: 'owner@example.test', code, ttl: 1 });
       await new Promise(resolve => setTimeout(resolve, 1200));
       await assert.rejects(
-        () => service.consumeOtp(userId, applicationId, challenge.requestId, code),
+        () => service.consumeOtp(userId, applicationId, challenge.requestId, code, 'CONTACT_VERIFICATION'),
         UnauthorizedException,
       );
     });

@@ -5,7 +5,7 @@
 >
 > O-API is currently a development and testing project. Its features, security controls, operational behavior, integrations, and deployment procedures have not been established as production-ready. A successful build or CI run does not constitute a production-readiness or security certification. Do not use it to process real customer data, payments, identity documents, or other sensitive production workloads. Use isolated test data and infrastructure only.
 
-<h2 align="center">v0.26.17</h2>
+<h2 align="center">v0.30.0Beta</h2>
 
 <div align="center">
 

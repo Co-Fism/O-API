@@ -1,6 +1,6 @@
 # ADR-001: Shared Outbox Transaction Boundary and Event Retention
 
-- Status: Accepted for Phase 1 implementation
+- Status: Accepted; Phase 2 dispatcher extension implemented
 - Date: 2026-12-03
 - Scope: `src/Shared/EventAudit`
 
@@ -18,9 +18,11 @@ For aggregates whose business state and event queue are intentionally embedded i
 
 ## Claim and fencing
 
-Claims are atomic MongoDB find-and-update operations. Each claim increments a monotonic `leaseGeneration` and installs a fresh random `leaseToken` and bounded `leaseUntil`. Acknowledge, retry and terminal failure updates match the event ID, PROCESSING state, token, generation and unexpired lease. A stale worker therefore cannot overwrite a newer claim.
+Claims are atomic MongoDB find-and-update operations inside a MongoDB transaction. Each claim increments a monotonic `leaseGeneration`, installs a fresh random `leaseToken`, `attemptId` and bounded `leaseUntil`, and inserts a durable delivery-attempt record in the same transaction. If an expired lease is reclaimed, the prior STARTED attempt is marked ABANDONED and the new attempt is created atomically. Production eligibility and lease fencing use MongoDB server time to avoid worker clock skew.
 
-Delivery is at-least-once. A crash after external acceptance but before acknowledgement can cause redelivery; consumers must deduplicate by stable `eventId`.
+Acknowledge, retry and terminal failure update the Outbox row and finish the matching STARTED attempt in one transaction. The update matches event ID, PROCESSING state, token, generation, current attempt ID and an unexpired lease. A stale worker therefore cannot overwrite a newer claim or finish its attempt. The retry budget is enforced by the persistence boundary; an expired final attempt is terminalized as FAILED rather than claimed beyond the configured budget.
+
+Delivery is at-least-once. A crash after external acceptance but before acknowledgement can cause redelivery; consumers must deduplicate by stable `eventId`. Each retry/recovery gets a new `attemptId`, while `eventId` and `operationId` remain stable. Publisher success means the transport durably accepted the message; it does not mean the consumer completed its transaction. The dispatcher uses bounded concurrency/batch size, publish timeout, normalized error classification and capped exponential full-jitter retry. A timeout cannot guarantee that a remote publisher stopped; late acceptance can still cause duplicate delivery and therefore requires consumer idempotency.
 
 ## Event retention registration
 
@@ -50,5 +52,5 @@ PERMANENT is a conservative technical setting, not a universal legal conclusion 
 - MongoDB must run as a replica set or sharded cluster supporting transactions.
 - The shared outbox adapter is independent of Seller Application and transport.
 - Existing Seller Application embedded outbox remains untouched during Phase 1.
-- Retention cannot delete undelivered, leased, failed, held or permanent events.
+- Retention cannot delete undelivered, leased, failed, held or permanent events. When an eligible TTL Outbox event is purged, its delivery-attempt records are deleted in the same transaction so retention does not leave orphaned attempt metadata.
 - Dispatcher, consumer inbox, audit signing and production migration remain separate delivery phases.

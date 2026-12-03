@@ -1,0 +1,233 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { randomUUID } from 'node:crypto';
+import mongoose from 'mongoose';
+import {
+  InboxAdmissionLimitError,
+  InboxConsumerPolicyRegistry,
+  InboxConsumerPolicySchema,
+  MongoDomainEventInboxStore,
+} from '../src/Shared/EventAudit/index.ts';
+
+const mongoUri = process.env.SELLER_APPLICATION_TEST_MONGO_URI;
+
+function policy(overrides = {}) {
+  return {
+    policyId: 'inbox-test-policy',
+    policyVersion: 1,
+    retention: { mode: 'PERMANENT' },
+    maxEnvelopeBytes: 64 * 1024,
+    admissionWindowSeconds: 60,
+    maxEventsPerWindow: 100,
+    maxEventsPerTenantWindow: 20,
+    ...overrides,
+  };
+}
+
+function event(overrides = {}) {
+  return {
+    eventId: randomUUID(),
+    eventName: 'Order.Created',
+    schemaVersion: 1,
+    correlationId: randomUUID(),
+    operationId: randomUUID(),
+    tenantId: 'tenant-inbox-test',
+    module: 'Order',
+    occurredAt: new Date().toISOString(),
+    payload: { orderRef: randomUUID(), totalMinor: 1250 },
+    ...overrides,
+  };
+}
+
+test('shared Inbox enforces transactional idempotency, identity integrity, quotas and bounded retention', {
+  skip: !mongoUri,
+  timeout: 30000,
+}, async () => {
+  const databaseName = new URL(mongoUri).pathname.replace(/^\//, '');
+  assert.match(databaseName, /(^|_)test($|_)/i,
+    'refusing to run against a database not clearly named as a test database');
+
+  await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000, maxPoolSize: 30 });
+  const database = mongoose.connection.db;
+  const store = new MongoDomainEventInboxStore(mongoose.connection);
+  const receipts = database.collection('shared_domain_event_inbox');
+  const admission = database.collection('shared_domain_event_inbox_admission');
+  const effects = database.collection('shared_domain_event_inbox_test_effects');
+  const consumers = [
+    'inbox-idempotency-' + randomUUID(),
+    'inbox-quota-' + randomUUID(),
+    'inbox-size-' + randomUUID(),
+    'inbox-retention-' + randomUUID(),
+    'inbox-concurrency-' + randomUUID(),
+  ];
+  const eventIds = [];
+
+  try {
+    await store.ensureIndexes();
+
+    const firstEvent = event();
+    eventIds.push(firstEvent.eventId);
+    let applied = 0;
+    const first = await store.consume(consumers[0], firstEvent, policy(), async session => {
+      applied++;
+      await effects.insertOne({ _id: firstEvent.eventId, applied: true }, { session });
+    });
+    assert.equal(first, 'PROCESSED');
+
+    const reorderedDuplicate = {
+      ...firstEvent,
+      payload: { totalMinor: 1250, orderRef: firstEvent.payload.orderRef },
+    };
+    assert.equal(await store.consume(consumers[0], reorderedDuplicate, policy(), async () => {
+      applied++;
+    }), 'DUPLICATE', 'canonical payload hashing must ignore object key order');
+    assert.equal(applied, 1, 'duplicate delivery must not execute local effects again');
+    assert.equal(await effects.countDocuments({ _id: firstEvent.eventId }), 1);
+
+    await assert.rejects(() => store.consume(consumers[0], {
+      ...firstEvent,
+      payload: { ...firstEvent.payload, totalMinor: 999999 },
+    }, policy(), async () => undefined), /DOMAIN_EVENT_IDENTITY_CONFLICT/,
+    'same eventId with different payload must be rejected');
+    await assert.rejects(() => store.consume(consumers[0], {
+      ...firstEvent,
+      tenantId: 'different-tenant',
+    }, policy(), async () => undefined), /DOMAIN_EVENT_IDENTITY_CONFLICT/,
+    'same eventId cannot be replayed under another tenant');
+    const compactReceipt = await receipts.findOne({ consumerName: consumers[0], eventId: firstEvent.eventId });
+    assert.equal(compactReceipt?.payload, undefined, 'Inbox must never persist the full event payload');
+    assert.match(compactReceipt?.fingerprint ?? '', /^[0-9a-f]{64}$/);
+
+    const rollbackEvent = event();
+    eventIds.push(rollbackEvent.eventId);
+    const rollbackEffect = 'rollback:' + rollbackEvent.eventId;
+    await assert.rejects(() => store.consume(consumers[0], rollbackEvent, policy(), async session => {
+      await effects.insertOne({ _id: rollbackEffect }, { session });
+      throw new Error('INBOX_INJECTED_HANDLER_FAILURE');
+    }), /INBOX_INJECTED_HANDLER_FAILURE/);
+    assert.equal(await receipts.countDocuments({ consumerName: consumers[0], eventId: rollbackEvent.eventId }), 0,
+      'failed transaction must not leave an Inbox receipt');
+    assert.equal(await effects.countDocuments({ _id: rollbackEffect }), 0,
+      'failed transaction must roll back local effects');
+    assert.equal(await store.consume(consumers[0], rollbackEvent, policy(), async session => {
+      await effects.insertOne({ _id: rollbackEffect }, { session });
+    }), 'PROCESSED', 'failed processing must be safely retryable');
+
+    const concurrentEvent = event();
+    eventIds.push(concurrentEvent.eventId);
+    const concurrentEffect = 'concurrent:' + concurrentEvent.eventId;
+    const concurrentResults = await Promise.all(Array.from({ length: 12 }, () =>
+      store.consume(consumers[4], concurrentEvent, policy(), async session => {
+        await effects.insertOne({ _id: concurrentEffect }, { session });
+      }),
+    ));
+    assert.equal(concurrentResults.filter(result => result === 'PROCESSED').length, 1);
+    assert.equal(concurrentResults.filter(result => result === 'DUPLICATE').length, 11);
+    assert.equal(await effects.countDocuments({ _id: concurrentEffect }), 1,
+      'concurrent duplicates must commit exactly one business effect');
+
+    const quotaPolicy = policy({
+      policyId: 'inbox-small-quota',
+      maxEventsPerWindow: 2,
+      maxEventsPerTenantWindow: 1,
+    });
+    const tenantOneEvent = event({ tenantId: 'tenant-one' });
+    eventIds.push(tenantOneEvent.eventId);
+    assert.equal(await store.consume(consumers[1], tenantOneEvent, quotaPolicy, async () => undefined), 'PROCESSED');
+
+    const tenantOneOverflow = event({ tenantId: 'tenant-one' });
+    eventIds.push(tenantOneOverflow.eventId);
+    await assert.rejects(
+      () => store.consume(consumers[1], tenantOneOverflow, quotaPolicy, async () => undefined),
+      error => error instanceof InboxAdmissionLimitError && error.scope === 'TENANT',
+    );
+    assert.equal(await receipts.countDocuments({ consumerName: consumers[1], eventId: tenantOneOverflow.eventId }), 0,
+      'rejected quota events must not create receipts');
+
+    const tenantTwoEvent = event({ tenantId: 'tenant-two' });
+    eventIds.push(tenantTwoEvent.eventId);
+    assert.equal(await store.consume(consumers[1], tenantTwoEvent, quotaPolicy, async () => undefined), 'PROCESSED');
+
+    const globalOverflow = event({ tenantId: 'tenant-three' });
+    eventIds.push(globalOverflow.eventId);
+    await assert.rejects(
+      () => store.consume(consumers[1], globalOverflow, quotaPolicy, async () => undefined),
+      error => error instanceof InboxAdmissionLimitError && error.scope === 'CONSUMER',
+    );
+    assert.equal(await receipts.countDocuments({ consumerName: consumers[1], eventId: globalOverflow.eventId }), 0,
+      'consumer-wide quota must bound event storage even when tenant IDs rotate');
+
+    const oversized = event({ payload: { data: 'x'.repeat(2048) } });
+    eventIds.push(oversized.eventId);
+    await assert.rejects(
+      () => store.consume(consumers[2], oversized, policy({ maxEnvelopeBytes: 512 }), async () => undefined),
+      /INBOX_ENVELOPE_TOO_LARGE/,
+    );
+    assert.equal(await receipts.countDocuments({ consumerName: consumers[2], eventId: oversized.eventId }), 0);
+
+    const ttlPolicy = policy({
+      policyId: 'inbox-short-retention',
+      retention: { mode: 'TTL', ttlSeconds: 60, maxRedeliveryWindowSeconds: 59 },
+    });
+    const ttlEvent = event();
+    eventIds.push(ttlEvent.eventId);
+    assert.equal(await store.consume(consumers[3], ttlEvent, ttlPolicy, async () => undefined), 'PROCESSED');
+    const permanentEvent = event();
+    eventIds.push(permanentEvent.eventId);
+    assert.equal(await store.consume(consumers[3], permanentEvent, policy(), async () => undefined), 'PROCESSED');
+
+    await receipts.updateOne(
+      { consumerName: consumers[3], eventId: ttlEvent.eventId },
+      { $set: { expiresAt: new Date(Date.now() - 1000) } },
+    );
+    await receipts.updateOne(
+      { consumerName: consumers[3], eventId: permanentEvent.eventId },
+      { $set: { expiresAt: new Date(Date.now() - 1000) } },
+    );
+    await receipts.insertOne({
+      consumerName: consumers[3],
+      eventId: randomUUID(),
+      eventName: 'Order.Created',
+      schemaVersion: 1,
+      tenantId: 'tenant-inbox-test',
+      fingerprint: '0'.repeat(64),
+      status: 'PROCESSING',
+      receivedAt: new Date(),
+      processedAt: new Date(),
+      policyId: ttlPolicy.policyId,
+      policyVersion: ttlPolicy.policyVersion,
+      retentionMode: 'TTL',
+      expiresAt: new Date(Date.now() - 1000),
+    });
+    const purged = await store.purgeExpiredProcessed({ consumerName: consumers[3], limit: 10 });
+    assert.equal(purged, 1, 'only expired PROCESSED TTL receipts may be purged');
+    assert.equal(await receipts.countDocuments({ consumerName: consumers[3], eventId: ttlEvent.eventId }), 0);
+    assert.equal(await receipts.countDocuments({ consumerName: consumers[3], eventId: permanentEvent.eventId }), 1,
+      'PERMANENT receipts cannot be purged');
+    assert.equal(await receipts.countDocuments({ consumerName: consumers[3], status: 'PROCESSING' }), 1,
+      'in-flight receipts cannot be purged');
+
+    const registry = new InboxConsumerPolicyRegistry();
+    registry.register('orders-ledger-consumer', {
+      ...policy(),
+      policyId: 'orders-ledger-permanent',
+      retention: { mode: 'PERMANENT' },
+    });
+    assert.equal(registry.resolve('orders-ledger-consumer').retention.mode, 'PERMANENT');
+    assert.equal(registry.resolve('legacy-unregistered-consumer').retention.mode, 'PERMANENT');
+    assert.equal(InboxConsumerPolicySchema.safeParse({
+      ...policy(),
+      retention: { mode: 'TTL', ttlSeconds: 30, maxRedeliveryWindowSeconds: 60 },
+    }).success, false, 'TTL must exceed the replay/redelivery horizon');
+    assert.equal(InboxConsumerPolicySchema.safeParse({
+      ...policy(),
+      maxEventsPerWindow: 5,
+      maxEventsPerTenantWindow: 6,
+    }).success, false, 'tenant quota cannot exceed global quota');
+  } finally {
+    await receipts.deleteMany({ consumerName: { $in: consumers } }).catch(() => undefined);
+    await admission.deleteMany({ consumerName: { $in: consumers } }).catch(() => undefined);
+    await effects.deleteMany({}).catch(() => undefined);
+    await mongoose.disconnect();
+  }
+});

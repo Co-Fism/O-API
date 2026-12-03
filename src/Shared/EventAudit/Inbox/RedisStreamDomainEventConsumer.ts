@@ -240,13 +240,6 @@ export class RedisStreamDomainEventConsumer {
       if (entry.fields.eventId !== event.eventId) {
         throw new NonRetryableDomainEventConsumerError('STREAM_EVENT_ID_MISMATCH');
       }
-      if (!this.supportedEventNames.has(event.eventName)) {
-        // Every consumer group sees the shared stream. Events outside this
-        // consumer's explicit subscription are acknowledged without effects;
-        // they are not poison messages and must not enter quarantine.
-        await this.redis.call('XACK', this.streamKey, this.groupName, entry.id);
-        return 'ignored';
-      }
     } catch (error) {
       const errorCode = error instanceof NonRetryableDomainEventConsumerError
         ? error.errorCode
@@ -255,6 +248,14 @@ export class RedisStreamDomainEventConsumer {
           : 'INVALID_OR_UNREGISTERED_EVENT';
       await this.quarantine(entry, errorCode);
       return 'quarantined';
+    }
+
+    if (!this.supportedEventNames.has(event.eventName)) {
+      // Every consumer group sees the shared stream. Events outside this
+      // consumer's explicit subscription are acknowledged without effects;
+      // they are not poison messages and must not enter quarantine.
+      await this.redis.call('XACK', this.streamKey, this.groupName, entry.id);
+      return 'ignored';
     }
 
     let attempts: number;

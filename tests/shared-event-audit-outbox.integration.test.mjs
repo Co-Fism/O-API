@@ -121,6 +121,31 @@ test('shared Mongo outbox proves transaction atomicity, competing claims, fencin
     assert.equal(await store.claimNext({ tenantId, now: new Date(Date.now() + 60_000), leaseMs: 5000 }), null,
       'FAILED is terminal and must not re-enter automatic claims');
 
+    const crashEvent = registry.parse(createDomainEventEnvelope({
+      module: 'Identity', eventName: 'User.LoginRecorded', schemaVersion: 1,
+      tenantId, payload: { userRef: 'user-crash-recovery' },
+    }));
+    attemptEventIds.push(crashEvent.eventId);
+    const crashSession = await mongoose.startSession();
+    try {
+      await crashSession.withTransaction(async () => store.append(
+        crashEvent,
+        registry.resolveRetentionPolicy(crashEvent.eventName, crashEvent.schemaVersion, new Date(crashEvent.occurredAt)),
+        crashSession,
+      ));
+    } finally {
+      await crashSession.endSession();
+    }
+    const finalBudgetClaim = await store.claimNext({ tenantId, leaseMs: 1000, maxAttempts: 1 });
+    assert.equal(finalBudgetClaim?.event.eventId, crashEvent.eventId);
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    assert.equal(await store.claimNext({ tenantId, leaseMs: 5000, maxAttempts: 1 }), null,
+      'a crashed final attempt must be terminalized rather than claimed beyond the retry budget');
+    const crashedRow = await outbox.findOne({ tenantId, eventId: crashEvent.eventId });
+    assert.equal(crashedRow?.status, 'FAILED');
+    assert.equal(crashedRow?.lastErrorCode, 'RETRY_BUDGET_EXHAUSTED');
+    assert.equal(await attempts.countDocuments({ eventId: crashEvent.eventId, outcome: 'ABANDONED' }), 1);
+
     const order = registry.parse(createDomainEventEnvelope({
       module: 'Order', eventName: 'Order.Created', schemaVersion: 1,
       tenantId, payload: { orderRef: 'order-1' }, occurredAt: new Date(Date.now() - 365 * 24 * 60 * 60 * 1000),

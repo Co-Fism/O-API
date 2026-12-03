@@ -774,8 +774,15 @@ export class SellerApplicationService {
     return this.withApplicationMutationLease(applicationId, async lease => {
       const app = await this.getOwned(applicationId, userId);
       if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
-      if (![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED].includes(app.status)) {
+      if (![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED, SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) {
         throw new ConflictException('Documents cannot be changed in the current application state.');
+      }
+      const previousApplicationStatus = app.status;
+      if ([SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) {
+        app.status = SellerApplicationStatus.CHANGES_REQUESTED;
+        app.reviewOwnerId = null;
+        app.reviewAssignedAt = null;
+        app.statusChangedAt = new Date();
       }
       const document = app.documentRefs.find(item => item.id === documentId);
       if (!document) throw new NotFoundException('Document not found.');
@@ -784,7 +791,7 @@ export class SellerApplicationService {
       if (document.storageKey) {
         app.documentCleanupOutbox.push({ cleanupId: randomUUID(), storageKey: document.storageKey, status: 'PENDING', attempts: 0, nextAttemptAt: new Date(), createdAt: new Date() });
       }
-      await this.audit(app, 'DOCUMENT_REMOVED', userId, { documentId });
+      await this.audit(app, 'DOCUMENT_REMOVED', userId, { documentId, previousApplicationStatus, applicationStatusChanged: previousApplicationStatus !== app.status });
       lease.assertActive();
       await app.save();
       return { deleted: true, documentId, cleanupPending: Boolean(document.storageKey) };

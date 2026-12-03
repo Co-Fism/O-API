@@ -325,7 +325,7 @@ export class SellerApplicationService {
   ): SellerApplicationDomainEventOutboxItem[] {
     const now = new Date();
     const correlationId = currentSellerApplicationCorrelationId() ?? randomUUID();
-    const entries = aggregate.getDomainEvents().map((event) => {
+    const entries: SellerApplicationDomainEventOutboxItem[] = aggregate.getDomainEvents().map((event) => {
       const eventName = event.constructor.name;
       const payload = allowlistedDomainEventPayload(eventName, event as unknown as Record<string, unknown>);
       return { eventId: randomUUID(), eventName, schemaVersion: 1, correlationId, payload,

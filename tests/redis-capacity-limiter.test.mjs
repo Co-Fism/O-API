@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { EventEmitter } from 'node:events';
 import assert from 'node:assert/strict';
 import { ServiceUnavailableException } from '@nestjs/common';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -8,7 +9,9 @@ import { RedisCapacityLimiter } from '../src/Shared/Redis/RedisCapacityLimiter.s
 
 function fakeRedis() {
   const values = new Map();
-  return {
+  const redis = new EventEmitter();
+  Object.assign(redis, {
+    status: 'ready',
     values,
     async set(key, value, mode, ttl, nx) {
       assert.equal(mode, 'PX');
@@ -32,7 +35,8 @@ function fakeRedis() {
       values.delete(key);
       return 1;
     },
-  };
+  });
+  return redis;
 }
 
 test('distributed capacity slots reject excess work without queueing and recover on release', async () => {
@@ -80,6 +84,53 @@ test('run releases capacity after success and after an operation error', async (
   assert.equal(redis.values.size, 0);
   await assert.rejects(() => limiter.run('test', 1, async () => { throw new Error('failed'); }, 3000), /failed/);
   assert.equal(redis.values.size, 0);
+});
+
+test('Redis connection loss immediately invalidates active leases before the heartbeat runs', async () => {
+  const redis = fakeRedis();
+  const limiter = new RedisCapacityLimiter(redis);
+  let lostNotifications = 0;
+  const lease = await limiter.acquire('connection-event', 1, 5000, () => {
+    lostNotifications += 1;
+  });
+  assert.ok(lease);
+
+  redis.status = 'reconnecting';
+  redis.emit('reconnecting', 100);
+
+  assert.equal(lostNotifications, 1, 'connection event must notify the active operation immediately');
+  assert.throws(
+    () => lease.assertActive(),
+    error => error instanceof ServiceUnavailableException && error.getStatus() === 503,
+  );
+
+  // Reconnection permits new acquisitions but must never resurrect an old lease.
+  redis.status = 'ready';
+  redis.emit('ready');
+  assert.throws(
+    () => lease.assertActive(),
+    error => error instanceof ServiceUnavailableException && error.getStatus() === 503,
+  );
+  await lease.release();
+  assert.equal(redis.values.size, 0);
+});
+
+test('capacity acquisition fails immediately when the Redis client is not ready', async () => {
+  const redis = fakeRedis();
+  let commands = 0;
+  const originalEval = redis.eval.bind(redis);
+  redis.eval = async (...args) => {
+    commands += 1;
+    return originalEval(...args);
+  };
+  redis.status = 'reconnecting';
+
+  const limiter = new RedisCapacityLimiter(redis);
+  await assert.rejects(
+    () => limiter.acquire('not-ready', 1, 3000),
+    error => error instanceof ServiceUnavailableException && error.getStatus() === 503,
+  );
+  assert.equal(commands, 0, 'no Redis command or local fallback may run while the connection is unavailable');
 });
 
 test('heartbeat detects lease takeover and stops the operation', async () => {

@@ -99,7 +99,7 @@ export class MonitoringIntelligenceService {
                 (record) => safeGroupKey(record.route),
             ),
             categories: byCategory, errors: { count: errors.length, top: this.group(errors, (r) => String(r.event ?? r.category ?? 'unknown')) },
-            slowOperations: { count: slow.length, latency: this.latencySummary(slow), top: this.group(slow, (r) => String(r.command ?? r.operation ?? r.event ?? 'unknown')) },
+            slowOperations: { count: slow.length, latency: this.latencySummary(slow), top: this.group(slow, (r) => String(r.database && r.command ? r.database + '.' + r.command : r.command ?? r.event ?? 'unknown')) },
         };
     }
 

@@ -96,6 +96,14 @@ test('review assignment audit attributes the action and the workload owner separ
   const reviewerId = '64b000000000000000000002';
   const assignerId = '64b000000000000000000003';
   let update;
+  const operationOrder = [];
+  service.lifecycleAudit = {
+    record: async (event) => {
+      operationOrder.push('lifecycle-audit');
+      assert.match(event.operation, /review_assigned/);
+      assert.equal(event.actorId, assignerId);
+    },
+  };
   service.assertReviewer = async () => ({ getRole: () => ({ getValue: () => 'ADMIN' }) });
   service.userModel = { exists: async () => true };
   service.model = {
@@ -105,6 +113,7 @@ test('review assignment audit attributes the action and the workload owner separ
       reviewOwnerId: null,
     }),
     findOneAndUpdate: async (_filter, updateDoc) => {
+      operationOrder.push('database-update');
       update = updateDoc;
       return {
         audit: [],
@@ -115,6 +124,8 @@ test('review assignment audit attributes the action and the workload owner separ
 
   await service.assignReview(assignerId, applicationId, reviewerId);
 
+  assert.deepEqual(operationOrder, ['lifecycle-audit', 'database-update'],
+    'the independent lifecycle audit must be durable before the state transition');
   const event = update.$push.audit;
   assert.equal(event.actorId, assignerId);
   assert.equal(event.details.assignedBy, assignerId);

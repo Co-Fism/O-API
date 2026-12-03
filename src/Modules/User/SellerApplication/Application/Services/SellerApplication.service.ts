@@ -3078,8 +3078,8 @@ export class SellerApplicationService {
         try {
           await app.save();
         } catch (error) {
-          // A concurrent outbox update increments __v; the next scheduled
-          // scan safely retries these still-quarantined documents.
+          // A concurrent aggregate mutation wins the optimistic version check;
+          // the next scheduled scan safely retries quarantined documents.
           if ((error as any)?.name !== 'VersionError') throw error;
         }
       }

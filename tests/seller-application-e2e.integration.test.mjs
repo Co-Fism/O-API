@@ -1804,6 +1804,8 @@ test('E2E durable consumer inbox deduplicates eventId atomically with MongoDB si
     correlationId: randomUUID(),
   };
   const effectId = 'success:' + event.eventId;
+  const eventIds = [event.eventId];
+  const effectIds = [effectId, 'independent:' + event.eventId];
 
   try {
     let applied = 0;
@@ -1825,7 +1827,9 @@ test('E2E durable consumer inbox deduplicates eventId atomically with MongoDB si
     // A failure after a local write must roll back both the write and inbox
     // receipt, allowing a later delivery to apply the effect exactly once.
     const retryEvent = { ...event, eventId: randomUUID() };
+    eventIds.push(retryEvent.eventId);
     const retryEffectId = 'retry:' + retryEvent.eventId;
+    effectIds.push(retryEffectId);
     await assert.rejects(() => inbox.consume(consumerName, retryEvent, async session => {
       await effects.insertOne({ _id: retryEffectId, eventId: retryEvent.eventId }, { session });
       throw new Error('injected consumer failure');
@@ -1846,11 +1850,11 @@ test('E2E durable consumer inbox deduplicates eventId atomically with MongoDB si
     assert.equal(secondConsumer, 'PROCESSED');
     assert.equal(await effects.countDocuments({ _id: 'independent:' + event.eventId }), 1);
   } finally {
-    await effects.deleteMany({ eventId: { $in: [event.eventId] } });
-    await effects.deleteMany({ _id: { $in: [effectId, 'retry:' + event.eventId, 'independent:' + event.eventId] } });
+    await effects.deleteMany({ eventId: { $in: eventIds } });
+    await effects.deleteMany({ _id: { $in: effectIds } });
     await mongoConnection.collection('domain_event_inbox').deleteMany({
       consumerName: { $in: [consumerName, consumerName + ':independent'] },
-      eventId: { $in: [event.eventId] },
+      eventId: { $in: eventIds },
     });
   }
 });

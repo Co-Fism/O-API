@@ -1,5 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
+export const AUDIT_KEY_PROVIDER = Symbol.for('O_API_AUDIT_KEY_PROVIDER');
+
 /**
  * Key material is supplied by a secret manager/KMS adapter. The shared audit
  * engine never reads environment variables or silently falls back to another

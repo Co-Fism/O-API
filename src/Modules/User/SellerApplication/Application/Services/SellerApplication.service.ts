@@ -1858,6 +1858,7 @@ export class SellerApplicationService {
       apps, total,
       failedNotificationApps, failedNotificationCounts,
       failedCleanupApps, failedCleanupCounts,
+      failedDomainEventApps, failedDomainEventCounts,
     ] = await Promise.all([
       this.model.find(query).select({ status: 1, lastActivityAt: 1, statusChangedAt: 1, submittedAt: 1, reviewOwnerId: 1, businessType: 1, profile: 1, createdAt: 1, updatedAt: 1 }).sort({ lastActivityAt: 1, statusChangedAt: 1 }).limit(safeLimit).lean(),
       this.model.countDocuments(query),
@@ -1865,6 +1866,8 @@ export class SellerApplicationService {
       this.model.aggregate([{ $match: { notificationOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', lockedAt: { $lte: staleJobLockBefore } }] } } } }, { $unwind: '$notificationOutbox' }, { $match: { $or: [{ 'notificationOutbox.status': 'FAILED' }, { 'notificationOutbox.status': 'PROCESSING', 'notificationOutbox.lockedAt': { $lte: staleJobLockBefore } }] } }, { $count: 'count' }]),
       this.model.find({ documentCleanupOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', lockedAt: { $lte: staleJobLockBefore } }] } } }).select({ documentCleanupOutbox: 1 }).limit(50).lean(),
       this.model.aggregate([{ $match: { documentCleanupOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', lockedAt: { $lte: staleJobLockBefore } }] } } } }, { $unwind: '$documentCleanupOutbox' }, { $match: { $or: [{ 'documentCleanupOutbox.status': 'FAILED' }, { 'documentCleanupOutbox.status': 'PROCESSING', 'documentCleanupOutbox.lockedAt': { $lte: staleJobLockBefore } }] } }, { $count: 'count' }]),
+      this.model.find({ domainEventOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', lockedAt: { $lte: staleJobLockBefore } }] } } }).select({ domainEventOutbox: 1 }).limit(50).lean(),
+      this.model.aggregate([{ $match: { domainEventOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', lockedAt: { $lte: staleJobLockBefore } }] } } } }, { $unwind: '$domainEventOutbox' }, { $match: { $or: [{ 'domainEventOutbox.status': 'FAILED' }, { 'domainEventOutbox.status': 'PROCESSING', 'domainEventOutbox.lockedAt': { $lte: staleJobLockBefore } }] } }, { $count: 'count' }]),
     ]);
     if (apps.length) {
       await this.accessAuditModel.insertMany(apps.map((app: any) => ({
@@ -1886,13 +1889,19 @@ export class SellerApplicationService {
         jobId: job.cleanupId, attempts: job.attempts, nextAttemptAt: job.nextAttemptAt, lockedAt: job.lockedAt ?? null,
         lastError: job.lastError ? sanitizeDecisionReason(String(job.lastError)).slice(0, 500) : null,
       }))),
+      ...failedDomainEventApps.flatMap((app: any) => (app.domainEventOutbox ?? []).filter((job: any) => job.status === 'FAILED' || (job.status === 'PROCESSING' && job.lockedAt && job.lockedAt <= staleJobLockBefore)).map((job: any) => ({
+        applicationId: String(app._id), jobType: 'DOMAIN_EVENT', eventType: job.eventName, status: job.status,
+        jobId: job.eventId, attempts: job.attempts, nextAttemptAt: job.nextAttemptAt, lockedAt: job.lockedAt ?? null,
+        lastError: job.lastError ? sanitizeDecisionReason(String(job.lastError)).slice(0, 500) : null,
+      }))),
     ];
     return {
       thresholds: { pendingReviewHours: pendingHours, inReviewHours, changesRequestedHours },
       deliveryFailures: {
         notificationJobs: failedNotificationCounts[0]?.count ?? 0,
         documentCleanupJobs: failedCleanupCounts[0]?.count ?? 0,
-        itemsTruncated: (failedNotificationCounts[0]?.count ?? 0) + (failedCleanupCounts[0]?.count ?? 0) > Math.min(100, failedJobs.length),
+        domainEventJobs: failedDomainEventCounts[0]?.count ?? 0,
+        itemsTruncated: (failedNotificationCounts[0]?.count ?? 0) + (failedCleanupCounts[0]?.count ?? 0) + (failedDomainEventCounts[0]?.count ?? 0) > Math.min(100, failedJobs.length),
         items: failedJobs.slice(0, 100),
       },
       total,

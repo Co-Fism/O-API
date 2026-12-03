@@ -151,7 +151,7 @@ test('OTHER is an optional titled document and never enters a required-document 
   assert.equal(isDocumentKindAllowedForBusiness(individual, SellerDocumentKind.OTHER), true);
   assert.equal(requiredSellerDocuments(individual).includes(SellerDocumentKind.OTHER), false);
   assert.equal(sellerDocumentTitle(SellerDocumentKind.OTHER, '  مجوز   تکمیلی  '), 'مجوز تکمیلی');
-  assert.equal(sellerDocumentTitle(SellerDocumentKind.OTHER, 'عنوان\\nمدرک'), 'عنوان مدرک');
+  assert.equal(sellerDocumentTitle(SellerDocumentKind.OTHER, 'عنوان\nمدرک'), 'عنوان مدرک');
   assert.throws(() => sellerDocumentTitle(SellerDocumentKind.OTHER, 'x'.repeat(121)), /120 characters/i);
   assert.throws(() => sellerDocumentTitle(SellerDocumentKind.OTHER, '  '), /custom title/i);
   assert.equal(sellerDocumentTitle(SellerDocumentKind.IDENTITY_FRONT), 'روی کارت ملی');

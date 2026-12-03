@@ -211,14 +211,7 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
     }
     const identity = eventFingerprint(event, policy.maxEnvelopeBytes);
 
-    const now = new Date();
-    const windowMs = policy.admissionWindowSeconds * 1000;
-    const windowStart = new Date(Math.floor(now.getTime() / windowMs) * windowMs);
-    const bucketExpiresAt = new Date(windowStart.getTime() + windowMs * 2);
     const tenantId = event.tenantId ?? null;
-    const expiresAt = policy.retention.mode === 'TTL'
-      ? new Date(now.getTime() + policy.retention.ttlSeconds * 1000)
-      : undefined;
 
     try {
       await this.connection.transaction(async session => {
@@ -230,21 +223,32 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
           tenantId,
           fingerprint: identity.fingerprint,
           status: 'PROCESSING',
-          receivedAt: now,
+          receivedAt: new Date(0),
           policyId: policy.policyId,
           policyVersion: policy.policyVersion,
           retentionMode: policy.retention.mode,
-          ...(expiresAt ? { expiresAt } : {}),
         };
         await this.receipts.insertOne(receipt, { session });
+        await this.receipts.updateOne(
+          { consumerName, eventId: event.eventId, fingerprint: identity.fingerprint, status: 'PROCESSING' },
+          [{
+            $set: {
+              receivedAt: '$NOW',
+              ...(policy.retention.mode === 'TTL' ? {
+                expiresAt: { $dateAdd: { startDate: '$NOW', unit: 'second', amount: policy.retention.ttlSeconds } },
+              } : {}),
+            },
+          }],
+          { session },
+        );
 
         await this.chargeAdmission(
-          consumerName, 'GLOBAL', windowStart, bucketExpiresAt,
+          consumerName, 'GLOBAL', policy.admissionWindowSeconds,
           policy.maxEventsPerWindow, 'CONSUMER', session,
         );
         if (tenantId !== null) {
           await this.chargeAdmission(
-            consumerName, 'TENANT:' + tenantId, windowStart, bucketExpiresAt,
+            consumerName, 'TENANT:' + tenantId, policy.admissionWindowSeconds,
             policy.maxEventsPerTenantWindow, 'TENANT', session,
           );
         }
@@ -253,7 +257,7 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
 
         const acknowledged = await this.receipts.updateOne(
           { consumerName, eventId: event.eventId, fingerprint: identity.fingerprint, status: 'PROCESSING' },
-          { $set: { status: 'PROCESSED', processedAt: new Date() } },
+          [{ $set: { status: 'PROCESSED', processedAt: '$NOW' } }],
           { session },
         );
         if (acknowledged.matchedCount !== 1) {
@@ -304,19 +308,26 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
   private async chargeAdmission(
     consumerName: string,
     scopeKey: string,
-    windowStart: Date,
-    expiresAt: Date,
+    windowSeconds: number,
     limit: number,
     scope: 'CONSUMER' | 'TENANT',
     session: ClientSession,
   ): Promise<void> {
-    const key = { consumerName, scopeKey, windowStart };
-    await this.admission.updateOne(
-      key,
-      { $inc: { count: 1 }, $setOnInsert: { expiresAt } },
-      { upsert: true, session },
-    );
-    const bucket = await this.admission.findOne(key, { session });
+    // Use MongoDB server time so worker clock skew cannot bypass admission windows.
+    const serverWindow = { $dateTrunc: { date: '$$NOW', unit: 'second', binSize: windowSeconds } };
+    const filter = { consumerName, scopeKey, $expr: { $eq: ['$windowStart', serverWindow] } };
+    const updated = await this.admission.findOneAndUpdate(
+      filter,
+      [{
+        $set: {
+          count: { $add: [{ $ifNull: ['$count', 0] }, 1] },
+          windowStart: serverWindow,
+          expiresAt: { $dateAdd: { startDate: serverWindow, unit: 'second', amount: windowSeconds * 2 } },
+        },
+      }],
+      { upsert: true, returnDocument: 'after', includeResultMetadata: false, session },
+    ) as AdmissionBucket | { value?: AdmissionBucket | null } | null;
+    const bucket = updated && 'value' in updated ? updated.value : updated;
     if (!bucket || bucket.count > limit) throw new InboxAdmissionLimitError(scope);
   }
 }

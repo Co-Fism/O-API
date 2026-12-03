@@ -666,6 +666,7 @@ test('E2E negative matrix: authentication, role, ownership, route authorization 
     ['GET', '/users/me/seller-applications'],
     ['POST', '/users/me/seller-applications'],
     ['POST', '/users/me/seller-applications/' + applicationId + '/documents'],
+    ['PATCH', '/users/me/seller-applications/' + applicationId + '/documents/' + randomUUID() + '/preview'],
     ['GET', '/users/admin/seller-applications/queue'],
     ['GET', '/users/operations/seller-applications'],
   ];
@@ -697,6 +698,8 @@ test('E2E negative matrix: authentication, role, ownership, route authorization 
     ['POST', '/users/me/seller-activation/complete'],
     ['POST', '/users/me/seller-activation/decline'],
     ['POST', '/users/me/seller-applications/' + applicationId + '/documents'],
+    ['DELETE', '/users/me/seller-applications/' + applicationId + '/documents/' + randomUUID()],
+    ['PATCH', '/users/me/seller-applications/' + applicationId + '/documents/' + randomUUID() + '/preview'],
   ];
   for (const [method, route] of sellerForbiddenCases) {
     const response = await request(route, { method, token: sellerToken });
@@ -731,6 +734,8 @@ test('E2E negative matrix: authentication, role, ownership, route authorization 
     ['GET', '/users/me/seller-applications/' + applicationId + '/verification'],
     ['POST', '/users/me/seller-applications/' + applicationId + '/contact-otp'],
     ['POST', '/users/me/seller-applications/' + applicationId + '/submit'],
+    ['DELETE', '/users/me/seller-applications/' + applicationId + '/documents/' + randomUUID()],
+    ['PATCH', '/users/me/seller-applications/' + applicationId + '/documents/' + randomUUID() + '/preview'],
   ];
   for (const [method, route] of wrongOwnerCases) {
     const body = route.endsWith('/contact-otp')

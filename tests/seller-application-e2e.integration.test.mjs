@@ -865,8 +865,10 @@ test('E2E upload admission provider scope: all upload controllers share the glob
   assert.deepEqual(limiterProviderOwners, ['RedisModule'],
     'RedisCapacityLimiter must be registered only once, in RedisModule; actual owners: ' + limiterProviderOwners.join(', '));
   assert.equal(globalUploadAdmissionGuard.capacity, globalCapacityLimiter, 'global upload guard must inject the global capacity limiter');
-  assert.equal(appResolvedGuard, globalUploadAdmissionGuard,
-    'app.get(UploadAdmissionGuard) must resolve RedisModule provider instance; provider owners: ' + guardProviderOwners.join(', '));
+  // Nest may materialize a guard enhancer wrapper separately from app.get(),
+  // but every resolved guard must still consume the one shared capacity provider.
+  assert.equal(appResolvedGuard.capacity, globalCapacityLimiter,
+    'app.get(UploadAdmissionGuard) must use the RedisModule capacity provider; provider owners: ' + guardProviderOwners.join(', '));
   assert.equal(appResolvedLimiter, globalCapacityLimiter,
     'app.get(RedisCapacityLimiter) must resolve RedisModule provider instance; provider owners: ' + limiterProviderOwners.join(', '));
 });

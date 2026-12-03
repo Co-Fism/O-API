@@ -5,7 +5,7 @@ import { IIntelligenceLogRepository, INTELLIGENCE_LOG_REPOSITORY } from '../../D
 const ERROR_CATEGORIES: IntelligenceCategory[] = ['serverError', 'clientError', 'databaseError', 'security', 'incident'];
 function safeGroupKey(value: unknown): string {
     if (typeof value !== 'string') return 'unknown';
-    const normalized = value.trim().split(/[?#]/, 1)[0]
+    const normalized = (value.trim().split(/[?#]/, 1)[0] ?? '')
         .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/gi, ':id')
         .replace(/\b[0-9a-f]{24}\b/gi, ':id')
         .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, ':ip')

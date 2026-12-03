@@ -121,7 +121,7 @@ export class MongoDomainEventOutboxStore implements OutboxPersistencePort {
    * MongoDB transaction. MongoDB server time is used unless a test clock is
    * explicitly supplied, avoiding cross-worker clock-skew lease decisions.
    */
-  async claimNext(options: { now?: Date; leaseMs: number; tenantId?: string }): Promise<OutboxClaim | null> {
+  async claimNext(options: { now?: Date; leaseMs: number; maxAttempts?: number; tenantId?: string }): Promise<OutboxClaim | null> {
     const maxAttempts = options.maxAttempts ?? 12;
     if ((options.now && !Number.isFinite(options.now.getTime())) ||
         !Number.isSafeInteger(options.leaseMs) || options.leaseMs < 1000 || options.leaseMs > 15 * 60_000 ||

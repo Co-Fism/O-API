@@ -70,6 +70,10 @@ export {
 } from './Dispatcher/DomainEventPublisher.js';
 
 export {
+  RedisStreamDomainEventPublisher,
+} from './Dispatcher/RedisStreamDomainEventPublisher.js';
+
+export {
   InboxConsumerPolicySchema,
   LEGACY_PERMANENT_INBOX_POLICY,
   type InboxConsumerPolicy,

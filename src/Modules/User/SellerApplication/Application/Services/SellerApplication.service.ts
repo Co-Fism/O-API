@@ -716,28 +716,79 @@ export class SellerApplicationService {
     return { documentId, reviewStatus: document.reviewStatus };
   }
 
+  async returnApplicantDocumentToPreview(userId: string, applicationId: string, documentId: string) {
+    await this.getApplicant(userId);
+    return this.withApplicationMutationLease(applicationId, async lease => {
+      const app = await this.getOwned(applicationId, userId);
+      if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
+      if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW, SellerApplicationStatus.CHANGES_REQUESTED].includes(app.status)) {
+        throw new ConflictException('Only a submitted application awaiting review or applicant changes can return a document to preview.');
+      }
+      const document = app.documentRefs.find(item => item.id === documentId);
+      if (!document) throw new NotFoundException('Document not found.');
+      if (![SellerDocumentReviewStatus.PENDING_REVIEW, SellerDocumentReviewStatus.APPROVED, SellerDocumentReviewStatus.REJECTED].includes(document.reviewStatus)) {
+        throw new ConflictException('Only a previously submitted and scanned document can return to preview.');
+      }
+      if (!document.storageKey || !document.scannedAt) {
+        throw new ConflictException('The document has no verified clean stored copy and cannot be edited.');
+      }
+
+      const now = new Date();
+      const previousReview = {
+        reviewStatus: document.reviewStatus,
+        reviewedBy: document.reviewedBy ?? null,
+        reviewedAt: document.reviewedAt ?? null,
+      };
+      document.reviewStatus = SellerDocumentReviewStatus.PREVIEW;
+      document.reviewReason = null;
+      document.reviewedBy = null;
+      document.reviewedAt = null;
+      if ([SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) {
+        app.status = SellerApplicationStatus.CHANGES_REQUESTED;
+        app.reviewOwnerId = null;
+        app.reviewAssignedAt = null;
+        app.statusChangedAt = now;
+      }
+      app.revision += 1;
+      await this.audit(app, 'APPLICANT_DOCUMENT_RETURNED_TO_PREVIEW', userId, {
+        documentId,
+        previousReviewStatus: previousReview.reviewStatus,
+        previousReviewerId: previousReview.reviewedBy,
+        previousReviewedAt: previousReview.reviewedAt,
+        applicationStatusChanged: app.status === SellerApplicationStatus.CHANGES_REQUESTED,
+      });
+      lease.assertActive();
+      await app.save();
+      return {
+        applicationId: app.id,
+        documentId,
+        documentStatus: SellerDocumentReviewStatus.PREVIEW,
+        applicationStatus: app.status,
+        reviewerAssignmentCleared: previousReview.reviewStatus !== undefined && previousReview.reviewStatus !== null,
+      };
+    });
+  }
+
   async deleteApplicantDocument(userId: string, applicationId: string, documentId: string) {
-    const app = await this.getOwned(applicationId, userId);
-    if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
-    if (
-      ![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED].includes(app.status)
-    ) {
-      throw new ConflictException('Documents cannot be changed in the current application state.');
-    }
-    const document = app.documentRefs.find(item => item.id === documentId);
-    if (
-      !document
-    ) {
-      throw new NotFoundException('Document not found.');
-    }
-    if (document.storageKey) this.toDomain(app).removeDocument(documentId);
-    app.documentRefs = app.documentRefs.filter(item => item.id !== documentId);
-    if (document.storageKey) {
-      app.documentCleanupOutbox.push({ cleanupId: randomUUID(), storageKey: document.storageKey, status: 'PENDING', attempts: 0, nextAttemptAt: new Date(), createdAt: new Date() });
-    }
-    await this.audit(app, 'DOCUMENT_REMOVED', userId, { documentId });
-    await app.save();
-    return { deleted: true, documentId, cleanupPending: Boolean(document.storageKey) };
+    await this.getApplicant(userId);
+    return this.withApplicationMutationLease(applicationId, async lease => {
+      const app = await this.getOwned(applicationId, userId);
+      if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
+      if (![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED].includes(app.status)) {
+        throw new ConflictException('Documents cannot be changed in the current application state.');
+      }
+      const document = app.documentRefs.find(item => item.id === documentId);
+      if (!document) throw new NotFoundException('Document not found.');
+      if (document.storageKey) this.toDomain(app).removeDocument(documentId);
+      app.documentRefs = app.documentRefs.filter(item => item.id !== documentId);
+      if (document.storageKey) {
+        app.documentCleanupOutbox.push({ cleanupId: randomUUID(), storageKey: document.storageKey, status: 'PENDING', attempts: 0, nextAttemptAt: new Date(), createdAt: new Date() });
+      }
+      await this.audit(app, 'DOCUMENT_REMOVED', userId, { documentId });
+      lease.assertActive();
+      await app.save();
+      return { deleted: true, documentId, cleanupPending: Boolean(document.storageKey) };
+    });
   }
 
   async requestContactOtp(userId: string, applicationId: string, requestedChannel?: 'EMAIL' | 'SMS') {

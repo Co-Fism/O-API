@@ -2432,12 +2432,19 @@ export class SellerApplicationService {
       throw new ConflictException('Seller activation expiry is missing; administrator reconciliation is required.');
     }
     if (app.activationExpiresAt.getTime() <= Date.now()) {
-      const expiredAggregate = this.toDomain(app); expiredAggregate.expire();
-      this.queueDomainEvents(app, expiredAggregate);
-      app.status = expiredAggregate.getStatus();
-      app.statusChangedAt = new Date();
-      await this.audit(app, 'ACTIVATION_EXPIRED', userId);
-      await app.save();
+      await this.withApplicationMutationLease(app.id, async lease => {
+        const latest = await this.model.findOne({ _id: app.id, applicantUserId: userId, status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING });
+        if (latest?.activationExpiresAt && latest.activationExpiresAt.getTime() <= Date.now()) {
+          const expiredAggregate = this.toDomain(latest);
+          expiredAggregate.expire();
+          this.queueDomainEvents(latest, expiredAggregate);
+          latest.status = expiredAggregate.getStatus();
+          latest.statusChangedAt = new Date();
+          await this.audit(latest, 'ACTIVATION_EXPIRED', userId);
+          lease.assertActive();
+          await latest.save();
+        }
+      });
       throw new ConflictException('Seller activation has expired. The existing application record must be removed before a new application can be created.');
     }
     if (

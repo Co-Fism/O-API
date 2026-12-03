@@ -49,8 +49,8 @@ import { MonitoringAIService } from '../src/Modules/Bots/MI/Application/Services
 test('AI provider failure preserves local intelligence response', async () => {
     const local = {
         overview: async () => ({ recordsAnalyzed: 4, categories: { slow: 2 }, endpoints: [], errors: { count: 1 }, slowOperations: { count: 2 } }),
-        errors: async () => ({ count: 1, byEvent: [], byCategory: [] }),
-        slowOperations: async () => ({ count: 2, latency: { p95Ms: 40 }, groups: [] }),
+        errors: async () => { throw new Error('AI analysis must reuse the overview snapshot'); },
+        slowOperations: async () => { throw new Error('AI analysis must reuse the overview snapshot'); },
     };
     const provider = {
         isAvailable: () => true,
@@ -67,8 +67,8 @@ test('AI disabled or unconfigured returns local analysis without a network call'
     let calls = 0;
     const local = {
         overview: async () => ({ recordsAnalyzed: 1, categories: {}, endpoints: [], errors: {}, slowOperations: {} }),
-        errors: async () => ({ count: 0, byEvent: [], byCategory: [] }),
-        slowOperations: async () => ({ count: 0, latency: {}, groups: [] }),
+        errors: async () => { throw new Error('AI analysis must reuse the overview snapshot'); },
+        slowOperations: async () => { throw new Error('AI analysis must reuse the overview snapshot'); },
     };
     const provider = { isAvailable: () => false, analyze: async () => { calls++; throw new Error('must not run'); } };
     const result = await new MonitoringAIService(local, provider).analyze('1h');

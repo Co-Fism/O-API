@@ -75,6 +75,11 @@ class EnvironmentAwareThrottlerGuard extends ThrottlerGuard {
             useFactory: (config: ConfigService) => ({
                 uri: config.getOrThrow<string>('MONGO_URI'),
                 serverSelectionTimeoutMS: config.get<number>('MONGODB_SERVER_SELECTION_TIMEOUT_MS', 5000),
+                // Production MongoDB traffic must be encrypted. Certificate and
+                // hostname verification remain enabled; never permit TLS bypasses.
+                tls: config.get<string>('NODE_ENV') === 'production',
+                tlsAllowInvalidCertificates: false,
+                tlsAllowInvalidHostnames: false,
                 // Enable MongoDB driver command events; payloads are never logged.
                 monitorCommands: true,
             }),

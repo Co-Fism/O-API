@@ -37,7 +37,7 @@ export type InboxConsumerPolicy = z.infer<typeof InboxConsumerPolicySchema>;
 export const LEGACY_PERMANENT_INBOX_POLICY: InboxConsumerPolicy = Object.freeze({
   policyId: 'legacy-permanent',
   policyVersion: 1,
-  retention: { mode: 'PERMANENT' as const },
+  retention: Object.freeze({ mode: 'PERMANENT' as const }),
   requireTenantId: false,
   maxEnvelopeBytes: 64 * 1024,
   admissionWindowSeconds: 60,

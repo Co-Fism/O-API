@@ -854,9 +854,21 @@ test('E2E upload admission provider scope: all upload controllers share the glob
   await setupPromise;
   const appResolvedGuard = app.get(UploadAdmissionGuardClass);
   const appResolvedLimiter = app.get(RedisCapacityLimiterClass);
+  const guardProviderOwners = [...app.get(ModulesContainer).values()]
+    .filter(moduleRef => moduleRef.providers.has(UploadAdmissionGuardClass))
+    .map(moduleRef => moduleRef.metatype?.name ?? '<anonymous module>');
+  const limiterProviderOwners = [...app.get(ModulesContainer).values()]
+    .filter(moduleRef => moduleRef.providers.has(RedisCapacityLimiterClass))
+    .map(moduleRef => moduleRef.metatype?.name ?? '<anonymous module>');
+  assert.deepEqual(guardProviderOwners, ['RedisModule'],
+    'UploadAdmissionGuard must be registered only once, in RedisModule; actual owners: ' + guardProviderOwners.join(', '));
+  assert.deepEqual(limiterProviderOwners, ['RedisModule'],
+    'RedisCapacityLimiter must be registered only once, in RedisModule; actual owners: ' + limiterProviderOwners.join(', '));
   assert.equal(globalUploadAdmissionGuard.capacity, globalCapacityLimiter, 'global upload guard must inject the global capacity limiter');
-  assert.equal(appResolvedGuard, globalUploadAdmissionGuard, 'app.get(UploadAdmissionGuard) must resolve the singleton exported by RedisModule');
-  assert.equal(appResolvedLimiter, globalCapacityLimiter, 'app.get(RedisCapacityLimiter) must resolve the singleton exported by RedisModule');
+  assert.equal(appResolvedGuard, globalUploadAdmissionGuard,
+    'app.get(UploadAdmissionGuard) must resolve RedisModule provider instance; provider owners: ' + guardProviderOwners.join(', '));
+  assert.equal(appResolvedLimiter, globalCapacityLimiter,
+    'app.get(RedisCapacityLimiter) must resolve RedisModule provider instance; provider owners: ' + limiterProviderOwners.join(', '));
 });
 
 test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notification adapter and audit collection', { skip: !enabled, timeout: 60000 }, async () => {

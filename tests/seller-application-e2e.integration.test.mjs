@@ -76,9 +76,9 @@ function signToken(sub, role, ttlSeconds = 3600) {
   return unsigned + '.' + signature;
 }
 
-function otpHash(application, user, target, code) {
+function otpHash(purpose, application, user, target, code) {
   return createHmac('sha256', otpSecret)
-    .update(['seller_activation', application, user, target, code].join(':'))
+    .update([purpose, application, user, target, code].join(':'))
     .digest('hex');
 }
 
@@ -567,7 +567,7 @@ async function cleanup() {
   if (redis && fixtureIds.length) {
     await attempt('Redis fixture keys', () => redis.del(...fixtureIds.flatMap(id => [
       'auth:token-version:' + id,
-      'seller-application:contact-otp:rate:' + id,
+      'seller-application:contact_verification:otp:rate:' + id,
     ])));
   }
   if (applicationModel && fixtureIds.length) {
@@ -1127,6 +1127,7 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   const challenge = await redis.hgetall('seller-application:otp:' + otpResult.requestId);
   assert.equal(challenge.userId, applicantId);
   assert.equal(challenge.applicationId, applicationId);
+  assert.equal(challenge.purpose, 'CONTACT_VERIFICATION');
   assert.ok(challenge.hash);
 
   await new Promise(resolve => setTimeout(resolve, 300));
@@ -1185,6 +1186,10 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   });
   await expectStatus(submit, 201);
   assert.equal((await submit.json()).status, 'PENDING_REVIEW');
+  const contactOtpAfterSubmission = await request('/users/me/seller-applications/' + applicationId + '/contact-otp', {
+    method: 'POST', token: applicantToken, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ channel: 'EMAIL' }),
+  });
+  assert.equal(contactOtpAfterSubmission.status, 409, 'contact-verification OTP must not be issued after submission');
 
   const forbiddenTypeSwitch = await request('/users/me/seller-applications/' + applicationId, {
     method: 'PATCH',
@@ -1329,7 +1334,7 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
 
   // Contact-verification dispatch limits were exercised earlier in this test. Reset only
   // the test user's short-lived counter so activation OTP is tested as a separate flow.
-  await redis.del('seller-application:contact-otp:rate:' + applicantId);
+  await redis.del('seller-application:contact_verification:otp:rate:' + applicantId);
   const activationOtp = await request('/users/me/seller-activation/request-otp', {
     method: 'POST',
     token: applicantToken,
@@ -1338,6 +1343,8 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   });
   await expectStatus(activationOtp, 201);
   const activationChallenge = await activationOtp.json();
+  const activationChallengeData = await redis.hgetall('seller-application:otp:' + activationChallenge.requestId);
+  assert.equal(activationChallengeData.purpose, 'SELLER_ACTIVATION');
   const activationCode = capturedOtpCodes.at(-1);
   assert.match(activationCode ?? '', /^\d{6}$/);
 

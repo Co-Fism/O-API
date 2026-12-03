@@ -2,6 +2,7 @@ import {
   Injectable,
   InternalServerErrorException,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import {
   createCipheriv,
@@ -93,8 +94,16 @@ export class PrivateSellerDocumentStorage {
       payload = await fs.readFile(
         path.join(this.root, storageKey + '.enc'),
       );
-    } catch {
-      throw new NotFoundException('Document not found.');
+    } catch (error) {
+      if (
+        error &&
+        typeof error === 'object' &&
+        'code' in error &&
+        error.code === 'ENOENT'
+      ) {
+        throw new NotFoundException('Document not found.');
+      }
+      throw new ServiceUnavailableException('Private document storage is temporarily unavailable.');
     }
 
     if (
@@ -133,8 +142,13 @@ export class PrivateSellerDocumentStorage {
 
     try {
       await fs.unlink(path.join(this.root, storageKey + '.enc'));
-    } catch (error: any) {
-      if (error?.code !== 'ENOENT') {
+    } catch (error) {
+      if (
+        !error ||
+        typeof error !== 'object' ||
+        !('code' in error) ||
+        error.code !== 'ENOENT'
+      ) {
         throw error;
       }
     }

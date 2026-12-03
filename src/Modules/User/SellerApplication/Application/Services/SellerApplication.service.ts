@@ -1086,6 +1086,7 @@ export class SellerApplicationService {
     const aggregate = this.toDomain(app);
     aggregate.verifyContact(proof.channel, proof.target);
     aggregate.submitForReview();
+    this.queueDomainEvents(app, aggregate);
     app.businessType = app.profile.businessType as SellerBusinessType;
     app.verifiedChannel = proof.channel;
     app.verifiedContact = proof.target;
@@ -1905,6 +1906,7 @@ export class SellerApplicationService {
           deliveredChannel: event.deliveredChannel ?? null,
           deliveredAt: event.deliveredAt ?? null, lastError: event.lastError ? sanitizeDecisionReason(String(event.lastError)).slice(0, 500) : null,
         })),
+        domainEvents: (app.domainEventOutbox ?? []).map((event: any) => ({ eventId: event.eventId, eventName: event.eventName, status: event.status, attempts: event.attempts, createdAt: event.createdAt, publishedAt: event.publishedAt ?? null, lastError: event.lastError ?? null })),
         documentCleanup: (app.documentCleanupOutbox ?? []).map((item: any) => ({
           cleanupId: item.cleanupId, status: item.status, attempts: item.attempts,
           createdAt: item.createdAt, deliveredAt: item.deliveredAt ?? null,
@@ -1931,6 +1933,8 @@ export class SellerApplicationService {
       const reason = sanitizeDecisionReason(dto.reason?.trim() || 'Additional information required.');
       const aggregate = this.toDomain(app);
       aggregate.requestChanges(actorId, actorType, reason);
+      const domainEvents = this.createDomainEventOutboxItems(aggregate);
+      aggregate.clearEvents();
       await this.audit(app, 'CHANGES_REQUESTED', actorId, { reason });
 
       const now = new Date();
@@ -1958,6 +1962,7 @@ export class SellerApplicationService {
             reviewCompletedAt: now,
           },
           $push: {
+            domainEventOutbox: { $each: domainEvents },
             audit: {
               action: 'CHANGES_REQUESTED',
               actorId,
@@ -2000,6 +2005,8 @@ export class SellerApplicationService {
       if (notApproved.length || unapprovedDocumentIds.length) throw new ConflictException({ message: 'Every required document must be present and every uploaded document must be approved before application approval.', missingRequiredKinds: notApproved, unapprovedDocumentIds });
       const aggregate = this.toDomain(app);
       aggregate.approve(actorId, actorType, activationExpiry, reason);
+      const domainEvents = this.createDomainEventOutboxItems(aggregate);
+      aggregate.clearEvents();
       await this.audit(app, 'APPROVED_ACTIVATION_PENDING', actorId, { expiresAt: activationExpiry, reason });
 
       const now = new Date();
@@ -2027,6 +2034,7 @@ export class SellerApplicationService {
             reviewCompletedAt: now,
           },
           $push: {
+            domainEventOutbox: { $each: domainEvents },
             audit: {
               action: 'APPROVED_ACTIVATION_PENDING',
               actorId,
@@ -2070,6 +2078,8 @@ export class SellerApplicationService {
       const reason = sanitizeDecisionReason(dto.reason?.trim() || 'Application rejected.');
       const aggregate = this.toDomain(app);
       aggregate.reject(actorId, actorType, reason);
+      const domainEvents = this.createDomainEventOutboxItems(aggregate);
+      aggregate.clearEvents();
       await this.audit(app, 'REJECTED', actorId, { reason, applicantProfileCleared: true, documentReferencesCleared: true });
 
       const removedDocuments = [...(app.documentRefs ?? [])];
@@ -2101,6 +2111,7 @@ export class SellerApplicationService {
             reviewOwnerId: null,
           },
           $push: {
+            domainEventOutbox: { $each: domainEvents },
             audit: { action: 'REJECTED', actorId, details: { reason, status: SellerApplicationStatus.REJECTED, applicantProfileCleared: true, documentReferencesCleared: true }, at: now },
             notificationOutbox: {
               eventId: randomUUID(),
@@ -2361,6 +2372,7 @@ export class SellerApplicationService {
       if (app.activationExpiresAt) {
         const aggregate = this.toDomain(app);
         aggregate.expire();
+        this.queueDomainEvents(app, aggregate);
         app.status = aggregate.getStatus();
         app.statusChangedAt = new Date();
         await this.audit(app, 'ACTIVATION_EXPIRED', userId);
@@ -2389,6 +2401,7 @@ export class SellerApplicationService {
     }
     if (app.activationExpiresAt.getTime() <= Date.now()) {
       const expiredAggregate = this.toDomain(app); expiredAggregate.expire();
+      this.queueDomainEvents(app, expiredAggregate);
       app.status = expiredAggregate.getStatus();
       app.statusChangedAt = new Date();
       await this.audit(app, 'ACTIVATION_EXPIRED', userId);
@@ -2422,6 +2435,7 @@ export class SellerApplicationService {
       const proof = await this.consumeOtp(userId, app.id, dto.requestId, dto.code, 'SELLER_ACTIVATION');
       const operationId = randomUUID();
       const activationAggregate = this.toDomain(current); activationAggregate.startActivation();
+      this.queueDomainEvents(current, activationAggregate);
       current.status = activationAggregate.getStatus();
       current.statusChangedAt = new Date();
       await this.audit(current, 'ACTIVATION_STARTED', userId, { operationId, channel: proof.channel });
@@ -2442,6 +2456,7 @@ export class SellerApplicationService {
         ver: await this.redis.get('auth:token-version:' + userId).then(v => Number(v || 0)),
       });
       const completedAggregate = this.toDomain(current); completedAggregate.completeActivation();
+      this.queueDomainEvents(current, completedAggregate);
       current.status = completedAggregate.getStatus();
       current.statusChangedAt = new Date();
       current.activatedAt = completedAggregate.toPrimitives().activatedAt;
@@ -2500,6 +2515,7 @@ export class SellerApplicationService {
       throw new NotFoundException('Seller activation not found.');
     }
     const aggregate = this.toDomain(app); aggregate.declineActivation();
+    this.queueDomainEvents(app, aggregate);
     app.status = aggregate.getStatus();
     app.statusChangedAt = new Date();
     await this.audit(app, 'ACTIVATION_DECLINED', userId);
@@ -2919,6 +2935,76 @@ export class SellerApplicationService {
    * MongoDB update as the business decision, then claimed atomically by one
    * API replica. Failed deliveries are retried with capped exponential backoff.
    */
+  /**
+   * Durable at-least-once domain-event publication. Event IDs are stable
+   * idempotency keys: a crash after emission but before acknowledgement may
+   * cause redelivery, but cannot silently lose a committed domain event.
+   */
+  @Cron('*/10 * * * * *')
+  async dispatchDomainEventOutbox(): Promise<void> {
+    const allowedEventNames = new Set([
+      'SellerApplicationCreatedEvent', 'SellerApplicationSubmittedEvent',
+      'SellerApplicationDecisionRecordedEvent', 'SellerApplicationActivationEvent',
+    ]);
+    for (let processed = 0; processed < 50; processed += 1) {
+      const now = new Date();
+      const staleLockBefore = new Date(now.getTime() - 2 * 60 * 1000);
+      const application = await this.model.findOne({
+        domainEventOutbox: { $elemMatch: { $or: [
+          { status: { $in: ['PENDING', 'FAILED'] }, nextAttemptAt: { $lte: now } },
+          { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
+        ] } },
+      }).sort({ createdAt: 1 });
+      if (!application) return;
+      const candidate = (application.domainEventOutbox ?? []).find((item: any) =>
+        ((item.status === 'PENDING' || item.status === 'FAILED') && item.nextAttemptAt <= now) ||
+        (item.status === 'PROCESSING' && !!item.lockedAt && item.lockedAt <= staleLockBefore),
+      ) as SellerApplicationDomainEventOutboxItem | undefined;
+      if (!candidate) continue;
+      const claimed = await this.model.findOneAndUpdate(
+        { _id: application._id, domainEventOutbox: { $elemMatch: {
+          eventId: candidate.eventId,
+          $or: [
+            { status: { $in: ['PENDING', 'FAILED'] }, nextAttemptAt: { $lte: now } },
+            { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
+          ],
+        } } },
+        { $set: { 'domainEventOutbox.$.status': 'PROCESSING', 'domainEventOutbox.$.lockedAt': now }, $inc: { __v: 1 } },
+        { new: true },
+      );
+      if (!claimed) continue;
+      const event = (claimed.domainEventOutbox ?? []).find((item: any) => item.eventId === candidate.eventId) as SellerApplicationDomainEventOutboxItem | undefined;
+      if (!event) continue;
+      try {
+        if (!allowedEventNames.has(event.eventName)) throw new Error('UNSUPPORTED_DOMAIN_EVENT');
+        await this.eventEmitter.emitAsync(event.eventName, { ...event.payload, eventId: event.eventId });
+        const published = await this.model.updateOne(
+          { _id: claimed._id, domainEventOutbox: { $elemMatch: { eventId: event.eventId, status: 'PROCESSING' } } },
+          { $set: {
+            'domainEventOutbox.$.status': 'PUBLISHED',
+            'domainEventOutbox.$.publishedAt': new Date(),
+            'domainEventOutbox.$.lockedAt': null,
+            'domainEventOutbox.$.lastError': null,
+          }, $inc: { __v: 1 } },
+        );
+        if (!published.matchedCount) throw new Error('DOMAIN_EVENT_STATE_CHANGED_AFTER_PUBLISH');
+      } catch (error) {
+        const attempts = event.attempts + 1;
+        const retryDelayMs = Math.min(60 * 60 * 1000, 15_000 * (2 ** Math.min(attempts, 8)));
+        await this.model.updateOne(
+          { _id: claimed._id, domainEventOutbox: { $elemMatch: { eventId: event.eventId, status: 'PROCESSING' } } },
+          { $set: {
+            'domainEventOutbox.$.status': attempts >= 12 ? 'FAILED' : 'PENDING',
+            'domainEventOutbox.$.attempts': attempts,
+            'domainEventOutbox.$.nextAttemptAt': new Date(Date.now() + retryDelayMs),
+            'domainEventOutbox.$.lockedAt': null,
+            'domainEventOutbox.$.lastError': error instanceof Error && error.message === 'UNSUPPORTED_DOMAIN_EVENT' ? 'UNSUPPORTED_DOMAIN_EVENT' : 'PUBLISH_FAILED',
+          }, $inc: { __v: 1 } },
+        );
+      }
+    }
+  }
+
   @Cron('*/30 * * * * *')
   async dispatchNotificationOutbox(): Promise<void> {
     for (let processed = 0; processed < 20; processed += 1) {

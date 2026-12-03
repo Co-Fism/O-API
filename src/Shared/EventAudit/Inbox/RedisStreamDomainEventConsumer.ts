@@ -139,12 +139,19 @@ export class RedisStreamDomainEventConsumer {
     this.maxDeliveryAttempts = options.maxDeliveryAttempts ?? 8;
     this.supportedEventNames = new Set(options.supportedEventNames);
 
-    if (this.streamKey === this.quarantineStreamKey || this.groupName.length > 128 ||
-        this.batchSize < 1 || this.batchSize > 500 ||
-        this.concurrency < 1 || this.concurrency > this.batchSize ||
-        this.blockMs < 1 || this.blockMs > 30_000 ||
-        this.claimIdleMs < 1000 || this.maxDeliveryAttempts < 1 || this.maxDeliveryAttempts > 100) {
-      throw new RangeError('Redis Stream consumer bounds are invalid.');
+    const redisKeyPattern = /^[A-Za-z0-9][A-Za-z0-9:_-]{0,127}$/;
+    const groupPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$/;
+    if (!redisKeyPattern.test(this.streamKey) ||
+        !redisKeyPattern.test(this.quarantineStreamKey) ||
+        !groupPattern.test(this.groupName) ||
+        !groupPattern.test(this.consumerId) ||
+        this.streamKey === this.quarantineStreamKey ||
+        !Number.isInteger(this.batchSize) || this.batchSize < 1 || this.batchSize > 500 ||
+        !Number.isInteger(this.concurrency) || this.concurrency < 1 || this.concurrency > this.batchSize ||
+        !Number.isInteger(this.blockMs) || this.blockMs < 1 || this.blockMs > 30_000 ||
+        !Number.isInteger(this.claimIdleMs) || this.claimIdleMs < 1000 ||
+        !Number.isInteger(this.maxDeliveryAttempts) || this.maxDeliveryAttempts < 1 || this.maxDeliveryAttempts > 100) {
+      throw new RangeError('Redis Stream consumer bounds or identifiers are invalid.');
     }
 
     // There is deliberately no fallback policy. Each logical consumer must

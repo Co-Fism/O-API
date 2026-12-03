@@ -3227,12 +3227,14 @@ export class SellerApplicationService {
           // never silently re-enter the automatic delivery queue.
           { status: 'PENDING', nextAttemptAt: { $lte: now } },
           { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
+          { status: 'PROCESSING', lockedAt: null },
+          { status: 'PROCESSING', lockedAt: { $exists: false } },
         ] } },
       }).sort({ createdAt: 1 });
       if (!application) return;
       const candidate = (application.domainEventOutbox ?? []).find((item: any) =>
         (item.status === 'PENDING' && item.nextAttemptAt <= now) ||
-        (item.status === 'PROCESSING' && !!item.lockedAt && item.lockedAt <= staleLockBefore),
+        (item.status === 'PROCESSING' && (!item.lockedAt || item.lockedAt <= staleLockBefore)),
       ) as SellerApplicationDomainEventOutboxItem | undefined;
       if (!candidate) continue;
       // Every claim gets a fresh fencing token. If a worker stalls beyond its
@@ -3245,6 +3247,8 @@ export class SellerApplicationService {
           $or: [
             { status: 'PENDING', nextAttemptAt: { $lte: now } },
             { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
+            { status: 'PROCESSING', lockedAt: null },
+            { status: 'PROCESSING', lockedAt: { $exists: false } },
           ],
         } } },
         { $set: {
@@ -3276,7 +3280,7 @@ export class SellerApplicationService {
         );
         if (!published.matchedCount) throw new Error('DOMAIN_EVENT_STATE_CHANGED_AFTER_PUBLISH');
       } catch (error) {
-        const attempts = event.attempts + 1;
+        const attempts = (Number.isFinite(event.attempts) ? event.attempts : 0) + 1;
         const retryDelayMs = Math.min(60 * 60 * 1000, 15_000 * (2 ** Math.min(attempts, 8)));
         await this.model.updateOne(
           { _id: claimed._id, domainEventOutbox: { $elemMatch: { eventId: event.eventId, status: 'PROCESSING', lockToken } } },

@@ -2318,6 +2318,19 @@ export class SellerApplicationService {
     } catch (error) {
       const currentUser = await this.users.findById(UserId.createFromPlain(userId));
       if (currentUser?.getRole().getValue() !== UserRole.SELLER) {
+        // Persist recovery evidence before rolling the saga back. If the audit
+        // sink is unavailable, leave the in-progress state for the reconciler.
+        await this.lifecycleAudit.record({
+          operation: 'seller_application.lifecycle.activation_retryable_failure',
+          applicationId: app.id,
+          actorId: userId,
+          method: 'INTERNAL',
+          route: 'lifecycle/activation-retryable-failure',
+          outcome: 'ATTEMPTED',
+          statusCode: 102,
+          durationMs: 0,
+          correlationId: randomUUID(),
+        });
         await this.model.updateOne(
           {
             _id: app.id,

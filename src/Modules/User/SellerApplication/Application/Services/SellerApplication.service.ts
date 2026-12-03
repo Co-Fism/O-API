@@ -47,13 +47,6 @@ import { SellerApplicationLifecycleAuditService } from '../../Infrastructure/Aud
 // Keep libvips from creating a large per-process worker pool under upload load.
 sharp.concurrency(1);
 
-const TERMINAL = [
-  SellerApplicationStatus.REJECTED,
-  SellerApplicationStatus.COMPLETED,
-  SellerApplicationStatus.DECLINED,
-  SellerApplicationStatus.EXPIRED,
-  SellerApplicationStatus.CANCELLED_BY_APPLICANT,
-];
 const OTP_TTL = 300;
 function sanitizeDecisionReason(value: string): string {
   return value

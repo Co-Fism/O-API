@@ -13,6 +13,21 @@ import {
 const mongoUri = process.env.SELLER_APPLICATION_TEST_MONGO_URI;
 const redisUrl = process.env.REDIS_URL;
 
+async function waitForRedisReady(redis, timeoutMs = 10_000) {
+  if (redis.status === 'ready') return;
+  await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      redis.removeListener('ready', onReady);
+      reject(new Error('Redis did not reach ready state before the integration-test deadline.'));
+    }, timeoutMs);
+    const onReady = () => {
+      clearTimeout(timeout);
+      resolve();
+    };
+    redis.once('ready', onReady);
+  });
+}
+
 test('real Redis Stream acceptance survives worker process death before Mongo ACK and recovers at-least-once', {
   timeout: 30_000,
 }, async () => {
@@ -32,6 +47,7 @@ test('real Redis Stream acceptance survives worker process death before Mongo AC
     connectTimeout: 5000,
     retryStrategy: times => Math.min(times * 250, 3000),
   });
+  redis.on('error', () => undefined);
   const store = new MongoDomainEventOutboxStore(connection);
   const tenantId = 'tenant-test-' + randomUUID();
   const streamKey = 'oapi:test:domain-events:' + randomUUID();
@@ -54,6 +70,7 @@ test('real Redis Stream acceptance survives worker process death before Mongo AC
   let child;
 
   try {
+    await waitForRedisReady(redis);
     await redis.ping();
     await store.ensureIndexes();
     const session = await connection.startSession();
@@ -86,12 +103,14 @@ test('real Redis Stream acceptance survives worker process death before Mongo AC
         connectTimeout: 5000,
         retryStrategy: times => Math.min(times * 250, 3000),
       });
+      redis.on('error', () => undefined);
+      if (redis.status !== 'ready') await new Promise(resolve => redis.once('ready', resolve));
+      await redis.ping();
       const store = new MongoDomainEventOutboxStore(connection);
       const crashingOutbox = new Proxy(store, {
         get(target, property) {
           if (property === 'acknowledge') {
             return async () => {
-              process.stdout.write('BROKER_ACCEPTED_BEFORE_ACK\\n');
               process.exit(86);
             };
           }
@@ -113,11 +132,9 @@ test('real Redis Stream acceptance survives worker process death before Mongo AC
     child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', childSource], {
       cwd: process.cwd(),
       env: process.env,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['ignore', 'ignore', 'pipe'],
     });
-    let childStdout = '';
     let childStderr = '';
-    child.stdout.setEncoding('utf8').on('data', chunk => { childStdout += chunk; });
     child.stderr.setEncoding('utf8').on('data', chunk => { childStderr += chunk; });
     const childExit = await new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
@@ -135,7 +152,6 @@ test('real Redis Stream acceptance survives worker process death before Mongo AC
     });
 
     assert.equal(childExit.code, 86, 'the worker must die at the deliberate post-publish/pre-ACK boundary: ' + childStderr);
-    assert.match(childStdout, /BROKER_ACCEPTED_BEFORE_ACK/);
 
     const firstEntries = await redis.xrange(streamKey, '-', '+');
     assert.equal(firstEntries.length, 1, 'Redis Streams must contain the accepted event before the first worker dies');

@@ -13,6 +13,7 @@ import { MasterProductApplicationService } from '../src/Modules/EnterpriseProduc
 import { UserRole } from '../src/Modules/User/Domain/Enums/Role.enum.ts';
 import { AdminLevel } from '../src/Modules/User/Domain/Enums/AdminLevel.enum.ts';
 import { SellerRepository } from '../src/Modules/EnterpriseProductSystem/Seller/Infrastructure/Repositories/Seller.repository.impl.ts';
+import { SellerApplicationService } from '../src/Modules/EnterpriseProductSystem/Seller/Application/Services/Seller.application.service.ts';
 
 const creator = { actorId: 'admin-1', role: MasterProductCreatorRole.ADMIN };
 const base = {
@@ -180,4 +181,18 @@ test('seller repository accepts ordinary hexadecimal ObjectIds and escapes publi
         'a\\.b\\[foo\\]\\+',
         'public seller search must treat regex metacharacters as literal text',
     );
+});
+
+test('public seller lookup routes valid hexadecimal ids to the id repository method', async () => {
+    const validId = '64b000000000000000000021';
+    let lookedUpById = null;
+    let lookedUpBySlug = null;
+    const repository = {
+        async findPublicById(id) { lookedUpById = id; return null; },
+        async findPublicBySlug(slug) { lookedUpBySlug = slug; return null; },
+    };
+    const service = new SellerApplicationService(repository, { emit() {} });
+    await assert.rejects(() => service.getPublic(validId), /Seller not found/);
+    assert.equal(lookedUpById, validId);
+    assert.equal(lookedUpBySlug, null, 'ObjectIds containing digits must not be misclassified as slugs');
 });

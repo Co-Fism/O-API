@@ -254,13 +254,16 @@ export class SellerApplicationService {
       });
     }
 
+    let businessTypeChange: { from: string; to: string } | undefined;
     if (dto.profile) {
       const incomingProfile = dto.profile as Record<string, unknown>;
       const previousType = app.profile?.businessType;
       const nextType = incomingProfile?.businessType;
-      if (previousType && nextType && previousType !== nextType &&
-          ![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING].includes(app.status)) {
-        throw new ConflictException('Business type can only be changed while the application is in preview.');
+      if (previousType && nextType && previousType !== nextType) {
+        if (![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING].includes(app.status)) {
+          throw new ConflictException('Business type can only be changed while the application is in preview.');
+        }
+        businessTypeChange = { from: String(previousType), to: String(nextType) };
       }
       const mergedProfile = this.validateDraftProfile(
         mergeSellerApplicationDraftProfile((app.profile ?? {}) as Record<string, unknown>, dto.profile),
@@ -271,7 +274,10 @@ export class SellerApplicationService {
     }
 
     app.revision += 1;
-    await this.audit(app, app.isNew ? 'DRAFT_CREATED' : 'DRAFT_SAVED', userId, { revision: app.revision });
+    await this.audit(app, app.isNew ? 'DRAFT_CREATED' : 'DRAFT_SAVED', userId, {
+      revision: app.revision,
+      ...(businessTypeChange ? { businessTypeChange } : {}),
+    });
     lease?.assertActive();
     try {
       await app.save();
@@ -1301,13 +1307,16 @@ export class SellerApplicationService {
       if (![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CHANGES_REQUESTED, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING].includes(app.status)) {
         throw new ConflictException('Application cannot be edited in its current state.');
       }
+      let businessTypeChange: { from: string; to: string } | undefined;
       if (dto.profile) {
         const incomingProfile = dto.profile as Record<string, unknown>;
         const previousType = app.profile?.businessType;
         const nextType = incomingProfile?.businessType;
-        if (previousType && nextType && previousType !== nextType &&
-            ![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING].includes(app.status)) {
-          throw new ConflictException('Business type can only be changed while the application is in preview.');
+        if (previousType && nextType && previousType !== nextType) {
+          if (![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING].includes(app.status)) {
+            throw new ConflictException('Business type can only be changed while the application is in preview.');
+          }
+          businessTypeChange = { from: String(previousType), to: String(nextType) };
         }
         const mergedProfile = this.validateDraftProfile(
           mergeSellerApplicationDraftProfile((app.profile ?? {}) as Record<string, unknown>, dto.profile),
@@ -1317,7 +1326,10 @@ export class SellerApplicationService {
         app.profile = aggregate.getProfile() as Partial<SellerApplicationProfile>;
       }
       app.revision += 1;
-      await this.audit(app, 'DRAFT_UPDATED', userId, { revision: app.revision });
+      await this.audit(app, 'DRAFT_UPDATED', userId, {
+        revision: app.revision,
+        ...(businessTypeChange ? { businessTypeChange } : {}),
+      });
       lease.assertActive();
       try {
         await app.save();

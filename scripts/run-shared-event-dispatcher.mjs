@@ -61,6 +61,8 @@ const redis = process.env.REDIS_URL
     });
 
 redis.on('error', error => console.error(JSON.stringify({ level: 'error', event: 'shared_event_dispatcher_redis_client_error', errorName: error instanceof Error ? error.name : 'UnknownError' })));
+if (redis.status !== 'ready') await new Promise(resolve => redis.once('ready', resolve));
+await redis.ping();
 connection.on('error', error => console.error(JSON.stringify({ level: 'error', event: 'shared_event_dispatcher_mongo_client_error', errorName: error instanceof Error ? error.name : 'UnknownError' })));
 
 const outbox = new MongoDomainEventOutboxStore(connection);

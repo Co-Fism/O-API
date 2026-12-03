@@ -221,6 +221,20 @@ async function waitForMongoRecovery(timeoutMs = 15000) {
   throw lastError ?? new Error('MongoDB did not recover through the E2E proxy.');
 }
 
+async function waitForRedisRecovery(client, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError;
+  while (Date.now() < deadline) {
+    try {
+      if (await client.ping() === 'PONG') return;
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw lastError ?? new Error('Redis did not recover through the E2E proxy.');
+}
+
 async function startSmtpStub() {
   smtpServer = createTcpServer(socket => {
     let buffer = '';
@@ -1584,8 +1598,7 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
     const mongoRecovery = await createOutboxRecord();
     setMongoProxyAvailable(false);
     try {
-      await assert.rejects(() => runDispatcher(),
-        'dispatcher must surface a real MongoDB transport failure rather than pretending the job completed');
+      await assert.rejects(() => runDispatcher());
     } finally {
       setMongoProxyAvailable(true);
     }

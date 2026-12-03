@@ -3362,16 +3362,21 @@ export class SellerApplicationService {
       // raw exception is unavailable (and may have been sensitive); use a
       // stable operational code instead.
       if (candidate.status === 'PROCESSING') {
-        claimMutation.$push = {
-          'domainEventOutbox.$.attemptHistory': { $each: [{
-            attempt: (Number(candidate.attempts) || 0) + 1,
-            kind: candidate.claimKind === 'MANUAL_REPLAY' ? 'MANUAL_REPLAY' : 'AUTOMATIC',
-            actorId: candidate.claimKind === 'MANUAL_REPLAY' ? candidate.lastReplayBy ?? null : null,
-            outcome: 'FAILED',
-            errorCode: candidate.claimKind === 'MANUAL_REPLAY' ? 'MANUAL_REPLAY_LEASE_EXPIRED' : 'LEASE_EXPIRED_RECOVERED',
-            at: now,
-          }], $slice: -50 },
+        // Materialize the bounded history in the same CAS update as the lease
+        // claim. This avoids relying on a nested $push against the Mixed
+        // outbox array and makes the recovery record part of the claimed state.
+        const recoveryAttempt: SellerApplicationDomainEventAttempt = {
+          attempt: (Number(candidate.attempts) || 0) + 1,
+          kind: candidate.claimKind === 'MANUAL_REPLAY' ? 'MANUAL_REPLAY' : 'AUTOMATIC',
+          actorId: candidate.claimKind === 'MANUAL_REPLAY' ? candidate.lastReplayBy ?? null : null,
+          outcome: 'FAILED',
+          errorCode: candidate.claimKind === 'MANUAL_REPLAY' ? 'MANUAL_REPLAY_LEASE_EXPIRED' : 'LEASE_EXPIRED_RECOVERED',
+          at: now,
         };
+        claimMutation.$set['domainEventOutbox.$.attemptHistory'] = [
+          ...(candidate.attemptHistory ?? []),
+          recoveryAttempt,
+        ].slice(-50);
       }
       const claimed = await this.model.findOneAndUpdate(
         { _id: application._id, domainEventOutbox: { $elemMatch: {

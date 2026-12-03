@@ -25,6 +25,7 @@ test('shared Mongo outbox proves transaction atomicity, competing claims, fencin
   const attempts = db.collection('shared_domain_event_delivery_attempts');
   const tenantId = 'tenant-test-' + randomUUID();
   const registry = new DomainEventSchemaRegistry();
+  const attemptEventIds = [];
 
   try {
     registry.register('User.LoginRecorded', 1, z.object({ userRef: z.string() }).strict(), {
@@ -39,12 +40,12 @@ test('shared Mongo outbox proves transaction atomicity, competing claims, fencin
     await store.ensureIndexes();
     await aggregate.deleteMany({ tenantId });
     await outbox.deleteMany({ tenantId });
-    await attempts.deleteMany({ eventId: { $in: [] } });
 
     const login = registry.parse(createDomainEventEnvelope({
       module: 'Identity', eventName: 'User.LoginRecorded', schemaVersion: 1,
       tenantId, payload: { userRef: 'user-1' }, occurredAt: new Date(Date.now() - 5000),
     }));
+    attemptEventIds.push(login.eventId);
     const loginRetention = registry.resolveRetentionPolicy(login.eventName, login.schemaVersion, new Date(login.occurredAt));
     assert.equal(loginRetention.mode, 'TTL');
     assert.ok(loginRetention.expiresAt instanceof Date);
@@ -97,6 +98,7 @@ test('shared Mongo outbox proves transaction atomicity, competing claims, fencin
       module: 'Identity', eventName: 'User.LoginRecorded', schemaVersion: 1,
       tenantId, payload: { userRef: 'user-2' },
     }));
+    attemptEventIds.push(retryEvent.eventId);
     const retrySession = await mongoose.startSession();
     try {
       await retrySession.withTransaction(async () => store.append(
@@ -123,6 +125,7 @@ test('shared Mongo outbox proves transaction atomicity, competing claims, fencin
       module: 'Order', eventName: 'Order.Created', schemaVersion: 1,
       tenantId, payload: { orderRef: 'order-1' }, occurredAt: new Date(Date.now() - 365 * 24 * 60 * 60 * 1000),
     }));
+    attemptEventIds.push(order.eventId);
     const orderSession = await mongoose.startSession();
     try {
       await orderSession.withTransaction(async () => store.append(
@@ -139,6 +142,7 @@ test('shared Mongo outbox proves transaction atomicity, competing claims, fencin
       module: 'Identity', eventName: 'User.SecuritySignal', schemaVersion: 1,
       tenantId, payload: { signalRef: 'security-incident-1' }, occurredAt: new Date(Date.now() - 5000),
     }));
+    attemptEventIds.push(held.eventId);
     const heldSession = await mongoose.startSession();
     try {
       await heldSession.withTransaction(async () => store.append(
@@ -165,7 +169,7 @@ test('shared Mongo outbox proves transaction atomicity, competing claims, fencin
   } finally {
     await aggregate.deleteMany({ tenantId }).catch(() => undefined);
     await outbox.deleteMany({ tenantId }).catch(() => undefined);
-    await attempts.deleteMany({ eventId: { $in: [login?.eventId, retryEvent?.eventId, order?.eventId, held?.eventId].filter(Boolean) } }).catch(() => undefined);
+    await attempts.deleteMany({ eventId: { $in: attemptEventIds } }).catch(() => undefined);
     await mongoose.disconnect();
   }
 });

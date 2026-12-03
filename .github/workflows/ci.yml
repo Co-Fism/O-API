@@ -87,6 +87,10 @@ jobs:
         timeout-minutes: 3
         run: MONGO_URI="$SELLER_APPLICATION_TEST_MONGO_URI" pnpm run migrate:shared-event-inbox
 
+      - name: Prepare shared Audit schema in isolated test database
+        timeout-minutes: 3
+        run: MONGO_URI="$SELLER_APPLICATION_TEST_MONGO_URI" pnpm run migrate:shared-audit
+
       - name: Build project
         timeout-minutes: 8
         run: pnpm run build

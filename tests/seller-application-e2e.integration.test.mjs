@@ -1494,6 +1494,7 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
   const emitted = [];
   const originalEmitAsync = sellerApplicationService.eventEmitter.emitAsync.bind(sellerApplicationService.eventEmitter);
   const originalUpdateOne = applicationModel.updateOne;
+  const originalFindOne = applicationModel.findOne;
   sellerApplicationService.eventEmitter.emitAsync = async (eventName, payload) => {
     emitted.push({ eventName, eventId: payload.eventId });
     return originalEmitAsync(eventName, payload);
@@ -1529,6 +1530,12 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
     }]);
     createdIds.push(record._id);
     return { record, eventId };
+  };
+
+  // Keep the test's workers scoped to its own fixtures while preserving real
+  // Mongo query, positional update and atomic compare-and-set behavior.
+  applicationModel.findOne = function (filter, ...args) {
+    return originalFindOne.call(this, { ...filter, _id: { $in: createdIds } }, ...args);
   };
 
   try {
@@ -1589,6 +1596,7 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
       'redelivery must preserve the same eventId for consumer inbox idempotency');
   } finally {
     applicationModel.updateOne = originalUpdateOne;
+    applicationModel.findOne = originalFindOne;
     sellerApplicationService.eventEmitter.emitAsync = originalEmitAsync;
     await applicationModel.deleteMany({ _id: { $in: createdIds } });
   }

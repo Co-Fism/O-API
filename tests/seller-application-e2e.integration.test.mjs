@@ -1579,6 +1579,82 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
     const afterLegacyRecovery = await applicationModel.findById(legacy.record._id).lean();
     assert.equal(afterLegacyRecovery.domainEventOutbox[0].status, 'PUBLISHED');
     assert.equal(emitted.filter(item => item.eventId === legacy.eventId).length, 1);
+
+    // A real Mongo TCP outage must not acknowledge or drop a pending event.
+    const mongoRecovery = await createOutboxRecord();
+    setMongoProxyAvailable(false);
+    try {
+      await assert.rejects(() => runDispatcher(),
+        'dispatcher must surface a real MongoDB transport failure rather than pretending the job completed');
+    } finally {
+      setMongoProxyAvailable(true);
+    }
+    await waitForMongoRecovery();
+    await runDispatcher();
+    const afterMongoRecovery = await applicationModel.findById(mongoRecovery.record._id).lean();
+    assert.equal(afterMongoRecovery.domainEventOutbox[0].status, 'PUBLISHED');
+    assert.equal(emitted.filter(item => item.eventId === mongoRecovery.eventId).length, 1);
+
+    // A terminal FAILED event is visible to operations with a bounded history
+    // and can be replayed exactly once using its original eventId.
+    const failed = await createOutboxRecord({ status: 'FAILED' });
+    await applicationModel.updateOne(
+      { _id: failed.record._id, 'domainEventOutbox.eventId': failed.eventId },
+      { $set: {
+        'domainEventOutbox.$.attempts': 12,
+        'domainEventOutbox.$.lastError': 'PUBLISH_FAILED',
+        'domainEventOutbox.$.attemptHistory': [{
+          attempt: 12, kind: 'AUTOMATIC', outcome: 'FAILED',
+          errorCode: 'PUBLISH_FAILED', at: new Date(),
+        }],
+      } },
+    );
+    const alertsResponse = await request('/users/admin/seller-applications/alerts?limit=200', { token: adminToken });
+    await expectStatus(alertsResponse, 200);
+    const alerts = await alertsResponse.json();
+    const failedAlert = alerts.deliveryFailures.items.find(item => item.jobId === failed.eventId);
+    assert.ok(failedAlert, 'FAILED domain event must appear in operational alerts');
+    assert.equal(failedAlert.lastError, 'PUBLISH_FAILED');
+    assert.equal(failedAlert.attemptHistory.at(-1).errorCode, 'PUBLISH_FAILED');
+    assert.equal('payload' in failedAlert, false, 'operational alert must not expose event payload/PII');
+
+    const replayResult = await sellerApplicationService.replayDomainEvent(adminId, String(failed.record._id), failed.eventId);
+    assert.equal(replayResult.status, 'PUBLISHED');
+    assert.equal(replayResult.eventId, failed.eventId);
+    const afterReplay = await applicationModel.findById(failed.record._id).lean();
+    assert.equal(afterReplay.domainEventOutbox[0].eventId, failed.eventId);
+    assert.equal(afterReplay.domainEventOutbox[0].status, 'PUBLISHED');
+    assert.equal(afterReplay.domainEventOutbox[0].replayCount, 1);
+    assert.equal(afterReplay.domainEventOutbox[0].attemptHistory.at(-1).kind, 'MANUAL_REPLAY');
+
+    // The Domain Event dispatcher is Mongo-owned and must remain operable
+    // during a Redis outage without taking a Redis lock.
+    const redisRecovery = await createOutboxRecord();
+    const proxyUrl = await startRedisProxy(redisUrl);
+    const isolatedRedis = new Redis(proxyUrl, { maxRetriesPerRequest: 1, retryStrategy: () => 100 });
+    const originalServiceRedis = sellerApplicationService.redis;
+    try {
+      await isolatedRedis.ping();
+      sellerApplicationService.redis = isolatedRedis;
+      setRedisProxyAvailable(false);
+      await new Promise((resolve, reject) => {
+        if (isolatedRedis.status !== 'ready') return resolve();
+        isolatedRedis.once('reconnecting', resolve);
+        setTimeout(() => reject(new Error('Redis client did not observe injected outage')), 5000);
+      });
+      assert.notEqual(isolatedRedis.status, 'ready');
+      await runDispatcher();
+      const afterRedisOutage = await applicationModel.findById(redisRecovery.record._id).lean();
+      assert.equal(afterRedisOutage.domainEventOutbox[0].status, 'PUBLISHED',
+        'durable Domain Event dispatch must not depend on Redis availability');
+    } finally {
+      setRedisProxyAvailable(true);
+      sellerApplicationService.redis = originalServiceRedis;
+      await waitForRedisRecovery(isolatedRedis);
+      isolatedRedis.disconnect();
+      await closeTcpServer(redisProxyServer, redisProxySockets);
+      redisProxyServer = undefined;
+    }
   } finally {
     applicationModel.findOne = originalFindOne;
     sellerApplicationService.model.findOne = originalServiceModelFindOne;

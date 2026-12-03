@@ -18,7 +18,7 @@ function canonical(value: unknown): string {
 }
 
 function signedBytes(input: {
-  streamId: string; sequence: number; previousHash: string; recordHash: string; keyId: string;
+  streamId: string; sequence: number; previousHash: string; recordHash: string; keyId: string; appendedAt: Date;
 }): Buffer {
   return Buffer.from(canonical(input), 'utf8');
 }
@@ -68,7 +68,6 @@ export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
       }
       return existing;
     }
-    const appendedAt = new Date();
     const keyId = this.signer.activeKeyId(); // resolve once so rotation cannot split one append across keys
     const head = await this.heads.findOneAndUpdate(
       { streamId },
@@ -79,17 +78,17 @@ export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
       } }],
       { upsert: true, returnDocument: 'after', session },
     ) as unknown as { sequence: number; previousHash: string } | null;
-    if (!head || !Number.isSafeInteger(head.sequence) || head.sequence < 1 || !/^[a-f0-9]{64}$/.test(head.previousHash)) {
+    if (!head || !Number.isSafeInteger(head.sequence) || head.sequence < 1 || !/^[a-f0-9]{64}$/.test(head.previousHash) || !(head.updatedAt instanceof Date)) {
       throw new Error('SHARED_AUDIT_STREAM_HEAD_INVALID');
     }
     const signatureInput = {
-      streamId, sequence: head.sequence, previousHash: head.previousHash, recordHash, keyId,
+      streamId, sequence: head.sequence, previousHash: head.previousHash, recordHash, keyId, appendedAt: head.updatedAt,
     };
     const signature = this.signer.signWithKey(keyId, signedBytes(signatureInput));
     const stored: StoredAuditRecord = {
       auditId, streamId, sequence: head.sequence, record,
       previousHash: head.previousHash, recordHash,
-      keyId: signature.keyId, signature: signature.signature, appendedAt,
+      keyId: signature.keyId, signature: signature.signature, appendedAt: head.updatedAt,
     };
     await this.records.insertOne(stored as never, { session });
     const headUpdate = await this.heads.updateOne(
@@ -122,12 +121,12 @@ export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
       if (item.sequence !== expectedSequence) return { streamId, checked: expectedSequence - afterSequence - 1, valid: false, complete: false, firstInvalidSequence: expectedSequence, reason: 'SEQUENCE_GAP' };
       if (item.previousHash !== previousHash) return { streamId, checked: item.sequence - afterSequence - 1, valid: false, complete: false, firstInvalidSequence: item.sequence, reason: 'PREVIOUS_HASH_MISMATCH' };
       const parsed = AuditRecordSchema.safeParse(item.record);
-      if (!parsed.success || hashRecord(parsed.data as AuditRecord) !== item.recordHash) {
+      if (!parsed.success || item.auditId !== parsed.data.auditId || hashRecord(parsed.data as AuditRecord) !== item.recordHash) {
         return { streamId, checked: item.sequence - afterSequence - 1, valid: false, complete: false, firstInvalidSequence: item.sequence, reason: 'RECORD_HASH_MISMATCH' };
       }
       const bytes = signedBytes({
         streamId, sequence: item.sequence, previousHash: item.previousHash,
-        recordHash: item.recordHash, keyId: item.keyId,
+        recordHash: item.recordHash, keyId: item.keyId, appendedAt: item.appendedAt,
       });
       if (!this.signer.verify(item.keyId, bytes, item.signature)) {
         return { streamId, checked: item.sequence - afterSequence - 1, valid: false, complete: false, firstInvalidSequence: item.sequence, reason: 'SIGNATURE_INVALID' };

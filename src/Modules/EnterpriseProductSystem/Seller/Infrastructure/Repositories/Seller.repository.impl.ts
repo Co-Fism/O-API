@@ -20,7 +20,7 @@ export class SellerRepository implements ISellerRepository {
   ) {}
 
   async findById(id: string): Promise<Seller | null> {
-    if (!/^[a-f\\d]{24}$/i.test(id)) return null;
+    if (!/^[a-f\d]{24}$/i.test(id)) return null;
     const document = await this.model.findById(id).exec();
     return document ? this.restore(document) : null;
   }
@@ -35,7 +35,7 @@ export class SellerRepository implements ISellerRepository {
   }
 
   async findPublicById(id: string): Promise<Seller | null> {
-    if (!/^[a-f\\d]{24}$/i.test(id)) return null;
+    if (!/^[a-f\d]{24}$/i.test(id)) return null;
     const document = await this.model
       .findOne({ _id: id, status: SellerStatus.ACTIVE })
       .exec();
@@ -91,7 +91,7 @@ export class SellerRepository implements ISellerRepository {
       };
     }
     if (query.q?.trim()) {
-      const escaped = query.q.trim().replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&');
+      const escaped = query.q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\query.q.trim().replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')');
       match.$or = [
         { name: { $regex: escaped, $options: 'i' } },
         { slug: { $regex: escaped, $options: 'i' } },

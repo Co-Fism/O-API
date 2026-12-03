@@ -526,3 +526,46 @@ test('draft cancellation preserves an outbox tombstone instead of deleting an un
   assert.equal(event.payload.action, 'CANCELLED_BY_APPLICANT');
   assert.equal(event.payload.status, 'DRAFT_DELETION_QUEUED');
 });
+
+
+test('review alerts expose failed domain-event delivery without exposing payload data', async () => {
+  const service = serviceWithoutDependencies();
+  const failedEvent = {
+    eventId: 'failed-event-1',
+    eventName: 'SellerApplicationLifecycleEvent',
+    payload: { applicantUserId: 'must-not-be-returned', nationalId: 'must-not-be-returned' },
+    status: 'FAILED',
+    attempts: 12,
+    nextAttemptAt: new Date(),
+    lastError: 'PUBLISH_FAILED',
+  };
+  service.assertReviewer = async () => ({});
+  service.model = {
+    find: (filter) => {
+      const docs = filter.domainEventOutbox
+        ? [{ _id: '64b000000000000000000061', domainEventOutbox: [failedEvent] }]
+        : [];
+      const query = {
+        select: () => query,
+        sort: () => query,
+        limit: () => query,
+        lean: async () => docs,
+      };
+      return query;
+    },
+    countDocuments: async () => 0,
+    aggregate: async (pipeline) => pipeline.some(stage => stage.$unwind === '$domainEventOutbox')
+      ? [{ count: 1 }]
+      : [{ count: 0 }],
+  };
+
+  const result = await service.reviewAlerts('reviewer-1');
+  assert.equal(result.deliveryFailures.domainEventJobs, 1);
+  const item = result.deliveryFailures.items.find(entry => entry.jobType === 'DOMAIN_EVENT');
+  assert.ok(item);
+  assert.equal(item.jobId, 'failed-event-1');
+  assert.equal(item.eventType, 'SellerApplicationLifecycleEvent');
+  assert.equal(item.status, 'FAILED');
+  assert.equal(JSON.stringify(result).includes('must-not-be-returned'), false);
+  assert.equal(JSON.stringify(result).includes('payload'), false);
+});

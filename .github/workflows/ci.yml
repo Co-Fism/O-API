@@ -93,6 +93,10 @@ jobs:
             -e "const fs=require('node:fs');const path=require('node:path');const roots=['/app/private/seller-documents','/app/private-data/seller-applications'];for(const root of roots){if(!fs.statSync(root).isDirectory())throw new Error('private mount missing: '+root);const file=path.join(root,'.production-volume-probe');fs.writeFileSync(file,'probe',{flag:'wx',mode:0o600});if((fs.statSync(file).mode&0o777)!==0o600)throw new Error('private file permissions are not 0600: '+root);if(fs.existsSync(path.join('/app/public',path.basename(file))))throw new Error('private probe leaked into public assets');fs.unlinkSync(file);}"
           test -z "$(find "$private_docs" "$private_apps" -mindepth 1 -print -quit)"
 
+      - name: Test Monitoring Intelligence aggregation and AI fallback
+        timeout-minutes: 5
+        run: pnpm run test:monitoring-intelligence
+
       - name: Test distributed monitoring lock
         run: pnpm run test:monitoring-lock
 

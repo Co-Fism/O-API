@@ -32,6 +32,12 @@ const envSchema = z.object({
     INFRA_EVIDENCE_HMAC_SECRET: z.string().min(32).optional(),
     REDIS_HOST: z.string().default('localhost'),
     REDIS_PORT: z.coerce.number().default(6379),
+    MI_AI_ENABLED: booleanFromEnv.default(false),
+    MI_AI_BASE_URL: z.string().url().optional(),
+    MI_AI_API_KEY: z.string().min(1).optional(),
+    MI_AI_MODEL: z.string().min(1).optional(),
+    MI_AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(8000),
+    MI_AI_CIRCUIT_COOLDOWN_MS: z.coerce.number().int().min(10000).max(600000).default(60000),
 
     NOTIFICATION_PROVIDER: z.enum(['mock', 'smtp', 'brevo-smtp']).default('mock'),
     SMTP_HOST: z.string().optional(),
@@ -46,6 +52,17 @@ const envSchema = z.object({
     SMTP_GREETING_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
     SMTP_SOCKET_TIMEOUT_MS: z.coerce.number().int().positive().default(20000),
 }).superRefine((config, ctx) => {
+    if (config.MI_AI_ENABLED && (!config.MI_AI_BASE_URL || !config.MI_AI_API_KEY || !config.MI_AI_MODEL)) {
+        ctx.addIssue({ code: 'custom', path: ['MI_AI_ENABLED'], message: 'MI_AI_BASE_URL, MI_AI_API_KEY and MI_AI_MODEL are required when MI_AI_ENABLED=true.' });
+    }
+    if (config.MI_AI_ENABLED && config.NODE_ENV === 'production' && config.MI_AI_BASE_URL) {
+        let aiUrl: URL | undefined;
+        try { aiUrl = new URL(config.MI_AI_BASE_URL); } catch { /* URL schema reports invalid values. */ }
+        if (aiUrl && aiUrl.protocol !== 'https:') {
+            ctx.addIssue({ code: 'custom', path: ['MI_AI_BASE_URL'], message: 'MI_AI_BASE_URL must use HTTPS in production.' });
+        }
+    }
+
     if (config.NODE_ENV === 'production' && config.THROTTLE_DISABLE_FOR_LOADTEST) {
         ctx.addIssue({
             code: 'custom',

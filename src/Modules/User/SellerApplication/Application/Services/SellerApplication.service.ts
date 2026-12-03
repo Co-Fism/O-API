@@ -311,7 +311,7 @@ export class SellerApplicationService {
   private createDomainEventOutboxItems(aggregate: SellerApplication): SellerApplicationDomainEventOutboxItem[] {
     const now = new Date();
     return aggregate.getDomainEvents().map((event) => {
-      const payload = { ...(event as Record<string, unknown>) };
+      const payload = { ...(event as unknown as Record<string, unknown>) };
       if (typeof payload.reason === 'string') payload.reason = sanitizeDecisionReason(payload.reason);
       return { eventId: randomUUID(), eventName: event.constructor.name, payload, status: 'PENDING' as const,
         attempts: 0, nextAttemptAt: now, lockedAt: null, publishedAt: null, lastError: null, createdAt: now };
@@ -761,7 +761,7 @@ export class SellerApplicationService {
         let requiredKinds: SellerDocumentKind[];
         try { requiredKinds = requiredDocumentKindsForBusinessType(app.profile.businessType as SellerBusinessType); } catch { throw new ConflictException('Application business type is not valid for document mapping.'); }
         if (!requiredKinds.includes(acceptedAsKind)) throw new BadRequestException('OTHER documents can only be mapped to a required kind for the selected business type.');
-        const alreadySatisfied = app.documentRefs.some((item: any) => item.id !== documentId && item.reviewStatus === SellerDocumentReviewStatus.APPROVED && (item.documentKind === acceptedAsKind || (item.documentKind === SellerDocumentKind.OTHER && item.mappedDocumentKind === acceptedAsKind)));
+        const alreadySatisfied = app.documentRefs.some((item: any) => item.id !== documentId && ![SellerDocumentReviewStatus.REJECTED, SellerDocumentReviewStatus.SCAN_FAILED, SellerDocumentReviewStatus.PREVIEW].includes(item.reviewStatus) && (item.documentKind === acceptedAsKind || (item.documentKind === SellerDocumentKind.OTHER && item.mappedDocumentKind === acceptedAsKind)));
         if (alreadySatisfied) throw new ConflictException('Another approved document already satisfies this required document kind.');
       } else if (document.documentKind === SellerDocumentKind.OTHER && decision === 'APPROVED') { document.mappedDocumentKind = null; }
       if (document.documentKind !== SellerDocumentKind.OTHER && acceptedAsKind !== undefined) throw new BadRequestException('Only OTHER documents may be mapped to a required document kind.');
@@ -807,6 +807,7 @@ export class SellerApplicationService {
         reviewReason: document.reviewReason ?? null,
       };
       document.reviewStatus = SellerDocumentReviewStatus.PREVIEW;
+      document.mappedDocumentKind = null;
       document.reviewReason = null;
       document.reviewedBy = null;
       document.reviewedAt = null;

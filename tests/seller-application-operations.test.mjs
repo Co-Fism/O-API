@@ -928,13 +928,10 @@ test('retention deletion query blocks every unpublished or terminal-failed domai
   service.lifecycleAudit = { record: async () => undefined };
   service.accessAuditModel = { deleteMany: async () => ({ deletedCount: 0 }) };
   service.model = {
+    findOne: () => ({ sort: async () => null }),
     find: (filter) => {
-      if (filter.retentionCleanupQueued) {
-        retentionQuery = filter;
-        const query = { select: () => query, limit: () => query, lean: async () => [] };
-        return query;
-      }
-      const query = { sort: () => query, limit: () => query, then: resolve => resolve([]) };
+      retentionQuery = filter;
+      const query = { select: () => query, limit: () => query, lean: async () => [{ _id: 'retention-app' }] };
       return query;
     },
     deleteOne: async (filter) => { deleteFilter = filter; return { deletedCount: 0 }; },
@@ -945,7 +942,8 @@ test('retention deletion query blocks every unpublished or terminal-failed domai
   // The final delete repeats the same predicate to close the read/delete race.
   // Exercise its shape by supplying one otherwise eligible candidate in a follow-up below.
   assert.ok(retentionQuery.domainEventOutbox.$not.$elemMatch.status.$in.includes('FAILED'));
-  assert.equal(deleteFilter, undefined);
+  assert.deepEqual(deleteFilter.domainEventOutbox, expected,
+    'the final conditional delete must repeat the unpublished-event guard after the initial read');
 });
 
 test('a committed status mutation and its lifecycle outbox event share one Mongo CAS update', async () => {

@@ -998,3 +998,120 @@ test('legacy PROCESSING outbox entries without lockedAt are recoverable after de
   assert.equal(event.status, 'PUBLISHED');
   assert.equal(event.lockToken, null);
 });
+
+
+test('manual domain-event replay atomically claims FAILED, preserves eventId and records a bounded safe attempt', async () => {
+  const service = serviceWithoutDependencies();
+  const event = {
+    eventId: 'stable-event-id-1234', eventName: 'SellerApplicationCreatedEvent',
+    schemaVersion: 1, payload: { applicationId: 'app-replay' },
+    status: 'FAILED', attempts: 12, replayCount: 0, attemptHistory: [],
+  };
+  const app = { _id: '64b000000000000000000101', domainEventOutbox: [event] };
+  let emitted;
+  service.assertReviewer = async () => ({});
+  service.eventEmitter.emitAsync = async (name, payload) => { emitted = { name, payload }; };
+  service.model = {
+    findOneAndUpdate: async (filter, update) => {
+      assert.equal(filter.domainEventOutbox.$elemMatch.eventId, event.eventId);
+      assert.equal(filter.domainEventOutbox.$elemMatch.status, 'FAILED');
+      if (event.status !== 'FAILED') return null;
+      event.status = update.$set['domainEventOutbox.$.status'];
+      event.lockToken = update.$set['domainEventOutbox.$.lockToken'];
+      event.attempts += 1;
+      event.replayCount += 1;
+      event.lastReplayBy = update.$set['domainEventOutbox.$.lastReplayBy'];
+      return app;
+    },
+    updateOne: async (filter, update) => {
+      assert.equal(filter.domainEventOutbox.$elemMatch.eventId, event.eventId);
+      assert.equal(filter.domainEventOutbox.$elemMatch.lockToken, event.lockToken);
+      event.status = update.$set['domainEventOutbox.$.status'];
+      event.publishedAt = update.$set['domainEventOutbox.$.publishedAt'];
+      event.attemptHistory.push(...update.$push['domainEventOutbox.$.attemptHistory'].$each);
+      return { matchedCount: 1 };
+    },
+  };
+  // Redis is intentionally absent: replay ownership is fenced by MongoDB.
+  const result = await service.replayDomainEvent('operator-1', app._id, event.eventId);
+  assert.equal(result.status, 'PUBLISHED');
+  assert.equal(emitted.payload.eventId, 'stable-event-id-1234');
+  assert.equal(event.eventId, 'stable-event-id-1234');
+  assert.equal(event.replayCount, 1);
+  assert.equal(event.attemptHistory[0].kind, 'MANUAL_REPLAY');
+  assert.equal(event.attemptHistory[0].outcome, 'PUBLISHED');
+});
+
+test('concurrent manual replays cannot claim the same FAILED event twice', async () => {
+  const service = serviceWithoutDependencies();
+  const event = {
+    eventId: 'single-replay-event-1234', eventName: 'SellerApplicationCreatedEvent',
+    schemaVersion: 1, payload: { applicationId: 'app-race' },
+    status: 'FAILED', attempts: 12, replayCount: 0,
+  };
+  const app = { _id: '64b000000000000000000102', domainEventOutbox: [event] };
+  let emitCount = 0;
+  service.assertReviewer = async () => ({});
+  service.eventEmitter.emitAsync = async () => { emitCount += 1; };
+  service.model = {
+    findOneAndUpdate: async (_filter, update) => {
+      if (event.status !== 'FAILED') return null;
+      event.status = update.$set['domainEventOutbox.$.status'];
+      event.lockToken = update.$set['domainEventOutbox.$.lockToken'];
+      event.attempts += 1;
+      event.replayCount += 1;
+      await Promise.resolve();
+      return app;
+    },
+    updateOne: async (_filter, update) => {
+      event.status = update.$set['domainEventOutbox.$.status'];
+      return { matchedCount: 1 };
+    },
+  };
+  const results = await Promise.allSettled([
+    service.replayDomainEvent('operator-1', app._id, event.eventId),
+    service.replayDomainEvent('operator-2', app._id, event.eventId),
+  ]);
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(results.filter(result => result.status === 'rejected').length, 1);
+  assert.equal(emitCount, 1);
+  assert.equal(event.replayCount, 1);
+});
+
+test('domain event dispatcher survives MongoDB outage by leaving the durable event for post-reconnect recovery', async () => {
+  const service = serviceWithoutDependencies();
+  const event = {
+    eventId: 'mongo-recovery-event', eventName: 'SellerApplicationCreatedEvent',
+    payload: { applicationId: 'app-mongo-recovery' }, status: 'PENDING',
+    attempts: 0, nextAttemptAt: new Date(Date.now() - 1000), createdAt: new Date(),
+  };
+  const app = { _id: '64b000000000000000000103', domainEventOutbox: [event] };
+  let mongoAvailable = false;
+  let emitted = 0;
+  service.eventEmitter.emitAsync = async () => { emitted += 1; };
+  service.model = {
+    findOne: () => ({ sort: async () => {
+      if (!mongoAvailable) throw new Error('simulated MongoDB unavailable');
+      return event.status === 'PENDING' ? app : null;
+    } }),
+    findOneAndUpdate: async (_filter, update) => {
+      if (!mongoAvailable || event.status !== 'PENDING') return null;
+      event.status = update.$set['domainEventOutbox.$.status'];
+      event.lockToken = update.$set['domainEventOutbox.$.lockToken'];
+      return app;
+    },
+    updateOne: async (_filter, update) => {
+      if (!mongoAvailable) throw new Error('simulated MongoDB unavailable');
+      event.status = update.$set['domainEventOutbox.$.status'];
+      return { matchedCount: 1 };
+    },
+  };
+  await assert.rejects(() => service.dispatchDomainEventOutbox(), /MongoDB unavailable/);
+  assert.equal(emitted, 0);
+  assert.equal(event.status, 'PENDING');
+  mongoAvailable = true;
+  await service.dispatchDomainEventOutbox();
+  assert.equal(emitted, 1);
+  assert.equal(event.status, 'PUBLISHED');
+});
+

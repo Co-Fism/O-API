@@ -696,8 +696,8 @@ export class SellerApplicationService {
   }
 
   async reviewDocument(actorId: string, applicationId: string, documentId: string, decision: 'APPROVED' | 'REJECTED', reason?: string) {
+    await this.assertReviewer(actorId);
     return this.withApplicationMutationLease(applicationId, async lease => {
-      await this.assertReviewer(actorId);
       if (!['APPROVED', 'REJECTED'].includes(decision)) throw new BadRequestException('Invalid document review decision.');
       const app = await this.model.findById(applicationId);
       if (!app) throw new NotFoundException('Seller application not found.');
@@ -1547,8 +1547,8 @@ export class SellerApplicationService {
   }
 
   async assignReview(actorId: string, applicationId: string, reviewerId = actorId) {
+    await this.assertReviewer(actorId);
     return this.withApplicationMutationLease(applicationId, async lease => {
-      await this.assertReviewer(actorId);
       if (!isValidObjectId(reviewerId)) throw new BadRequestException('reviewerId must be a valid MongoDB id.');
       const activeReviewer = await this.userModel.exists({ _id: reviewerId, status: UserStatus.ACTIVE });
       if (!activeReviewer) throw new ForbiddenException('The assigned reviewer account must be ACTIVE.');
@@ -1896,6 +1896,7 @@ export class SellerApplicationService {
 
 
   async requestChanges(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
+    await this.assertReviewer(actorId);
     return this.withApplicationMutationLease(applicationId, async lease => {
       const reviewer = await this.assertReviewer(actorId);
       const app = await this.model.findById(applicationId);
@@ -1956,6 +1957,7 @@ export class SellerApplicationService {
   }
 
   async approve(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
+    await this.assertReviewer(actorId);
     return this.withApplicationMutationLease(applicationId, async lease => {
       const reviewer = await this.assertReviewer(actorId);
       const app = await this.model.findById(applicationId);
@@ -2033,6 +2035,7 @@ export class SellerApplicationService {
   }
 
   async reject(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
+    await this.assertReviewer(actorId);
     return this.withApplicationMutationLease(applicationId, async lease => {
       const reviewer = await this.assertReviewer(actorId);
       const app = await this.model.findById(applicationId);

@@ -749,7 +749,8 @@ export class SellerApplicationService {
 
       const now = new Date();
       const previousApplicationStatus = app.status;
-      const reviewerAssignmentCleared = Boolean(app.reviewOwnerId);
+      const previousApplicationReviewerId = app.reviewOwnerId ?? null;
+      const reviewerAssignmentCleared = Boolean(previousApplicationReviewerId);
       const applicationReopened = [SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(previousApplicationStatus);
       const previousReview = {
         reviewStatus: document.reviewStatus,
@@ -773,7 +774,8 @@ export class SellerApplicationService {
       await this.audit(app, 'APPLICANT_DOCUMENT_RETURNED_TO_PREVIEW', userId, {
         documentId,
         previousReviewStatus: previousReview.reviewStatus,
-        previousReviewerId: previousReview.reviewedBy,
+        previousDocumentReviewerId: previousReview.reviewedBy,
+        previousApplicationReviewerId,
         previousReviewedAt: previousReview.reviewedAt,
         previousReviewReason: previousReview.reviewReason,
         applicationStatusChanged: app.status !== previousApplicationStatus,

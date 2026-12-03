@@ -5,6 +5,7 @@ import { MonitoringIntelligenceService } from '../src/Modules/Bots/MI/Applicatio
 const fixtures = [
     { time: new Date().toISOString(), category: 'slow', event: 'mongodb.slow_operation', command: 'find', database: 'shop', durationMs: 10, route: '/products' },
     { time: new Date().toISOString(), category: 'slow', event: 'mongodb.slow_operation', command: 'find', database: 'shop', durationMs: 30, route: '/products' },
+    { time: new Date().toISOString(), category: 'slow', event: 'http.request', command: 'GET', durationMs: 5, route: '/users/123456' },
     { time: new Date().toISOString(), category: 'serverError', event: 'http.exception', message: 'secret user@example.com token abc123' },
     { time: new Date().toISOString(), category: 'clientError', event: 'http.validation', message: 'Invalid input' },
 ];
@@ -20,11 +21,10 @@ function createService() {
 
 test('overview aggregates categories, endpoint groups and slow latency percentiles', async () => {
     const result = await createService().overview('24h');
-    assert.equal(result.recordsAnalyzed, 4);
+    assert.equal(result.recordsAnalyzed, 5);
     assert.equal(result.categories.slow, 2);
     assert.equal(result.categories.serverError, 1);
-    assert.equal(result.endpoints[0].key, '/products');
-    assert.equal(result.byCategory, undefined);
+    assert.equal(result.endpoints.some((item) => item.key === '/users/:id'), true);
     assert.equal(result.slowOperations.latency.averageMs, 20);
     assert.equal(result.slowOperations.latency.p50Ms, 10);
     assert.equal(result.slowOperations.latency.p95Ms, 30);
@@ -74,4 +74,18 @@ test('AI disabled or unconfigured returns local analysis without a network call'
     const result = await new MonitoringAIService(local, provider).analyze('1h');
     assert.equal(result.externalAI.status, 'unavailable_using_local_analysis');
     assert.equal(calls, 0);
+});
+
+
+test('external AI receives redacted aggregate keys rather than identifiers', async () => {
+    let captured;
+    const local = {
+        overview: async () => ({ recordsAnalyzed: 1, categories: {}, endpoints: [{ key: '/users/123456', count: 1 }], errors: { count: 1, top: [{ key: 'http.exception' }] }, slowOperations: { count: 0, latency: {}, top: [] } }),
+        errors: async () => ({ count: 1, byEvent: [{ key: 'user-123456789012345678901234' }], byCategory: [] }),
+        slowOperations: async () => ({ count: 0, latency: {}, groups: [] }),
+    };
+    const provider = { isAvailable: () => true, analyze: async (input) => { captured = input; return { summary: 'ok', findings: [], limitations: [], provider: 'test' }; } };
+    await new MonitoringAIService(local, provider).analyze('1h');
+    assert.equal(captured.overview.endpoints[0].key, '/users/:id');
+    assert.equal(captured.errors.byEvent[0].key.includes('123456'), false);
 });

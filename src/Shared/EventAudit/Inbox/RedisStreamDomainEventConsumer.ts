@@ -60,6 +60,7 @@ export interface RedisStreamDomainEventPollResult {
   duplicates: number;
   quarantined: number;
   retrying: number;
+  ignored: number;
 }
 
 type StreamEntry = {
@@ -164,7 +165,7 @@ export class RedisStreamDomainEventConsumer {
 
   async pollOnce(): Promise<RedisStreamDomainEventPollResult> {
     if (this.running) {
-      return { claimed: 0, read: 0, processed: 0, duplicates: 0, quarantined: 0, retrying: 0 };
+      return { claimed: 0, read: 0, processed: 0, duplicates: 0, quarantined: 0, retrying: 0, ignored: 0 };
     }
     this.running = true;
     try {
@@ -192,6 +193,7 @@ export class RedisStreamDomainEventConsumer {
         duplicates: 0,
         quarantined: 0,
         retrying: 0,
+        ignored: 0,
       };
 
       for (let offset = 0; offset < entries.length; offset += this.concurrency) {
@@ -224,7 +226,7 @@ export class RedisStreamDomainEventConsumer {
     );
   }
 
-  private async processEntry(entry: StreamEntry): Promise<'processed' | 'duplicates' | 'quarantined' | 'retrying'> {
+  private async processEntry(entry: StreamEntry): Promise<'processed' | 'duplicates' | 'quarantined' | 'retrying' | 'ignored'> {
     const serialized = entry.fields.envelope;
     if (typeof serialized !== 'string' || serialized.length === 0) {
       await this.quarantine(entry, 'MISSING_EVENT_ENVELOPE');
@@ -239,7 +241,11 @@ export class RedisStreamDomainEventConsumer {
         throw new NonRetryableDomainEventConsumerError('STREAM_EVENT_ID_MISMATCH');
       }
       if (!this.supportedEventNames.has(event.eventName)) {
-        throw new NonRetryableDomainEventConsumerError('UNSUPPORTED_CONSUMER_EVENT');
+        // Every consumer group sees the shared stream. Events outside this
+        // consumer's explicit subscription are acknowledged without effects;
+        // they are not poison messages and must not enter quarantine.
+        await this.redis.call('XACK', this.streamKey, this.groupName, entry.id);
+        return 'ignored';
       }
     } catch (error) {
       const errorCode = error instanceof NonRetryableDomainEventConsumerError

@@ -265,6 +265,7 @@ export class RedisStreamDomainEventConsumer {
       return 'retrying';
     }
 
+    let result: 'PROCESSED' | 'DUPLICATE';
     try {
       const inboxEvent: InboxEventEnvelope = {
         eventId: event.eventId,
@@ -278,15 +279,11 @@ export class RedisStreamDomainEventConsumer {
         occurredAt: event.occurredAt,
         payload: { ...event.payload },
       };
-      const result = await this.inbox.consume(
+      result = await this.inbox.consume(
         this.consumerName,
         inboxEvent,
         session => this.handler.apply(event, session),
       );
-
-      // ACK is strictly after the Inbox receipt and MongoDB-local effects commit.
-      await this.redis.call('XACK', this.streamKey, this.groupName, entry.id);
-      return result === 'DUPLICATE' ? 'duplicates' : 'processed';
     } catch (error) {
       if (error instanceof NonRetryableDomainEventConsumerError) {
         await this.quarantine(entry, error.errorCode, event.eventId);
@@ -304,5 +301,15 @@ export class RedisStreamDomainEventConsumer {
       // No payload or raw exception is written to logs or quarantine metadata.
       return 'retrying';
     }
+
+    // Keep ACK outside the Inbox failure handler. If MongoDB committed but
+    // Redis ACK failed, redelivery must hit the same receipt and be classified
+    // as DUPLICATE; it must never be quarantined as a failed business effect.
+    try {
+      await this.redis.call('XACK', this.streamKey, this.groupName, entry.id);
+    } catch {
+      return 'retrying';
+    }
+    return result === 'DUPLICATE' ? 'duplicates' : 'processed';
   }
 }

@@ -323,6 +323,33 @@ export class SellerApplicationService {
     aggregate.clearEvents();
   }
 
+  /**
+   * Lifecycle transitions persisted with a direct MongoDB CAS still enter the
+   * durable outbox. Keep this payload small: never copy profile, document,
+   * contact or storage data into integration events.
+   */
+  private createLifecycleDomainEventOutboxItem(
+    applicationId: string,
+    action: 'CANCELLED_BY_APPLICANT' | 'APPLICATION_RETENTION_EXPIRED',
+    actorId: string,
+    previousStatus: string,
+    status: string,
+    occurredAt = new Date(),
+  ): SellerApplicationDomainEventOutboxItem {
+    return {
+      eventId: randomUUID(),
+      eventName: 'SellerApplicationLifecycleEvent',
+      payload: { applicationId, action, actorId, previousStatus, status, occurredAt },
+      status: 'PENDING',
+      attempts: 0,
+      nextAttemptAt: occurredAt,
+      lockedAt: null,
+      publishedAt: null,
+      lastError: null,
+      createdAt: occurredAt,
+    };
+  }
+
   private publicView(app: SellerApplicationDocument) {
     const value = app.toObject();
     delete (value as any).audit;
@@ -1295,6 +1322,10 @@ export class SellerApplicationService {
           $inc: { __v: 1 },
           $push: {
             audit: { action: 'CANCELLED_BY_APPLICANT', actorId: userId, details: { previousStatus: currentStatus, status: SellerApplicationStatus.CANCELLED_BY_APPLICANT, cancelledNotificationCount, applicantProfileCleared: true, verifiedContactCleared: true, documentReferencesCleared: true }, at: now },
+            domainEventOutbox: this.createLifecycleDomainEventOutboxItem(
+              app.id, 'CANCELLED_BY_APPLICANT', userId, currentStatus,
+              SellerApplicationStatus.CANCELLED_BY_APPLICANT, now,
+            ),
             ...(cleanupItems.length ? { documentCleanupOutbox: { $each: cleanupItems } } : {}),
           },
         },
@@ -2749,6 +2780,10 @@ export class SellerApplicationService {
           $inc: { __v: 1 },
           $push: {
             audit: { action: 'APPLICATION_RETENTION_EXPIRED', actorId: 'system', details: { previousStatus: currentStatus, status: SellerApplicationStatus.EXPIRED, reason: '30 days without meaningful activity' }, at: nowForRecord },
+            domainEventOutbox: this.createLifecycleDomainEventOutboxItem(
+              app.id, 'APPLICATION_RETENTION_EXPIRED', 'system', currentStatus,
+              SellerApplicationStatus.EXPIRED, nowForRecord,
+            ),
             notificationOutbox: {
               eventId: randomUUID(),
               type: 'EXPIRED',
@@ -3070,6 +3105,7 @@ export class SellerApplicationService {
     const allowedEventNames = new Set([
       'SellerApplicationCreatedEvent', 'SellerApplicationSubmittedEvent',
       'SellerApplicationDecisionRecordedEvent', 'SellerApplicationActivationEvent',
+      'SellerApplicationLifecycleEvent',
     ]);
     for (let processed = 0; processed < 50; processed += 1) {
       const now = new Date();

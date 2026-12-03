@@ -1946,6 +1946,8 @@ export class SellerApplicationService {
             decisionActorType: actorType,
             decisionReason: reason,
             reviewOwnerId: null,
+            reviewAssignedAt: null,
+            reviewStartedAt: null,
             lastActivityAt: now,
             statusChangedAt: now,
             reviewCompletedAt: now,

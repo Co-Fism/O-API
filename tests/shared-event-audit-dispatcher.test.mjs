@@ -70,6 +70,16 @@ test('dispatcher acknowledges only after publisher confirms acceptance', async (
   assert.equal(outbox.state.acknowledged.length, 1);
 });
 
+test('acknowledgement database failure is not misclassified as a publisher failure', async () => {
+  const outbox = makeOutbox();
+  outbox.acknowledge = async () => { throw new Error('MONGO_ACK_UNAVAILABLE'); };
+  const dispatcher = new MongoDomainEventDispatcher(outbox, { async publish() {} });
+  await assert.rejects(() => dispatcher.dispatchOne(), /MONGO_ACK_UNAVAILABLE/);
+  assert.equal(outbox.state.rescheduled.length, 0,
+    'an accepted transport publish must not be rescheduled as though publishing failed');
+  assert.equal(outbox.state.failed.length, 0);
+});
+
 test('transient publish failures are durably rescheduled with bounded jitter', async () => {
   const outbox = makeOutbox();
   const dispatcher = new MongoDomainEventDispatcher(outbox, {

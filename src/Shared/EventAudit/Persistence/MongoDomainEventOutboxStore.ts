@@ -7,13 +7,28 @@ import type { EventRetentionSnapshot } from '../Contracts/EventRetentionPolicy.j
 import type { OutboxClaim, OutboxPersistencePort, StoredOutboxEvent } from './OutboxPersistencePort.js';
 
 const COLLECTION_NAME = 'shared_domain_event_outbox';
+const ATTEMPT_COLLECTION_NAME = 'shared_domain_event_delivery_attempts';
+
+type DeliveryAttemptDocument = {
+  attemptId: string;
+  eventId: string;
+  operationId: string;
+  attemptNumber: number;
+  kind: 'AUTOMATIC' | 'RECOVERY';
+  outcome: 'STARTED' | 'SUCCEEDED' | 'FAILED' | 'ABANDONED';
+  startedAt: Date;
+  completedAt: Date | null;
+  errorCode: string | null;
+};
 
 @Injectable()
 export class MongoDomainEventOutboxStore implements OutboxPersistencePort {
   private readonly collection: ReturnType<Connection['collection']>;
+  private readonly attempts: ReturnType<Connection['collection']>;
 
   constructor(@InjectConnection() private readonly connection: Connection) {
     this.collection = this.connection.collection(COLLECTION_NAME);
+    this.attempts = this.connection.collection(ATTEMPT_COLLECTION_NAME);
   }
 
   async ensureIndexes(): Promise<void> {
@@ -36,6 +51,14 @@ export class MongoDomainEventOutboxStore implements OutboxPersistencePort {
     await this.collection.createIndex(
       { tenantId: 1, eventId: 1 },
       { name: 'shared_outbox_tenant_event_idx', sparse: true },
+    );
+    await this.attempts.createIndex(
+      { attemptId: 1 },
+      { unique: true, name: 'uniq_shared_delivery_attempt_id' },
+    );
+    await this.attempts.createIndex(
+      { eventId: 1, attemptNumber: 1 },
+      { unique: true, name: 'uniq_shared_delivery_event_attempt_number' },
     );
   }
 
@@ -82,6 +105,7 @@ export class MongoDomainEventOutboxStore implements OutboxPersistencePort {
       leaseGeneration: 0,
       leaseToken: null,
       leaseUntil: null,
+      currentAttemptId: null,
       publishedAt: null,
       lastErrorCode: null,
       retention: {
@@ -92,69 +116,177 @@ export class MongoDomainEventOutboxStore implements OutboxPersistencePort {
     await this.collection.insertOne(document as never, { session });
   }
 
+  /**
+   * Claim + attempt creation + abandonment of an expired prior attempt are one
+   * MongoDB transaction. MongoDB server time is used unless a test clock is
+   * explicitly supplied, avoiding cross-worker clock-skew lease decisions.
+   */
   async claimNext(options: { now?: Date; leaseMs: number; tenantId?: string }): Promise<OutboxClaim | null> {
-    const now = options.now ?? new Date();
-    if (!Number.isFinite(now.getTime()) || !Number.isSafeInteger(options.leaseMs) || options.leaseMs < 1000 || options.leaseMs > 15 * 60_000) {
+    if ((options.now && !Number.isFinite(options.now.getTime())) ||
+        !Number.isSafeInteger(options.leaseMs) || options.leaseMs < 1000 || options.leaseMs > 15 * 60_000) {
       throw new TypeError('A valid claim time and leaseMs between 1000 and 900000 are required.');
     }
-    const leaseToken = randomUUID();
-    const filter: Record<string, unknown> = {
-      $or: [
-        { status: 'PENDING', availableAt: { $lte: now } },
-        { status: 'PROCESSING', leaseUntil: { $lte: now } },
-      ],
-    };
-    if (options.tenantId) filter.tenantId = options.tenantId;
+    const attemptId = randomUUID();
+    const session = await this.connection.startSession();
+    let result: OutboxClaim | null = null;
+    try {
+      await session.withTransaction(async () => {
+        const duePending = options.now
+          ? { availableAt: { $lte: options.now } }
+          : { $expr: { $lte: ['$availableAt', '$$NOW'] } };
+        const expiredLease = options.now
+          ? { leaseUntil: { $lte: options.now } }
+          : { $expr: { $lte: ['$leaseUntil', '$$NOW'] } };
+        const filter: Record<string, unknown> = {
+          $or: [
+            { status: 'PENDING', ...duePending },
+            { status: 'PROCESSING', ...expiredLease },
+          ],
+        };
+        if (options.tenantId) filter.tenantId = options.tenantId;
+        const leaseStart: Date | string = options.now ?? '$$NOW';
+        const previous = await this.collection.findOneAndUpdate(
+          filter as never,
+          [{
+            $set: {
+              status: 'PROCESSING',
+              leaseToken: attemptId,
+              leaseUntil: { $dateAdd: { startDate: leaseStart, unit: 'millisecond', amount: options.leaseMs } },
+              leaseGeneration: { $add: [{ $ifNull: ['$leaseGeneration', 0] }, 1] },
+              attemptCount: { $add: [{ $ifNull: ['$attemptCount', 0] }, 1] },
+              currentAttemptId: attemptId,
+            },
+          }] as never,
+          { session, sort: { availableAt: 1, occurredAt: 1 }, returnDocument: 'before' } as never,
+        ) as unknown as StoredOutboxEvent | null;
+        if (!previous) {
+          result = null;
+          return;
+        }
 
-    const claimed = await this.collection.findOneAndUpdate(
-      filter as never,
-      {
-        $set: { status: 'PROCESSING', leaseToken, leaseUntil: new Date(now.getTime() + options.leaseMs) },
-        $inc: { leaseGeneration: 1, attemptCount: 1 },
-      } as never,
-      { sort: { availableAt: 1, occurredAt: 1 }, returnDocument: 'after' } as never,
-    ) as unknown as StoredOutboxEvent | null;
-    if (!claimed) return null;
-    return { event: claimed, leaseToken, leaseGeneration: claimed.leaseGeneration };
+        const attemptNumber = previous.attemptCount + 1;
+        const startedAt = options.now ?? new Date();
+        if (previous.currentAttemptId) {
+          const abandoned = await this.attempts.updateOne(
+            { attemptId: previous.currentAttemptId, outcome: 'STARTED' } as never,
+            { $set: { outcome: 'ABANDONED', completedAt: startedAt, errorCode: 'LEASE_EXPIRED' } } as never,
+            { session },
+          );
+          if (abandoned.matchedCount !== 1) {
+            throw new Error('SHARED_OUTBOX_PREVIOUS_ATTEMPT_STATE_MISMATCH');
+          }
+        }
+        const attempt: DeliveryAttemptDocument = {
+          attemptId,
+          eventId: previous.eventId,
+          operationId: previous.operationId,
+          attemptNumber,
+          kind: previous.status === 'PROCESSING' ? 'RECOVERY' : 'AUTOMATIC',
+          outcome: 'STARTED',
+          startedAt,
+          completedAt: null,
+          errorCode: null,
+        };
+        await this.attempts.insertOne(attempt as never, { session });
+        const claimed = await this.collection.findOne(
+          { eventId: previous.eventId, currentAttemptId: attemptId } as never,
+          { session },
+        ) as unknown as StoredOutboxEvent | null;
+        if (!claimed) throw new Error('SHARED_OUTBOX_CLAIM_READBACK_FAILED');
+        result = {
+          event: claimed,
+          leaseToken: attemptId,
+          leaseGeneration: claimed.leaseGeneration,
+          attemptId,
+        };
+      });
+      return result;
+    } finally {
+      await session.endSession();
+    }
   }
 
-  private leaseFilter(claim: OutboxClaim, now = new Date()): Record<string, unknown> {
+  private leaseFilter(claim: OutboxClaim): Record<string, unknown> {
     return {
       eventId: claim.event.eventId,
       status: 'PROCESSING',
       leaseToken: claim.leaseToken,
       leaseGeneration: claim.leaseGeneration,
-      leaseUntil: { $gt: now },
+      currentAttemptId: claim.attemptId,
+      $expr: { $gt: ['$leaseUntil', '$$NOW'] },
       ...(claim.event.tenantId ? { tenantId: claim.event.tenantId } : {}),
     };
   }
 
+  private async finishClaim(
+    claim: OutboxClaim,
+    eventUpdate: Record<string, unknown>,
+    attemptOutcome: 'SUCCEEDED' | 'FAILED',
+    completedAt: Date,
+    errorCode: string | null,
+  ): Promise<boolean> {
+    const session = await this.connection.startSession();
+    try {
+      let matched = false;
+      await session.withTransaction(async () => {
+        const result = await this.collection.updateOne(
+          this.leaseFilter(claim) as never,
+          { $set: eventUpdate } as never,
+          { session },
+        );
+        if (result.matchedCount !== 1) {
+          matched = false;
+          return;
+        }
+        const attemptResult = await this.attempts.updateOne(
+          { attemptId: claim.attemptId, eventId: claim.event.eventId, outcome: 'STARTED' } as never,
+          { $set: { outcome: attemptOutcome, completedAt, errorCode } } as never,
+          { session },
+        );
+        if (attemptResult.matchedCount !== 1) {
+          throw new Error('SHARED_OUTBOX_ATTEMPT_COMPLETION_STATE_MISMATCH');
+        }
+        matched = true;
+      });
+      return matched;
+    } finally {
+      await session.endSession();
+    }
+  }
+
   async acknowledge(claim: OutboxClaim, publishedAt = new Date()): Promise<boolean> {
-    const result = await this.collection.updateOne(
-      this.leaseFilter(claim) as never,
-      { $set: { status: 'PUBLISHED', publishedAt, leaseToken: null, leaseUntil: null, lastErrorCode: null } } as never,
+    if (!Number.isFinite(publishedAt.getTime())) throw new TypeError('A valid publication timestamp is required.');
+    return this.finishClaim(
+      claim,
+      { status: 'PUBLISHED', publishedAt, leaseToken: null, leaseUntil: null, currentAttemptId: null, lastErrorCode: null },
+      'SUCCEEDED',
+      publishedAt,
+      null,
     );
-    return result.matchedCount === 1;
   }
 
   async reschedule(claim: OutboxClaim, options: { availableAt: Date; errorCode: string }): Promise<boolean> {
     if (!Number.isFinite(options.availableAt.getTime()) || !/^[A-Z0-9_.-]{1,100}$/.test(options.errorCode)) {
       throw new TypeError('A valid retry time and normalized error code are required.');
     }
-    const result = await this.collection.updateOne(
-      this.leaseFilter(claim) as never,
-      { $set: { status: 'PENDING', availableAt: options.availableAt, leaseToken: null, leaseUntil: null, lastErrorCode: options.errorCode } } as never,
+    return this.finishClaim(
+      claim,
+      { status: 'PENDING', availableAt: options.availableAt, leaseToken: null, leaseUntil: null, currentAttemptId: null, lastErrorCode: options.errorCode },
+      'FAILED',
+      new Date(),
+      options.errorCode,
     );
-    return result.matchedCount === 1;
   }
 
   async markFailed(claim: OutboxClaim, errorCode: string): Promise<boolean> {
     if (!/^[A-Z0-9_.-]{1,100}$/.test(errorCode)) throw new TypeError('A normalized error code is required.');
-    const result = await this.collection.updateOne(
-      this.leaseFilter(claim) as never,
-      { $set: { status: 'FAILED', leaseToken: null, leaseUntil: null, lastErrorCode: errorCode } } as never,
+    return this.finishClaim(
+      claim,
+      { status: 'FAILED', leaseToken: null, leaseUntil: null, currentAttemptId: null, lastErrorCode: errorCode },
+      'FAILED',
+      new Date(),
+      errorCode,
     );
-    return result.matchedCount === 1;
   }
 
   async purgeExpiredPublished(options: { now?: Date; limit?: number; tenantId?: string } = {}): Promise<number> {

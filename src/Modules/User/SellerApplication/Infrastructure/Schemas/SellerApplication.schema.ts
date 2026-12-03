@@ -39,6 +39,14 @@ export interface SellerApplicationNotificationOutboxItem {
   createdAt: Date;
 }
 
+export interface SellerApplicationDomainEventAttempt {
+  attempt: number;
+  kind: 'AUTOMATIC' | 'MANUAL_REPLAY';
+  outcome: 'PUBLISHED' | 'FAILED';
+  errorCode?: string | null;
+  at: Date;
+}
+
 export interface SellerApplicationDomainEventOutboxItem {
   eventId: string;
   eventName: string;
@@ -54,6 +62,10 @@ export interface SellerApplicationDomainEventOutboxItem {
   lockToken?: string | null;
   publishedAt?: Date | null;
   lastError?: string | null;
+  replayCount?: number;
+  lastReplayAt?: Date | null;
+  lastReplayBy?: string | null;
+  attemptHistory?: SellerApplicationDomainEventAttempt[];
   createdAt: Date;
 }
 

@@ -59,10 +59,10 @@ export class MongoDomainEventDispatcher {
     this.random = options.random ?? Math.random;
 
     if (!Number.isSafeInteger(this.leaseMs) || this.leaseMs < 1000 || this.leaseMs > 15 * 60_000 ||
-        !Number.isSafeInteger(this.publishTimeoutMs) || this.publishTimeoutMs < 1 || this.publishTimeoutMs >= this.leaseMs ||
+        !Number.isSafeInteger(this.publishTimeoutMs) || this.publishTimeoutMs < 1 || this.publishTimeoutMs + 1000 > this.leaseMs ||
         !Number.isSafeInteger(this.concurrency) || this.concurrency < 1 || this.concurrency > 32 ||
         !Number.isSafeInteger(this.maxEventsPerBatch) || this.maxEventsPerBatch < 1 || this.maxEventsPerBatch > 1000) {
-      throw new TypeError('Invalid dispatcher bounds: lease, timeout, concurrency and batch size must be finite and bounded.');
+      throw new TypeError('Invalid dispatcher bounds: lease must exceed publish timeout by at least one second; concurrency and batch size must be finite and bounded.');
     }
     if (!Number.isSafeInteger(this.retryPolicy.maxAttempts) || this.retryPolicy.maxAttempts < 1 || this.retryPolicy.maxAttempts > 100) {
       throw new TypeError('Dispatcher maxAttempts must be between 1 and 100.');

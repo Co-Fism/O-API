@@ -1302,6 +1302,20 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   });
   await expectStatus(assign, 201);
 
+  const reviewerMutationLease = await globalCapacityLimiter.acquire('seller-application-mutation:' + applicationId, 1, 120_000);
+  assert.ok(reviewerMutationLease);
+  try {
+    const blockedReviewerDecision = await request('/users/admin/seller-applications/' + applicationId + '/documents/' + identityFrontId + '/review', {
+      method: 'POST',
+      token: adminToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'APPROVED' }),
+    });
+    assert.equal(blockedReviewerDecision.status, 409, 'reviewer decisions must share the same application mutation lease');
+  } finally {
+    await reviewerMutationLease.release();
+  }
+
   const adminDownload = await request('/users/admin/seller-applications/' + applicationId + '/documents/' + identityFrontId, { token: adminToken });
   assert.equal(adminDownload.status, 200, 'assigned privileged reviewer must be able to access a submitted private document');
 

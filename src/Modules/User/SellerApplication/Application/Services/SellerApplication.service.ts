@@ -671,6 +671,13 @@ export class SellerApplicationService {
       scannedAt: doc.scannedAt ?? null,
       reviewReason: doc.reviewReason ?? null,
     }));
+    const allowedDocumentKinds = new Set(
+      app.profile?.businessType && Object.values(SellerBusinessType).includes(app.profile.businessType as SellerBusinessType)
+        ? documentKindsForBusinessType(app.profile.businessType as SellerBusinessType)
+        : [],
+    );
+    const incompatibleDocuments = documents.filter(doc => doc.documentKind && !allowedDocumentKinds.has(doc.documentKind));
+    const incompatibleDocumentIds = incompatibleDocuments.map(doc => doc.id);
     const missingDocuments = required.filter(kind => !documents.some(doc =>
       doc.documentKind === kind && [SellerDocumentReviewStatus.PENDING_REVIEW, SellerDocumentReviewStatus.APPROVED].includes(doc.reviewStatus),
     ));
@@ -686,9 +693,11 @@ export class SellerApplicationService {
       missingDocuments,
       unapprovedDocuments: unapprovedDocumentIds,
       profileValid,
-      readyForSubmission: profileValid && required.length > 0 && missingDocuments.length === 0 && scanProblemDocumentIds.length === 0 && previewDocumentIds.length === 0,
+      readyForSubmission: profileValid && required.length > 0 && missingDocuments.length === 0 && scanProblemDocumentIds.length === 0 && previewDocumentIds.length === 0 && incompatibleDocumentIds.length === 0,
       scanProblemDocumentIds,
       previewDocumentIds,
+      incompatibleDocuments,
+      incompatibleDocumentIds,
       readyForApplicationApproval: profileValid && required.length > 0 && missingApprovedKinds.length === 0 && unapprovedDocumentIds.length === 0 && scanProblemDocumentIds.length === 0,
       unapprovedDocumentIds,
       documents,

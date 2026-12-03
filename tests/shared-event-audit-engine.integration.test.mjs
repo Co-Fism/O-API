@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import mongoose from 'mongoose';
-import { randomUUID } from 'node:crypto';
 import {
   createAuditRecord,
   MongoAppendOnlyAuditStore,
@@ -67,7 +66,11 @@ test('shared audit is transaction-bound, append-only, hash chained, tamper evide
     const first = await append(storeV1, makeRecord('application.submit', 1));
     assert.equal(first.sequence, 1);
     assert.equal(first.previousHash, '0'.repeat(64));
-    const second = await append(storeV2, makeRecord('application.approve', 2));
+    const secondRecord = makeRecord('application.approve', 2);
+    const second = await append(storeV2, secondRecord);
+    const duplicate = await append(storeV2, secondRecord);
+    assert.equal(duplicate.sequence, second.sequence, 'retrying the same auditId and content must be idempotent');
+    await assert.rejects(() => append(storeV2, { ...secondRecord, details: { revision: 999 } }), /SHARED_AUDIT_IDENTITY_CONFLICT/);
     assert.equal(second.sequence, 2);
     assert.equal(second.previousHash, first.recordHash);
     assert.equal(first.keyId, 'audit-v1');
@@ -82,13 +85,33 @@ test('shared audit is transaction-bound, append-only, hash chained, tamper evide
       append(storeV2, makeRecord('application.concurrent_' + index, index + 3))));
     assert.deepEqual(concurrent.map(item => item.sequence).sort((a, b) => a - b), [3,4,5,6,7,8,9,10],
       'concurrent appenders must receive a gap-free, unique sequence');
-    assert.equal((await storeV2.verifyStream(streamId)).valid, true);
+    const completeChain = await storeV2.verifyStream(streamId);
+    assert.equal(completeChain.valid, true);
+    assert.equal(completeChain.complete, true);
+    const partialChain = await storeV2.verifyStream(streamId, { limit: 3 });
+    assert.equal(partialChain.valid, true);
+    assert.equal(partialChain.complete, false, 'a bounded page must not claim whole-stream verification');
 
     await records.updateOne({ streamId, sequence: 4 }, { $set: { 'record.details.revision': 999 } });
     const tampered = await storeV2.verifyStream(streamId);
     assert.equal(tampered.valid, false);
     assert.equal(tampered.firstInvalidSequence, 4);
     assert.equal(tampered.reason, 'RECORD_HASH_MISMATCH');
+
+    const cleanRecord = await records.findOne({ streamId, sequence: 4 });
+    await records.updateOne({ streamId, sequence: 4 }, { $set: {
+      'record.details.revision': cleanRecord.record.details.revision,
+      signature: 'f'.repeat(64),
+    } });
+    const signatureTamper = await storeV2.verifyStream(streamId);
+    assert.equal(signatureTamper.valid, false);
+    assert.equal(signatureTamper.reason, 'SIGNATURE_INVALID');
+
+    await records.deleteOne({ streamId, sequence: 10 });
+    const truncated = await storeV2.verifyStream(streamId);
+    assert.equal(truncated.valid, false, 'deleting the tail must be detected against the independently stored stream head');
+    assert.equal(truncated.reason, 'SEQUENCE_GAP');
+    assert.equal(truncated.firstInvalidSequence, 10);
 
     await records.deleteMany({ streamId });
     await heads.deleteMany({ streamId });

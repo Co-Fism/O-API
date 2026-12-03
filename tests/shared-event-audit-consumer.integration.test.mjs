@@ -118,13 +118,16 @@ test('Redis Streams consumer commits Inbox effects before ACK, deduplicates, rec
   };
 
   let failNextAck = false;
+  let lastReadRaw = null;
   const consumerRedis = {
     async call(...args) {
       if (failNextAck && args[0] === 'XACK') {
         failNextAck = false;
         throw new Error('CONSUMER_TEST_ACK_INTERRUPTED');
       }
-      return redis.call(...args);
+      const result = await redis.call(...args);
+      if (args[0] === 'XREADGROUP') lastReadRaw = result;
+      return result;
     },
   };
   const consumer = new RedisStreamDomainEventConsumer(consumerRedis, inbox, registry, handler, {
@@ -148,7 +151,7 @@ test('Redis Streams consumer commits Inbox effects before ACK, deduplicates, rec
     const first = makeEvent('Consumer.Test', 'effect:duplicate:' + suffix);
     await redis.xadd(streamKey, '*', 'eventId', first.eventId, 'envelope', JSON.stringify(first));
     const firstPoll = await consumer.pollOnce();
-    assert.equal(firstPoll.processed, 1, 'first delivery must process successfully: ' + JSON.stringify(firstPoll));
+    assert.equal(firstPoll.processed, 1, 'first delivery must process successfully: ' + JSON.stringify({ poll: firstPoll, raw: lastReadRaw }));
     assert.equal(await effects.countDocuments({ _id: first.payload.effectKey }), 1);
     assert.equal(await receipts.countDocuments({ consumerName, eventId: first.eventId, status: 'PROCESSED' }), 1);
 

@@ -934,7 +934,7 @@ test('retention deletion query blocks every unpublished or terminal-failed domai
   service.lifecycleAudit = { record: async () => undefined };
   service.accessAuditModel = { deleteMany: async () => ({ deletedCount: 0 }) };
   service.model = {
-    findOne: () => ({ sort: async () => null }),
+    findOne: () => ({ sort: async () => ({ documentCleanupOutbox: [] }) }),
     find: (filter) => {
       retentionQuery = filter;
       const query = { select: () => query, limit: () => query, lean: async () => [{ _id: 'retention-app' }] };
@@ -945,9 +945,7 @@ test('retention deletion query blocks every unpublished or terminal-failed domai
   await service.dispatchDocumentCleanupOutbox();
   const expected = { $not: { $elemMatch: { status: { $ne: 'PUBLISHED' } } } };
   assert.deepEqual(retentionQuery.domainEventOutbox, expected);
-  // The final delete repeats the same predicate to close the read/delete race.
-  // Exercise its shape by supplying one otherwise eligible candidate in a follow-up below.
-  assert.ok(retentionQuery.domainEventOutbox.$not.$elemMatch.status.$in.includes('FAILED'));
+  // $ne: PUBLISHED also blocks FAILED, PROCESSING, unknown and legacy rows without a status.
   assert.deepEqual(deleteFilter.domainEventOutbox, expected,
     'the final conditional delete must repeat the unpublished-event guard after the initial read');
 });

@@ -192,11 +192,18 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
     const ttlPolicy = policy({
       policyId: 'inbox-short-retention',
       retention: { mode: 'TTL', ttlSeconds: 120, maxRedeliveryWindowSeconds: 60 },
+      maxStoredReceipts: 2,
+      maxStoredReceiptsPerTenant: 2,
     });
     const ttlEvent = event();
     assert.equal(await store.consume(consumers[3], ttlEvent, ttlPolicy, async () => undefined), 'PROCESSED');
     const permanentEvent = event();
     assert.equal(await store.consume(consumers[3], permanentEvent, policy(), async () => undefined), 'PROCESSED');
+    const ttlCapacityOverflow = event();
+    await assert.rejects(
+      () => store.consume(consumers[3], ttlCapacityOverflow, ttlPolicy, async () => undefined),
+      error => error instanceof InboxStorageCapacityError && error.scope === 'CONSUMER',
+    );
 
     await receipts.updateOne(
       { consumerName: consumers[3], eventId: ttlEvent.eventId },
@@ -229,6 +236,8 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
       'PERMANENT receipts cannot be purged');
     assert.equal(await receipts.countDocuments({ consumerName: consumers[3], status: 'PROCESSING' }), 1,
       'in-flight receipts cannot be purged');
+    assert.equal(await store.consume(consumers[3], event(), ttlPolicy, async () => undefined), 'PROCESSED',
+      'purging an expired TTL receipt must release lifetime capacity atomically');
 
     const requiredTenantConsumer = 'inbox-tenant-required-' + randomUUID();
     const tenantRequiredEvent = event({ tenantId: undefined });

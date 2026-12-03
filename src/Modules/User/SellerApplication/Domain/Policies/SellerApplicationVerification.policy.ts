@@ -12,7 +12,7 @@ export enum SellerDocumentKind {
   REPRESENTATIVE_AUTHORITY = 'REPRESENTATIVE_AUTHORITY',
 }
 export enum SellerDocumentReviewStatus {
-  PENDING_SCAN = 'PENDING_SCAN', PENDING_REVIEW = 'PENDING_REVIEW',
+  PENDING_SCAN = 'PENDING_SCAN', PREVIEW = 'PREVIEW', PENDING_REVIEW = 'PENDING_REVIEW',
   APPROVED = 'APPROVED', REJECTED = 'REJECTED', SCAN_FAILED = 'SCAN_FAILED',
 }
 export interface SellerApplicationProfileBase {
@@ -114,6 +114,56 @@ export function validateSellerApplicationProfile(input: unknown): SellerApplicat
   }
   return { ...value } as unknown as SellerApplicationProfile;
 }
+export function mergeSellerApplicationDraftProfile(
+  current: Record<string, unknown>,
+  incoming: unknown,
+): Partial<SellerApplicationProfile> {
+  if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) throw new Error('Profile must be an object.');
+  const raw = incoming as Record<string, unknown>;
+  const unknownFields = Object.keys(raw).filter(key => !PROFILE_FIELDS.has(key));
+  if (unknownFields.length) throw new Error(`Unsupported profile field: ${unknownFields[0]}.`);
+  const incomingType = raw.businessType;
+  if (incomingType !== undefined && !Object.values(SellerBusinessType).includes(incomingType as SellerBusinessType)) {
+    throw new Error('A supported businessType is required.');
+  }
+  const { businessType: _businessType, ...incomingFields } = raw;
+  const previousType = current.businessType as SellerBusinessType | undefined;
+  if (incomingType !== undefined && previousType !== incomingType) {
+    const allowedIncomingFields: Record<SellerBusinessType, ReadonlySet<string>> = {
+      [SellerBusinessType.INDIVIDUAL]: new Set(['nationalId']),
+      [SellerBusinessType.SOLE_PROPRIETOR]: new Set(['nationalId', 'licenseNumber']),
+      [SellerBusinessType.REGISTERED_COMPANY]: new Set(['nationalId', 'registrationNumber', 'representativeName', 'representativeNationalId']),
+      [SellerBusinessType.OTHER_LEGAL_ENTITY]: new Set(['nationalId', 'registrationNumber', 'representativeName', 'representativeNationalId']),
+    };
+    const allowed = allowedIncomingFields[incomingType as SellerBusinessType];
+    for (const field of ['nationalId', 'registrationNumber', 'representativeName', 'representativeNationalId', 'licenseNumber']) {
+      if (!allowed.has(field)) delete incomingFields[field];
+    }
+  }
+  const partial = validateSellerApplicationDraft(incomingFields);
+  const merged: Record<string, unknown> = {
+    ...current,
+    ...partial,
+    ...(incomingType !== undefined ? { businessType: incomingType } : {}),
+  };
+  const nextType = merged.businessType as SellerBusinessType | undefined;
+
+  if (nextType) {
+    const allowedTypeFields: Record<SellerBusinessType, ReadonlySet<string>> = {
+      [SellerBusinessType.INDIVIDUAL]: new Set(['nationalId']),
+      [SellerBusinessType.SOLE_PROPRIETOR]: new Set(['nationalId', 'licenseNumber']),
+      [SellerBusinessType.REGISTERED_COMPANY]: new Set(['nationalId', 'registrationNumber', 'representativeName', 'representativeNationalId']),
+      [SellerBusinessType.OTHER_LEGAL_ENTITY]: new Set(['nationalId', 'registrationNumber', 'representativeName', 'representativeNationalId']),
+    };
+    const allowed = allowedTypeFields[nextType];
+    for (const field of ['nationalId', 'registrationNumber', 'representativeName', 'representativeNationalId', 'licenseNumber']) {
+      if (!allowed.has(field)) delete merged[field];
+    }
+  }
+
+  return validateSellerApplicationDraft(merged);
+}
+
 export function validateSellerApplicationDraft(input: unknown): Partial<SellerApplicationProfile> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Profile must be an object.');
   const value = input as Record<string, unknown>;

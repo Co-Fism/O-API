@@ -7,6 +7,7 @@ import {
   validateSellerApplicationProfile,
   validateSellerApplicationDraft,
   isDocumentKindAllowedForBusiness,
+  mergeSellerApplicationDraftProfile,
 } from '../src/Modules/User/SellerApplication/Domain/Policies/SellerApplicationVerification.policy.ts';
 
 const common = { legalName: 'نمونه', storefrontName: 'فروشگاه نمونه', province: 'تهران' };
@@ -74,4 +75,72 @@ test('business-specific profile fields cannot cross business types', () => {
     representativeNationalId: '0123456789',
     licenseNumber: 'LICENSE-1',
   }), /not allowed for business type/);
+});
+
+
+test('changing business type in a draft removes stale fields that are invalid for the new type', () => {
+  const current = {
+    ...common,
+    businessType: SellerBusinessType.SOLE_PROPRIETOR,
+    nationalId: '0123456789',
+    licenseNumber: 'LICENSE-1',
+  };
+  const merged = mergeSellerApplicationDraftProfile(current, {
+    businessType: SellerBusinessType.INDIVIDUAL,
+    legalName: 'نام حقوقی جدید',
+    licenseNumber: 'LICENSE-1',
+  });
+  assert.equal(merged.businessType, SellerBusinessType.INDIVIDUAL);
+  assert.equal(merged.legalName, 'نام حقوقی جدید');
+  assert.equal(merged.storefrontName, current.storefrontName);
+  assert.equal(merged.province, current.province);
+  assert.equal(merged.nationalId, current.nationalId);
+  assert.equal('licenseNumber' in merged, false);
+});
+
+test('changing from a legal entity to an individual removes all representative and registration fields', () => {
+  const current = {
+    ...common,
+    businessType: SellerBusinessType.REGISTERED_COMPANY,
+    nationalId: '0123456789',
+    registrationNumber: '12345',
+    representativeName: 'مدیر نمونه',
+    representativeNationalId: '9876543210',
+  };
+  const merged = mergeSellerApplicationDraftProfile(current, {
+    businessType: SellerBusinessType.INDIVIDUAL,
+  });
+  for (const key of ['registrationNumber', 'representativeName', 'representativeNationalId', 'licenseNumber']) {
+    assert.equal(key in merged, false, key + ' must be removed after a business type change');
+  }
+});
+
+test('switching to a legal entity preserves common fields but does not fabricate required representative data', () => {
+  const current = {
+    ...common,
+    businessType: SellerBusinessType.INDIVIDUAL,
+    nationalId: '0123456789',
+  };
+  const merged = mergeSellerApplicationDraftProfile(current, {
+    businessType: SellerBusinessType.REGISTERED_COMPANY,
+  });
+  assert.equal(merged.businessType, SellerBusinessType.REGISTERED_COMPANY);
+  assert.equal(merged.storefrontName, current.storefrontName);
+  assert.equal(merged.nationalId, current.nationalId);
+  assert.equal('registrationNumber' in merged, false);
+  assert.equal('representativeName' in merged, false);
+  assert.equal('representativeNationalId' in merged, false);
+});
+
+
+test('draft saves also repair legacy stale fields for the currently selected business type', () => {
+  const current = {
+    ...common,
+    businessType: SellerBusinessType.INDIVIDUAL,
+    nationalId: '0123456789',
+    licenseNumber: 'LEGACY-STALE-LICENSE',
+  };
+  const merged = mergeSellerApplicationDraftProfile(current, { storefrontName: 'Updated Store' });
+  assert.equal(merged.storefrontName, 'Updated Store');
+  assert.equal('licenseNumber' in merged, false);
 });

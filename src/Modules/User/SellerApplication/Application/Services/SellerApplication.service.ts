@@ -36,7 +36,7 @@ import {
 } from '../Dtos/SellerApplication.dto.js';
 import { PrivateSellerDocumentStorage } from '../../Infrastructure/Storage/PrivateSellerDocumentStorage.service.js';
 import { UserSchema, UserDocument } from '../../../Infrastructure/Schemas/User.schema.js';
-import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus, requiredSellerDocuments, validateSellerApplicationProfile, validateSellerApplicationDraft, documentKindsForBusinessType, requiredDocumentKindsForBusinessType, type SellerApplicationProfile } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
+import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus, requiredSellerDocuments, validateSellerApplicationProfile, validateSellerApplicationDraft, mergeSellerApplicationDraftProfile, documentKindsForBusinessType, requiredDocumentKindsForBusinessType, type SellerApplicationProfile } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
 import { SELLER_DOCUMENT_MALWARE_SCANNER } from '../Ports/SellerDocumentMalwareScanner.port.js';
 import type { SellerDocumentMalwareScannerPort } from '../Ports/SellerDocumentMalwareScanner.port.js';
 import { SellerDocumentAccessAuditSchema, SellerDocumentAccessOperation, SellerDocumentAccessOutcome } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
@@ -47,13 +47,6 @@ import { SellerApplicationLifecycleAuditService } from '../../Infrastructure/Aud
 // Keep libvips from creating a large per-process worker pool under upload load.
 sharp.concurrency(1);
 
-const TERMINAL = [
-  SellerApplicationStatus.REJECTED,
-  SellerApplicationStatus.COMPLETED,
-  SellerApplicationStatus.DECLINED,
-  SellerApplicationStatus.EXPIRED,
-  SellerApplicationStatus.CANCELLED_BY_APPLICANT,
-];
 const OTP_TTL = 300;
 function sanitizeDecisionReason(value: string): string {
   return value
@@ -191,7 +184,7 @@ export class SellerApplicationService {
     const meaningfulActions = new Set([
       'DRAFT_CREATED', 'DRAFT_SAVED', 'DRAFT_UPDATED',
       'DOCUMENT_SCAN_FAILED', 'DOCUMENT_REPLACED', 'DOCUMENT_UPLOADED',
-      'DOCUMENT_REVIEWED', 'DOCUMENT_REMOVED', 'SUBMITTED',
+      'DOCUMENT_REVIEWED', 'DOCUMENT_REMOVED', 'APPLICANT_DOCUMENT_RETURNED_TO_PREVIEW', 'SUBMITTED',
       'REVIEW_ASSIGNED', 'REVIEW_REASSIGNED', 'CHANGES_REQUESTED',
       'APPROVED_ACTIVATION_PENDING', 'REJECTED', 'CANCELLED_BY_APPLICANT',
       'ACTIVATION_STARTED', 'ACTIVATION_COMPLETED', 'ACTIVATION_DECLINED',
@@ -199,31 +192,49 @@ export class SellerApplicationService {
     if (actorId !== 'system' && meaningfulActions.has(action)) app.lastActivityAt = at;
   }
 
+  private async withApplicationMutationLease<T>(applicationId: string, operation: (lease: RedisCapacityLease) => Promise<T>): Promise<T> {
+    if (!isValidObjectId(applicationId)) throw new NotFoundException('Seller application not found.');
+    const lease = await this.capacity.acquire('seller-application-mutation:' + applicationId, 1, 120_000);
+    if (!lease) throw new ConflictException('Another application operation is in progress. Please retry shortly.');
+    try {
+      lease.assertActive();
+      return await operation(lease);
+    } finally {
+      await lease.release();
+    }
+  }
+
   async saveDraft(userId: string, dto: SaveSellerApplicationDto) {
     await this.getApplicant(userId);
-
-    // Ensure the unique index even when production disables Mongoose autoIndex.
-    // The deployment migration checks for duplicates before this index is created.
     await this.model.init();
     await this.model.collection.createIndex(
       { applicantUserId: 1 },
       { unique: true, name: 'uniq_seller_application_per_applicant', partialFilterExpression: { isCurrent: true } },
     );
 
-    let app = await this.model.findOne({ applicantUserId: userId, isCurrent: true }).sort({ createdAt: -1 });
+    const existing = await this.model.findOne({ applicantUserId: userId, isCurrent: true }).sort({ createdAt: -1 });
+    if (existing) {
+      return this.withApplicationMutationLease(existing.id, async lease => {
+        lease.assertActive();
+        const latest = await this.model.findOne({ applicantUserId: userId, isCurrent: true }).sort({ createdAt: -1 });
+        return this.persistDraft(userId, dto, latest ?? null, lease);
+      });
+    }
+    return this.persistDraft(userId, dto, null);
+  }
 
+  private async persistDraft(
+    userId: string,
+    dto: SaveSellerApplicationDto,
+    existing: SellerApplicationDocument | null,
+    lease?: RedisCapacityLease,
+  ) {
+    let app = existing;
     if (app) {
       if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
-      const editableStatuses = [
-        SellerApplicationStatus.DRAFT,
-        SellerApplicationStatus.CONTACT_VERIFICATION_PENDING,
-        SellerApplicationStatus.CHANGES_REQUESTED,
-      ];
-
+      const editableStatuses = [SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED];
       if (!editableStatuses.includes(app.status)) {
-        throw new ConflictException(
-          'An application record already exists for this account and cannot be replaced.',
-        );
+        throw new ConflictException('An application record already exists for this account and cannot be replaced.');
       }
     } else {
       app = new this.model({
@@ -237,56 +248,48 @@ export class SellerApplicationService {
       });
     }
 
+    let businessTypeChange: { from: string; to: string } | undefined;
     if (dto.profile) {
-      const partialProfile = this.validateDraftProfile(dto.profile);
+      const incomingProfile = dto.profile as Record<string, unknown>;
+      const previousType = app.profile?.businessType;
+      const nextType = incomingProfile?.businessType;
+      if (previousType && nextType && previousType !== nextType) {
+        if (![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING].includes(app.status)) {
+          throw new ConflictException('Business type can only be changed while the application is in preview.');
+        }
+        businessTypeChange = { from: String(previousType), to: String(nextType) };
+      }
+      const mergedProfile = this.validateDraftProfile(
+        mergeSellerApplicationDraftProfile((app.profile ?? {}) as Record<string, unknown>, dto.profile),
+      );
       const aggregate = this.toDomain(app);
-      aggregate.updateProfile(partialProfile as Record<string, unknown>);
+      aggregate.replaceProfile(mergedProfile as Record<string, unknown>);
       app.profile = aggregate.getProfile() as Partial<SellerApplicationProfile>;
     }
 
     app.revision += 1;
     await this.audit(app, app.isNew ? 'DRAFT_CREATED' : 'DRAFT_SAVED', userId, {
       revision: app.revision,
+      ...(businessTypeChange ? { businessTypeChange } : {}),
     });
-
+    lease?.assertActive();
     try {
       await app.save();
     } catch (error) {
-      // Concurrent first submissions are serialized by the unique MongoDB index.
-      if (
-        error &&
-        typeof error === 'object' &&
-        'code' in error &&
-        Number((error as { code?: unknown }).code) === 11000
-      ) {
-        throw new ConflictException(
-          'An application record already exists for this account.',
-        );
+      if (error && typeof error === 'object' && 'code' in error && Number((error as { code?: unknown }).code) === 11000) {
+        throw new ConflictException('An application record already exists for this account.');
       }
-
-      // Optimistic concurrency is expected under simultaneous draft saves.
-      // Identical writes are idempotent; conflicting writes return 409 rather
-      // than leaking a Mongoose VersionError as HTTP 500 or overwriting data.
       if (error instanceof Error && error.name === 'VersionError' && !app.isNew) {
         const latest = await this.model.findById(app._id);
-        const editableStatuses = [
-          SellerApplicationStatus.DRAFT,
-          SellerApplicationStatus.CONTACT_VERIFICATION_PENDING,
-          SellerApplicationStatus.CHANGES_REQUESTED,
-        ];
-        if (
-          latest &&
-          !latest.retentionCleanupQueued &&
-          editableStatuses.includes(latest.status) &&
-          isDeepStrictEqual(latest.toObject().profile ?? {}, app.toObject().profile ?? {})
-        ) {
+        const editableStatuses = [SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED];
+        if (latest && !latest.retentionCleanupQueued && editableStatuses.includes(latest.status) &&
+            isDeepStrictEqual(latest.toObject().profile ?? {}, app.toObject().profile ?? {})) {
           return this.publicView(latest);
         }
         throw new ConflictException('Application was updated by another request. Reload and retry.');
       }
       throw error;
     }
-
     return this.publicView(app);
   }
 
@@ -452,6 +455,9 @@ export class SellerApplicationService {
     const failedScanForKind = app.documentRefs.find((item: any) =>
       item.documentKind === documentKind && item.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED,
     );
+    const previewDocumentForKind = app.documentRefs.find((item: any) =>
+      item.documentKind === documentKind && item.reviewStatus === SellerDocumentReviewStatus.PREVIEW,
+    );
     const isImageUpload = normalized.mimeType.startsWith('image/');
     const isPdfUpload = normalized.mimeType === 'application/pdf';
     const contentHash = isImageUpload
@@ -465,10 +471,10 @@ export class SellerApplicationService {
       (isPdfUpload && failedScanForKind.mimeType === 'application/pdf')
     );
     const imageCount = app.documentRefs.filter((item: any) =>
-      item.mimeType?.startsWith('image/') && !(isImageUpload && item.id === failedScanForKind?.id),
+      item.mimeType?.startsWith('image/') && item.id !== previewDocumentForKind?.id && !(isImageUpload && item.id === failedScanForKind?.id),
     ).length;
     const pdfCount = app.documentRefs.filter((item: any) =>
-      item.mimeType === 'application/pdf' && !(isPdfUpload && item.id === failedScanForKind?.id),
+      item.mimeType === 'application/pdf' && item.id !== previewDocumentForKind?.id && !(isPdfUpload && item.id === failedScanForKind?.id),
     ).length;
 
     // Enforce quotas before sending bytes to the scanner. An identical image
@@ -487,11 +493,10 @@ export class SellerApplicationService {
       lease.assertActive();
     } catch (error) {
       if (error instanceof BadRequestException) {
-        if (duplicateImage && failedScanForKind) {
-          app.documentRefs = app.documentRefs.filter((item: any) => item.id !== failedScanForKind.id);
-        }
-        const failedTarget = duplicateImage ?? failedScanForKind;
-        const hasFailureSlot = !!duplicateImage || failedScanSameCategory || (isImageUpload ? imageCount < 5 : pdfCount < 2);
+        // A failed replacement must never destroy an existing clean preview.
+        // Keep that file intact and record the rejected attempt separately.
+        const failedTarget = previewDocumentForKind ? failedScanForKind : (duplicateImage ?? failedScanForKind);
+        const hasFailureSlot = !!duplicateImage || !!previewDocumentForKind || failedScanSameCategory || (isImageUpload ? imageCount < 5 : pdfCount < 2);
         if (!hasFailureSlot) {
           throw new ConflictException(isImageUpload
             ? 'A maximum of 5 images is allowed per seller application.'
@@ -524,12 +529,12 @@ export class SellerApplicationService {
     }
 
     // A clean re-upload supersedes any failed scan metadata for this kind.
-    if (duplicateImage && failedScanForKind) {
+    if ((duplicateImage || previewDocumentForKind) && failedScanForKind) {
       app.documentRefs = app.documentRefs.filter((item: any) => item.id !== failedScanForKind.id);
     }
     // Identical normalized images replace the existing image instead of
     // consuming another slot. A prior failed scan of this kind is replaceable.
-    const duplicate = duplicateImage ?? failedScanForKind;
+    const duplicate = previewDocumentForKind ?? duplicateImage ?? failedScanForKind;
 
     lease.assertActive();
     const stored = await this.documentStorage.put(normalized.buffer);
@@ -666,10 +671,18 @@ export class SellerApplicationService {
       scannedAt: doc.scannedAt ?? null,
       reviewReason: doc.reviewReason ?? null,
     }));
+    const allowedDocumentKinds = new Set(
+      app.profile?.businessType && Object.values(SellerBusinessType).includes(app.profile.businessType as SellerBusinessType)
+        ? documentKindsForBusinessType(app.profile.businessType as SellerBusinessType)
+        : [],
+    );
+    const incompatibleDocuments = documents.filter(doc => doc.documentKind && !allowedDocumentKinds.has(doc.documentKind));
+    const incompatibleDocumentIds = incompatibleDocuments.map(doc => doc.id);
     const missingDocuments = required.filter(kind => !documents.some(doc =>
       doc.documentKind === kind && [SellerDocumentReviewStatus.PENDING_REVIEW, SellerDocumentReviewStatus.APPROVED].includes(doc.reviewStatus),
     ));
     const scanProblemDocumentIds = documents.filter(doc => !doc.scannedAt || doc.reviewStatus === SellerDocumentReviewStatus.PENDING_SCAN || doc.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED).map(doc => doc.id);
+    const previewDocumentIds = documents.filter(doc => doc.reviewStatus === SellerDocumentReviewStatus.PREVIEW).map(doc => doc.id);
     const missingApprovedKinds = required.filter(kind => !documents.some(doc =>
       doc.documentKind === kind && doc.reviewStatus === SellerDocumentReviewStatus.APPROVED,
     ));
@@ -680,8 +693,11 @@ export class SellerApplicationService {
       missingDocuments,
       unapprovedDocuments: unapprovedDocumentIds,
       profileValid,
-      readyForSubmission: profileValid && required.length > 0 && missingDocuments.length === 0 && scanProblemDocumentIds.length === 0,
+      readyForSubmission: profileValid && required.length > 0 && missingDocuments.length === 0 && scanProblemDocumentIds.length === 0 && previewDocumentIds.length === 0 && incompatibleDocumentIds.length === 0,
       scanProblemDocumentIds,
+      previewDocumentIds,
+      incompatibleDocuments,
+      incompatibleDocumentIds,
       readyForApplicationApproval: profileValid && required.length > 0 && missingApprovedKinds.length === 0 && unapprovedDocumentIds.length === 0 && scanProblemDocumentIds.length === 0,
       unapprovedDocumentIds,
       documents,
@@ -690,176 +706,270 @@ export class SellerApplicationService {
 
   async reviewDocument(actorId: string, applicationId: string, documentId: string, decision: 'APPROVED' | 'REJECTED', reason?: string) {
     await this.assertReviewer(actorId);
-    if (!['APPROVED', 'REJECTED'].includes(decision)) throw new BadRequestException('Invalid document review decision.');
-    const app = await this.model.findById(applicationId);
-    if (!app) throw new NotFoundException('Seller application not found.');
-    await this.assertReviewOwnership(actorId, app);
-    if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) throw new ConflictException('Documents can only be reviewed after the application is submitted.');
-    const document = app.documentRefs.find((item: any) => item.id === documentId) as any;
-    if (!document) throw new NotFoundException('Document not found.');
-    if (document.reviewStatus !== SellerDocumentReviewStatus.PENDING_REVIEW) throw new ConflictException('Document is not awaiting review.');
-    if (reason !== undefined && typeof reason !== 'string') throw new BadRequestException('Document review reason must be a string.');
-    const safeReason = reason?.trim() ? sanitizeDecisionReason(reason.trim()).slice(0, 1000) : null;
-    if (decision === 'REJECTED' && !safeReason) throw new BadRequestException('A rejection reason is required.');
-    document.reviewStatus = decision === 'APPROVED' ? SellerDocumentReviewStatus.APPROVED : SellerDocumentReviewStatus.REJECTED;
-    document.reviewReason = safeReason;
-    document.reviewedBy = actorId;
-    document.reviewedAt = new Date();
-    await this.audit(app, 'DOCUMENT_REVIEWED', actorId, { documentId, decision, reason: safeReason });
-    await app.save();
-    return { documentId, reviewStatus: document.reviewStatus };
+    return this.withApplicationMutationLease(applicationId, async lease => {
+      if (!['APPROVED', 'REJECTED'].includes(decision)) throw new BadRequestException('Invalid document review decision.');
+      const app = await this.model.findById(applicationId);
+      if (!app) throw new NotFoundException('Seller application not found.');
+      await this.assertReviewOwnership(actorId, app);
+      if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) throw new ConflictException('Documents can only be reviewed after the application is submitted.');
+      const document = app.documentRefs.find((item: any) => item.id === documentId) as any;
+      if (!document) throw new NotFoundException('Document not found.');
+      if (document.reviewStatus !== SellerDocumentReviewStatus.PENDING_REVIEW) throw new ConflictException('Document is not awaiting review.');
+      if (reason !== undefined && typeof reason !== 'string') throw new BadRequestException('Document review reason must be a string.');
+      const safeReason = reason?.trim() ? sanitizeDecisionReason(reason.trim()).slice(0, 1000) : null;
+      if (decision === 'REJECTED' && !safeReason) throw new BadRequestException('A rejection reason is required.');
+      document.reviewStatus = decision === 'APPROVED' ? SellerDocumentReviewStatus.APPROVED : SellerDocumentReviewStatus.REJECTED;
+      document.reviewReason = safeReason;
+      document.reviewedBy = actorId;
+      document.reviewedAt = new Date();
+      await this.audit(app, 'DOCUMENT_REVIEWED', actorId, { documentId, decision, reason: safeReason });
+      lease.assertActive();
+      await app.save();
+      return { documentId, reviewStatus: document.reviewStatus };
+    });
+  }
+
+  async returnApplicantDocumentToPreview(userId: string, applicationId: string, documentId: string) {
+    await this.getApplicant(userId);
+    await this.getOwned(applicationId, userId);
+    return this.withApplicationMutationLease(applicationId, async lease => {
+      const app = await this.getOwned(applicationId, userId);
+      if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
+      if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW, SellerApplicationStatus.CHANGES_REQUESTED].includes(app.status)) {
+        throw new ConflictException('Only a submitted application awaiting review or applicant changes can return a document to preview.');
+      }
+      const document = app.documentRefs.find(item => item.id === documentId);
+      if (!document) throw new NotFoundException('Document not found.');
+      if (![SellerDocumentReviewStatus.PENDING_REVIEW, SellerDocumentReviewStatus.APPROVED, SellerDocumentReviewStatus.REJECTED].includes(document.reviewStatus)) {
+        throw new ConflictException('Only a previously submitted and scanned document can return to preview.');
+      }
+      if (!document.storageKey || !document.scannedAt) {
+        throw new ConflictException('The document has no verified clean stored copy and cannot be edited.');
+      }
+
+      const now = new Date();
+      const previousApplicationStatus = app.status;
+      const previousApplicationReviewerId = app.reviewOwnerId ?? null;
+      const reviewerAssignmentCleared = Boolean(previousApplicationReviewerId);
+      const applicationReopened = [SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(previousApplicationStatus);
+      const previousReview = {
+        reviewStatus: document.reviewStatus,
+        reviewedBy: document.reviewedBy ?? null,
+        reviewedAt: document.reviewedAt ?? null,
+        reviewReason: document.reviewReason ?? null,
+      };
+      document.reviewStatus = SellerDocumentReviewStatus.PREVIEW;
+      document.reviewReason = null;
+      document.reviewedBy = null;
+      document.reviewedAt = null;
+      if ([SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) {
+        app.status = SellerApplicationStatus.CHANGES_REQUESTED;
+        app.reviewOwnerId = null;
+        app.reviewAssignedAt = null;
+        app.reviewStartedAt = null;
+        app.reviewCompletedAt = now;
+        app.statusChangedAt = now;
+      }
+      app.revision += 1;
+      await this.audit(app, 'APPLICANT_DOCUMENT_RETURNED_TO_PREVIEW', userId, {
+        documentId,
+        previousReviewStatus: previousReview.reviewStatus,
+        previousDocumentReviewerId: previousReview.reviewedBy,
+        previousApplicationReviewerId,
+        previousReviewedAt: previousReview.reviewedAt,
+        previousReviewReason: previousReview.reviewReason,
+        applicationStatusChanged: app.status !== previousApplicationStatus,
+        reviewerAssignmentCleared,
+      });
+      lease.assertActive();
+      await app.save();
+      return {
+        applicationId: app.id,
+        documentId,
+        documentStatus: SellerDocumentReviewStatus.PREVIEW,
+        applicationStatus: app.status,
+        reviewerAssignmentCleared,
+        applicationReopened,
+      };
+    });
   }
 
   async deleteApplicantDocument(userId: string, applicationId: string, documentId: string) {
-    const app = await this.getOwned(applicationId, userId);
-    if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
-    if (
-      ![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED].includes(app.status)
-    ) {
-      throw new ConflictException('Documents cannot be changed in the current application state.');
-    }
-    const document = app.documentRefs.find(item => item.id === documentId);
-    if (
-      !document
-    ) {
-      throw new NotFoundException('Document not found.');
-    }
-    if (document.storageKey) this.toDomain(app).removeDocument(documentId);
-    app.documentRefs = app.documentRefs.filter(item => item.id !== documentId);
-    if (document.storageKey) {
-      app.documentCleanupOutbox.push({ cleanupId: randomUUID(), storageKey: document.storageKey, status: 'PENDING', attempts: 0, nextAttemptAt: new Date(), createdAt: new Date() });
-    }
-    await this.audit(app, 'DOCUMENT_REMOVED', userId, { documentId });
-    await app.save();
-    return { deleted: true, documentId, cleanupPending: Boolean(document.storageKey) };
+    await this.getApplicant(userId);
+    await this.getOwned(applicationId, userId);
+    return this.withApplicationMutationLease(applicationId, async lease => {
+      const app = await this.getOwned(applicationId, userId);
+      if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
+      if (![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED, SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) {
+        throw new ConflictException('Documents cannot be changed in the current application state.');
+      }
+      const previousApplicationStatus = app.status;
+      const previousReviewerId = app.reviewOwnerId ?? null;
+      if ([SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) {
+        app.status = SellerApplicationStatus.CHANGES_REQUESTED;
+        app.reviewOwnerId = null;
+        app.reviewAssignedAt = null;
+        app.reviewStartedAt = null;
+        app.reviewCompletedAt = new Date();
+        app.statusChangedAt = new Date();
+      }
+      const document = app.documentRefs.find(item => item.id === documentId);
+      if (!document) throw new NotFoundException('Document not found.');
+      if (document.storageKey) this.toDomain(app).removeDocument(documentId);
+      app.documentRefs = app.documentRefs.filter(item => item.id !== documentId);
+      if (document.storageKey) {
+        app.documentCleanupOutbox.push({ cleanupId: randomUUID(), storageKey: document.storageKey, status: 'PENDING', attempts: 0, nextAttemptAt: new Date(), createdAt: new Date() });
+      }
+      await this.audit(app, 'DOCUMENT_REMOVED', userId, { documentId, previousApplicationStatus, previousReviewerId, applicationStatusChanged: previousApplicationStatus !== app.status });
+      lease.assertActive();
+      await app.save();
+      return {
+        deleted: true,
+        documentId,
+        cleanupPending: Boolean(document.storageKey),
+        applicationStatus: app.status,
+        reviewerAssignmentCleared: Boolean(previousReviewerId),
+      };
+    });
   }
 
   async requestContactOtp(userId: string, applicationId: string, requestedChannel?: 'EMAIL' | 'SMS') {
-    const user = await this.getApplicant(userId);
-    const app = await this.getOwned(applicationId, userId);
-    if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
-    if (
-      TERMINAL.includes(app.status) || app.status === SellerApplicationStatus.PENDING_REVIEW
-    ) {
-      throw new ConflictException('Application is not eligible for contact verification.');
-    }
-    const email = user.getEmail()?.getValue();
-    const phone = user.getPhonenumber()?.getValue();
-    const priority = (process.env.SELLER_CONTACT_PRIORITY ?? 'EMAIL').toUpperCase();
-    let channel: 'EMAIL' | 'SMS' | null = requestedChannel ?? null;
-    if (!channel) {
-      channel =
-        priority === 'SMS'
-          ? phone
-            ? 'SMS'
+    await this.getApplicant(userId);
+    await this.getOwned(applicationId, userId);
+    return this.withApplicationMutationLease(applicationId, async lease => {
+      const user = await this.getApplicant(userId);
+      const app = await this.getOwned(applicationId, userId);
+      if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
+      if (![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED, SellerApplicationStatus.APPROVED_ACTIVATION_PENDING, SellerApplicationStatus.ACTIVATION_IN_PROGRESS].includes(app.status)) {
+        throw new ConflictException('Application is not eligible for contact verification.');
+      }
+      lease.assertActive();
+      const email = user.getEmail()?.getValue();
+      const phone = user.getPhonenumber()?.getValue();
+      const priority = (process.env.SELLER_CONTACT_PRIORITY ?? 'EMAIL').toUpperCase();
+      let channel: 'EMAIL' | 'SMS' | null = requestedChannel ?? null;
+      if (!channel) {
+        channel =
+          priority === 'SMS'
+            ? phone
+              ? 'SMS'
+              : email
+                ? 'EMAIL'
+                : null
             : email
               ? 'EMAIL'
-              : null
-          : email
-            ? 'EMAIL'
-            : phone
-              ? 'SMS'
-              : null;
-    }
-    const selectedChannel = channel;
-    if (
-      !selectedChannel
-    ) {
-      throw new BadRequestException('No verified contact method is available.');
-    }
-    const target = selectedChannel === 'EMAIL' ? email : phone;
-    if (
-      typeof target !== 'string' || target.length === 0
-    ) {
-      throw new BadRequestException('No verified contact method is available for the selected channel.');
-    }
-    const rateLimitKey = 'seller-application:contact-otp:rate:' + userId;
-    let requestCount: number;
-    try {
-      requestCount = Number(await this.redis.eval(
-        "local count = redis.call('INCR', KEYS[1]); if count == 1 then redis.call('EXPIRE', KEYS[1], 60) end; return count",
-        1,
-        rateLimitKey,
-      ));
-    } catch {
-      throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
-    }
-    if (requestCount > 3) {
-      throw new HttpException(
-        'Too many seller application verification requests. Try again later.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
-
-    const requestId = randomUUID();
-    const code = randomInt(100000, 1000000).toString();
-    const key = 'seller-application:otp:' + requestId;
-    try {
-      const result = await this.redis
-      .multi()
-      .hset(
-        key,
-        'userId',
-        userId,
-        'applicationId',
-        applicationId,
-        'target',
-        target,
-        'channel',
-        selectedChannel,
-        'hash',
-        otpHash(applicationId, userId, target, code),
-        'attempts',
-        '0',
-      )
-      .expire(key, OTP_TTL)
-      .exec();
-      if (!result || result.some(([error]) => error !== null)) throw new Error('OTP challenge persistence failed.');
-
-    } catch {
-      await this.redis.del(key).catch(() => undefined);
-      throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
-    }
-    if (
-      ![
-        SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
-        SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
-      ].includes(app.status)
-    ) {
-      const aggregate = this.toDomain(app);
-      aggregate.requestContactVerification(selectedChannel);
-      app.status = aggregate.getStatus();
-      app.statusChangedAt = new Date();
-    }
-
-    // Persist the dispatch intent before the external side effect. If audit
-    // persistence fails, invalidate the Redis challenge and do not send an OTP.
-    try {
-      await this.audit(app, 'CONTACT_OTP_DISPATCH_ATTEMPTED', userId, { channel });
-    } catch (error) {
-      await this.redis.del(key).catch(() => undefined);
-      throw error;
-    }
-
-    try {
-      if (selectedChannel === 'EMAIL') {
-        await this.notifications.sendEmailStrict(
-          target,
-          'Seller application verification',
-          'Your verification code is: ' + code,
-        );
-      } else {
-        await this.notifications.sendSmsStrict(
-          target,
-          'Your seller application verification code is: ' + code,
+              : phone
+                ? 'SMS'
+                : null;
+      }
+      const selectedChannel = channel;
+      if (
+        !selectedChannel
+      ) {
+        throw new BadRequestException('No verified contact method is available.');
+      }
+      const target = selectedChannel === 'EMAIL' ? email : phone;
+      if (
+        typeof target !== 'string' || target.length === 0
+      ) {
+        throw new BadRequestException('No verified contact method is available for the selected channel.');
+      }
+      const rateLimitKey = 'seller-application:contact-otp:rate:' + userId;
+      let requestCount: number;
+      try {
+        requestCount = Number(await this.redis.eval(
+          "local count = redis.call('INCR', KEYS[1]); if count == 1 then redis.call('EXPIRE', KEYS[1], 60) end; return count",
+          1,
+          rateLimitKey,
+        ));
+      } catch {
+        throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
+      }
+      if (requestCount > 3) {
+        throw new HttpException(
+          'Too many seller application verification requests. Try again later.',
+          HttpStatus.TOO_MANY_REQUESTS,
         );
       }
-    } catch (error) {
-      await this.redis.del(key).catch(() => undefined);
-      throw error;
-    }
-    await app.save();
-    return { requestId, channel: selectedChannel, expiresInSeconds: OTP_TTL, message: 'Verification code sent.' };
+
+      const requestId = randomUUID();
+      const code = randomInt(100000, 1000000).toString();
+      const key = 'seller-application:otp:' + requestId;
+      try {
+        const result = await this.redis
+        .multi()
+        .hset(
+          key,
+          'userId',
+          userId,
+          'applicationId',
+          applicationId,
+          'target',
+          target,
+          'channel',
+          selectedChannel,
+          'hash',
+          otpHash(applicationId, userId, target, code),
+          'attempts',
+          '0',
+        )
+        .expire(key, OTP_TTL)
+        .exec();
+        if (!result || result.some(([error]) => error !== null)) throw new Error('OTP challenge persistence failed.');
+
+      } catch {
+        await this.redis.del(key).catch(() => undefined);
+        throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
+      }
+      if (
+        ![
+          SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+          SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+        ].includes(app.status)
+      ) {
+        const aggregate = this.toDomain(app);
+        aggregate.requestContactVerification(selectedChannel);
+        app.status = aggregate.getStatus();
+        app.statusChangedAt = new Date();
+      }
+
+      // Persist the dispatch intent before the external side effect. If audit
+      // persistence fails, invalidate the Redis challenge and do not send an OTP.
+      try {
+        lease.assertActive();
+        await this.audit(app, 'CONTACT_OTP_DISPATCH_ATTEMPTED', userId, { channel });
+      } catch (error) {
+        await this.redis.del(key).catch(() => undefined);
+        throw error;
+      }
+
+      try {
+        lease.assertActive();
+        if (selectedChannel === 'EMAIL') {
+          await this.notifications.sendEmailStrict(
+            target,
+            'Seller application verification',
+            'Your verification code is: ' + code,
+          );
+        } else {
+          await this.notifications.sendSmsStrict(
+            target,
+            'Your seller application verification code is: ' + code,
+          );
+        }
+      } catch (error) {
+        await this.redis.del(key).catch(() => undefined);
+        throw error;
+      }
+      try {
+        lease.assertActive();
+        await app.save();
+      } catch (error) {
+        await this.redis.del(key).catch(() => undefined);
+        throw error;
+      }
+      return { requestId, channel: selectedChannel, expiresInSeconds: OTP_TTL, message: 'Verification code sent.' };
+    });
   }
 
   private async consumeOtp(
@@ -914,30 +1024,15 @@ export class SellerApplicationService {
   }
 
   async submit(userId: string, applicationId: string, requestId: string, code: string) {
-    const lockKey = 'seller-application:mutation:' + applicationId;
-    const lockToken = randomUUID();
-    let acquired: string | null;
-    try {
-      acquired = await this.redis.set(lockKey, lockToken, 'EX', 120, 'NX');
-    } catch {
-      throw new ServiceUnavailableException('Application mutation service is temporarily unavailable.');
-    }
-    if (acquired !== 'OK') {
-      throw new ConflictException('Another application operation is in progress. Please retry shortly.');
-    }
-    try {
-      return await this.performSubmit(userId, applicationId, requestId, code);
-    } finally {
-      await this.redis.eval(
-        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
-        1,
-        lockKey,
-        lockToken,
-      ).catch(() => undefined);
-    }
+    await this.getApplicant(userId);
+    await this.getOwned(applicationId, userId);
+    return this.withApplicationMutationLease(applicationId, async lease => {
+      lease.assertActive();
+      return this.performSubmit(userId, applicationId, requestId, code, lease);
+    });
   }
 
-  private async performSubmit(userId: string, applicationId: string, requestId: string, code: string) {
+  private async performSubmit(userId: string, applicationId: string, requestId: string, code: string, lease: RedisCapacityLease) {
     const app = await this.getOwned(applicationId, userId);
     if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
     if (
@@ -967,6 +1062,10 @@ export class SellerApplicationService {
     if (scanProblemDocuments.length) {
       throw new BadRequestException({ message: 'Every uploaded document must complete a clean malware scan before submission. Remove or replace quarantined documents.', documentIds: scanProblemDocuments.map((doc: any) => doc.id) });
     }
+    const previewDocuments = (app.documentRefs ?? []).filter((doc: any) => doc.reviewStatus === SellerDocumentReviewStatus.PREVIEW);
+    if (previewDocuments.length) {
+      throw new BadRequestException({ message: 'Preview documents must be replaced or removed before submission.', documentIds: previewDocuments.map((doc: any) => doc.id) });
+    }
     const cleanDocuments = (app.documentRefs ?? []).filter((doc: any) =>
       doc.scannedAt && [SellerDocumentReviewStatus.PENDING_REVIEW, SellerDocumentReviewStatus.APPROVED].includes(doc.reviewStatus),
     );
@@ -977,7 +1076,9 @@ export class SellerApplicationService {
       throw new BadRequestException({ message: 'Required documents are missing or have not passed malware scanning.', missingDocuments });
     }
     // Profile and required documents are validated before the one-time OTP is consumed.
+    lease.assertActive();
     const proof = await this.consumeOtp(userId, applicationId, requestId, code);
+    lease.assertActive();
     const aggregate = this.toDomain(app);
     aggregate.verifyContact(proof.channel, proof.target);
     aggregate.submitForReview();
@@ -995,6 +1096,7 @@ export class SellerApplicationService {
     app.submittedAt = aggregate.toPrimitives().submittedAt;
     app.revision = aggregate.toPrimitives().revision;
     await this.audit(app, 'SUBMITTED', userId, { revision: app.revision, channel: proof.channel });
+    lease.assertActive();
     await app.save();
     return this.publicView(app);
   }
@@ -1006,9 +1108,7 @@ export class SellerApplicationService {
 
   async cancelMyApplication(userId: string, applicationId: string) {
     await this.getApplicant(userId);
-    if (!isValidObjectId(applicationId)) {
-      throw new NotFoundException('Seller application not found.');
-    }
+    await this.getOwned(applicationId, userId);
 
     // Layer a user-scoped Redis limit over the route-level IP throttle. This
     // remains effective when a client rotates IP addresses.
@@ -1022,14 +1122,10 @@ export class SellerApplicationService {
       throw new HttpException('Too many cancellation attempts. Please try again later.', HttpStatus.TOO_MANY_REQUESTS);
     }
 
-    // Serialize cancellation against uploads and seller activation. Both locks are
-    // owner-token released, so a failed request cannot release another request's lease.
-    const mutationLockKey = 'seller-application:mutation:' + applicationId;
-    const mutationLockToken = randomUUID();
-    const mutationLock = await this.redis.set(mutationLockKey, mutationLockToken, 'EX', 300, 'NX');
-    if (mutationLock !== 'OK') {
-      throw new ConflictException('Another application operation is in progress. Please retry shortly.');
-    }
+    // Cancellation shares the same cross-replica mutation lease as upload,
+    // delete, profile edits, preview restoration and submission.
+    const mutationLease = await this.capacity.acquire('seller-application-mutation:' + applicationId, 1, 300_000);
+    if (!mutationLease) throw new ConflictException('Another application operation is in progress. Please retry shortly.');
 
     const activationLockKey = 'seller-activation:lock:' + applicationId;
     const activationLockToken = randomUUID();
@@ -1045,6 +1141,7 @@ export class SellerApplicationService {
       const app = await this.getOwned(applicationId, userId);
       if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
       const currentStatus = app.status;
+      mutationLease.assertActive();
 
       if (currentStatus === SellerApplicationStatus.DRAFT) {
         await this.audit(app, 'CANCELLED_BY_APPLICANT', userId, { previousStatus: currentStatus, draftDeletion: true });
@@ -1064,6 +1161,7 @@ export class SellerApplicationService {
         const hasPendingCleanup = cleanupItems.length > 0 || (app.documentCleanupOutbox ?? []).some((item: any) =>
           ['PENDING', 'PROCESSING', 'FAILED'].includes(item.status),
         );
+        mutationLease.assertActive();
         const queued = await this.model.findOneAndUpdate(
           {
             _id: app._id,
@@ -1150,6 +1248,7 @@ export class SellerApplicationService {
 
       // Compare-and-set version/status prevents a concurrent decision or retention
       // cleanup from being overwritten. Preserve redacted operational history.
+      mutationLease.assertActive();
       const cancelled = await this.model.findOneAndUpdate(
         {
           _id: app._id,
@@ -1209,34 +1308,53 @@ export class SellerApplicationService {
           activationLockToken,
         );
       }
-      await this.redis.eval(
-        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
-        1,
-        mutationLockKey,
-        mutationLockToken,
-      );
+      await mutationLease.release();
     }
   }
 
   async updateDraft(userId: string, applicationId: string, dto: SaveSellerApplicationDto) {
     await this.getApplicant(userId);
-    const app = await this.getOwned(applicationId, userId);
-    if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
-    if (
-      ![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CHANGES_REQUESTED, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING].includes(app.status)
-    ) {
-      throw new ConflictException('Application cannot be edited in its current state.');
-    }
-    if (dto.profile) {
-      const partialProfile = this.validateDraftProfile(dto.profile);
-      const aggregate = this.toDomain(app);
-      aggregate.updateProfile(partialProfile as Record<string, unknown>);
-      app.profile = aggregate.getProfile() as Partial<SellerApplicationProfile>;
-    }
-    app.revision += 1;
-    await this.audit(app, 'DRAFT_UPDATED', userId, { revision: app.revision });
-    await app.save();
-    return this.publicView(app);
+    await this.getOwned(applicationId, userId);
+    return this.withApplicationMutationLease(applicationId, async lease => {
+      const app = await this.getOwned(applicationId, userId);
+      if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
+      if (![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CHANGES_REQUESTED, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING].includes(app.status)) {
+        throw new ConflictException('Application cannot be edited in its current state.');
+      }
+      let businessTypeChange: { from: string; to: string } | undefined;
+      if (dto.profile) {
+        const incomingProfile = dto.profile as Record<string, unknown>;
+        const previousType = app.profile?.businessType;
+        const nextType = incomingProfile?.businessType;
+        if (previousType && nextType && previousType !== nextType) {
+          if (![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING].includes(app.status)) {
+            throw new ConflictException('Business type can only be changed while the application is in preview.');
+          }
+          businessTypeChange = { from: String(previousType), to: String(nextType) };
+        }
+        const mergedProfile = this.validateDraftProfile(
+          mergeSellerApplicationDraftProfile((app.profile ?? {}) as Record<string, unknown>, dto.profile),
+        );
+        const aggregate = this.toDomain(app);
+        aggregate.replaceProfile(mergedProfile as Record<string, unknown>);
+        app.profile = aggregate.getProfile() as Partial<SellerApplicationProfile>;
+      }
+      app.revision += 1;
+      await this.audit(app, 'DRAFT_UPDATED', userId, {
+        revision: app.revision,
+        ...(businessTypeChange ? { businessTypeChange } : {}),
+      });
+      lease.assertActive();
+      try {
+        await app.save();
+      } catch (error) {
+        if (error instanceof Error && error.name === 'VersionError') {
+          throw new ConflictException('Application was updated by another operation. Reload and retry.');
+        }
+        throw error;
+      }
+      return this.publicView(app);
+    });
   }
 
   async myApplications(userId: string) {
@@ -1445,64 +1563,67 @@ export class SellerApplicationService {
 
   async assignReview(actorId: string, applicationId: string, reviewerId = actorId) {
     await this.assertReviewer(actorId);
-    if (!isValidObjectId(reviewerId)) throw new BadRequestException('reviewerId must be a valid MongoDB id.');
-    const activeReviewer = await this.userModel.exists({ _id: reviewerId, status: UserStatus.ACTIVE });
-    if (!activeReviewer) throw new ForbiddenException('The assigned reviewer account must be ACTIVE.');
-    const targetReviewer = await this.assertReviewer(reviewerId);
-    const targetRole = targetReviewer.getRole().getValue();
-    if (![UserRole.ADMIN, UserRole.DEVELOPER].includes(targetRole)) {
-      throw new ForbiddenException('The assigned reviewer must be an authorized ADMIN or DEVELOPER.');
-    }
-
-    const app = await this.model.findById(applicationId);
-    if (!app) throw new NotFoundException('Seller application not found.');
-    if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) {
-      throw new ConflictException('Only applications waiting for review can be assigned.');
-    }
-    if (app.status === SellerApplicationStatus.IN_REVIEW && app.reviewOwnerId && app.reviewOwnerId !== actorId) {
-      // Reassignment is deliberately restricted to DEVELOPER to prevent a
-      // reviewer from silently taking work already owned by another reviewer.
-      const actor = await this.users.findById(UserId.createFromPlain(actorId));
-      if (actor?.getRole().getValue() !== UserRole.DEVELOPER) {
-        throw new ConflictException('This application is already assigned. Only a DEVELOPER may reassign it.');
+    return this.withApplicationMutationLease(applicationId, async lease => {
+      if (!isValidObjectId(reviewerId)) throw new BadRequestException('reviewerId must be a valid MongoDB id.');
+      const activeReviewer = await this.userModel.exists({ _id: reviewerId, status: UserStatus.ACTIVE });
+      if (!activeReviewer) throw new ForbiddenException('The assigned reviewer account must be ACTIVE.');
+      const targetReviewer = await this.assertReviewer(reviewerId);
+      const targetRole = targetReviewer.getRole().getValue();
+      if (![UserRole.ADMIN, UserRole.DEVELOPER].includes(targetRole)) {
+        throw new ForbiddenException('The assigned reviewer must be an authorized ADMIN or DEVELOPER.');
       }
-    }
 
-    const now = new Date();
-    const previousReviewerId = app.reviewOwnerId ?? null;
-    await this.audit(app, previousReviewerId && previousReviewerId !== reviewerId ? 'REVIEW_REASSIGNED' : 'REVIEW_ASSIGNED', actorId, { previousReviewerId, reviewerId });
-    const updated = await this.model.findOneAndUpdate(
-      {
-        _id: applicationId,
-        status: app.status,
-        __v: app.__v,
-        ...(app.status === SellerApplicationStatus.IN_REVIEW && previousReviewerId ? { reviewOwnerId: previousReviewerId } : {}),
-      },
-      {
-        $inc: { __v: 1 },
-        $set: {
-          status: SellerApplicationStatus.IN_REVIEW,
-          reviewOwnerId: reviewerId,
-          reviewAssignedAt: now,
-          reviewStartedAt: app.reviewStartedAt ?? now,
-          statusChangedAt: now,
-          lastActivityAt: now,
+      const app = await this.model.findById(applicationId);
+      if (!app) throw new NotFoundException('Seller application not found.');
+      if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) {
+        throw new ConflictException('Only applications waiting for review can be assigned.');
+      }
+      if (app.status === SellerApplicationStatus.IN_REVIEW && app.reviewOwnerId && app.reviewOwnerId !== actorId) {
+        // Reassignment is deliberately restricted to DEVELOPER to prevent a
+        // reviewer from silently taking work already owned by another reviewer.
+        const actor = await this.users.findById(UserId.createFromPlain(actorId));
+        if (actor?.getRole().getValue() !== UserRole.DEVELOPER) {
+          throw new ConflictException('This application is already assigned. Only a DEVELOPER may reassign it.');
+        }
+      }
+
+      const now = new Date();
+      const previousReviewerId = app.reviewOwnerId ?? null;
+      await this.audit(app, previousReviewerId && previousReviewerId !== reviewerId ? 'REVIEW_REASSIGNED' : 'REVIEW_ASSIGNED', actorId, { previousReviewerId, reviewerId });
+      lease.assertActive();
+      const updated = await this.model.findOneAndUpdate(
+        {
+          _id: applicationId,
+          status: app.status,
+          __v: app.__v,
+          ...(app.status === SellerApplicationStatus.IN_REVIEW && previousReviewerId ? { reviewOwnerId: previousReviewerId } : {}),
         },
-        $push: {
-          audit: {
-            action: previousReviewerId && previousReviewerId !== reviewerId ? 'REVIEW_REASSIGNED' : 'REVIEW_ASSIGNED',
-            // actorId is the human/system actor who performed the assignment.
-            // reviewerId is the workload owner and is deliberately stored separately.
-            actorId,
-            details: { assignedBy: actorId, previousReviewerId, reviewerId, assignedReviewerId: reviewerId, status: SellerApplicationStatus.IN_REVIEW },
-            at: now,
+        {
+          $inc: { __v: 1 },
+          $set: {
+            status: SellerApplicationStatus.IN_REVIEW,
+            reviewOwnerId: reviewerId,
+            reviewAssignedAt: now,
+            reviewStartedAt: app.reviewStartedAt ?? now,
+            statusChangedAt: now,
+            lastActivityAt: now,
+          },
+          $push: {
+            audit: {
+              action: previousReviewerId && previousReviewerId !== reviewerId ? 'REVIEW_REASSIGNED' : 'REVIEW_ASSIGNED',
+              // actorId is the human/system actor who performed the assignment.
+              // reviewerId is the workload owner and is deliberately stored separately.
+              actorId,
+              details: { assignedBy: actorId, previousReviewerId, reviewerId, assignedReviewerId: reviewerId, status: SellerApplicationStatus.IN_REVIEW },
+              at: now,
+            },
           },
         },
-      },
-      { new: true },
-    );
-    if (!updated) throw new ConflictException('Application assignment changed concurrently. Refresh the queue and retry.');
-    return { ...this.publicView(updated), audit: (updated.audit ?? []).map((event: any) => ({ ...(typeof event.toObject === 'function' ? event.toObject() : event), details: this.sanitizeAuditDetails(event.details ?? {}) })) };
+        { new: true },
+      );
+      if (!updated) throw new ConflictException('Application assignment changed concurrently. Refresh the queue and retry.');
+      return { ...this.publicView(updated), audit: (updated.audit ?? []).map((event: any) => ({ ...(typeof event.toObject === 'function' ? event.toObject() : event), details: this.sanitizeAuditDetails(event.details ?? {}) })) };
+    });
   }
 
   async eligibleReviewers(actorId: string) {
@@ -1791,214 +1912,225 @@ export class SellerApplicationService {
 
   async requestChanges(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
     const reviewer = await this.assertReviewer(actorId);
-    const app = await this.model.findById(applicationId);
-    if (!app) {
-      throw new NotFoundException('Seller application not found.');
-    }
-    await this.assertReviewOwnership(actorId, app);
+    return this.withApplicationMutationLease(applicationId, async lease => {
+      const app = await this.model.findById(applicationId);
+      if (!app) {
+        throw new NotFoundException('Seller application not found.');
+      }
+      await this.assertReviewOwnership(actorId, app);
 
-    const actorType =
-      reviewer.getRole().getValue() === UserRole.DEVELOPER
-        ? SellerApplicationActorType.DEVELOPER
-        : SellerApplicationActorType.ADMIN;
-    const reason = sanitizeDecisionReason(dto.reason?.trim() || 'Additional information required.');
-    const aggregate = this.toDomain(app);
-    aggregate.requestChanges(actorId, actorType, reason);
-    await this.audit(app, 'CHANGES_REQUESTED', actorId, { reason });
+      const actorType =
+        reviewer.getRole().getValue() === UserRole.DEVELOPER
+          ? SellerApplicationActorType.DEVELOPER
+          : SellerApplicationActorType.ADMIN;
+      const reason = sanitizeDecisionReason(dto.reason?.trim() || 'Additional information required.');
+      const aggregate = this.toDomain(app);
+      aggregate.requestChanges(actorId, actorType, reason);
+      await this.audit(app, 'CHANGES_REQUESTED', actorId, { reason });
 
-    const now = new Date();
-    const updated = await this.model.findOneAndUpdate(
-      {
-        _id: applicationId,
-        status: {
-          $in: [SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW],
+      const now = new Date();
+      lease.assertActive();
+      const updated = await this.model.findOneAndUpdate(
+        {
+          _id: applicationId,
+          status: {
+            $in: [SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW],
+          },
+          __v: app.__v,
         },
-        __v: app.__v,
-      },
-      {
-        $inc: { __v: 1 },
-        $set: {
-          status: SellerApplicationStatus.CHANGES_REQUESTED,
-          decisionActorId: actorId,
-          decisionActorType: actorType,
-          decisionReason: reason,
-          reviewOwnerId: null,
-          lastActivityAt: now,
-          statusChangedAt: now,
-          reviewCompletedAt: now,
-        },
-        $push: {
-          audit: {
-            action: 'CHANGES_REQUESTED',
-            actorId,
-            details: { reason, status: SellerApplicationStatus.CHANGES_REQUESTED },
-            at: now,
+        {
+          $inc: { __v: 1 },
+          $set: {
+            status: SellerApplicationStatus.CHANGES_REQUESTED,
+            decisionActorId: actorId,
+            decisionActorType: actorType,
+            decisionReason: reason,
+            reviewOwnerId: null,
+            reviewAssignedAt: null,
+            reviewStartedAt: null,
+            lastActivityAt: now,
+            statusChangedAt: now,
+            reviewCompletedAt: now,
+          },
+          $push: {
+            audit: {
+              action: 'CHANGES_REQUESTED',
+              actorId,
+              details: { reason, status: SellerApplicationStatus.CHANGES_REQUESTED },
+              at: now,
+            },
           },
         },
-      },
-      { new: true },
-    );
+        { new: true },
+      );
 
-    if (!updated) {
-      throw new ConflictException('Application state changed while the review decision was being recorded.');
-    }
+      if (!updated) {
+        throw new ConflictException('Application state changed while the review decision was being recorded.');
+      }
 
-    return this.publicView(updated);
+      return this.publicView(updated);
+    });
   }
 
   async approve(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
     const reviewer = await this.assertReviewer(actorId);
-    const app = await this.model.findById(applicationId);
-    if (!app) {
-      throw new NotFoundException('Seller application not found.');
-    }
-    await this.assertReviewOwnership(actorId, app);
+    return this.withApplicationMutationLease(applicationId, async lease => {
+      const app = await this.model.findById(applicationId);
+      if (!app) {
+        throw new NotFoundException('Seller application not found.');
+      }
+      await this.assertReviewOwnership(actorId, app);
 
-    const activationExpiry = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000);
-    const actorType =
-      reviewer.getRole().getValue() === UserRole.DEVELOPER
-        ? SellerApplicationActorType.DEVELOPER
-        : SellerApplicationActorType.ADMIN;
-    const reason = dto.reason?.trim() ? sanitizeDecisionReason(dto.reason.trim()) : null;
-    let requiredKinds: SellerDocumentKind[];
-    try { requiredKinds = requiredSellerDocuments(app.profile); }
-    catch { throw new ConflictException('Application profile is no longer valid for approval.'); }
-    const notApproved = requiredKinds.filter(kind => !app.documentRefs.some((doc: any) => doc.documentKind === kind && doc.reviewStatus === SellerDocumentReviewStatus.APPROVED));
-    const unapprovedDocumentIds = app.documentRefs.filter((doc: any) => doc.reviewStatus !== SellerDocumentReviewStatus.APPROVED).map((doc: any) => doc.id);
-    if (notApproved.length || unapprovedDocumentIds.length) throw new ConflictException({ message: 'Every required document must be present and every uploaded document must be approved before application approval.', missingRequiredKinds: notApproved, unapprovedDocumentIds });
-    const aggregate = this.toDomain(app);
-    aggregate.approve(actorId, actorType, activationExpiry, reason);
-    await this.audit(app, 'APPROVED_ACTIVATION_PENDING', actorId, { expiresAt: activationExpiry, reason });
+      const activationExpiry = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000);
+      const actorType =
+        reviewer.getRole().getValue() === UserRole.DEVELOPER
+          ? SellerApplicationActorType.DEVELOPER
+          : SellerApplicationActorType.ADMIN;
+      const reason = dto.reason?.trim() ? sanitizeDecisionReason(dto.reason.trim()) : null;
+      let requiredKinds: SellerDocumentKind[];
+      try { requiredKinds = requiredSellerDocuments(app.profile); }
+      catch { throw new ConflictException('Application profile is no longer valid for approval.'); }
+      const notApproved = requiredKinds.filter(kind => !app.documentRefs.some((doc: any) => doc.documentKind === kind && doc.reviewStatus === SellerDocumentReviewStatus.APPROVED));
+      const unapprovedDocumentIds = app.documentRefs.filter((doc: any) => doc.reviewStatus !== SellerDocumentReviewStatus.APPROVED).map((doc: any) => doc.id);
+      if (notApproved.length || unapprovedDocumentIds.length) throw new ConflictException({ message: 'Every required document must be present and every uploaded document must be approved before application approval.', missingRequiredKinds: notApproved, unapprovedDocumentIds });
+      const aggregate = this.toDomain(app);
+      aggregate.approve(actorId, actorType, activationExpiry, reason);
+      await this.audit(app, 'APPROVED_ACTIVATION_PENDING', actorId, { expiresAt: activationExpiry, reason });
 
-    const now = new Date();
-    const updated = await this.model.findOneAndUpdate(
-      {
-        _id: applicationId,
-        status: {
-          $in: [SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW],
-        },
-        __v: app.__v,
-      },
-      {
-        $inc: { __v: 1 },
-        $set: {
-          status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
-          activationApprovedBy: actorId,
-          activationExpiresAt: activationExpiry,
-          decisionActorId: actorId,
-          decisionActorType: actorType,
-          decisionReason: reason,
-          decidedAt: now,
-          lastActivityAt: now,
-          statusChangedAt: now,
-          reviewCompletedAt: now,
-        },
-        $push: {
-          audit: {
-            action: 'APPROVED_ACTIVATION_PENDING',
-            actorId,
-            details: { expiresAt: activationExpiry, reason, status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING },
-            at: now,
+      const now = new Date();
+      lease.assertActive();
+      const updated = await this.model.findOneAndUpdate(
+        {
+          _id: applicationId,
+          status: {
+            $in: [SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW],
           },
-          notificationOutbox: {
-            eventId: randomUUID(),
-            type: 'APPROVED',
-            status: 'PENDING',
-            attempts: 0,
-            nextAttemptAt: now,
-            createdAt: now,
+          __v: app.__v,
+        },
+        {
+          $inc: { __v: 1 },
+          $set: {
+            status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+            activationApprovedBy: actorId,
+            activationExpiresAt: activationExpiry,
+            decisionActorId: actorId,
+            decisionActorType: actorType,
+            decisionReason: reason,
+            decidedAt: now,
+            lastActivityAt: now,
+            statusChangedAt: now,
+            reviewCompletedAt: now,
           },
-        },
-      },
-      { new: true },
-    );
-
-    if (!updated) {
-      throw new ConflictException('Application state changed while approval was being recorded.');
-    }
-
-    return this.publicView(updated);
-  }
-
-  async reject(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
-    const reviewer = await this.assertReviewer(actorId);
-    const app = await this.model.findById(applicationId);
-    if (!app) {
-      throw new NotFoundException('Seller application not found.');
-    }
-    await this.assertReviewOwnership(actorId, app);
-
-    const actorType =
-      reviewer.getRole().getValue() === UserRole.DEVELOPER
-        ? SellerApplicationActorType.DEVELOPER
-        : SellerApplicationActorType.ADMIN;
-    const reason = sanitizeDecisionReason(dto.reason?.trim() || 'Application rejected.');
-    const aggregate = this.toDomain(app);
-    aggregate.reject(actorId, actorType, reason);
-    await this.audit(app, 'REJECTED', actorId, { reason, applicantProfileCleared: true, documentReferencesCleared: true });
-
-    const removedDocuments = [...(app.documentRefs ?? [])];
-    const now = new Date();
-    const updated = await this.model.findOneAndUpdate(
-      {
-        _id: applicationId,
-        status: {
-          $in: [SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW, SellerApplicationStatus.CHANGES_REQUESTED],
-        },
-        __v: app.__v,
-      },
-      {
-        $inc: { __v: 1 },
-        $set: {
-          status: SellerApplicationStatus.REJECTED,
-          decisionActorId: actorId,
-          decisionActorType: actorType,
-          decisionReason: reason,
-          decidedAt: now,
-          lastActivityAt: now,
-          statusChangedAt: now,
-          reviewCompletedAt: now,
-          documentRefs: [],
-          profile: {},
-          verifiedChannel: null,
-          verifiedContact: null,
-          reviewOwnerId: null,
-        },
-        $push: {
-          audit: { action: 'REJECTED', actorId, details: { reason, status: SellerApplicationStatus.REJECTED, applicantProfileCleared: true, documentReferencesCleared: true }, at: now },
-          notificationOutbox: {
-            eventId: randomUUID(),
-            type: 'REJECTED',
-            status: 'PENDING',
-            attempts: 0,
-            nextAttemptAt: now,
-            createdAt: now,
-          },
-          documentCleanupOutbox: {
-            $each: removedDocuments.filter((document) => typeof document.storageKey === 'string' && document.storageKey.length > 0).map((document) => ({
-              cleanupId: document.id,
-              storageKey: document.storageKey as string,
+          $push: {
+            audit: {
+              action: 'APPROVED_ACTIVATION_PENDING',
+              actorId,
+              details: { expiresAt: activationExpiry, reason, status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING },
+              at: now,
+            },
+            notificationOutbox: {
+              eventId: randomUUID(),
+              type: 'APPROVED',
               status: 'PENDING',
               attempts: 0,
               nextAttemptAt: now,
               createdAt: now,
-            })),
+            },
           },
         },
-      },
-      { new: true },
-    );
+        { new: true },
+      );
 
-    if (!updated) {
-      throw new ConflictException('Application state changed while rejection was being recorded.');
-    }
+      if (!updated) {
+        throw new ConflictException('Application state changed while approval was being recorded.');
+      }
 
-    const documentCleanupPending = removedDocuments.some(document => typeof document.storageKey === 'string' && document.storageKey.length > 0);
+      return this.publicView(updated);
+    });
+  }
 
-    return {
-      ...this.publicView(updated),
-      documentCleanupPending,
-    };
+  async reject(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
+    const reviewer = await this.assertReviewer(actorId);
+    return this.withApplicationMutationLease(applicationId, async lease => {
+      const app = await this.model.findById(applicationId);
+      if (!app) {
+        throw new NotFoundException('Seller application not found.');
+      }
+      await this.assertReviewOwnership(actorId, app);
+
+      const actorType =
+        reviewer.getRole().getValue() === UserRole.DEVELOPER
+          ? SellerApplicationActorType.DEVELOPER
+          : SellerApplicationActorType.ADMIN;
+      const reason = sanitizeDecisionReason(dto.reason?.trim() || 'Application rejected.');
+      const aggregate = this.toDomain(app);
+      aggregate.reject(actorId, actorType, reason);
+      await this.audit(app, 'REJECTED', actorId, { reason, applicantProfileCleared: true, documentReferencesCleared: true });
+
+      const removedDocuments = [...(app.documentRefs ?? [])];
+      const now = new Date();
+      lease.assertActive();
+      const updated = await this.model.findOneAndUpdate(
+        {
+          _id: applicationId,
+          status: {
+            $in: [SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW, SellerApplicationStatus.CHANGES_REQUESTED],
+          },
+          __v: app.__v,
+        },
+        {
+          $inc: { __v: 1 },
+          $set: {
+            status: SellerApplicationStatus.REJECTED,
+            decisionActorId: actorId,
+            decisionActorType: actorType,
+            decisionReason: reason,
+            decidedAt: now,
+            lastActivityAt: now,
+            statusChangedAt: now,
+            reviewCompletedAt: now,
+            documentRefs: [],
+            profile: {},
+            verifiedChannel: null,
+            verifiedContact: null,
+            reviewOwnerId: null,
+          },
+          $push: {
+            audit: { action: 'REJECTED', actorId, details: { reason, status: SellerApplicationStatus.REJECTED, applicantProfileCleared: true, documentReferencesCleared: true }, at: now },
+            notificationOutbox: {
+              eventId: randomUUID(),
+              type: 'REJECTED',
+              status: 'PENDING',
+              attempts: 0,
+              nextAttemptAt: now,
+              createdAt: now,
+            },
+            documentCleanupOutbox: {
+              $each: removedDocuments.filter((document) => typeof document.storageKey === 'string' && document.storageKey.length > 0).map((document) => ({
+                cleanupId: document.id,
+                storageKey: document.storageKey as string,
+                status: 'PENDING',
+                attempts: 0,
+                nextAttemptAt: now,
+                createdAt: now,
+              })),
+            },
+          },
+        },
+        { new: true },
+      );
+
+      if (!updated) {
+        throw new ConflictException('Application state changed while rejection was being recorded.');
+      }
+
+      const documentCleanupPending = removedDocuments.some(document => typeof document.storageKey === 'string' && document.storageKey.length > 0);
+
+      return {
+        ...this.publicView(updated),
+        documentCleanupPending,
+      };
+    });
   }
 
   async releaseRejectedApplication(actorId: string, applicationId: string) {

@@ -112,6 +112,12 @@ export class SellerApplication extends AggregateRoot {
     this.touch();
   }
 
+  replaceProfile(profile: Record<string, unknown>): void {
+    this.ensureEditable();
+    this.props.profile = SellerApplicationProfile.create(profile).toPrimitives();
+    this.touch();
+  }
+
   addDocument(document: SellerApplicationDocumentProps): void {
     this.ensureEditable();
 

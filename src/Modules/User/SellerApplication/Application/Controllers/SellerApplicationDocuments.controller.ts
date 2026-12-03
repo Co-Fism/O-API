@@ -6,6 +6,7 @@ import {
   Get,
   Inject,
   Param,
+  Patch,
   Post,
   Query,
   Res,
@@ -193,11 +194,31 @@ export class SellerApplicationDocumentsController {
     return response.send(document.buffer);
   }
 
+  @Patch('me/seller-applications/:applicationId/documents/:documentId/preview')
+  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @Throttle({ short: { limit: 3, ttl: 60000 } })
+  @ApiOperation({
+    summary: 'بازگرداندن مدرک ارسال‌شده به پیش‌نمایش برای ویرایش',
+    description: 'فقط مالک درخواست می‌تواند مدرک سالم و اسکن‌شده‌ای را که قبلاً ارسال شده به PREVIEW برگرداند. اگر درخواست در صف بررسی یا در حال بررسی باشد، به CHANGES_REQUESTED منتقل و تخصیص بازبین آزاد می‌شود؛ سابقه ارسال و بررسی در Audit باقی می‌ماند. نسخه رمزگذاری‌شده فعلی حفظ می‌شود و بارگذاری نسخه جدید، آن را از طریق outbox پاک‌سازی می‌کند.',
+  })
+  @ApiParam({ name: 'applicationId', description: 'شناسه درخواست متعلق به کاربر جاری' })
+  @ApiParam({ name: 'documentId', description: 'شناسه مدرک ارسال‌شده' })
+  @ApiResponse({ status: 200, description: 'مدرک به PREVIEW بازگشت و در صورت لزوم درخواست به CHANGES_REQUESTED منتقل شد.' })
+  @ApiResponse({ status: 404, description: 'درخواست یا مدرک یافت نشد یا متعلق به کاربر جاری نیست.' })
+  @ApiResponse({ status: 409, description: 'وضعیت درخواست یا مدرک اجازه بازگشت به پیش‌نمایش نمی‌دهد.' })
+  returnToPreview(
+    @GetUser('sub') userId: string,
+    @Param('applicationId') applicationId: string,
+    @Param('documentId') documentId: string,
+  ) {
+    return this.service.returnApplicantDocumentToPreview(userId, applicationId, documentId);
+  }
+
   @Delete('me/seller-applications/:applicationId/documents/:documentId')
   @ApiOperation({
     summary: 'حذف مدرک بارگذاری‌شده',
     description:
-      'فقط در وضعیت‌های DRAFT، CONTACT_VERIFICATION_PENDING و CHANGES_REQUESTED؛ مرجع سند حذف و پاک‌سازی فایل رمزگذاری‌شده از طریق outbox پایدار و قابل retry انجام می‌شود.',
+      'در وضعیت‌های DRAFT، CONTACT_VERIFICATION_PENDING و CHANGES_REQUESTED مدرک حذف می‌شود. حذف مدرک ارسال‌شده در PENDING_REVIEW یا IN_REVIEW درخواست را به CHANGES_REQUESTED منتقل و تخصیص بازبین را آزاد می‌کند؛ پاک‌سازی فایل رمزگذاری‌شده از طریق outbox پایدار و قابل retry انجام می‌شود.',
   })
   @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
   @ApiParam({ name: 'documentId', description: 'شناسه سند' })

@@ -618,11 +618,12 @@ test('E2E success: authenticated applicant creates and reads a private seller ap
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       profile: {
-        businessType: 'INDIVIDUAL',
+        businessType: 'SOLE_PROPRIETOR',
         legalName: 'E2E Applicant Legal Name',
         storefrontName: 'E2E Store',
         province: 'Tehran',
         nationalId: '0123456789',
+        licenseNumber: 'E2E-LICENSE-001',
       },
     }),
   });
@@ -638,6 +639,36 @@ test('E2E success: authenticated applicant creates and reads a private seller ap
   assert.equal(body.audit, undefined, 'embedded internal audit must not be exposed in the public response');
   assert.equal(body.documentRefs?.some(item => 'storageKey' in item), false, 'private storage keys must never be exposed');
 
+  // Keep a document that is valid for the original business type to verify that
+  // changing type makes it explicitly removable instead of silently submit-able.
+  const staleBusinessLicense = await uploadPdf(applicantToken, applicationId, 'BUSINESS_LICENSE', 'old-business-license.pdf');
+  await expectStatus(staleBusinessLicense, 201);
+  const staleBusinessLicenseId = (await staleBusinessLicense.json()).id;
+
+  // A preview-stage business type change must clear stale fields from the old type.
+  const typeSwitch = await request('/users/me/seller-applications/' + applicationId, {
+    method: 'PATCH',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profile: { businessType: 'INDIVIDUAL', licenseNumber: 'E2E-LICENSE-001' } }),
+  });
+  await expectStatus(typeSwitch, 200);
+  const switched = await typeSwitch.json();
+  assert.equal(switched.profile.businessType, 'INDIVIDUAL');
+  assert.equal('licenseNumber' in switched.profile, false, 'fields incompatible with the new business type must be removed');
+  assert.equal(switched.profile.storefrontName, 'E2E Store', 'common profile fields must be preserved');
+
+  const verificationAfterTypeSwitch = await request('/users/me/seller-applications/' + applicationId + '/verification', { token: applicantToken });
+  await expectStatus(verificationAfterTypeSwitch, 200);
+  const verificationBody = await verificationAfterTypeSwitch.json();
+  assert.ok(verificationBody.incompatibleDocumentIds.includes(staleBusinessLicenseId),
+    'documents incompatible with the new business type must be exposed for removal');
+  assert.equal(verificationBody.readyForSubmission, false);
+  const removeStaleBusinessLicense = await request('/users/me/seller-applications/' + applicationId + '/documents/' + staleBusinessLicenseId, {
+    method: 'DELETE', token: applicantToken,
+  });
+  await expectStatus(removeStaleBusinessLicense, 200);
+
   const list = await request('/users/me/seller-applications', { token: applicantToken });
   assert.equal(list.status, 200);
   const items = await list.json();
@@ -652,6 +683,7 @@ test('E2E negative matrix: authentication, role, ownership, route authorization 
     ['GET', '/users/me/seller-applications'],
     ['POST', '/users/me/seller-applications'],
     ['POST', '/users/me/seller-applications/' + applicationId + '/documents'],
+    ['PATCH', '/users/me/seller-applications/' + applicationId + '/documents/' + randomUUID() + '/preview'],
     ['GET', '/users/admin/seller-applications/queue'],
     ['GET', '/users/operations/seller-applications'],
   ];
@@ -683,6 +715,8 @@ test('E2E negative matrix: authentication, role, ownership, route authorization 
     ['POST', '/users/me/seller-activation/complete'],
     ['POST', '/users/me/seller-activation/decline'],
     ['POST', '/users/me/seller-applications/' + applicationId + '/documents'],
+    ['DELETE', '/users/me/seller-applications/' + applicationId + '/documents/' + randomUUID()],
+    ['PATCH', '/users/me/seller-applications/' + applicationId + '/documents/' + randomUUID() + '/preview'],
   ];
   for (const [method, route] of sellerForbiddenCases) {
     const response = await request(route, { method, token: sellerToken });
@@ -717,6 +751,8 @@ test('E2E negative matrix: authentication, role, ownership, route authorization 
     ['GET', '/users/me/seller-applications/' + applicationId + '/verification'],
     ['POST', '/users/me/seller-applications/' + applicationId + '/contact-otp'],
     ['POST', '/users/me/seller-applications/' + applicationId + '/submit'],
+    ['DELETE', '/users/me/seller-applications/' + applicationId + '/documents/' + randomUUID()],
+    ['PATCH', '/users/me/seller-applications/' + applicationId + '/documents/' + randomUUID() + '/preview'],
   ];
   for (const [method, route] of wrongOwnerCases) {
     const body = route.endsWith('/contact-otp')
@@ -784,6 +820,41 @@ test('E2E negative matrix: authentication, role, ownership, route authorization 
     rejectedHttpEvents.some(event => event.route.includes('seller-applications/:applicationId')),
     'rejected HTTP authorization attempts must be captured with a normalized route in the dedicated audit collection',
   );
+
+  const mutationLease = await globalCapacityLimiter.acquire('seller-application-mutation:' + applicationId, 1, 120_000);
+  assert.ok(mutationLease, 'test must acquire the exact shared application mutation lease');
+  try {
+    const blockedProfileEdit = await request('/users/me/seller-applications/' + applicationId, {
+      method: 'PATCH', token: applicantToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile: { storefrontName: 'Must Wait For Mutation Lease' } }),
+    });
+    assert.equal(blockedProfileEdit.status, 409, 'profile edits must use the same application mutation lease');
+    const blockedUpload = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT', 'blocked-by-mutation-lease.pdf');
+    assert.equal(blockedUpload.status, 409, 'document upload must share the application mutation lease');
+    const blockedSubmit = await request('/users/me/seller-applications/' + applicationId + '/submit', {
+      method: 'POST', token: applicantToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requestId: randomUUID(), code: '000000' }),
+    });
+    assert.equal(blockedSubmit.status, 409, 'submission must share the application mutation lease');
+    const blockedOtp = await request('/users/me/seller-applications/' + applicationId + '/contact-otp', {
+      method: 'POST', token: applicantToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channel: 'EMAIL' }),
+    });
+    assert.equal(blockedOtp.status, 409, 'contact verification must share the application mutation lease');
+    const blockedDelete = await request('/users/me/seller-applications/' + applicationId + '/documents/' + randomUUID(), {
+      method: 'DELETE', token: applicantToken,
+    });
+    assert.equal(blockedDelete.status, 409, 'document deletion must share the application mutation lease');
+    const blockedPreview = await request('/users/me/seller-applications/' + applicationId + '/documents/' + randomUUID() + '/preview', {
+      method: 'PATCH', token: applicantToken,
+    });
+    assert.equal(blockedPreview.status, 409, 'document preview restoration must share the application mutation lease');
+  } finally {
+    await mutationLease.release();
+  }
 
   const stillDraft = await applicationModel.findById(applicationId).lean();
   assert.equal(stillDraft.status, 'DRAFT', 'negative route probes must not mutate application state');
@@ -934,13 +1005,29 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
       new Promise((_, reject) => setTimeout(() => reject(new Error('isolated capacity Redis did not observe the injected TCP outage')), 5000)),
     ]);
     assert.notEqual(isolatedCapacityRedis.status, 'ready', 'outage request must start only after the Redis client has observed disconnection');
-    const documentsBeforeOutage = await applicationModel.findById(applicationId).select('documents').lean();
+    const documentsBeforeOutage = await applicationModel.findById(applicationId).select('documentRefs').lean();
     const filesBeforeOutage = await readdir(privateRoot);
+    const profileBeforeMutationOutage = await applicationModel.findById(applicationId).select('profile revision').lean();
+    const redisOutageProfileEdit = await request('/users/me/seller-applications/' + applicationId, {
+      method: 'PATCH', token: applicantToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile: { storefrontName: 'Must Not Persist During Mutation Redis Outage' } }),
+    });
+    assert.equal(redisOutageProfileEdit.status, 503, 'profile mutation must fail closed when the shared Redis lease is unavailable');
+    const redisOutageSubmit = await request('/users/me/seller-applications/' + applicationId + '/submit', {
+      method: 'POST', token: applicantToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requestId: randomUUID(), code: '000000' }),
+    });
+    assert.equal(redisOutageSubmit.status, 503, 'submission must fail closed when the shared Redis lease is unavailable');
     const redisOutageUpload = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT', 'redis-outage.pdf');
     assert.equal(redisOutageUpload.status, 503, 'upload admission Redis network outage must reject before Multer buffers the file');
-    const documentsAfterOutage = await applicationModel.findById(applicationId).select('documents').lean();
+    const profileAfterMutationOutage = await applicationModel.findById(applicationId).select('profile revision').lean();
+    assert.equal(profileAfterMutationOutage.revision, profileBeforeMutationOutage.revision);
+    assert.equal(profileAfterMutationOutage.profile.storefrontName, profileBeforeMutationOutage.profile.storefrontName);
+    const documentsAfterOutage = await applicationModel.findById(applicationId).select('documentRefs').lean();
     const filesAfterOutage = await readdir(privateRoot);
-    assert.deepEqual(documentsAfterOutage?.documents ?? [], documentsBeforeOutage?.documents ?? [], 'a rejected admission must not reach document persistence');
+    assert.deepEqual(documentsAfterOutage?.documentRefs ?? [], documentsBeforeOutage?.documentRefs ?? [], 'a rejected admission must not reach document persistence');
     assert.deepEqual(filesAfterOutage.sort(), filesBeforeOutage.sort(), 'a rejected admission must not create private-storage files');
   } finally {
     capacityLimiter.redis = originalCapacityRedis;
@@ -960,8 +1047,11 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
 
   const storedFiles = await readdir(privateRoot);
   assert.ok(storedFiles.some(name => name.endsWith('.enc')), 'document must be stored encrypted outside public assets');
-  const encryptedFile = storedFiles.find(name => name.endsWith('.enc'));
-  assert.ok(encryptedFile);
+  const storedApplication = await applicationModel.findById(applicationId).lean();
+  const storedDocumentRef = storedApplication.documentRefs.find(document => document.id === identityFrontId);
+  assert.ok(storedDocumentRef?.storageKey, 'the uploaded document must have a private storage reference');
+  const encryptedFile = storedDocumentRef.storageKey + '.enc';
+  assert.ok(storedFiles.includes(encryptedFile), 'the encrypted blob selected for tampering must belong to the uploaded document');
   const [privateRootStat, encryptedFileStat] = await Promise.all([
     stat(privateRoot),
     stat(path.join(privateRoot, encryptedFile)),
@@ -1096,16 +1186,128 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   await expectStatus(submit, 201);
   assert.equal((await submit.json()).status, 'PENDING_REVIEW');
 
+  const forbiddenTypeSwitch = await request('/users/me/seller-applications/' + applicationId, {
+    method: 'PATCH',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profile: { businessType: 'SOLE_PROPRIETOR', licenseNumber: 'MUST-NOT-BE-APPLIED' } }),
+  });
+  assert.equal(forbiddenTypeSwitch.status, 409, 'business type must be immutable after submission');
+
+  // Assign the first submission, then prove applicant re-editing revokes the active reviewer assignment.
+  const initialAssign = await request('/users/admin/seller-applications/' + applicationId + '/review', {
+    method: 'POST',
+    token: adminToken,
+  });
+  await expectStatus(initialAssign, 201);
+
+  const returnToPreview = await request('/users/me/seller-applications/' + applicationId + '/documents/' + identityFrontId + '/preview', {
+    method: 'PATCH',
+    token: applicantToken,
+  });
+  await expectStatus(returnToPreview, 200);
+  const previewBody = await returnToPreview.json();
+  assert.equal(previewBody.documentStatus, 'PREVIEW');
+  assert.equal(previewBody.applicationStatus, 'CHANGES_REQUESTED');
+  assert.equal(previewBody.reviewerAssignmentCleared, true, 'returning a document while IN_REVIEW must release the reviewer');
+
+  const deleteSubmitted = await request('/users/me/seller-applications/' + applicationId + '/documents/' + identityImageId, {
+    method: 'DELETE',
+    token: applicantToken,
+  });
+  await expectStatus(deleteSubmitted, 200);
+  const deletedSubmittedBody = await deleteSubmitted.json();
+  assert.equal(deletedSubmittedBody.deleted, true);
+  assert.equal(deletedSubmittedBody.applicationStatus, 'CHANGES_REQUESTED');
+
+  clamavMode = 'infected';
+  const infectedPreviewReplacement = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT', 'infected-preview-replacement.pdf');
+  assert.equal(infectedPreviewReplacement.status, 400, 'malware-positive replacement must be rejected');
+  clamavMode = 'clean';
+  const afterInfectedReplacement = await applicationModel.findById(applicationId).lean();
+  const preservedPreview = afterInfectedReplacement.documentRefs.find(document => document.id === identityFrontId);
+  assert.equal(preservedPreview.reviewStatus, 'PREVIEW', 'a failed replacement must preserve the previously clean preview');
+  assert.equal(typeof preservedPreview.storageKey, 'string', 'the previous encrypted preview blob must remain referenced');
+  assert.ok(afterInfectedReplacement.documentRefs.some(document => document.reviewStatus === 'SCAN_FAILED'),
+    'the rejected replacement attempt must remain represented as scan-failure metadata');
+
+  const rejectedReplacement = afterInfectedReplacement.documentRefs.find(document => document.reviewStatus === 'SCAN_FAILED');
+  const removeRejectedReplacement = await request('/users/me/seller-applications/' + applicationId + '/documents/' + rejectedReplacement.id, {
+    method: 'DELETE',
+    token: applicantToken,
+  });
+  await expectStatus(removeRejectedReplacement, 200);
+
+  const resubmissionOtp = await request('/users/me/seller-applications/' + applicationId + '/contact-otp', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ channel: 'EMAIL' }),
+  });
+  await expectStatus(resubmissionOtp, 201);
+  const resubmissionChallenge = await resubmissionOtp.json();
+  const resubmissionCode = capturedOtpCodes.at(-1);
+  assert.match(resubmissionCode ?? '', /^\d{6}$/);
+
+  const rateLimitedContactOtp = await request('/users/me/seller-applications/' + applicationId + '/contact-otp', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ channel: 'EMAIL' }),
+  });
+  assert.equal(rateLimitedContactOtp.status, 429, 'the fourth contact verification dispatch in the window must be rate-limited');
+  assert.equal(await redis.exists('seller-application:otp:' + resubmissionChallenge.requestId), 1,
+    'rate-limited dispatch must not invalidate or replace the existing OTP challenge');
+
+  const blockedPreviewSubmit = await request('/users/me/seller-applications/' + applicationId + '/submit', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestId: resubmissionChallenge.requestId, code: resubmissionCode }),
+  });
+  assert.equal(blockedPreviewSubmit.status, 400, 'a PREVIEW document must block submission');
+  assert.equal(await redis.exists('seller-application:otp:' + resubmissionChallenge.requestId), 1,
+    'submission validation must not consume the OTP while a preview document remains');
+
+  const replacementFront = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT', 'identity-front-replacement.pdf');
+  await expectStatus(replacementFront, 201);
+  const replacementFrontBody = await replacementFront.json();
+  assert.equal(replacementFrontBody.id, identityFrontId, 'replacing a preview must preserve the document identity');
+  assert.equal(replacementFrontBody.reviewStatus, 'PENDING_REVIEW');
+
+  const resubmit = await request('/users/me/seller-applications/' + applicationId + '/submit', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestId: resubmissionChallenge.requestId, code: resubmissionCode }),
+  });
+  await expectStatus(resubmit, 201);
+  assert.equal((await resubmit.json()).status, 'PENDING_REVIEW');
+
   const assign = await request('/users/admin/seller-applications/' + applicationId + '/review', {
     method: 'POST',
     token: adminToken,
   });
   await expectStatus(assign, 201);
 
+  const reviewerMutationLease = await globalCapacityLimiter.acquire('seller-application-mutation:' + applicationId, 1, 120_000);
+  assert.ok(reviewerMutationLease);
+  try {
+    const blockedReviewerDecision = await request('/users/admin/seller-applications/' + applicationId + '/documents/' + identityFrontId + '/review', {
+      method: 'POST',
+      token: adminToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'APPROVED' }),
+    });
+    assert.equal(blockedReviewerDecision.status, 409, 'reviewer decisions must share the same application mutation lease');
+  } finally {
+    await reviewerMutationLease.release();
+  }
+
   const adminDownload = await request('/users/admin/seller-applications/' + applicationId + '/documents/' + identityFrontId, { token: adminToken });
   assert.equal(adminDownload.status, 200, 'assigned privileged reviewer must be able to access a submitted private document');
 
-  for (const documentId of [identityFrontId, identityImageId, identityBackId]) {
+  for (const documentId of [identityFrontId, identityBackId]) {
     const review = await request('/users/admin/seller-applications/' + applicationId + '/documents/' + documentId + '/review', {
       method: 'POST',
       token: adminToken,
@@ -1125,6 +1327,9 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   await expectStatus(approve, 201);
   assert.equal((await approve.json()).status, 'APPROVED_ACTIVATION_PENDING');
 
+  // Contact-verification dispatch limits were exercised earlier in this test. Reset only
+  // the test user's short-lived counter so activation OTP is tested as a separate flow.
+  await redis.del('seller-application:contact-otp:rate:' + applicantId);
   const activationOtp = await request('/users/me/seller-activation/request-otp', {
     method: 'POST',
     token: applicantToken,

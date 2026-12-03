@@ -1522,7 +1522,7 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
     return originalEmitAsync(eventName, payload);
   };
 
-  const createOutboxRecord = async ({ status = 'PENDING', lockedAt = null } = {}) => {
+  const createOutboxRecord = async ({ status = 'PENDING', lockedAt = null, claimKind = status === 'PROCESSING' ? 'AUTOMATIC' : null } = {}) => {
     const id = new mongoose.Types.ObjectId();
     const eventId = randomUUID();
     const now = new Date();
@@ -1545,6 +1545,7 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
         nextAttemptAt: new Date(now.getTime() - 1000),
         lockedAt,
         lockToken: status === 'PROCESSING' ? 'dead-worker-token' : null,
+        claimKind,
         publishedAt: null,
         lastError: null,
         createdAt: now,
@@ -1593,6 +1594,25 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
     const afterLegacyRecovery = await applicationModel.findById(legacy.record._id).lean();
     assert.equal(afterLegacyRecovery.domainEventOutbox[0].status, 'PUBLISHED');
     assert.equal(emitted.filter(item => item.eventId === legacy.eventId).length, 1);
+
+    // A live/manual replay has a longer lease than an automatic worker. The
+    // regular two-minute recovery pass must not steal a still-active replay.
+    const manualLease = await createOutboxRecord({
+      status: 'PROCESSING', claimKind: 'MANUAL_REPLAY',
+      lockedAt: new Date(Date.now() - 3 * 60 * 1000),
+    });
+    await runDispatcher();
+    let manualLeaseState = await applicationModel.findById(manualLease.record._id).lean();
+    assert.equal(manualLeaseState.domainEventOutbox[0].status, 'PROCESSING',
+      'automatic workers must not reclaim a manual replay before its ten-minute lease expires');
+    await applicationModel.updateOne(
+      { _id: manualLease.record._id, 'domainEventOutbox.eventId': manualLease.eventId },
+      { $set: { 'domainEventOutbox.$.lockedAt': new Date(Date.now() - 11 * 60 * 1000) } },
+    );
+    await runDispatcher();
+    manualLeaseState = await applicationModel.findById(manualLease.record._id).lean();
+    assert.equal(manualLeaseState.domainEventOutbox[0].status, 'PUBLISHED',
+      'a crashed manual replay becomes recoverable after its ten-minute lease');
 
     // A real Mongo TCP outage must not acknowledge or drop a pending event.
     const mongoRecovery = await createOutboxRecord();

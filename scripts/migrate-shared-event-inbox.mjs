@@ -27,6 +27,15 @@ const definitions = [
       }],
     ],
   },
+  {
+    collectionName: 'shared_domain_event_inbox_capacity',
+    indexes: [
+      [{ consumerName: 1, scopeKey: 1 }, {
+        unique: true,
+        name: 'uniq_shared_inbox_capacity_scope',
+      }],
+    ],
+  },
 ];
 
 function sameDefinition(existing, keys, options) {

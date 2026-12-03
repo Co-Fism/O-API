@@ -3164,7 +3164,7 @@ export class SellerApplicationService {
     const readyForRetentionDeletion = await this.model.find({
       retentionCleanupQueued: true,
       documentCleanupOutbox: { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } },
-      domainEventOutbox: { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } },
+      domainEventOutbox: { $not: { $elemMatch: { status: { $ne: 'PUBLISHED' } } } },
       $or: [
         { status: SellerApplicationStatus.DRAFT },
         { status: { $ne: SellerApplicationStatus.COMPLETED }, notificationOutbox: { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },
@@ -3191,7 +3191,7 @@ export class SellerApplicationService {
         _id: candidate._id,
         retentionCleanupQueued: true,
         documentCleanupOutbox: { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } },
-        domainEventOutbox: { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } },
+        domainEventOutbox: { $not: { $elemMatch: { status: { $ne: 'PUBLISHED' } } } },
         $or: [
           { status: SellerApplicationStatus.DRAFT },
           { status: { $ne: SellerApplicationStatus.COMPLETED }, notificationOutbox: { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },

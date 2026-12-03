@@ -569,3 +569,122 @@ test('review alerts expose failed domain-event delivery without exposing payload
   assert.equal(JSON.stringify(result).includes('must-not-be-returned'), false);
   assert.equal(JSON.stringify(result).includes('payload'), false);
 });
+
+
+test('lifecycle event metadata is allowlisted and excludes arbitrary sensitive fields', () => {
+  const service = serviceWithoutDependencies();
+  const event = service.createLifecycleDomainEventOutboxItem(
+    '64b000000000000000000071',
+    'DOCUMENT_REVIEWED',
+    'reviewer-1',
+    'IN_REVIEW',
+    'IN_REVIEW',
+    new Date('2026-12-03T00:00:00.000Z'),
+    {
+      documentId: 'doc-1',
+      decision: 'APPROVED',
+      documentKind: 'IDENTITY_FRONT',
+      nationalId: 'must-not-leak',
+      originalName: 'private.pdf',
+      storageKey: 'private-storage-key',
+    },
+  );
+  assert.equal(event.payload.documentId, 'doc-1');
+  assert.equal(event.payload.decision, 'APPROVED');
+  assert.equal(event.payload.documentKind, 'IDENTITY_FRONT');
+  assert.equal('nationalId' in event.payload, false);
+  assert.equal('originalName' in event.payload, false);
+  assert.equal('storageKey' in event.payload, false);
+});
+
+test('document review persists its lifecycle event in the same optimistic document save', async () => {
+  const service = serviceWithoutDependencies();
+  const app = {
+    id: '64b000000000000000000072',
+    status: 'IN_REVIEW',
+    reviewOwnerId: 'reviewer-1',
+    retentionCleanupQueued: false,
+    __v: 1,
+    profile: { businessType: 'INDIVIDUAL' },
+    documentRefs: [{
+      id: 'doc-review-1',
+      documentKind: 'IDENTITY_FRONT',
+      reviewStatus: 'PENDING_REVIEW',
+    }],
+    domainEventOutbox: [],
+    audit: [],
+    save: async () => { app.saved = true; },
+  };
+  service.assertReviewer = async () => ({});
+  service.assertReviewOwnership = async () => undefined;
+  service.withApplicationMutationLease = async (_id, operation) => operation({ assertActive: () => undefined });
+  service.model = { findById: async () => app };
+  service.audit = async () => undefined;
+  const result = await service.reviewDocument('reviewer-1', app.id, 'doc-review-1', 'APPROVED');
+  assert.equal(result.reviewStatus, 'APPROVED');
+  assert.equal(app.saved, true);
+  assert.equal(app.domainEventOutbox.length, 1);
+  assert.equal(app.domainEventOutbox[0].payload.action, 'DOCUMENT_REVIEWED');
+  assert.equal(app.domainEventOutbox[0].payload.documentId, 'doc-review-1');
+  assert.equal(app.domainEventOutbox[0].payload.decision, 'APPROVED');
+});
+
+test('applicant return-to-preview stores the document lifecycle event with the document mutation', async () => {
+  const service = serviceWithoutDependencies();
+  const app = {
+    id: '64b000000000000000000073',
+    applicantUserId: 'applicant-1',
+    status: 'CHANGES_REQUESTED',
+    retentionCleanupQueued: false,
+    revision: 1,
+    documentRefs: [{
+      id: 'doc-preview-1',
+      storageKey: 'opaque-key',
+      scannedAt: new Date(),
+      reviewStatus: 'REJECTED',
+      reviewedBy: 'reviewer-1',
+      reviewedAt: new Date(),
+      reviewReason: 'invalid',
+    }],
+    domainEventOutbox: [],
+    audit: [],
+    save: async () => { app.saved = true; },
+  };
+  service.getApplicant = async () => ({});
+  service.getOwned = async () => app;
+  service.withApplicationMutationLease = async (_id, operation) => operation({ assertActive: () => undefined });
+  service.audit = async () => undefined;
+  const result = await service.returnApplicantDocumentToPreview('applicant-1', app.id, 'doc-preview-1');
+  assert.equal(result.documentStatus, 'PREVIEW');
+  assert.equal(app.saved, true);
+  assert.equal(app.domainEventOutbox.length, 1);
+  assert.equal(app.domainEventOutbox[0].payload.action, 'APPLICANT_DOCUMENT_RETURNED_TO_PREVIEW');
+  assert.equal(app.domainEventOutbox[0].payload.documentId, 'doc-preview-1');
+  assert.equal(app.domainEventOutbox[0].payload.previousReviewStatus, 'REJECTED');
+});
+
+test('document removal stores its lifecycle event with the document cleanup outbox', async () => {
+  const service = serviceWithoutDependencies();
+  const app = {
+    id: '64b000000000000000000074',
+    applicantUserId: 'applicant-2',
+    status: 'CHANGES_REQUESTED',
+    retentionCleanupQueued: false,
+    documentRefs: [{ id: 'doc-delete-1', storageKey: 'opaque-key' }],
+    documentCleanupOutbox: [],
+    domainEventOutbox: [],
+    audit: [],
+    save: async () => { app.saved = true; },
+  };
+  service.getApplicant = async () => ({});
+  service.getOwned = async () => app;
+  service.withApplicationMutationLease = async (_id, operation) => operation({ assertActive: () => undefined });
+  service.audit = async () => undefined;
+  const result = await service.deleteApplicantDocument('applicant-2', app.id, 'doc-delete-1');
+  assert.equal(result.deleted, true);
+  assert.equal(app.saved, true);
+  assert.equal(app.documentCleanupOutbox.length, 1);
+  assert.equal(app.domainEventOutbox.length, 1);
+  assert.equal(app.domainEventOutbox[0].payload.action, 'DOCUMENT_REMOVED');
+  assert.equal(app.domainEventOutbox[0].payload.documentId, 'doc-delete-1');
+});

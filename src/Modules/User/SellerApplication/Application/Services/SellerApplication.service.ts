@@ -335,11 +335,17 @@ export class SellerApplicationService {
     previousStatus: string,
     status: string,
     occurredAt = new Date(),
+    details: Record<string, unknown> = {},
   ): SellerApplicationDomainEventOutboxItem {
+    const safeDetails: Record<string, unknown> = {};
+    for (const key of ['documentId', 'decision', 'documentKind', 'mappedDocumentKind', 'previousReviewStatus', 'previousReviewerId', 'reviewerId'] as const) {
+      const value = details[key];
+      if (typeof value === 'string' || value === null) safeDetails[key] = value;
+    }
     return {
       eventId: randomUUID(),
       eventName: 'SellerApplicationLifecycleEvent',
-      payload: { applicationId, action, actorId, previousStatus, status, occurredAt },
+      payload: { applicationId, action, actorId, previousStatus, status, occurredAt, ...safeDetails },
       status: 'PENDING',
       attempts: 0,
       nextAttemptAt: occurredAt,
@@ -577,6 +583,9 @@ export class SellerApplicationService {
           app.documentRefs = app.documentRefs.map((item: any) => item.id === failedTarget.id ? failedDocument as any : item);
         } else app.documentRefs.push(failedDocument as any);
         await this.audit(app, 'DOCUMENT_SCAN_FAILED', userId, { documentId: failedDocument.id, documentKind, reason: 'MALWARE_DETECTED' });
+        app.domainEventOutbox.push(this.createLifecycleDomainEventOutboxItem(
+          app.id, 'DOCUMENT_SCAN_FAILED', userId, app.status, app.status, new Date(), { documentId: failedDocument.id, documentKind },
+        ));
         lease.assertActive();
         await app.save();
       }
@@ -630,6 +639,10 @@ export class SellerApplicationService {
         size: document.size,
         ...(contentHash ? { contentHash } : {}),
       });
+      app.domainEventOutbox.push(this.createLifecycleDomainEventOutboxItem(
+        app.id, duplicate ? 'DOCUMENT_REPLACED' : 'DOCUMENT_UPLOADED', userId, app.status, app.status, new Date(),
+        { documentId: document.id, documentKind: document.documentKind ?? null },
+      ));
       lease.assertActive();
       await app.save();
     } catch (error) {
@@ -800,6 +813,7 @@ export class SellerApplicationService {
       const reviewedAt = document.reviewedAt ?? new Date();
       app.domainEventOutbox.push(this.createLifecycleDomainEventOutboxItem(
         app.id, 'DOCUMENT_REVIEWED', actorId, app.status, app.status, reviewedAt,
+        { documentId, decision, documentKind: document.documentKind ?? null, mappedDocumentKind: document.mappedDocumentKind ?? null },
       ));
       lease.assertActive();
       await app.save();
@@ -862,6 +876,7 @@ export class SellerApplicationService {
       });
       app.domainEventOutbox.push(this.createLifecycleDomainEventOutboxItem(
         app.id, 'APPLICANT_DOCUMENT_RETURNED_TO_PREVIEW', userId, previousApplicationStatus, app.status, now,
+        { documentId, previousReviewStatus: previousReview.reviewStatus },
       ));
       lease.assertActive();
       await app.save();
@@ -905,6 +920,7 @@ export class SellerApplicationService {
       await this.audit(app, 'DOCUMENT_REMOVED', userId, { documentId, previousApplicationStatus, previousReviewerId, applicationStatusChanged: previousApplicationStatus !== app.status });
       app.domainEventOutbox.push(this.createLifecycleDomainEventOutboxItem(
         app.id, 'DOCUMENT_REMOVED', userId, previousApplicationStatus, app.status, new Date(),
+        { documentId },
       ));
       lease.assertActive();
       await app.save();
@@ -982,11 +998,17 @@ export class SellerApplicationService {
         throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
       }
 
+      const previousStatus = app.status;
       if (purpose === 'CONTACT_VERIFICATION') {
         const aggregate = this.toDomain(app);
         aggregate.requestContactVerification(selectedChannel);
         app.status = aggregate.getStatus();
         app.statusChangedAt = new Date();
+        if (app.status !== previousStatus) {
+          app.domainEventOutbox.push(this.createLifecycleDomainEventOutboxItem(
+            app.id, 'CONTACT_VERIFICATION_REQUESTED', userId, previousStatus, app.status, app.statusChangedAt,
+          ));
+        }
       }
       try {
         lease.assertActive();
@@ -1678,6 +1700,7 @@ export class SellerApplicationService {
             },
             domainEventOutbox: this.createLifecycleDomainEventOutboxItem(
               String(app._id), assignmentAction, actorId, app.status, SellerApplicationStatus.IN_REVIEW, now,
+              { previousReviewerId, reviewerId },
             ),
           },
         },

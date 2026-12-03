@@ -1896,9 +1896,8 @@ export class SellerApplicationService {
 
 
   async requestChanges(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
-    await this.assertReviewer(actorId);
+    const reviewer = await this.assertReviewer(actorId);
     return this.withApplicationMutationLease(applicationId, async lease => {
-      const reviewer = await this.assertReviewer(actorId);
       const app = await this.model.findById(applicationId);
       if (!app) {
         throw new NotFoundException('Seller application not found.');
@@ -1957,9 +1956,8 @@ export class SellerApplicationService {
   }
 
   async approve(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
-    await this.assertReviewer(actorId);
+    const reviewer = await this.assertReviewer(actorId);
     return this.withApplicationMutationLease(applicationId, async lease => {
-      const reviewer = await this.assertReviewer(actorId);
       const app = await this.model.findById(applicationId);
       if (!app) {
         throw new NotFoundException('Seller application not found.');
@@ -2035,9 +2033,8 @@ export class SellerApplicationService {
   }
 
   async reject(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
-    await this.assertReviewer(actorId);
+    const reviewer = await this.assertReviewer(actorId);
     return this.withApplicationMutationLease(applicationId, async lease => {
-      const reviewer = await this.assertReviewer(actorId);
       const app = await this.model.findById(applicationId);
       if (!app) {
         throw new NotFoundException('Seller application not found.');

@@ -36,7 +36,7 @@ export class SharedMongoDomainEventInboxService implements OnModuleInit {
     return this.store.consume(consumerName, event, this.policies.resolve(consumerName), applyLocalEffects);
   }
 
-  purgeExpiredProcessed(options?: { now?: Date; limit?: number; consumerName?: string }): Promise<number> {
+  purgeExpiredProcessed(options?: { limit?: number; consumerName?: string }): Promise<number> {
     return this.store.purgeExpiredProcessed(options);
   }
 }

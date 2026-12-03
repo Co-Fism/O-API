@@ -108,7 +108,7 @@ test('lifecycle audit rejects weak integrity keys instead of writing unverifiabl
       statusCode: 200,
       durationMs: 1,
       correlationId: 'test',
-    }), /integrity key is not configured/);
+    }), error => error instanceof ServiceUnavailableException && error.getStatus() === 503);
     assert.equal(writes, 0);
   } finally {
     if (previous === undefined) delete process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY;
@@ -180,7 +180,7 @@ test('HTTP lifecycle middleware records an aborted multipart connection once', a
 test('business lifecycle mutation fails closed when the dedicated audit sink is unavailable', async () => {
   const service = Object.create(SellerApplicationService.prototype);
   service.lifecycleAudit = {
-    record: async () => { throw new Error('audit database unavailable'); },
+    record: async () => { throw new ServiceUnavailableException('audit database unavailable'); },
   };
   const application = {
     id: '64b000000000000000000001',
@@ -196,6 +196,17 @@ test('business lifecycle mutation fails closed when the dedicated audit sink is 
   assert.equal(application.lastActivityAt, undefined, 'failed audit must not advance retention activity');
 });
 
+test('lifecycle audit programming errors are propagated without being disguised as outages', async () => {
+  const service = Object.create(SellerApplicationService.prototype);
+  service.lifecycleAudit = {
+    record: async () => { throw new TypeError('invalid audit event shape'); },
+  };
+  const application = { id: '64b000000000000000000001', status: 'DRAFT', audit: [] };
+  await assert.rejects(
+    () => service.audit(application, 'DRAFT_UPDATED', 'user-1'),
+    error => error instanceof TypeError && error.message === 'invalid audit event shape',
+  );
+});
 
 test('JWT signing secret is never accepted as a substitute for the dedicated audit key', async () => {
   const previousAuditKey = process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY;
@@ -212,7 +223,7 @@ test('JWT signing secret is never accepted as a substitute for the dedicated aud
       statusCode: 102,
       durationMs: 0,
       correlationId: 'test',
-    }), /integrity key is not configured/);
+    }), error => error instanceof ServiceUnavailableException && error.getStatus() === 503);
   } finally {
     if (previousAuditKey === undefined) delete process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY;
     else process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY = previousAuditKey;

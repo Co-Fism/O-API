@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { deepFreezeJson, JsonValueSchema, type JsonValue } from './JsonValue.js';
 
 const identifier = z.string().trim().min(1).max(128);
 const uuid = z.string().uuid();
@@ -19,10 +20,10 @@ export const DomainEventEnvelopeSchema = z.object({
   eventName: z.string().trim().min(2).max(160).regex(/^[A-Za-z][A-Za-z0-9_.-]*$/),
   schemaVersion: z.number().int().positive().max(2_147_483_647),
   occurredAt: isoTimestamp,
-  payload: z.record(z.string(), z.unknown()),
+  payload: z.record(z.string().max(128), JsonValueSchema),
 }).strict();
 
-export type DomainEventEnvelope<TPayload extends Record<string, unknown> = Record<string, unknown>> =
+export type DomainEventEnvelope<TPayload extends Record<string, JsonValue> = Record<string, JsonValue>> =
   Readonly<{
     eventId: string;
     operationId: string;
@@ -36,7 +37,7 @@ export type DomainEventEnvelope<TPayload extends Record<string, unknown> = Recor
     payload: Readonly<TPayload>;
   }>;
 
-export type CreateDomainEventEnvelopeInput<TPayload extends Record<string, unknown>> = {
+export type CreateDomainEventEnvelopeInput<TPayload extends Record<string, JsonValue>> = {
   module: string;
   eventName: string;
   schemaVersion: number;
@@ -57,7 +58,7 @@ export type CreateDomainEventEnvelopeInput<TPayload extends Record<string, unkno
  * attemptId deliberately does not belong here: each delivery attempt has
  * its own identity and is modelled separately.
  */
-export function createDomainEventEnvelope<TPayload extends Record<string, unknown>>(
+export function createDomainEventEnvelope<TPayload extends Record<string, JsonValue>>(
   input: CreateDomainEventEnvelopeInput<TPayload>,
 ): DomainEventEnvelope<TPayload> {
   const occurredAt = input.occurredAt instanceof Date
@@ -77,10 +78,14 @@ export function createDomainEventEnvelope<TPayload extends Record<string, unknow
     payload: input.payload,
   };
 
-  return Object.freeze(DomainEventEnvelopeSchema.parse(candidate)) as DomainEventEnvelope<TPayload>;
+  const parsed = DomainEventEnvelopeSchema.parse(candidate);
+  deepFreezeJson(parsed.payload as JsonValue);
+  return Object.freeze(parsed) as DomainEventEnvelope<TPayload>;
 }
 
 /** Validates the transport-neutral envelope before it enters shared infrastructure. */
 export function parseDomainEventEnvelope(value: unknown): DomainEventEnvelope {
-  return DomainEventEnvelopeSchema.parse(value) as DomainEventEnvelope;
+  const parsed = DomainEventEnvelopeSchema.parse(value);
+  deepFreezeJson(parsed.payload as JsonValue);
+  return Object.freeze(parsed) as DomainEventEnvelope;
 }

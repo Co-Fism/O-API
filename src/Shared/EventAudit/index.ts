@@ -92,6 +92,7 @@ export type {
 } from './Persistence/InboxPersistencePort.js';
 
 export {
+  AUDIT_KEY_PROVIDER,
   HmacSha256AuditSigner,
   StaticAuditKeyring,
   type AuditKeyProvider,

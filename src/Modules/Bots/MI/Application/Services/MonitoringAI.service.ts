@@ -35,18 +35,32 @@ export class MonitoringAIService {
 
     async analyze(range = '24h') {
         // Local analysis is authoritative and always completes before optional cloud offloading.
-        const [overview, errors, slowOperations] = await Promise.all([
-            this.intelligence.overview(range),
-            this.intelligence.errors(range),
-            this.intelligence.slowOperations(range),
-        ]);
+        // Build one consistent snapshot from one bounded JSONL read. Re-reading the same
+        // log set for errors and slow operations would multiply disk I/O per AI request.
+        const overview = await this.intelligence.overview(range);
+        const generatedAt = overview.generatedAt;
+        const errorCategories = new Set(['serverError', 'clientError', 'databaseError', 'security', 'incident']);
         const local = {
             mode: 'local',
-            generatedAt: new Date().toISOString(),
+            generatedAt,
             range,
             overview,
-            errors,
-            slowOperations,
+            errors: {
+                range,
+                generatedAt,
+                count: overview.errors.count,
+                byEvent: overview.errors.top,
+                byCategory: Object.entries(overview.categories)
+                    .filter(([category]) => errorCategories.has(category))
+                    .map(([key, count]) => ({ key, count })),
+            },
+            slowOperations: {
+                range,
+                generatedAt,
+                count: overview.slowOperations.count,
+                latency: overview.slowOperations.latency,
+                groups: overview.slowOperations.top,
+            },
             externalAI: { attempted: false, available: this.provider.isAvailable(), status: 'not_attempted' as string },
             aiAnalysis: null as Awaited<ReturnType<IAIAnalysisProvider['analyze']>> | null,
         };

@@ -100,6 +100,7 @@ export {
 } from './Persistence/AuditKeyProvider.js';
 
 export {
+  createAuditStreamId,
   MongoAppendOnlyAuditStore,
 } from './Persistence/MongoAppendOnlyAuditStore.js';
 
@@ -108,3 +109,5 @@ export type {
   StoredAuditRecord,
   AuditStreamVerification,
 } from './Persistence/AuditPersistencePort.js';
+
+export { SharedAuditModule } from './SharedAudit.module.js';

@@ -8,6 +8,7 @@ export {
 
 export {
   createOperationAttempt,
+  finishOperationAttempt,
   OperationAttemptSchema,
   type CreateOperationAttemptInput,
   type OperationAttempt,

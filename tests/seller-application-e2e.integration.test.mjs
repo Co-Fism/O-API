@@ -458,7 +458,7 @@ async function setup() {
   process.env.CLAMAV_HOST = '127.0.0.1';
   process.env.CLAMAV_PORT = String(clamavPort);
 
-  const [{ AppModule }, { RedisModule }, { UserModule }, { ProductModule }, { ReviewModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationService }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }] = await Promise.all([
+  const [{ AppModule }, { RedisModule }, { UserModule }, { ProductModule }, { ReviewModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationService }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }, { DomainEventInboxModule }, { MongoDomainEventInboxService }] = await Promise.all([
     import('../dist/app.module.js'),
     import('../dist/Shared/Redis/Redis.module.js'),
     import('../dist/Modules/User/User.module.js'),
@@ -475,6 +475,8 @@ async function setup() {
     import('../dist/Shared/Filters/SentryException.filter.js'),
     import('../dist/Shared/Filters/DomainException.filter.js'),
     import('../dist/Shared/Monitoring/StructuredLog.service.js'),
+    import('../dist/Shared/Events/DomainEventInbox.module.js'),
+    import('../dist/Shared/Events/MongoDomainEventInbox.service.js'),
   ]);
   RedisCapacityLimiterClass = RedisCapacityLimiter;
   UploadAdmissionGuardClass = UploadAdmissionGuard;
@@ -1797,7 +1799,7 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
 
 test('E2E durable consumer inbox deduplicates eventId atomically with MongoDB side effects', { skip: !enabled, timeout: 60000 }, async () => {
   await setupPromise;
-  const inbox = app.get('MONGO_DOMAIN_EVENT_INBOX', { strict: false });
+  const inbox = app.select(DomainEventInboxModule).get(MongoDomainEventInboxService);
   const effects = mongoConnection.collection('domain_event_inbox_test_effects');
   const consumerName = 'seller-application-inbox-e2e';
   const event = {

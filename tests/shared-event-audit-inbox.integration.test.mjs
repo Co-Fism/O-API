@@ -208,6 +208,16 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
       maxStoredReceipts: 2,
       maxStoredReceiptsPerTenant: 2,
     });
+    const staleTtlEvent = event({ occurredAt: new Date(Date.now() - 120_000).toISOString() });
+    await assert.rejects(
+      () => store.consume(consumers[3], staleTtlEvent, ttlPolicy, async () => undefined),
+      /INBOX_EVENT_OUTSIDE_REDELIVERY_WINDOW/,
+    );
+    const missingTimeTtlEvent = event({ occurredAt: undefined });
+    await assert.rejects(
+      () => store.consume(consumers[3], missingTimeTtlEvent, ttlPolicy, async () => undefined),
+      /INBOX_TTL_REQUIRES_OCCURRED_AT/,
+    );
     const ttlEvent = event();
     assert.equal(await store.consume(consumers[3], ttlEvent, ttlPolicy, async () => undefined), 'PROCESSED');
     const permanentEvent = event();

@@ -820,7 +820,7 @@ export class SellerApplicationService {
       const user = await this.getApplicant(userId);
       const app = await this.getOwned(applicationId, userId);
       if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
-      if (![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED].includes(app.status)) {
+      if (![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED, SellerApplicationStatus.APPROVED_ACTIVATION_PENDING, SellerApplicationStatus.ACTIVATION_IN_PROGRESS].includes(app.status)) {
         throw new ConflictException('Application is not eligible for contact verification.');
       }
       lease.assertActive();

@@ -1005,7 +1005,10 @@ test('manual domain-event replay atomically claims FAILED, preserves eventId and
   const event = {
     eventId: 'stable-event-id-1234', eventName: 'SellerApplicationCreatedEvent',
     schemaVersion: 1, payload: { applicationId: 'app-replay' },
-    status: 'FAILED', attempts: 12, replayCount: 0, attemptHistory: [],
+    status: 'FAILED', attempts: 12, replayCount: 0,
+    attemptHistory: Array.from({ length: 50 }, (_, index) => ({
+      attempt: index + 1, kind: 'AUTOMATIC', outcome: 'FAILED', errorCode: 'PUBLISH_FAILED',
+    })),
   };
   const app = { _id: '64b000000000000000000101', domainEventOutbox: [event] };
   let emitted;
@@ -1028,7 +1031,7 @@ test('manual domain-event replay atomically claims FAILED, preserves eventId and
       assert.equal(filter.domainEventOutbox.$elemMatch.lockToken, event.lockToken);
       event.status = update.$set['domainEventOutbox.$.status'];
       event.publishedAt = update.$set['domainEventOutbox.$.publishedAt'];
-      event.attemptHistory.push(...update.$push['domainEventOutbox.$.attemptHistory'].$each);
+      event.attemptHistory = update.$set['domainEventOutbox.$.attemptHistory'];
       return { matchedCount: 1 };
     },
   };
@@ -1038,8 +1041,10 @@ test('manual domain-event replay atomically claims FAILED, preserves eventId and
   assert.equal(emitted.payload.eventId, 'stable-event-id-1234');
   assert.equal(event.eventId, 'stable-event-id-1234');
   assert.equal(event.replayCount, 1);
-  assert.equal(event.attemptHistory[0].kind, 'MANUAL_REPLAY');
-  assert.equal(event.attemptHistory[0].outcome, 'PUBLISHED');
+  assert.equal(event.attemptHistory.length, 50, 'attempt history must remain capped at 50 entries');
+  assert.equal(event.attemptHistory[0].attempt, 2, 'bounded history must retain the newest prior attempts');
+  assert.equal(event.attemptHistory.at(-1).kind, 'MANUAL_REPLAY');
+  assert.equal(event.attemptHistory.at(-1).outcome, 'PUBLISHED');
 });
 
 test('concurrent manual replays cannot claim the same FAILED event twice', async () => {
@@ -1139,7 +1144,7 @@ test('failed manual replay records only a normalized error code and remains term
     updateOne: async (_filter, update) => {
       event.status = update.$set['domainEventOutbox.$.status'];
       event.lastError = update.$set['domainEventOutbox.$.lastError'];
-      event.attemptHistory.push(...update.$push['domainEventOutbox.$.attemptHistory'].$each);
+      event.attemptHistory = update.$set['domainEventOutbox.$.attemptHistory'];
       return { matchedCount: 1 };
     },
   };

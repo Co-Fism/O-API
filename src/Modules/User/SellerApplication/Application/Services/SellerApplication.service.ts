@@ -3094,7 +3094,6 @@ export class SellerApplicationService {
     for (let processed = 0; processed < 50; processed += 1) {
       const now = new Date();
       const staleLockBefore = new Date(now.getTime() - 2 * 60 * 1000);
-      const staleManualReplayBefore = new Date(now.getTime() - 10 * 60 * 1000);
       const application = await this.model.findOne({
         documentCleanupOutbox: {
           $elemMatch: {

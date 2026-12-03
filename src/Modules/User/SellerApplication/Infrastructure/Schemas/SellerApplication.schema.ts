@@ -42,6 +42,9 @@ export interface SellerApplicationNotificationOutboxItem {
 export interface SellerApplicationDomainEventOutboxItem {
   eventId: string;
   eventName: string;
+  /** Optional only for legacy records created before the v1 contract. */
+  schemaVersion?: number;
+  correlationId?: string | null;
   payload: Record<string, unknown>;
   status: 'PENDING' | 'PROCESSING' | 'PUBLISHED' | 'FAILED';
   attempts: number;

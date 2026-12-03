@@ -6,6 +6,7 @@ import { EventEmitter } from 'node:events';
 import { SellerApplicationLifecycleAuditService } from '../src/Modules/User/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleAudit.service.ts';
 import { SellerApplicationLifecycleAuditMiddleware } from '../src/Modules/User/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleAudit.middleware.ts';
 import { SellerApplicationService } from '../src/Modules/User/SellerApplication/Application/Services/SellerApplication.service.ts';
+import { currentSellerApplicationCorrelationId } from '../src/Modules/User/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleContext.ts';
 import { ServiceUnavailableException } from '@nestjs/common';
 
 const SECRET = 'seller-application-audit-test-secret-32-characters';
@@ -138,10 +139,13 @@ test('HTTP lifecycle middleware records denied routes without capturing query st
     body: { otp: '123456', password: 'must-never-be-logged' },
     route: { path: '/admin/seller-applications/:applicationId/review' },
   };
-  middleware.use(request, response, () => undefined);
+  let contextCorrelationId;
+  middleware.use(request, response, () => { contextCorrelationId = currentSellerApplicationCorrelationId(); });
   response.emit('finish');
   await new Promise(resolve => setImmediate(resolve));
 
+  assert.equal(contextCorrelationId, 'server-generated-id',
+    'the same trusted request ID must be available inside the service call context');
   assert.equal(events.length, 1);
   assert.equal(events[0].evidenceType, 'HTTP_OUTCOME');
   assert.equal(events[0].outcome, 'REJECTED');
@@ -222,6 +226,7 @@ test('JWT signing secret is never accepted as a substitute for the dedicated aud
       operation: 'test',
       method: 'POST',
       route: '/test',
+      evidenceType: 'PRE_COMMIT_INTENT',
       outcome: 'ATTEMPTED',
       statusCode: 102,
       durationMs: 0,

@@ -273,3 +273,24 @@ The shared Audit Engine now provides:
 ### Phase 4 validation gate
 - Replica-set integration tests cover transaction rollback, concurrent appends, gap-free sequence allocation, stable auditId idempotency, cross-version key rotation, record tampering, signature tampering, bounded verification semantics and tail truncation detection.
 - Existing Seller Application audit remains on its current collection and key until a separately reviewed migration proves event mapping, historical verification, key custody, operational parity and rollback.
+
+## Redis Streams transport and worker operations
+
+The transport adapter publishes a validated, immutable event envelope using Redis Streams \`XADD\`. The stream entry carries the stable \`eventId\` and serialized envelope; delivery-attempt identity remains in MongoDB and is never substituted for the logical event identity. The publisher does not trim or expire stream entries.
+
+The dispatcher runs as a separately supervised process. Its worker entrypoint:
+- uses bounded claim concurrency, batch size, publish timeout and lease duration;
+- leaves MongoDB persistence errors visible and retries the worker loop with capped exponential backoff, allowing the Mongoose connection to recover without a hot loop;
+- emits structured aggregate counters for published, retry-scheduled, failed, lease-lost and dependency-error outcomes without logging event payloads;
+- advances a health heartbeat only after MongoDB and Redis health checks succeed; and
+- handles SIGINT/SIGTERM and closes Redis/MongoDB connections gracefully.
+
+The Docker Compose worker is opt-in through the \`event-dispatcher\` profile. This prevents application startup from silently enabling a new publisher. Outbox schema migration remains an explicit pre-deployment operation and the worker does not create indexes on startup.
+
+### Delivery and durability semantics
+
+This is an at-least-once transport. Broker acceptance and Outbox acknowledgement cannot be made one atomic transaction across Redis and MongoDB. A crash between those operations necessarily creates an ambiguous outcome: recovery republishes the same \`eventId\` under a fresh \`attemptId\`. The consumer's transaction-bound Shared Inbox is the deduplication boundary for business effects.
+
+The local Compose Redis configuration uses AOF \`appendfsync always\`, so the server fsyncs before replying to an acknowledged write. This improves the local broker acceptance guarantee at a throughput/latency cost. Production Redis must be configured and tested for equivalent persistence and failover guarantees. AOF \`everysec\` is weaker and can lose recently acknowledged writes after a host-level power failure. The Outbox remains the authoritative producer-side record.
+
+No consumer-group, pending-entry recovery, per-consumer lag, or stream archival policy is enabled by this publisher. Those are mandatory gates before production consumers are attached. Stream trimming or TTL must not be introduced until all consumer completion and replay horizons are proven.

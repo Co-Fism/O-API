@@ -36,7 +36,7 @@ import {
 } from '../Dtos/SellerApplication.dto.js';
 import { PrivateSellerDocumentStorage } from '../../Infrastructure/Storage/PrivateSellerDocumentStorage.service.js';
 import { UserSchema, UserDocument } from '../../../Infrastructure/Schemas/User.schema.js';
-import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus, requiredSellerDocuments, validateSellerApplicationProfile, validateSellerApplicationDraft, documentKindsForBusinessType, requiredDocumentKindsForBusinessType, type SellerApplicationProfile } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
+import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus, requiredSellerDocuments, validateSellerApplicationProfile, validateSellerApplicationDraft, mergeSellerApplicationDraftProfile, documentKindsForBusinessType, requiredDocumentKindsForBusinessType, type SellerApplicationProfile } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
 import { SELLER_DOCUMENT_MALWARE_SCANNER } from '../Ports/SellerDocumentMalwareScanner.port.js';
 import type { SellerDocumentMalwareScannerPort } from '../Ports/SellerDocumentMalwareScanner.port.js';
 import { SellerDocumentAccessAuditSchema, SellerDocumentAccessOperation, SellerDocumentAccessOutcome } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
@@ -199,31 +199,48 @@ export class SellerApplicationService {
     if (actorId !== 'system' && meaningfulActions.has(action)) app.lastActivityAt = at;
   }
 
+  private async withApplicationMutationLease<T>(applicationId: string, operation: (lease: RedisCapacityLease) => Promise<T>): Promise<T> {
+    const lease = await this.capacity.acquire('seller-application-mutation:' + applicationId, 1, 120_000);
+    if (!lease) throw new ConflictException('Another application operation is in progress. Please retry shortly.');
+    try {
+      lease.assertActive();
+      return await operation(lease);
+    } finally {
+      await lease.release();
+    }
+  }
+
   async saveDraft(userId: string, dto: SaveSellerApplicationDto) {
     await this.getApplicant(userId);
-
-    // Ensure the unique index even when production disables Mongoose autoIndex.
-    // The deployment migration checks for duplicates before this index is created.
     await this.model.init();
     await this.model.collection.createIndex(
       { applicantUserId: 1 },
       { unique: true, name: 'uniq_seller_application_per_applicant', partialFilterExpression: { isCurrent: true } },
     );
 
-    let app = await this.model.findOne({ applicantUserId: userId, isCurrent: true }).sort({ createdAt: -1 });
+    const existing = await this.model.findOne({ applicantUserId: userId, isCurrent: true }).sort({ createdAt: -1 });
+    if (existing) {
+      return this.withApplicationMutationLease(existing.id, async lease => {
+        lease.assertActive();
+        const latest = await this.model.findOne({ applicantUserId: userId, isCurrent: true }).sort({ createdAt: -1 });
+        return this.persistDraft(userId, dto, latest ?? null, lease);
+      });
+    }
+    return this.persistDraft(userId, dto, null);
+  }
 
+  private async persistDraft(
+    userId: string,
+    dto: SaveSellerApplicationDto,
+    existing: SellerApplicationDocument | null,
+    lease?: RedisCapacityLease,
+  ) {
+    let app = existing;
     if (app) {
       if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
-      const editableStatuses = [
-        SellerApplicationStatus.DRAFT,
-        SellerApplicationStatus.CONTACT_VERIFICATION_PENDING,
-        SellerApplicationStatus.CHANGES_REQUESTED,
-      ];
-
+      const editableStatuses = [SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED];
       if (!editableStatuses.includes(app.status)) {
-        throw new ConflictException(
-          'An application record already exists for this account and cannot be replaced.',
-        );
+        throw new ConflictException('An application record already exists for this account and cannot be replaced.');
       }
     } else {
       app = new this.model({
@@ -239,54 +256,40 @@ export class SellerApplicationService {
 
     if (dto.profile) {
       const partialProfile = this.validateDraftProfile(dto.profile);
+      const previousType = app.profile?.businessType;
+      const nextType = partialProfile.businessType;
+      if (previousType && nextType && previousType !== nextType &&
+          ![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING].includes(app.status)) {
+        throw new ConflictException('Business type can only be changed while the application is in preview.');
+      }
+      const mergedProfile = this.validateDraftProfile(
+        mergeSellerApplicationDraftProfile((app.profile ?? {}) as Record<string, unknown>, partialProfile),
+      );
       const aggregate = this.toDomain(app);
-      aggregate.updateProfile(partialProfile as Record<string, unknown>);
+      aggregate.updateProfile(mergedProfile as Record<string, unknown>);
       app.profile = aggregate.getProfile() as Partial<SellerApplicationProfile>;
     }
 
     app.revision += 1;
-    await this.audit(app, app.isNew ? 'DRAFT_CREATED' : 'DRAFT_SAVED', userId, {
-      revision: app.revision,
-    });
-
+    await this.audit(app, app.isNew ? 'DRAFT_CREATED' : 'DRAFT_SAVED', userId, { revision: app.revision });
+    lease?.assertActive();
     try {
       await app.save();
     } catch (error) {
-      // Concurrent first submissions are serialized by the unique MongoDB index.
-      if (
-        error &&
-        typeof error === 'object' &&
-        'code' in error &&
-        Number((error as { code?: unknown }).code) === 11000
-      ) {
-        throw new ConflictException(
-          'An application record already exists for this account.',
-        );
+      if (error && typeof error === 'object' && 'code' in error && Number((error as { code?: unknown }).code) === 11000) {
+        throw new ConflictException('An application record already exists for this account.');
       }
-
-      // Optimistic concurrency is expected under simultaneous draft saves.
-      // Identical writes are idempotent; conflicting writes return 409 rather
-      // than leaking a Mongoose VersionError as HTTP 500 or overwriting data.
       if (error instanceof Error && error.name === 'VersionError' && !app.isNew) {
         const latest = await this.model.findById(app._id);
-        const editableStatuses = [
-          SellerApplicationStatus.DRAFT,
-          SellerApplicationStatus.CONTACT_VERIFICATION_PENDING,
-          SellerApplicationStatus.CHANGES_REQUESTED,
-        ];
-        if (
-          latest &&
-          !latest.retentionCleanupQueued &&
-          editableStatuses.includes(latest.status) &&
-          isDeepStrictEqual(latest.toObject().profile ?? {}, app.toObject().profile ?? {})
-        ) {
+        const editableStatuses = [SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED];
+        if (latest && !latest.retentionCleanupQueued && editableStatuses.includes(latest.status) &&
+            isDeepStrictEqual(latest.toObject().profile ?? {}, app.toObject().profile ?? {})) {
           return this.publicView(latest);
         }
         throw new ConflictException('Application was updated by another request. Reload and retry.');
       }
       throw error;
     }
-
     return this.publicView(app);
   }
 

@@ -19,8 +19,11 @@ export const InboxConsumerPolicySchema = z.object({
   admissionWindowSeconds: z.number().int().min(10).max(3600),
   maxEventsPerWindow: z.number().int().min(1).max(1_000_000),
   maxEventsPerTenantWindow: z.number().int().min(1).max(1_000_000),
+  maxStoredReceipts: z.number().int().min(1).max(100_000_000),
+  maxStoredReceiptsPerTenant: z.number().int().min(1).max(100_000_000),
 }).strict().refine(
-  value => value.maxEventsPerTenantWindow <= value.maxEventsPerWindow,
+  value => value.maxEventsPerTenantWindow <= value.maxEventsPerWindow &&
+    value.maxStoredReceiptsPerTenant <= value.maxStoredReceipts,
   'Per-tenant admission limit cannot exceed the consumer-wide limit.',
 );
 
@@ -40,4 +43,6 @@ export const LEGACY_PERMANENT_INBOX_POLICY: InboxConsumerPolicy = Object.freeze(
   admissionWindowSeconds: 60,
   maxEventsPerWindow: 10_000,
   maxEventsPerTenantWindow: 1_000,
+  maxStoredReceipts: 1_000_000,
+  maxStoredReceiptsPerTenant: 100_000,
 });

@@ -87,6 +87,10 @@ jobs:
         timeout-minutes: 8
         run: pnpm run build
 
+      - name: Test Shared Event and Audit contracts
+        timeout-minutes: 3
+        run: pnpm run test:shared-event-audit
+
       - name: Verify required Enterprise Product and Seller Application suites
         if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem'
         shell: bash

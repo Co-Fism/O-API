@@ -72,8 +72,13 @@ type RedisCallClient = Pick<Redis, 'call'>;
 
 function parseEntries(value: unknown): StreamEntry[] {
   if (!Array.isArray(value)) return [];
+  // ioredis' generic call() decoder flattens a single-stream XREADGROUP
+  // reply to [stream, entries], while multi-stream replies are nested.
+  const streams = typeof value[0] === 'string' && Array.isArray(value[1])
+    ? [[value[0], value[1]]]
+    : value;
   const result: StreamEntry[] = [];
-  for (const stream of value) {
+  for (const stream of streams) {
     if (!Array.isArray(stream) || !Array.isArray(stream[1])) continue;
     for (const entry of stream[1]) {
       if (!Array.isArray(entry) || typeof entry[0] !== 'string' || !Array.isArray(entry[1])) continue;

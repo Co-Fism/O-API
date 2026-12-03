@@ -68,3 +68,24 @@ export {
   type DomainEventPublisher,
   type EventPublishContext,
 } from './Dispatcher/DomainEventPublisher.js';
+
+export {
+  InboxConsumerPolicySchema,
+  LEGACY_PERMANENT_INBOX_POLICY,
+  type InboxConsumerPolicy,
+} from './Contracts/InboxConsumerPolicy.js';
+
+export {
+  InboxConsumerPolicyRegistry,
+} from './Registry/InboxConsumerPolicyRegistry.js';
+
+export {
+  MongoDomainEventInboxStore,
+  InboxAdmissionLimitError,
+} from './Persistence/MongoDomainEventInboxStore.js';
+
+export type {
+  InboxPersistencePort,
+  InboxEventEnvelope,
+  InboxConsumeResult,
+} from './Persistence/InboxPersistencePort.js';

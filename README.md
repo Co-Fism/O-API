@@ -5,7 +5,7 @@
 >
 > O-API is currently a development and testing project. Its features, security controls, operational behavior, integrations, and deployment procedures have not been established as production-ready. A successful build or CI run does not constitute a production-readiness or security certification. Do not use it to process real customer data, payments, identity documents, or other sensitive production workloads. Use isolated test data and infrastructure only.
 
-<h2 align="center">v0.30.0Beta</h2>
+<h2 align="center">Proposed v0.30.0 Milestone</h2>
 
 <div align="center">
 
@@ -53,9 +53,9 @@ A modular REST API for an e-commerce platform, built with **NestJS** and **TypeS
 - **Docker Ready**: Docker Compose loads API environment variables from the root .env file.
 
 
-## v0.26.17 — Reliability & Performance Engineering
+## Reliability & Performance Engineering (v0.26.17 baseline)
 
-This release hardens the monitoring write path and introduces a controlled, measurable HTTP load-testing workflow.
+This baseline documents the monitoring reliability and controlled HTTP load-testing work associated with the published v0.26.17 version. Later integrated work is documented separately below.
 
 ### Four major changes
 
@@ -102,14 +102,16 @@ The staged network load workflow is manually triggered and requires explicit sta
 
 ## Recent Major Engineering Changes (December 2026)
 
+**Version status:** the package's currently published version remains `v0.26.17`. The proposed `v0.30.0` is a consolidated pre-1.0 milestone only; it is not a published package version, Git tag, or GitHub Release. The heading and versioning proposal below must not be interpreted as a release announcement.
+
 The following work has been integrated into the project. These are implementation and testing milestones, **not a claim of production readiness**:
 
-- **Enterprise Product System:** integrated the enterprise product module into the application composition and CI workflow.
-- **Seller Application security and verification:** added business-type-specific validation and document requirements; file-signature checks and image normalization; fail-closed ClamAV scanning; private encrypted persistent storage; independent document approval/rejection; verification endpoints; and bounded audit logging for sensitive document access. Malware-positive uploads retain metadata only and their file bytes are not stored.
+- **Enterprise Product System:** integrated enterprise product workflows into the application composition and CI workflow, with dedicated integration coverage for master-product behavior.
+- **Seller Application security and verification:** added business-type-specific onboarding policies for individual, sole-proprietor, registered-company, and other-legal-entity profiles; strict profile validation; required-document rules; file-signature checks and image normalization; fail-closed ClamAV scanning; private encrypted persistent storage; independent document approval/rejection; verification endpoints; bounded upload admission controls; and bounded audit logging for sensitive document access. Malware-positive uploads retain metadata only and their file bytes are not stored.
 - **Monitoring Intelligence:** integrated monitoring intelligence with the Enterprise Product System branch while preserving module-specific configuration, guards, filters, and validation behavior.
-- **Monitoring reliability and evidence:** strengthened distributed monitoring coordination with Redis Streams, ordered sequence assignment and fencing-aware writes; tamper-evident SHA-256 hash-chain records; JSONL evidence projections and rebuild/recovery coverage.
+- **Monitoring reliability and evidence:** strengthened distributed monitoring coordination with Redis Streams, ordered sequence assignment and fencing-aware writes; tamper-evident SHA-256 hash-chain records; JSONL evidence projections and rebuild/recovery coverage. These controls provide tamper evidence and stale-writer mitigation, not an absolute filesystem fencing guarantee.
 - **Monitoring Intelligence data handling:** added bounded log-reading budgets, route-metadata-based grouping, identifier redaction, safer error categorization, and HTTPS enforcement for AI providers in production configuration.
-- **CI and integration coverage:** expanded CI to exercise Monitoring Intelligence, distributed monitoring reliability/recovery, API load checks, Enterprise Product, Seller Application security/OTP/recovery/audit, and live HTTP E2E suites on the relevant integration branch.
+- **CI and integration coverage:** expanded CI to exercise Monitoring Intelligence, distributed monitoring reliability/recovery, API load checks, Enterprise Product, Seller Application security/OTP/recovery/audit, capacity controls, and live HTTP E2E suites on the relevant integration branch. CI success is evidence of the executed test set only, not production certification.
 - **Load-test safeguards:** retained GET-only staged load testing, explicit path validation, route-level latency/error reporting, and a test-only throttler bypass that defaults off and is rejected in production.
 
 ### Versioning recommendation
@@ -345,6 +347,7 @@ Use strong secrets and keep real credentials outside version control. In product
 
 ## Documentation
 
+- [Experimental Systems: Enterprise Product, Seller Application & Monitoring Intelligence](Docs/EXPERIMENTAL-SYSTEMS.md)
 - [Authentication](Docs/AUTHENTICATION.md)
 - [Authorization](Docs/AUTHORIZATION.md)
 - [Error Handling](Docs/ErrorHandelling.md)

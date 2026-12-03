@@ -1640,8 +1640,10 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
         '; raw=' + JSON.stringify(afterStaleRecoveryRaw.domainEventOutbox[0].attemptHistory) +
         '; claim=' + JSON.stringify(staleClaimObservation) +
         '; acknowledgement=' + JSON.stringify(staleAcknowledgementObservation));
-    assert.ok(afterStaleRecovery.domainEventOutbox[0].attemptHistory.some((entry) => entry.errorCode === 'LEASE_EXPIRED_RECOVERED'),
-      'Mongoose lean reads must expose the persisted lease-recovery history after publication');
+    assert.ok(afterStaleRecovery.domainEventOutbox[0].attemptHistory?.some((entry) => entry.errorCode === 'LEASE_EXPIRED_RECOVERED'),
+      'Mongoose lean reads must expose persisted lease-recovery history; history=' +
+        JSON.stringify(afterStaleRecovery.domainEventOutbox[0].attemptHistory) +
+        '; raw=' + JSON.stringify(afterStaleRecoveryRaw.domainEventOutbox[0].attemptHistory));
     assert.equal(emitted.filter(item => item.eventId === stale.eventId).length, 1);
 
     // Legacy PROCESSING rows without a lease timestamp are also recoverable.

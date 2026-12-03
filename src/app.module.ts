@@ -32,6 +32,7 @@ import { MIModule } from './Modules/Bots/MI/MI.module.js';
 import { SentryModule } from '@sentry/nestjs/setup';
 import { MonitoringModule } from './Shared/Monitoring/Monitoring.module.js';
 import { RequestContextInterceptor } from './Shared/Monitoring/RequestContext.interceptor.js';
+import { DomainEventInboxModule } from './Shared/Events/DomainEventInbox.module.js';
 
 /**
  * The load-test bypass is deliberately restricted to non-production environments.
@@ -63,6 +64,7 @@ class EnvironmentAwareThrottlerGuard extends ThrottlerGuard {
         // Sentry NestJS instrumentation for request lifecycle and application spans
         SentryModule.forRoot(),
         MonitoringModule,
+        DomainEventInboxModule,
         // config
         ConfigModule.forRoot({
             isGlobal: true,

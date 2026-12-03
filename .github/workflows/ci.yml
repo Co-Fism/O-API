@@ -115,6 +115,10 @@ jobs:
         timeout-minutes: 3
         run: pnpm run test:shared-event-audit
 
+      - name: Test shared Outbox across MongoDB primary failover
+        timeout-minutes: 2
+        run: pnpm exec tsx --test tests/shared-event-audit-mongo-failover.integration.test.mjs
+
       - name: Verify required Enterprise Product and Seller Application suites
         if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem'
         shell: bash

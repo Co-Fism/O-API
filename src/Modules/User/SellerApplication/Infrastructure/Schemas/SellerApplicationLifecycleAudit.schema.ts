@@ -30,6 +30,9 @@ export class SellerApplicationLifecycleAuditSchema {
   @Prop({ type: String, required: true, immutable: true })
   route!: string;
 
+  @Prop({ type: String, enum: ['PRE_COMMIT_INTENT', 'HTTP_OUTCOME'], immutable: true })
+  evidenceType?: 'PRE_COMMIT_INTENT' | 'HTTP_OUTCOME';
+
   @Prop({ type: String, required: true, enum: ['ATTEMPTED', 'SUCCESS', 'REJECTED', 'ERROR'], immutable: true })
   outcome!: 'ATTEMPTED' | 'SUCCESS' | 'REJECTED' | 'ERROR';
 

@@ -32,6 +32,7 @@ import { MIModule } from './Modules/Bots/MI/MI.module.js';
 import { SentryModule } from '@sentry/nestjs/setup';
 import { MonitoringModule } from './Shared/Monitoring/Monitoring.module.js';
 import { RequestContextInterceptor } from './Shared/Monitoring/RequestContext.interceptor.js';
+import { DomainEventInboxModule } from './Shared/Events/DomainEventInbox.module.js';
 
 /**
  * The load-test bypass is deliberately restricted to non-production environments.
@@ -63,6 +64,7 @@ class EnvironmentAwareThrottlerGuard extends ThrottlerGuard {
         // Sentry NestJS instrumentation for request lifecycle and application spans
         SentryModule.forRoot(),
         MonitoringModule,
+        DomainEventInboxModule,
         // config
         ConfigModule.forRoot({
             isGlobal: true,
@@ -75,6 +77,11 @@ class EnvironmentAwareThrottlerGuard extends ThrottlerGuard {
             useFactory: (config: ConfigService) => ({
                 uri: config.getOrThrow<string>('MONGO_URI'),
                 serverSelectionTimeoutMS: config.get<number>('MONGODB_SERVER_SELECTION_TIMEOUT_MS', 5000),
+                // Production MongoDB traffic must be encrypted. Certificate and
+                // hostname verification remain enabled; never permit TLS bypasses.
+                tls: config.get<string>('NODE_ENV') === 'production',
+                tlsAllowInvalidCertificates: false,
+                tlsAllowInvalidHostnames: false,
                 // Enable MongoDB driver command events; payloads are never logged.
                 monitorCommands: true,
             }),

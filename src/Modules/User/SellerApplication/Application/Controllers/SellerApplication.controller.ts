@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Inject, Param, ParseIntPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Inject, Param, ParseIntPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../../../../../Shared/Guards/JwtAuth.guard.js';
@@ -262,6 +262,24 @@ export class SellerApplicationController {
   @ApiParam({ name: 'applicationId' })
   assignReviewer(@GetUser('sub') actorId: string, @Param('applicationId') id: string, @Body() dto: AssignSellerApplicationReviewerDto) {
     return this.service.assignReview(actorId, id, dto.reviewerId);
+  }
+
+  @Post('admin/seller-applications/:applicationId/events/:eventId/replay')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ short: { limit: 3, ttl: 60000 } })
+  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @ApiOperation({
+    summary: 'Replay کنترل‌شدهٔ Domain Event ناموفق',
+    description: 'فقط Event با وضعیت FAILED قابل Replay است. Claim اتمیک MongoDB مانع Replay هم‌زمان می‌شود؛ eventId ثابت می‌ماند و تاریخچه تلاش‌ها ثبت می‌شود. این عملیات at-least-once است و Consumer همچنان باید Inbox یکتا بر اساس eventId داشته باشد.',
+  })
+  @ApiParam({ name: 'applicationId' })
+  @ApiParam({ name: 'eventId', description: 'شناسه پایدار Event؛ در Replay تغییر نمی‌کند.' })
+  replayDomainEvent(
+    @GetUser('sub') actorId: string,
+    @Param('applicationId') applicationId: string,
+    @Param('eventId') eventId: string,
+  ) {
+    return this.service.replayDomainEvent(actorId, applicationId, eventId);
   }
 
   @Get('admin/seller-applications/:applicationId')

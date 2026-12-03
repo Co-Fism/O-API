@@ -30,17 +30,8 @@ jobs:
     timeout-minutes: 35
     env:
       REDIS_URL: redis://127.0.0.1:6379
-      SELLER_APPLICATION_TEST_MONGO_URI: mongodb://127.0.0.1:27017/seller_application_test
+      SELLER_APPLICATION_TEST_MONGO_URI: mongodb://127.0.0.1:27017/seller_application_test?replicaSet=rs0
     services:
-      mongodb:
-        image: mongo:7
-        ports:
-          - 27017:27017
-        options: >-
-          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok'"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
       redis:
         image: redis:7-alpine
         ports:
@@ -65,6 +56,28 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+
+      - name: Start MongoDB replica set for transactional integration tests
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          docker run -d --name o-api-ci-mongodb -p 27017:27017 mongo:7 mongod --replSet rs0 --bind_ip_all
+          for attempt in $(seq 1 30); do
+            if docker exec o-api-ci-mongodb mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok' | grep -q 1; then
+              break
+            fi
+            sleep 1
+          done
+          docker exec o-api-ci-mongodb mongosh --quiet --eval "rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: '127.0.0.1:27017' }] })"
+          for attempt in $(seq 1 30); do
+            if docker exec o-api-ci-mongodb mongosh --quiet --eval 'rs.status().myState === 1' | grep -q true; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "MongoDB replica set did not elect a primary."
+          docker logs o-api-ci-mongodb
+          exit 1
 
       - name: Install dependencies
         timeout-minutes: 10

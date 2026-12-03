@@ -2,6 +2,7 @@ import { Injectable, NestMiddleware } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { SellerApplicationLifecycleAuditService } from './SellerApplicationLifecycleAudit.service.js';
+import { runWithSellerApplicationCorrelationId } from './SellerApplicationLifecycleContext.js';
 
 type AuthenticatedRequest = Request & {
   user?: { sub?: string; id?: string; role?: string; roles?: string[] };
@@ -95,6 +96,7 @@ export class SellerApplicationLifecycleAuditMiddleware implements NestMiddleware
         actorRole: typeof actorRole === 'string' ? actorRole.slice(0, 80) : null,
         method,
         route,
+        evidenceType: 'HTTP_OUTCOME',
         outcome,
         statusCode,
         durationMs: elapsed,
@@ -114,6 +116,6 @@ export class SellerApplicationLifecycleAuditMiddleware implements NestMiddleware
     response.once('close', () => {
       if (!response.writableFinished) record(true);
     });
-    next();
+    runWithSellerApplicationCorrelationId(correlationId, next);
   }
 }

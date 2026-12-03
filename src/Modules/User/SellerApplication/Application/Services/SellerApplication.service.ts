@@ -26,7 +26,7 @@ import { UserRole } from '../../../Domain/Enums/Role.enum.js';
 import { AdminLevel } from '../../../Domain/Enums/AdminLevel.enum.js';
 import { UserStatus } from '../../../Domain/Enums/Status.enum.js';
 import { NotificationService } from '../../../../Notification/Application/Services/Notification.service.js';
-import { SellerApplicationSchema, SellerApplicationDocument, SellerApplicationNotificationOutboxItem, SellerApplicationDocumentCleanupItem, SellerApplicationDomainEventOutboxItem } from '../../Infrastructure/Schemas/SellerApplication.schema.js';
+import { SellerApplicationSchema, SellerApplicationDocument, SellerApplicationNotificationOutboxItem, SellerApplicationDocumentCleanupItem, SellerApplicationDomainEventOutboxItem, SellerApplicationDomainEventAttempt } from '../../Infrastructure/Schemas/SellerApplication.schema.js';
 import { SellerApplicationStatus } from '../../Domain/Enums/SellerApplicationStatus.enum.js';
 import { SellerApplication, } from '../../Domain/Entities/SellerApplication.entity.js';
 import { SellerApplicationActorType } from '../../Domain/Enums/SellerApplicationActorType.enum.js';
@@ -44,6 +44,7 @@ import { SellerDocumentAccessAuditSchema, SellerDocumentAccessOperation, SellerD
 import { RedisCapacityLimiter, type RedisCapacityLease } from '../../../../../Shared/Redis/RedisCapacityLimiter.service.js';
 import type { SellerDocumentAccessAuditDocument } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
 import { SellerApplicationLifecycleAuditService } from '../../Infrastructure/Audit/SellerApplicationLifecycleAudit.service.js';
+import { currentSellerApplicationCorrelationId } from '../../Infrastructure/Audit/SellerApplicationLifecycleContext.js';
 
 // Keep libvips from creating a large per-process worker pool under upload load.
 sharp.concurrency(1);
@@ -57,6 +58,23 @@ function sanitizeDecisionReason(value: string): string {
     .slice(0, 1000);
 }
 
+const DOMAIN_EVENT_PAYLOAD_FIELDS: Record<string, readonly string[]> = {
+  SellerApplicationCreatedEvent: ['applicationId', 'occurredAt'],
+  SellerApplicationSubmittedEvent: ['applicationId', 'revision', 'occurredAt'],
+  SellerApplicationDecisionRecordedEvent: ['applicationId', 'status', 'actorId', 'actorType', 'reason', 'occurredAt'],
+  SellerApplicationActivationEvent: ['applicationId', 'action', 'occurredAt'],
+  SellerApplicationLifecycleEvent: ['applicationId', 'action', 'actorId', 'previousStatus', 'status', 'occurredAt', 'documentId', 'decision', 'documentKind', 'mappedDocumentKind', 'previousReviewStatus', 'previousReviewerId', 'reviewerId'],
+};
+function allowlistedDomainEventPayload(eventName: string, source: Record<string, unknown>): Record<string, unknown> {
+  const fields = DOMAIN_EVENT_PAYLOAD_FIELDS[eventName];
+  if (!fields) throw new Error('UNSUPPORTED_DOMAIN_EVENT');
+  const payload: Record<string, unknown> = {};
+  for (const field of fields) {
+    const value = source[field];
+    if (value !== undefined) payload[field] = field === 'reason' && typeof value === 'string' ? sanitizeDecisionReason(value) : value;
+  }
+  return payload;
+}
 function otpHash(purpose: 'CONTACT_VERIFICATION' | 'SELLER_ACTIVATION', applicationId: string, userId: string, target: string, code: string): string {
   const secret = process.env.OTP_HASH_SECRET ?? process.env.JWT_SECRET;
   if (
@@ -146,39 +164,37 @@ export class SellerApplicationService {
     });
   }
 
-  private sanitizeAuditDetails(value: unknown): unknown {
+  private sanitizeAuditDetails(value: unknown, fieldName?: string): unknown {
     if (value instanceof Date) return value;
-    if (typeof value === 'string') return sanitizeDecisionReason(value);
+    // Stable internal identifiers are metadata, not free-text and must remain correlatable.
+    if (typeof value === 'string') {
+      if (/^(applicationId|documentId|actorId|reviewerId|previousReviewerId|correlationId|causationId|operationId|attemptId|eventId|tenantId|jobId)$/i.test(fieldName ?? '')) return value;
+      return sanitizeDecisionReason(value);
+    }
     if (Array.isArray(value)) return value.map(item => this.sanitizeAuditDetails(item));
     if (!value || typeof value !== 'object') return value;
     const result: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
       if (/password|secret|token|otp|storagekey|content.?hash|file.?name|original.?name|national.?id|phone|email/i.test(key)) continue;
-      result[key] = this.sanitizeAuditDetails(entry);
+      result[key] = this.sanitizeAuditDetails(entry, key);
     }
     return result;
   }
 
   private async audit(app: SellerApplicationDocument, action: string, actorId: string, details: Record<string, unknown> = {}): Promise<void> {
     const at = new Date();
-    app.audit.push({ action, actorId, details: { ...details, status: app.status }, at });
-    const documentId = typeof details.documentId === 'string' && /^[0-9a-f-]{36}$/i.test(details.documentId)
-      ? details.documentId
-      : null;
-
-    // Lifecycle evidence is a commit prerequisite. If the dedicated audit sink
-    // is unavailable, do not persist the business mutation without its evidence.
+    // This signed row is pre-commit intent, not proof of a committed mutation.
+    // The embedded audit and outbox records are persisted with the state change.
+    const correlationId = currentSellerApplicationCorrelationId() ?? randomUUID();
+    const sanitizedDetails = this.sanitizeAuditDetails({ ...details, status: app.status }) as Record<string, unknown>;
+    app.audit.push({ action, actorId, correlationId, evidenceType: 'COMMITTED_WITH_APPLICATION', details: sanitizedDetails, at });
+    const documentId = typeof details.documentId === 'string' && /^[0-9a-f-]{36}$/i.test(details.documentId) ? details.documentId : null;
     await this.lifecycleAudit.record({
       operation: 'seller_application.lifecycle.' + action.toLowerCase().replace(/[^a-z0-9_.-]/g, '_'),
-      applicationId: app.id,
-      documentId,
-      actorId,
-      method: 'INTERNAL',
+      applicationId: app.id, documentId, actorId, method: 'INTERNAL',
       route: 'lifecycle/' + action.toLowerCase(),
-      outcome: 'ATTEMPTED',
-      statusCode: 102,
-      durationMs: 0,
-      correlationId: randomUUID(),
+      evidenceType: 'PRE_COMMIT_INTENT', outcome: 'ATTEMPTED', statusCode: 102,
+      durationMs: 0, correlationId,
     });
 
     // OTP dispatches, reads, failed proofs and background reconciliation are
@@ -250,7 +266,7 @@ export class SellerApplicationService {
       });
     }
 
-    if (app.isNew) this.queueDomainEvents(app, SellerApplication.create(app.id, userId));
+    if (app.isNew) this.queueDomainEvents(app, SellerApplication.create(app.id, userId), userId);
 
     let businessTypeChange: { from: string; to: string } | undefined;
     if (dto.profile) {
@@ -307,20 +323,95 @@ export class SellerApplicationService {
     }
   }
 
-  private createDomainEventOutboxItems(aggregate: SellerApplication): SellerApplicationDomainEventOutboxItem[] {
+  private createDomainEventOutboxItems(
+    aggregate: SellerApplication,
+    previousStatus?: SellerApplicationStatus,
+    actorId = 'system',
+  ): SellerApplicationDomainEventOutboxItem[] {
     const now = new Date();
-    return aggregate.getDomainEvents().map((event) => {
-      const payload = { ...(event as unknown as Record<string, unknown>) };
-      if (typeof payload.reason === 'string') payload.reason = sanitizeDecisionReason(payload.reason);
-      return { eventId: randomUUID(), eventName: event.constructor.name, payload, status: 'PENDING' as const,
-        attempts: 0, nextAttemptAt: now, lockedAt: null, publishedAt: null, lastError: null, createdAt: now };
+    const correlationId = currentSellerApplicationCorrelationId() ?? randomUUID();
+    const entries: SellerApplicationDomainEventOutboxItem[] = aggregate.getDomainEvents().map((event) => {
+      const eventName = event.constructor.name;
+      const payload = allowlistedDomainEventPayload(eventName, event as unknown as Record<string, unknown>);
+      return { eventId: randomUUID(), eventName, schemaVersion: 1, correlationId, payload,
+        status: 'PENDING' as const, attempts: 0, nextAttemptAt: now, lockedAt: null,
+        publishedAt: null, lastError: null, createdAt: now };
     });
+
+    // Semantic domain events describe the business operation; this companion
+    // lifecycle event records the exact persisted state transition uniformly.
+    // Keeping both avoids forcing consumers to infer previousStatus from
+    // operation-specific event shapes.
+    const nextStatus = aggregate.getStatus() as SellerApplicationStatus;
+    if (previousStatus !== undefined && previousStatus !== nextStatus) {
+      const actionByTarget: Partial<Record<SellerApplicationStatus, string>> = {
+        [SellerApplicationStatus.PENDING_REVIEW]: 'SUBMITTED',
+        [SellerApplicationStatus.CHANGES_REQUESTED]: 'CHANGES_REQUESTED',
+        [SellerApplicationStatus.APPROVED_ACTIVATION_PENDING]:
+          previousStatus === SellerApplicationStatus.ACTIVATION_IN_PROGRESS
+            ? 'ACTIVATION_RECOVERABLE_RETRY'
+            : 'APPROVED_ACTIVATION_PENDING',
+        [SellerApplicationStatus.REJECTED]: 'REJECTED',
+        [SellerApplicationStatus.ACTIVATION_IN_PROGRESS]: 'ACTIVATION_STARTED',
+        [SellerApplicationStatus.COMPLETED]: 'ACTIVATION_COMPLETED',
+        [SellerApplicationStatus.DECLINED]: 'ACTIVATION_DECLINED',
+        [SellerApplicationStatus.EXPIRED]: 'ACTIVATION_EXPIRED',
+      };
+      const action = actionByTarget[nextStatus];
+      if (!action) {
+        throw new Error('UNMAPPED_SELLER_APPLICATION_STATUS_TRANSITION:' + previousStatus + '->' + nextStatus);
+      }
+      entries.push(this.createLifecycleDomainEventOutboxItem(
+        aggregate.toPrimitives().id,
+        action,
+        actorId,
+        previousStatus,
+        nextStatus,
+        now,
+      ));
+    }
+    return entries;
   }
 
-  private queueDomainEvents(app: SellerApplicationDocument, aggregate: SellerApplication): void {
-    const entries = this.createDomainEventOutboxItems(aggregate);
+  private queueDomainEvents(app: SellerApplicationDocument, aggregate: SellerApplication, actorId = 'system'): void {
+    const entries = this.createDomainEventOutboxItems(aggregate, app.status, actorId);
     if (entries.length) app.domainEventOutbox.push(...entries as any[]);
     aggregate.clearEvents();
+  }
+
+  /**
+   * Lifecycle transitions persisted with a direct MongoDB CAS still enter the
+   * durable outbox. Keep this payload small: never copy profile, document,
+   * contact or storage data into integration events.
+   */
+  private createLifecycleDomainEventOutboxItem(
+    applicationId: string,
+    action: string,
+    actorId: string,
+    previousStatus: string,
+    status: string,
+    occurredAt = new Date(),
+    details: Record<string, unknown> = {},
+  ): SellerApplicationDomainEventOutboxItem {
+    const safeDetails: Record<string, unknown> = {};
+    for (const key of ['documentId', 'decision', 'documentKind', 'mappedDocumentKind', 'previousReviewStatus', 'previousReviewerId', 'reviewerId'] as const) {
+      const value = details[key];
+      if (typeof value === 'string' || value === null) safeDetails[key] = value;
+    }
+    return {
+      eventId: randomUUID(),
+      eventName: 'SellerApplicationLifecycleEvent',
+      schemaVersion: 1,
+      correlationId: currentSellerApplicationCorrelationId() ?? randomUUID(),
+      payload: allowlistedDomainEventPayload('SellerApplicationLifecycleEvent', { applicationId, action, actorId, previousStatus, status, occurredAt, ...safeDetails }),
+      status: 'PENDING',
+      attempts: 0,
+      nextAttemptAt: occurredAt,
+      lockedAt: null,
+      publishedAt: null,
+      lastError: null,
+      createdAt: occurredAt,
+    };
   }
 
   private publicView(app: SellerApplicationDocument) {
@@ -550,6 +641,9 @@ export class SellerApplicationService {
           app.documentRefs = app.documentRefs.map((item: any) => item.id === failedTarget.id ? failedDocument as any : item);
         } else app.documentRefs.push(failedDocument as any);
         await this.audit(app, 'DOCUMENT_SCAN_FAILED', userId, { documentId: failedDocument.id, documentKind, reason: 'MALWARE_DETECTED' });
+        app.domainEventOutbox.push(this.createLifecycleDomainEventOutboxItem(
+          app.id, 'DOCUMENT_SCAN_FAILED', userId, app.status, app.status, new Date(), { documentId: failedDocument.id, documentKind },
+        ));
         lease.assertActive();
         await app.save();
       }
@@ -603,6 +697,10 @@ export class SellerApplicationService {
         size: document.size,
         ...(contentHash ? { contentHash } : {}),
       });
+      app.domainEventOutbox.push(this.createLifecycleDomainEventOutboxItem(
+        app.id, duplicate ? 'DOCUMENT_REPLACED' : 'DOCUMENT_UPLOADED', userId, app.status, app.status, new Date(),
+        { documentId: document.id, documentKind: document.documentKind ?? null },
+      ));
       lease.assertActive();
       await app.save();
     } catch (error) {
@@ -770,6 +868,11 @@ export class SellerApplicationService {
       document.reviewedBy = actorId;
       document.reviewedAt = new Date();
       await this.audit(app, 'DOCUMENT_REVIEWED', actorId, { documentId, decision, reason: safeReason });
+      const reviewedAt = document.reviewedAt ?? new Date();
+      app.domainEventOutbox.push(this.createLifecycleDomainEventOutboxItem(
+        app.id, 'DOCUMENT_REVIEWED', actorId, app.status, app.status, reviewedAt,
+        { documentId, decision, documentKind: document.documentKind ?? null, mappedDocumentKind: document.mappedDocumentKind ?? null },
+      ));
       lease.assertActive();
       await app.save();
       return { documentId, reviewStatus: document.reviewStatus, documentKind: document.documentKind, documentTitle: document.documentKind === SellerDocumentKind.OTHER ? document.documentTitle ?? null : null, title: document.documentKind ? sellerDocumentTitle(document.documentKind, document.documentTitle) : null, mappedDocumentKind: document.mappedDocumentKind ?? null };
@@ -829,6 +932,10 @@ export class SellerApplicationService {
         applicationStatusChanged: app.status !== previousApplicationStatus,
         reviewerAssignmentCleared,
       });
+      app.domainEventOutbox.push(this.createLifecycleDomainEventOutboxItem(
+        app.id, 'APPLICANT_DOCUMENT_RETURNED_TO_PREVIEW', userId, previousApplicationStatus, app.status, now,
+        { documentId, previousReviewStatus: previousReview.reviewStatus },
+      ));
       lease.assertActive();
       await app.save();
       return {
@@ -869,6 +976,10 @@ export class SellerApplicationService {
         app.documentCleanupOutbox.push({ cleanupId: randomUUID(), storageKey: document.storageKey, status: 'PENDING', attempts: 0, nextAttemptAt: new Date(), createdAt: new Date() });
       }
       await this.audit(app, 'DOCUMENT_REMOVED', userId, { documentId, previousApplicationStatus, previousReviewerId, applicationStatusChanged: previousApplicationStatus !== app.status });
+      app.domainEventOutbox.push(this.createLifecycleDomainEventOutboxItem(
+        app.id, 'DOCUMENT_REMOVED', userId, previousApplicationStatus, app.status, new Date(),
+        { documentId },
+      ));
       lease.assertActive();
       await app.save();
       return {
@@ -945,11 +1056,17 @@ export class SellerApplicationService {
         throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
       }
 
+      const previousStatus = app.status;
       if (purpose === 'CONTACT_VERIFICATION') {
         const aggregate = this.toDomain(app);
         aggregate.requestContactVerification(selectedChannel);
         app.status = aggregate.getStatus();
         app.statusChangedAt = new Date();
+        if (app.status !== previousStatus) {
+          app.domainEventOutbox.push(this.createLifecycleDomainEventOutboxItem(
+            app.id, 'CONTACT_VERIFICATION_REQUESTED', userId, previousStatus, app.status, app.statusChangedAt,
+          ));
+        }
       }
       try {
         lease.assertActive();
@@ -1093,7 +1210,7 @@ export class SellerApplicationService {
     const aggregate = this.toDomain(app);
     aggregate.verifyContact(proof.channel, proof.target);
     aggregate.submitForReview();
-    this.queueDomainEvents(app, aggregate);
+    this.queueDomainEvents(app, aggregate, userId);
     app.businessType = app.profile.businessType as SellerBusinessType;
     app.verifiedChannel = proof.channel;
     app.verifiedContact = proof.target;
@@ -1196,23 +1313,28 @@ export class SellerApplicationService {
               statusChangedAt: now,
             },
             $inc: { __v: 1 },
-            ...(cleanupItems.length ? { $push: { documentCleanupOutbox: { $each: cleanupItems } } } : {}),
+            $push: {
+              domainEventOutbox: this.createLifecycleDomainEventOutboxItem(
+                app.id, 'CANCELLED_BY_APPLICANT', userId, currentStatus,
+                'DRAFT_DELETION_QUEUED', now,
+              ),
+              ...(cleanupItems.length ? { documentCleanupOutbox: { $each: cleanupItems } } : {}),
+            },
           },
           { new: true },
         );
         if (!queued) throw new ConflictException('The draft changed while it was being deleted. Please retry.');
-        if (hasPendingCleanup) {
-          return { applicationId: app.id, status: 'DRAFT_DELETION_PENDING', deleted: false, documentCleanupPending: true };
-        }
-        await this.accessAuditModel.deleteMany({ applicationId: app.id });
-        const deleted = await this.model.deleteOne({
-          _id: app._id,
-          status: SellerApplicationStatus.DRAFT,
-          retentionCleanupQueued: true,
-          __v: queued.__v,
-        });
-        if (deleted.deletedCount !== 1) throw new ConflictException('Draft deletion is queued and will be completed by the cleanup worker.');
-        return { applicationId: app.id, status: 'DRAFT_DELETED', deleted: true, documentCleanupPending: false };
+        // Keep the minimal tombstone until both private-file cleanup and the
+        // cancellation event have completed. The existing bounded background
+        // finalizer performs the eventual deletion; never erase an unpublished
+        // outbox item in the request path.
+        return {
+          applicationId: app.id,
+          status: 'DRAFT_DELETION_PENDING',
+          deleted: false,
+          documentCleanupPending: hasPendingCleanup || cleanupItems.length > 0,
+          domainEventPending: true,
+        };
       }
 
       const cancellableStatuses = [
@@ -1295,6 +1417,10 @@ export class SellerApplicationService {
           $inc: { __v: 1 },
           $push: {
             audit: { action: 'CANCELLED_BY_APPLICANT', actorId: userId, details: { previousStatus: currentStatus, status: SellerApplicationStatus.CANCELLED_BY_APPLICANT, cancelledNotificationCount, applicantProfileCleared: true, verifiedContactCleared: true, documentReferencesCleared: true }, at: now },
+            domainEventOutbox: this.createLifecycleDomainEventOutboxItem(
+              app.id, 'CANCELLED_BY_APPLICANT', userId, currentStatus,
+              SellerApplicationStatus.CANCELLED_BY_APPLICANT, now,
+            ),
             ...(cleanupItems.length ? { documentCleanupOutbox: { $each: cleanupItems } } : {}),
           },
         },
@@ -1601,7 +1727,8 @@ export class SellerApplicationService {
 
       const now = new Date();
       const previousReviewerId = app.reviewOwnerId ?? null;
-      await this.audit(app, previousReviewerId && previousReviewerId !== reviewerId ? 'REVIEW_REASSIGNED' : 'REVIEW_ASSIGNED', actorId, { previousReviewerId, reviewerId });
+      const assignmentAction = previousReviewerId && previousReviewerId !== reviewerId ? 'REVIEW_REASSIGNED' : 'REVIEW_ASSIGNED';
+      await this.audit(app, assignmentAction, actorId, { previousReviewerId, reviewerId });
       lease.assertActive();
       const updated = await this.model.findOneAndUpdate(
         {
@@ -1629,6 +1756,10 @@ export class SellerApplicationService {
               details: { assignedBy: actorId, previousReviewerId, reviewerId, assignedReviewerId: reviewerId, status: SellerApplicationStatus.IN_REVIEW },
               at: now,
             },
+            domainEventOutbox: this.createLifecycleDomainEventOutboxItem(
+              String(app._id), assignmentAction, actorId, app.status, SellerApplicationStatus.IN_REVIEW, now,
+              { previousReviewerId, reviewerId },
+            ),
           },
         },
         { new: true },
@@ -1810,6 +1941,7 @@ export class SellerApplicationService {
     }
     const now = Date.now();
     const staleJobLockBefore = new Date(now - 2 * 60 * 1000);
+    const staleManualReplayLockBefore = new Date(now - 10 * 60 * 1000);
     const query = {
       $or: [
         { status: SellerApplicationStatus.PENDING_REVIEW, lastActivityAt: { $lte: new Date(now - pendingHours * 3600000) } },
@@ -1822,6 +1954,7 @@ export class SellerApplicationService {
       apps, total,
       failedNotificationApps, failedNotificationCounts,
       failedCleanupApps, failedCleanupCounts,
+      failedDomainEventApps, failedDomainEventCounts,
     ] = await Promise.all([
       this.model.find(query).select({ status: 1, lastActivityAt: 1, statusChangedAt: 1, submittedAt: 1, reviewOwnerId: 1, businessType: 1, profile: 1, createdAt: 1, updatedAt: 1 }).sort({ lastActivityAt: 1, statusChangedAt: 1 }).limit(safeLimit).lean(),
       this.model.countDocuments(query),
@@ -1829,6 +1962,8 @@ export class SellerApplicationService {
       this.model.aggregate([{ $match: { notificationOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', lockedAt: { $lte: staleJobLockBefore } }] } } } }, { $unwind: '$notificationOutbox' }, { $match: { $or: [{ 'notificationOutbox.status': 'FAILED' }, { 'notificationOutbox.status': 'PROCESSING', 'notificationOutbox.lockedAt': { $lte: staleJobLockBefore } }] } }, { $count: 'count' }]),
       this.model.find({ documentCleanupOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', lockedAt: { $lte: staleJobLockBefore } }] } } }).select({ documentCleanupOutbox: 1 }).limit(50).lean(),
       this.model.aggregate([{ $match: { documentCleanupOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', lockedAt: { $lte: staleJobLockBefore } }] } } } }, { $unwind: '$documentCleanupOutbox' }, { $match: { $or: [{ 'documentCleanupOutbox.status': 'FAILED' }, { 'documentCleanupOutbox.status': 'PROCESSING', 'documentCleanupOutbox.lockedAt': { $lte: staleJobLockBefore } }] } }, { $count: 'count' }]),
+      this.model.find({ domainEventOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', claimKind: { $ne: 'MANUAL_REPLAY' }, lockedAt: { $lte: staleJobLockBefore } }, { status: 'PROCESSING', claimKind: 'MANUAL_REPLAY', lockedAt: { $lte: staleManualReplayLockBefore } }, { status: 'PROCESSING', lockedAt: null }, { status: 'PROCESSING', lockedAt: { $exists: false } }] } } }).select({ domainEventOutbox: 1 }).limit(50).lean(),
+      this.model.aggregate([{ $match: { domainEventOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', claimKind: { $ne: 'MANUAL_REPLAY' }, lockedAt: { $lte: staleJobLockBefore } }, { status: 'PROCESSING', claimKind: 'MANUAL_REPLAY', lockedAt: { $lte: staleManualReplayLockBefore } }, { status: 'PROCESSING', lockedAt: null }, { status: 'PROCESSING', lockedAt: { $exists: false } }] } } } }, { $unwind: '$domainEventOutbox' }, { $match: { $or: [{ 'domainEventOutbox.status': 'FAILED' }, { 'domainEventOutbox.status': 'PROCESSING', 'domainEventOutbox.claimKind': { $ne: 'MANUAL_REPLAY' }, 'domainEventOutbox.lockedAt': { $lte: staleJobLockBefore } }, { 'domainEventOutbox.status': 'PROCESSING', 'domainEventOutbox.claimKind': 'MANUAL_REPLAY', 'domainEventOutbox.lockedAt': { $lte: staleManualReplayLockBefore } }, { 'domainEventOutbox.status': 'PROCESSING', 'domainEventOutbox.lockedAt': null }, { 'domainEventOutbox.status': 'PROCESSING', 'domainEventOutbox.lockedAt': { $exists: false } }] } }, { $count: 'count' }]),
     ]);
     if (apps.length) {
       await this.accessAuditModel.insertMany(apps.map((app: any) => ({
@@ -1850,13 +1985,25 @@ export class SellerApplicationService {
         jobId: job.cleanupId, attempts: job.attempts, nextAttemptAt: job.nextAttemptAt, lockedAt: job.lockedAt ?? null,
         lastError: job.lastError ? sanitizeDecisionReason(String(job.lastError)).slice(0, 500) : null,
       }))),
+      ...failedDomainEventApps.flatMap((app: any) => (app.domainEventOutbox ?? []).filter((job: any) => job.status === 'FAILED' || (job.status === 'PROCESSING' && (!job.lockedAt || (job.claimKind === 'MANUAL_REPLAY' ? job.lockedAt <= staleManualReplayLockBefore : job.lockedAt <= staleJobLockBefore)))).map((job: any) => ({
+        applicationId: String(app._id), jobType: 'DOMAIN_EVENT', eventType: job.eventName, status: job.status,
+        jobId: job.eventId, attempts: job.attempts, nextAttemptAt: job.nextAttemptAt, lockedAt: job.lockedAt ?? null,
+        replayCount: job.replayCount ?? 0, lastReplayAt: job.lastReplayAt ?? null, lastReplayBy: job.lastReplayBy ?? null,
+        lastError: ['PUBLISH_FAILED', 'UNSUPPORTED_DOMAIN_EVENT', 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION'].includes(String(job.lastError))
+          ? job.lastError : (job.lastError ? 'PUBLISH_FAILED' : null),
+        attemptHistory: (job.attemptHistory ?? []).slice(-20).map((entry: any) => ({
+          attempt: entry.attempt, kind: entry.kind, actorId: entry.actorId ?? null, outcome: entry.outcome,
+          errorCode: ['PUBLISH_FAILED', 'UNSUPPORTED_DOMAIN_EVENT', 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION', 'LEASE_EXPIRED_RECOVERED', 'MANUAL_REPLAY_LEASE_EXPIRED'].includes(String(entry.errorCode)) ? entry.errorCode : (entry.errorCode ? 'PUBLISH_FAILED' : null), at: entry.at,
+        })),
+      }))),
     ];
     return {
       thresholds: { pendingReviewHours: pendingHours, inReviewHours, changesRequestedHours },
       deliveryFailures: {
         notificationJobs: failedNotificationCounts[0]?.count ?? 0,
         documentCleanupJobs: failedCleanupCounts[0]?.count ?? 0,
-        itemsTruncated: (failedNotificationCounts[0]?.count ?? 0) + (failedCleanupCounts[0]?.count ?? 0) > Math.min(100, failedJobs.length),
+        domainEventJobs: failedDomainEventCounts[0]?.count ?? 0,
+        itemsTruncated: (failedNotificationCounts[0]?.count ?? 0) + (failedCleanupCounts[0]?.count ?? 0) + (failedDomainEventCounts[0]?.count ?? 0) > Math.min(100, failedJobs.length),
         items: failedJobs.slice(0, 100),
       },
       total,
@@ -1913,7 +2060,18 @@ export class SellerApplicationService {
           deliveredChannel: event.deliveredChannel ?? null,
           deliveredAt: event.deliveredAt ?? null, lastError: event.lastError ? sanitizeDecisionReason(String(event.lastError)).slice(0, 500) : null,
         })),
-        domainEvents: (app.domainEventOutbox ?? []).map((event: any) => ({ eventId: event.eventId, eventName: event.eventName, status: event.status, attempts: event.attempts, createdAt: event.createdAt, publishedAt: event.publishedAt ?? null, lastError: event.lastError ?? null })),
+        domainEvents: (app.domainEventOutbox ?? []).map((event: any) => ({
+          eventId: event.eventId, eventName: event.eventName, status: event.status,
+          attempts: event.attempts, replayCount: event.replayCount ?? 0,
+          lastReplayAt: event.lastReplayAt ?? null, createdAt: event.createdAt,
+          publishedAt: event.publishedAt ?? null, lastReplayBy: event.lastReplayBy ?? null,
+          lastError: ['PUBLISH_FAILED', 'UNSUPPORTED_DOMAIN_EVENT', 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION'].includes(String(event.lastError))
+            ? event.lastError : (event.lastError ? 'PUBLISH_FAILED' : null),
+          attemptHistory: (event.attemptHistory ?? []).slice(-50).map((entry: any) => ({
+            attempt: entry.attempt, kind: entry.kind, actorId: entry.actorId ?? null, outcome: entry.outcome,
+            errorCode: entry.errorCode ?? null, at: entry.at,
+          })),
+        })),
         documentCleanup: (app.documentCleanupOutbox ?? []).map((item: any) => ({
           cleanupId: item.cleanupId, status: item.status, attempts: item.attempts,
           createdAt: item.createdAt, deliveredAt: item.deliveredAt ?? null,
@@ -1940,7 +2098,7 @@ export class SellerApplicationService {
       const reason = sanitizeDecisionReason(dto.reason?.trim() || 'Additional information required.');
       const aggregate = this.toDomain(app);
       aggregate.requestChanges(actorId, actorType, reason);
-      const domainEvents = this.createDomainEventOutboxItems(aggregate);
+      const domainEvents = this.createDomainEventOutboxItems(aggregate, app.status, actorId);
       aggregate.clearEvents();
       await this.audit(app, 'CHANGES_REQUESTED', actorId, { reason });
 
@@ -2012,7 +2170,7 @@ export class SellerApplicationService {
       if (notApproved.length || unapprovedDocumentIds.length) throw new ConflictException({ message: 'Every required document must be present and every uploaded document must be approved before application approval.', missingRequiredKinds: notApproved, unapprovedDocumentIds });
       const aggregate = this.toDomain(app);
       aggregate.approve(actorId, actorType, activationExpiry, reason);
-      const domainEvents = this.createDomainEventOutboxItems(aggregate);
+      const domainEvents = this.createDomainEventOutboxItems(aggregate, app.status, actorId);
       aggregate.clearEvents();
       await this.audit(app, 'APPROVED_ACTIVATION_PENDING', actorId, { expiresAt: activationExpiry, reason });
 
@@ -2085,7 +2243,7 @@ export class SellerApplicationService {
       const reason = sanitizeDecisionReason(dto.reason?.trim() || 'Application rejected.');
       const aggregate = this.toDomain(app);
       aggregate.reject(actorId, actorType, reason);
-      const domainEvents = this.createDomainEventOutboxItems(aggregate);
+      const domainEvents = this.createDomainEventOutboxItems(aggregate, app.status, actorId);
       aggregate.clearEvents();
       await this.audit(app, 'REJECTED', actorId, { reason, applicantProfileCleared: true, documentReferencesCleared: true });
 
@@ -2235,7 +2393,7 @@ export class SellerApplicationService {
       if (currentUser?.getRole().getValue() === UserRole.SELLER) {
         const recoveredAggregate = this.toDomain(app);
         recoveredAggregate.completeActivation();
-        const domainEvents = this.createDomainEventOutboxItems(recoveredAggregate);
+        const domainEvents = this.createDomainEventOutboxItems(recoveredAggregate, app.status, userId);
         recoveredAggregate.clearEvents();
         await this.audit(app, 'ACTIVATION_RECOVERED', userId, { recoveredFromPersistedSellerRole: true });
         const recoveredAt = new Date();
@@ -2276,7 +2434,7 @@ export class SellerApplicationService {
           if (!app.activationExpiresAt || app.activationExpiresAt.getTime() <= now.getTime()) {
             const expiredAggregate = this.toDomain(app);
             expiredAggregate.expire();
-            const domainEvents = this.createDomainEventOutboxItems(expiredAggregate);
+            const domainEvents = this.createDomainEventOutboxItems(expiredAggregate, app.status, userId);
             expiredAggregate.clearEvents();
             await this.audit(app, 'ACTIVATION_EXPIRED', userId, { recoveredStaleActivation: true });
             await this.model.updateOne(
@@ -2306,7 +2464,7 @@ export class SellerApplicationService {
           } else {
             const retryAggregate = this.toDomain(app);
             retryAggregate.retryActivation();
-            const domainEvents = this.createDomainEventOutboxItems(retryAggregate);
+            const domainEvents = this.createDomainEventOutboxItems(retryAggregate, app.status, userId);
             retryAggregate.clearEvents();
             await this.audit(app, 'ACTIVATION_RECOVERABLE_RETRY', userId, { reason: 'No active processing lock and account is not yet a seller.' });
             await this.model.updateOne(
@@ -2344,7 +2502,7 @@ export class SellerApplicationService {
       const now = new Date();
       const expiredAggregate = this.toDomain(app);
       expiredAggregate.expire();
-      const domainEvents = this.createDomainEventOutboxItems(expiredAggregate);
+      const domainEvents = this.createDomainEventOutboxItems(expiredAggregate, app.status, userId);
       expiredAggregate.clearEvents();
       await this.audit(app, 'ACTIVATION_EXPIRED', userId, { activationWindowExpired: true });
       await this.model.updateOne(
@@ -2402,7 +2560,7 @@ export class SellerApplicationService {
         if (latest && (!latest.activationExpiresAt || latest.activationExpiresAt.getTime() <= Date.now())) {
           const aggregate = this.toDomain(latest);
           aggregate.expire();
-          this.queueDomainEvents(latest, aggregate);
+          this.queueDomainEvents(latest, aggregate, userId);
           latest.status = aggregate.getStatus();
           latest.statusChangedAt = new Date();
           await this.audit(latest, 'ACTIVATION_EXPIRED', userId);
@@ -2437,7 +2595,7 @@ export class SellerApplicationService {
         if (latest?.activationExpiresAt && latest.activationExpiresAt.getTime() <= Date.now()) {
           const expiredAggregate = this.toDomain(latest);
           expiredAggregate.expire();
-          this.queueDomainEvents(latest, expiredAggregate);
+          this.queueDomainEvents(latest, expiredAggregate, userId);
           latest.status = expiredAggregate.getStatus();
           latest.statusChangedAt = new Date();
           await this.audit(latest, 'ACTIVATION_EXPIRED', userId);
@@ -2474,7 +2632,7 @@ export class SellerApplicationService {
       const proof = await this.consumeOtp(userId, app.id, dto.requestId, dto.code, 'SELLER_ACTIVATION');
       const operationId = randomUUID();
       const activationAggregate = this.toDomain(current); activationAggregate.startActivation();
-      this.queueDomainEvents(current, activationAggregate);
+      this.queueDomainEvents(current, activationAggregate, userId);
       current.status = activationAggregate.getStatus();
       current.statusChangedAt = new Date();
       await this.audit(current, 'ACTIVATION_STARTED', userId, { operationId, channel: proof.channel });
@@ -2495,7 +2653,7 @@ export class SellerApplicationService {
         ver: await this.redis.get('auth:token-version:' + userId).then(v => Number(v || 0)),
       });
       const completedAggregate = this.toDomain(current); completedAggregate.completeActivation();
-      this.queueDomainEvents(current, completedAggregate);
+      this.queueDomainEvents(current, completedAggregate, userId);
       current.status = completedAggregate.getStatus();
       current.statusChangedAt = new Date();
       current.activatedAt = completedAggregate.toPrimitives().activatedAt;
@@ -2513,17 +2671,18 @@ export class SellerApplicationService {
           actorId: userId,
           method: 'INTERNAL',
           route: 'lifecycle/activation-retryable-failure',
+          evidenceType: 'PRE_COMMIT_INTENT',
           outcome: 'ATTEMPTED',
           statusCode: 102,
           durationMs: 0,
-          correlationId: randomUUID(),
+          correlationId: currentSellerApplicationCorrelationId() ?? randomUUID(),
         });
         const retryApplication = await this.model.findOne({ _id: app.id, status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS });
         if (retryApplication) {
           try {
             const retryAggregate = this.toDomain(retryApplication);
             retryAggregate.retryActivation();
-            const domainEvents = this.createDomainEventOutboxItems(retryAggregate);
+            const domainEvents = this.createDomainEventOutboxItems(retryAggregate, retryApplication.status, userId);
             retryAggregate.clearEvents();
             await this.model.updateOne(
               { _id: app.id, status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS, activationExpiresAt: { $gt: new Date() } },
@@ -2588,8 +2747,10 @@ export class SellerApplicationService {
 
       const aggregate = this.toDomain(current);
       aggregate.declineActivation();
-      const domainEvents = this.createDomainEventOutboxItems(aggregate);
-      aggregate.clearEvents();
+      const domainEvents = this.createDomainEventOutboxItems(aggregate, current.status, userId);
+      // This aggregate is request-scoped and is discarded after the outbox
+      // payload is copied. Clearing its in-memory event buffer is unnecessary;
+      // the durable outbox is the source of truth from this point onward.
 
       // Keep the independently signed lifecycle evidence as a prerequisite.
       // Its embedded audit entry and the state + Domain Event Outbox are then
@@ -2656,7 +2817,7 @@ export class SellerApplicationService {
     for (const application of expiredApplications) {
       const expiredAggregate = this.toDomain(application);
       expiredAggregate.expire();
-      const domainEvents = this.createDomainEventOutboxItems(expiredAggregate);
+      const domainEvents = this.createDomainEventOutboxItems(expiredAggregate, application.status, 'system');
       expiredAggregate.clearEvents();
       await this.audit(application, 'ACTIVATION_EXPIRED', 'system', { source: 'activation_expiry_cron' });
       await this.model.updateOne(
@@ -2725,7 +2886,12 @@ export class SellerApplicationService {
           {
             $set: { profile: {}, documentRefs: [], verifiedChannel: null, verifiedContact: null, audit: [], retentionCleanupQueued: true },
             $inc: { __v: 1 },
-            ...(cleanupItems.length ? { $push: { documentCleanupOutbox: { $each: cleanupItems } } } : {}),
+            $push: {
+              domainEventOutbox: this.createLifecycleDomainEventOutboxItem(
+                app.id, 'APPLICATION_RETENTION_EXPIRED', 'system', currentStatus, 'DRAFT_RETENTION_QUEUED', nowForRecord,
+              ),
+              ...(cleanupItems.length ? { documentCleanupOutbox: { $each: cleanupItems } } : {}),
+            },
           },
         );
         // Even when no files exist, the shared finalizer removes the draft
@@ -2747,6 +2913,10 @@ export class SellerApplicationService {
           $inc: { __v: 1 },
           $push: {
             audit: { action: 'APPLICATION_RETENTION_EXPIRED', actorId: 'system', details: { previousStatus: currentStatus, status: SellerApplicationStatus.EXPIRED, reason: '30 days without meaningful activity' }, at: nowForRecord },
+            domainEventOutbox: this.createLifecycleDomainEventOutboxItem(
+              app.id, 'APPLICATION_RETENTION_EXPIRED', 'system', currentStatus,
+              SellerApplicationStatus.EXPIRED, nowForRecord,
+            ),
             notificationOutbox: {
               eventId: randomUUID(),
               type: 'EXPIRED',
@@ -2805,7 +2975,7 @@ export class SellerApplicationService {
       if (isSeller) recoveryAggregate.completeActivation();
       else if (isExpired) recoveryAggregate.expire();
       else recoveryAggregate.retryActivation();
-      const domainEvents = this.createDomainEventOutboxItems(recoveryAggregate);
+      const domainEvents = this.createDomainEventOutboxItems(recoveryAggregate, application.status, 'system');
       recoveryAggregate.clearEvents();
       await this.audit(application, recoveryAction, 'system', { recoveredStaleActivation: true, nextStatus });
 
@@ -2913,8 +3083,8 @@ export class SellerApplicationService {
         try {
           await app.save();
         } catch (error) {
-          // A concurrent outbox update increments __v; the next scheduled
-          // scan safely retries these still-quarantined documents.
+          // A concurrent aggregate mutation wins the optimistic version check;
+          // the next scheduled scan safely retries quarantined documents.
           if ((error as any)?.name !== 'VersionError') throw error;
         }
       }
@@ -2922,6 +3092,11 @@ export class SellerApplicationService {
   }
 
   /**
+   * Outbox claim/ack/retry writes are operational metadata, not aggregate
+   * mutations. They use per-item CAS/fencing and deliberately do not advance
+   * Mongoose __v, so a concurrent aggregate save cannot fail solely because
+   * a background dispatcher updated delivery metadata.
+   *
    * Delete encrypted files detached by cancellation, rejection or retention.
    * Storage deletion is idempotent, and failed attempts remain durable for retry.
    */
@@ -2967,7 +3142,6 @@ export class SellerApplicationService {
             'documentCleanupOutbox.$.status': 'PROCESSING',
             'documentCleanupOutbox.$.lockedAt': now,
           },
-          $inc: { __v: 1 },
         },
         { new: true },
       );
@@ -2989,7 +3163,6 @@ export class SellerApplicationService {
               'documentCleanupOutbox.$.lockedAt': null,
               'documentCleanupOutbox.$.lastError': null,
             },
-            $inc: { __v: 1 },
           },
         );
       } catch {
@@ -3006,7 +3179,6 @@ export class SellerApplicationService {
               'documentCleanupOutbox.$.lockedAt': null,
               'documentCleanupOutbox.$.lastError': 'DOCUMENT_DELETE_FAILED',
             },
-            $inc: { __v: 1 },
           },
         );
       }
@@ -3017,7 +3189,7 @@ export class SellerApplicationService {
     const readyForRetentionDeletion = await this.model.find({
       retentionCleanupQueued: true,
       documentCleanupOutbox: { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } },
-      domainEventOutbox: { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } },
+      domainEventOutbox: { $not: { $elemMatch: { status: { $ne: 'PUBLISHED' } } } },
       $or: [
         { status: SellerApplicationStatus.DRAFT },
         { status: { $ne: SellerApplicationStatus.COMPLETED }, notificationOutbox: { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },
@@ -3033,6 +3205,7 @@ export class SellerApplicationService {
         actorId: 'system',
         method: 'INTERNAL',
         route: 'lifecycle/application-retention-deleted',
+        evidenceType: 'PRE_COMMIT_INTENT',
         outcome: 'ATTEMPTED',
         statusCode: 102,
         durationMs: 0,
@@ -3043,7 +3216,7 @@ export class SellerApplicationService {
         _id: candidate._id,
         retentionCleanupQueued: true,
         documentCleanupOutbox: { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } },
-        domainEventOutbox: { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } },
+        domainEventOutbox: { $not: { $elemMatch: { status: { $ne: 'PUBLISHED' } } } },
         $or: [
           { status: SellerApplicationStatus.DRAFT },
           { status: { $ne: SellerApplicationStatus.COMPLETED }, notificationOutbox: { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },
@@ -3059,6 +3232,98 @@ export class SellerApplicationService {
   }
 
   /**
+   * A controlled, one-shot replay of a terminal event. MongoDB owns the claim;
+   * the FAILED -> PROCESSING compare-and-set prevents concurrent operators or
+   * automatic workers from replaying the same event at the same time.
+   */
+  async replayDomainEvent(actorId: string, applicationId: string, eventId: string) {
+    await this.assertReviewer(actorId);
+    if (!isValidObjectId(applicationId) || typeof eventId !== 'string' || eventId.length < 8 || eventId.length > 128) {
+      throw new BadRequestException('Invalid application or event identifier.');
+    }
+    const lockToken = randomUUID();
+    const now = new Date();
+    const claimed = await this.model.findOneAndUpdate(
+      { _id: applicationId, domainEventOutbox: { $elemMatch: { eventId, status: 'FAILED' } } },
+      { $set: {
+        'domainEventOutbox.$.status': 'PROCESSING',
+        'domainEventOutbox.$.lockedAt': now,
+        'domainEventOutbox.$.lockToken': lockToken,
+        'domainEventOutbox.$.claimKind': 'MANUAL_REPLAY',
+        'domainEventOutbox.$.lastReplayAt': now,
+        'domainEventOutbox.$.lastReplayBy': actorId,
+      }, $inc: {
+        'domainEventOutbox.$.attempts': 1,
+        'domainEventOutbox.$.replayCount': 1,
+        __v: 1,
+      } },
+      { new: true },
+    );
+    if (!claimed) throw new ConflictException('Domain event is not FAILED or another replay is already in progress.');
+    const event = (claimed.domainEventOutbox ?? []).find((item: any) => item.eventId === eventId) as SellerApplicationDomainEventOutboxItem | undefined;
+    if (!event) throw new ConflictException('Domain event changed before replay could start.');
+    const attempt = Number(event.attempts) || 1;
+    const historyBase = { attempt, kind: 'MANUAL_REPLAY' as const, actorId, at: now };
+    try {
+      const allowedEventNames = new Set([
+        'SellerApplicationCreatedEvent', 'SellerApplicationSubmittedEvent',
+        'SellerApplicationDecisionRecordedEvent', 'SellerApplicationActivationEvent',
+        'SellerApplicationLifecycleEvent',
+      ]);
+      if (!allowedEventNames.has(event.eventName)) throw new Error('UNSUPPORTED_DOMAIN_EVENT');
+      const schemaVersion = event.schemaVersion ?? 1;
+      if (schemaVersion !== 1) throw new Error('UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION');
+      const payload = allowlistedDomainEventPayload(event.eventName, event.payload);
+      await this.eventEmitter.emitAsync(event.eventName, {
+        ...payload, eventId: event.eventId, eventName: event.eventName,
+        schemaVersion, correlationId: event.correlationId ?? null,
+      });
+      const history: SellerApplicationDomainEventAttempt = { ...historyBase, outcome: 'PUBLISHED' };
+      const acknowledged = await this.model.updateOne(
+        { _id: claimed._id, domainEventOutbox: { $elemMatch: { eventId, status: 'PROCESSING', lockToken } } },
+        {
+          $set: {
+            'domainEventOutbox.$.status': 'PUBLISHED',
+            'domainEventOutbox.$.publishedAt': new Date(),
+            'domainEventOutbox.$.lockedAt': null,
+            'domainEventOutbox.$.lockToken': null,
+            'domainEventOutbox.$.claimKind': null,
+            'domainEventOutbox.$.lastError': null,
+            'domainEventOutbox.$.attemptHistory': [
+              ...(event.attemptHistory ?? []),
+              history,
+            ].slice(-50),
+          },
+        },
+      );
+      if (!acknowledged.matchedCount) throw new ServiceUnavailableException('Replay was emitted but its acknowledgement could not be committed; lease recovery will reconcile it.');
+      return { applicationId, eventId, status: 'PUBLISHED', replayCount: event.replayCount ?? 1, attempt };
+    } catch (error) {
+      const errorCode = error instanceof Error && ['UNSUPPORTED_DOMAIN_EVENT', 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION'].includes(error.message)
+        ? error.message : 'PUBLISH_FAILED';
+      const history: SellerApplicationDomainEventAttempt = { ...historyBase, outcome: 'FAILED', errorCode };
+      const recorded = await this.model.updateOne(
+        { _id: claimed._id, domainEventOutbox: { $elemMatch: { eventId, status: 'PROCESSING', lockToken } } },
+        {
+          $set: {
+            'domainEventOutbox.$.status': 'FAILED',
+            'domainEventOutbox.$.lockedAt': null,
+            'domainEventOutbox.$.lockToken': null,
+            'domainEventOutbox.$.claimKind': null,
+            'domainEventOutbox.$.lastError': errorCode,
+            'domainEventOutbox.$.attemptHistory': [
+              ...(event.attemptHistory ?? []),
+              history,
+            ].slice(-50),
+          },
+        },
+      );
+      if (!recorded.matchedCount) throw new ServiceUnavailableException('Replay failure could not be durably recorded; the processing lease will be recovered.');
+      throw new ServiceUnavailableException('Domain event replay failed and was recorded for operational review.');
+    }
+  }
+
+  /**
    * Durable at-least-once domain-event publication. Event IDs are stable
    * idempotency keys: a crash after emission but before acknowledgement may
    * cause redelivery, but cannot silently lose a committed domain event.
@@ -3068,31 +3333,70 @@ export class SellerApplicationService {
     const allowedEventNames = new Set([
       'SellerApplicationCreatedEvent', 'SellerApplicationSubmittedEvent',
       'SellerApplicationDecisionRecordedEvent', 'SellerApplicationActivationEvent',
+      'SellerApplicationLifecycleEvent',
     ]);
     for (let processed = 0; processed < 50; processed += 1) {
       const now = new Date();
       const staleLockBefore = new Date(now.getTime() - 2 * 60 * 1000);
+      const staleManualReplayBefore = new Date(now.getTime() - 10 * 60 * 1000);
       const application = await this.model.findOne({
         domainEventOutbox: { $elemMatch: { $or: [
-          { status: { $in: ['PENDING', 'FAILED'] }, nextAttemptAt: { $lte: now } },
-          { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
+          // FAILED is terminal after the retry budget is exhausted. It must
+          // never silently re-enter the automatic delivery queue.
+          { status: 'PENDING', nextAttemptAt: { $lte: now } },
+          { status: 'PROCESSING', claimKind: { $ne: 'MANUAL_REPLAY' }, lockedAt: { $lte: staleLockBefore } },
+          { status: 'PROCESSING', claimKind: 'MANUAL_REPLAY', lockedAt: { $lte: staleManualReplayBefore } },
+          { status: 'PROCESSING', lockedAt: null },
+          { status: 'PROCESSING', lockedAt: { $exists: false } },
         ] } },
       }).sort({ createdAt: 1 });
       if (!application) return;
       const candidate = (application.domainEventOutbox ?? []).find((item: any) =>
-        ((item.status === 'PENDING' || item.status === 'FAILED') && item.nextAttemptAt <= now) ||
-        (item.status === 'PROCESSING' && !!item.lockedAt && item.lockedAt <= staleLockBefore),
+        (item.status === 'PENDING' && item.nextAttemptAt <= now) ||
+        (item.status === 'PROCESSING' && (!item.lockedAt || (item.claimKind === 'MANUAL_REPLAY' ? item.lockedAt <= staleManualReplayBefore : item.lockedAt <= staleLockBefore))),
       ) as SellerApplicationDomainEventOutboxItem | undefined;
       if (!candidate) continue;
+      // Every claim gets a fresh fencing token. If a worker stalls beyond its
+      // lease and another worker reclaims the event, the stale worker cannot
+      // acknowledge or reschedule the newer worker's claim.
+      const lockToken = randomUUID();
+      const claimMutation: any = {
+        $set: {
+          'domainEventOutbox.$.status': 'PROCESSING',
+          'domainEventOutbox.$.lockedAt': now,
+          'domainEventOutbox.$.lockToken': lockToken,
+          'domainEventOutbox.$.claimKind': 'AUTOMATIC',
+        },
+      };
+      // Keep the exact history we submit in the CAS locally. Mongoose may
+      // hydrate the returned document from its pre-update array snapshot when
+      // updating a Mixed array through the positional operator; the database
+      // write itself is authoritative, not that potentially stale projection.
+      let claimedAttemptHistory = [...(candidate.attemptHistory ?? [])];
+      if (candidate.status === 'PROCESSING') {
+        const recoveryAttempt: SellerApplicationDomainEventAttempt = {
+          attempt: (Number(candidate.attempts) || 0) + 1,
+          kind: candidate.claimKind === 'MANUAL_REPLAY' ? 'MANUAL_REPLAY' : 'AUTOMATIC',
+          actorId: candidate.claimKind === 'MANUAL_REPLAY' ? candidate.lastReplayBy ?? null : null,
+          outcome: 'FAILED',
+          errorCode: candidate.claimKind === 'MANUAL_REPLAY' ? 'MANUAL_REPLAY_LEASE_EXPIRED' : 'LEASE_EXPIRED_RECOVERED',
+          at: now,
+        };
+        claimedAttemptHistory = [...claimedAttemptHistory, recoveryAttempt].slice(-50);
+        claimMutation.$set['domainEventOutbox.$.attemptHistory'] = claimedAttemptHistory;
+      }
       const claimed = await this.model.findOneAndUpdate(
         { _id: application._id, domainEventOutbox: { $elemMatch: {
           eventId: candidate.eventId,
           $or: [
-            { status: { $in: ['PENDING', 'FAILED'] }, nextAttemptAt: { $lte: now } },
-            { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
+            { status: 'PENDING', nextAttemptAt: { $lte: now } },
+            { status: 'PROCESSING', claimKind: { $ne: 'MANUAL_REPLAY' }, lockedAt: { $lte: staleLockBefore } },
+            { status: 'PROCESSING', claimKind: 'MANUAL_REPLAY', lockedAt: { $lte: staleManualReplayBefore } },
+            { status: 'PROCESSING', lockedAt: null },
+            { status: 'PROCESSING', lockedAt: { $exists: false } },
           ],
         } } },
-        { $set: { 'domainEventOutbox.$.status': 'PROCESSING', 'domainEventOutbox.$.lockedAt': now }, $inc: { __v: 1 } },
+        claimMutation,
         { new: true },
       );
       if (!claimed) continue;
@@ -3100,29 +3404,64 @@ export class SellerApplicationService {
       if (!event) continue;
       try {
         if (!allowedEventNames.has(event.eventName)) throw new Error('UNSUPPORTED_DOMAIN_EVENT');
-        await this.eventEmitter.emitAsync(event.eventName, { ...event.payload, eventId: event.eventId });
+        // Legacy rows without a version are v1; explicit unknown versions fail closed.
+        const schemaVersion = event.schemaVersion ?? 1;
+        if (schemaVersion !== 1) throw new Error('UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION');
+        const payload = allowlistedDomainEventPayload(event.eventName, event.payload);
+        await this.eventEmitter.emitAsync(event.eventName, { ...payload, eventId: event.eventId, eventName: event.eventName, schemaVersion, correlationId: event.correlationId ?? null });
         const published = await this.model.updateOne(
-          { _id: claimed._id, domainEventOutbox: { $elemMatch: { eventId: event.eventId, status: 'PROCESSING' } } },
-          { $set: {
-            'domainEventOutbox.$.status': 'PUBLISHED',
-            'domainEventOutbox.$.publishedAt': new Date(),
-            'domainEventOutbox.$.lockedAt': null,
-            'domainEventOutbox.$.lastError': null,
-          }, $inc: { __v: 1 } },
+          { _id: claimed._id, domainEventOutbox: { $elemMatch: { eventId: event.eventId, status: 'PROCESSING', lockToken } } },
+          {
+            $set: {
+              'domainEventOutbox.$.status': 'PUBLISHED',
+              'domainEventOutbox.$.publishedAt': new Date(),
+              'domainEventOutbox.$.lockedAt': null,
+              'domainEventOutbox.$.lockToken': null,
+              'domainEventOutbox.$.claimKind': null,
+              'domainEventOutbox.$.lastError': null,
+              'domainEventOutbox.$.attemptHistory': [
+                ...claimedAttemptHistory,
+                {
+                  attempt: (Number(event.attempts) || 0) + 1,
+                  kind: 'AUTOMATIC',
+                  outcome: 'PUBLISHED',
+                  at: new Date(),
+                },
+              ].slice(-50),
+            },
+          },
         );
         if (!published.matchedCount) throw new Error('DOMAIN_EVENT_STATE_CHANGED_AFTER_PUBLISH');
       } catch (error) {
-        const attempts = event.attempts + 1;
+        const attempts = (Number.isFinite(event.attempts) ? event.attempts : 0) + 1;
         const retryDelayMs = Math.min(60 * 60 * 1000, 15_000 * (2 ** Math.min(attempts, 8)));
         await this.model.updateOne(
-          { _id: claimed._id, domainEventOutbox: { $elemMatch: { eventId: event.eventId, status: 'PROCESSING' } } },
+          { _id: claimed._id, domainEventOutbox: { $elemMatch: { eventId: event.eventId, status: 'PROCESSING', lockToken } } },
           { $set: {
             'domainEventOutbox.$.status': attempts >= 12 ? 'FAILED' : 'PENDING',
             'domainEventOutbox.$.attempts': attempts,
             'domainEventOutbox.$.nextAttemptAt': new Date(Date.now() + retryDelayMs),
             'domainEventOutbox.$.lockedAt': null,
-            'domainEventOutbox.$.lastError': error instanceof Error && error.message === 'UNSUPPORTED_DOMAIN_EVENT' ? 'UNSUPPORTED_DOMAIN_EVENT' : 'PUBLISH_FAILED',
-          }, $inc: { __v: 1 } },
+            'domainEventOutbox.$.lockToken': null,
+            'domainEventOutbox.$.claimKind': null,
+            'domainEventOutbox.$.lastError': error instanceof Error && error.message === 'UNSUPPORTED_DOMAIN_EVENT'
+              ? 'UNSUPPORTED_DOMAIN_EVENT'
+              : error instanceof Error && error.message === 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION'
+                ? 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION'
+                : 'PUBLISH_FAILED',
+            'domainEventOutbox.$.attemptHistory': [
+              ...claimedAttemptHistory,
+              {
+                attempt: attempts,
+                kind: 'AUTOMATIC',
+                outcome: 'FAILED',
+                errorCode: error instanceof Error && ['UNSUPPORTED_DOMAIN_EVENT', 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION'].includes(error.message)
+                  ? error.message : 'PUBLISH_FAILED',
+                at: new Date(),
+              },
+            ].slice(-50),
+          },
+        },
         );
       }
     }
@@ -3176,7 +3515,6 @@ export class SellerApplicationService {
             'notificationOutbox.$.status': 'PROCESSING',
             'notificationOutbox.$.lockedAt': now,
           },
-          $inc: { __v: 1 },
         },
         { new: true },
       );
@@ -3266,7 +3604,6 @@ export class SellerApplicationService {
                 retentionCleanupQueued: true,
               },
               ...(cleanupItems.length ? { $push: { documentCleanupOutbox: { $each: cleanupItems } } } : {}),
-              $inc: { __v: 1 },
             },
           );
           if (!finalized.matchedCount) throw new Error('Expired application changed before secure cleanup was queued.');
@@ -3281,7 +3618,6 @@ export class SellerApplicationService {
                 'notificationOutbox.$.lockedAt': null,
                 'notificationOutbox.$.lastError': null,
               },
-              $inc: { __v: 1 },
             },
           );
           if (!delivered.matchedCount) throw new Error('Notification outbox event changed before delivery could be recorded.');
@@ -3302,7 +3638,6 @@ export class SellerApplicationService {
               'notificationOutbox.$.lockedAt': null,
               'notificationOutbox.$.lastError': 'DELIVERY_FAILED',
             },
-            $inc: { __v: 1 },
           },
         );
       }

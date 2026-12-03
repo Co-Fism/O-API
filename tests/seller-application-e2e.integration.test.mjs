@@ -27,6 +27,7 @@ let baseUrl;
 let userModel;
 let mongoConnection;
 let applicationModel;
+let sellerApplicationService;
 let auditModel;
 let lifecycleAuditService;
 let redis;
@@ -56,6 +57,8 @@ let RedisCapacityLimiterClass;
 let UploadAdmissionGuardClass;
 let globalUploadAdmissionGuard;
 let globalCapacityLimiter;
+let DomainEventInboxModuleClass;
+let MongoDomainEventInboxServiceClass;
 let capturedOtpCodes = [];
 let notificationProvider;
 let wrappedSendEmail;
@@ -122,6 +125,10 @@ async function startMongoProxy(targetUri) {
   const proxyUri = new URL(targetUri);
   proxyUri.hostname = '127.0.0.1';
   proxyUri.port = String(address.port);
+  // Keep the test driver pinned to the fault-injection proxy instead of
+  // following the replica-set member address advertised by MongoDB.
+  proxyUri.searchParams.delete('replicaSet');
+  proxyUri.searchParams.set('directConnection', 'true');
   return proxyUri.toString();
 }
 
@@ -218,6 +225,20 @@ async function waitForMongoRecovery(timeoutMs = 15000) {
     }
   }
   throw lastError ?? new Error('MongoDB did not recover through the E2E proxy.');
+}
+
+async function waitForRedisRecovery(client, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError;
+  while (Date.now() < deadline) {
+    try {
+      if (await client.ping() === 'PONG') return;
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw lastError ?? new Error('Redis did not recover through the E2E proxy.');
 }
 
 async function startSmtpStub() {
@@ -439,7 +460,7 @@ async function setup() {
   process.env.CLAMAV_HOST = '127.0.0.1';
   process.env.CLAMAV_PORT = String(clamavPort);
 
-  const [{ AppModule }, { RedisModule }, { UserModule }, { ProductModule }, { ReviewModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }] = await Promise.all([
+  const [{ AppModule }, { RedisModule }, { UserModule }, { ProductModule }, { ReviewModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationService }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }, { DomainEventInboxModule }, { MongoDomainEventInboxService }] = await Promise.all([
     import('../dist/app.module.js'),
     import('../dist/Shared/Redis/Redis.module.js'),
     import('../dist/Modules/User/User.module.js'),
@@ -447,6 +468,7 @@ async function setup() {
     import('../dist/Modules/Reviews/Review.module.js'),
     import('../dist/Modules/User/Infrastructure/Schemas/User.schema.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplication.schema.js'),
+    import('../dist/Modules/User/SellerApplication/Application/Services/SellerApplication.service.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplicationLifecycleAudit.schema.js'),
     import('../dist/Modules/Notification/Application/Services/Notification.service.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleAudit.service.js'),
@@ -455,9 +477,13 @@ async function setup() {
     import('../dist/Shared/Filters/SentryException.filter.js'),
     import('../dist/Shared/Filters/DomainException.filter.js'),
     import('../dist/Shared/Monitoring/StructuredLog.service.js'),
+    import('../dist/Shared/Events/DomainEventInbox.module.js'),
+    import('../dist/Shared/Events/MongoDomainEventInbox.service.js'),
   ]);
   RedisCapacityLimiterClass = RedisCapacityLimiter;
   UploadAdmissionGuardClass = UploadAdmissionGuard;
+  DomainEventInboxModuleClass = DomainEventInboxModule;
+  MongoDomainEventInboxServiceClass = MongoDomainEventInboxService;
 
   console.error('[SELLER_E2E] full application module graph imported');
   try {
@@ -519,6 +545,7 @@ async function setup() {
 
   userModel = app.get(getModelToken(UserSchema.name));
   applicationModel = app.get(getModelToken(SellerApplicationSchema.name));
+  sellerApplicationService = app.get(SellerApplicationService, { strict: false });
   auditModel = app.get(getModelToken(SellerApplicationLifecycleAuditSchema.name));
   lifecycleAuditService = app.get(SellerApplicationLifecycleAuditService);
   redis = app.get('REDIS_CLIENT');
@@ -1481,6 +1508,392 @@ test('E2E OTHER document title can be mapped by an assigned reviewer to one miss
   assert.ok(domainEventNames.includes('SellerApplicationSubmittedEvent'));
   assert.ok(domainEventNames.includes('SellerApplicationDecisionRecordedEvent'),
     'domain events must be durably recorded with the corresponding lifecycle transitions');
+});
+
+
+
+test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers and stale lease recovery', { skip: !enabled, timeout: 60000 }, async () => {
+  await setupPromise;
+  const { SchedulerRegistry } = await import('@nestjs/schedule');
+  const schedulerRegistry = app.get(SchedulerRegistry, { strict: false });
+  const pausedCronJobs = [...schedulerRegistry.getCronJobs().values()];
+  pausedCronJobs.forEach(job => job.stop());
+  const createdIds = [];
+  const emitted = [];
+  const originalEmitAsync = sellerApplicationService.eventEmitter.emitAsync.bind(sellerApplicationService.eventEmitter);
+  const originalDispatch = sellerApplicationService.dispatchDomainEventOutbox;
+  const runDispatcher = originalDispatch.bind(sellerApplicationService);
+  const originalServiceModelFindOne = sellerApplicationService.model.findOne;
+  const originalFindOne = applicationModel.findOne;
+  // Prevent the scheduled cron callback from racing the explicit worker calls in this test.
+  sellerApplicationService.dispatchDomainEventOutbox = async () => undefined;
+  sellerApplicationService.eventEmitter.emitAsync = async (eventName, payload) => {
+    emitted.push({ eventName, eventId: payload.eventId });
+    return originalEmitAsync(eventName, payload);
+  };
+
+  const createOutboxRecord = async ({ status = 'PENDING', lockedAt = null, claimKind = status === 'PROCESSING' ? 'AUTOMATIC' : null } = {}) => {
+    const id = new mongoose.Types.ObjectId();
+    const eventId = randomUUID();
+    const now = new Date();
+    const [record] = await applicationModel.create([{
+      _id: id,
+      applicantUserId: 'outbox-e2e-' + randomUUID(),
+      isCurrent: false,
+      status: 'DRAFT',
+      profile: {},
+      documentRefs: [],
+      audit: [],
+      domainEventOutbox: [{
+        eventId,
+        eventName: 'SellerApplicationCreatedEvent',
+        schemaVersion: 1,
+        correlationId: randomUUID(),
+        payload: { applicationId: id.toString(), occurredAt: now },
+        status,
+        attempts: 0,
+        nextAttemptAt: new Date(now.getTime() - 1000),
+        lockedAt,
+        lockToken: status === 'PROCESSING' ? 'dead-worker-token' : null,
+        claimKind,
+        publishedAt: null,
+        lastError: null,
+        createdAt: now,
+      }],
+    }]);
+    createdIds.push(record._id);
+    return { record, eventId };
+  };
+
+  // Keep the test's workers scoped to its own fixtures while preserving real
+  // Mongo query, positional update and atomic compare-and-set behavior.
+  applicationModel.findOne = function (filter, ...args) {
+    // Keep the caller's exact selector (notably findById's _id) and intersect
+    // it with this test's fixture boundary. Overwriting _id here makes
+    // findById read an arbitrary fixture and can produce false persistence bugs.
+    return originalFindOne.call(this, {
+      $and: [filter ?? {}, { _id: { $in: createdIds } }],
+    }, ...args);
+  };
+  sellerApplicationService.model.findOne = function (filter, ...args) {
+    return originalServiceModelFindOne.call(this, {
+      $and: [filter ?? {}, { _id: { $in: createdIds } }],
+    }, ...args);
+  };
+
+  try {
+    // Two independently scheduled invocations race against the same Mongo row.
+    // The database's atomic $elemMatch + positional update must grant one claim.
+    const competing = await createOutboxRecord();
+    await Promise.all([
+      runDispatcher(),
+      runDispatcher(),
+    ]);
+    const afterCompetition = await applicationModel.findById(competing.record._id).lean();
+    assert.equal(afterCompetition.domainEventOutbox[0].status, 'PUBLISHED');
+    assert.equal(emitted.filter(item => item.eventId === competing.eventId).length, 1,
+      'only one worker may publish a concurrently claimed event');
+
+    // A crashed worker leaves PROCESSING. Once its lease is stale, a new worker
+    // must reclaim it, replace the fencing token and finish publication.
+    const stale = await createOutboxRecord({
+      status: 'PROCESSING',
+      lockedAt: new Date(Date.now() - 5 * 60 * 1000),
+    });
+    // Observe the atomic claim at the database boundary, before publication can
+    // mutate the same outbox item. This distinguishes a failed claim write from
+    // a later history overwrite without mocking MongoDB or changing dispatcher behavior.
+    const originalFindOneAndUpdate = sellerApplicationService.model.findOneAndUpdate;
+    let staleClaimObservation;
+    let staleAcknowledgementObservation;
+    const originalOutboxUpdateOne = sellerApplicationService.model.updateOne;
+    sellerApplicationService.model.updateOne = async function (filter, update, ...args) {
+      const result = await originalOutboxUpdateOne.call(this, filter, update, ...args);
+      if (String(filter?._id) === String(stale.record._id)) {
+        const raw = await applicationModel.collection.findOne({ _id: stale.record._id });
+        staleAcknowledgementObservation = {
+          updateHistory: update?.$set?.['domainEventOutbox.$.attemptHistory'] ?? null,
+          storedHistory: raw?.domainEventOutbox?.find(item => item.eventId === stale.eventId)?.attemptHistory ?? [],
+          matchedCount: result?.matchedCount,
+        };
+      }
+      return result;
+    };
+    sellerApplicationService.model.findOneAndUpdate = async function (filter, ...args) {
+      const claimed = await originalFindOneAndUpdate.call(this, filter, ...args);
+      if (String(filter?._id) === String(stale.record._id)) {
+        const raw = await applicationModel.collection.findOne({ _id: stale.record._id });
+        const claimedEvent = claimed?.domainEventOutbox?.find(item => item.eventId === stale.eventId);
+        const storedEvent = raw?.domainEventOutbox?.find(item => item.eventId === stale.eventId);
+        staleClaimObservation = {
+          claimedHistory: claimedEvent?.attemptHistory ?? [],
+          storedHistory: storedEvent?.attemptHistory ?? [],
+        };
+      }
+      return claimed;
+    };
+    try {
+      await runDispatcher();
+    } finally {
+      sellerApplicationService.model.findOneAndUpdate = originalFindOneAndUpdate;
+      sellerApplicationService.model.updateOne = originalOutboxUpdateOne;
+    }
+    assert.ok(
+      staleClaimObservation?.storedHistory?.some(entry => entry.errorCode === 'LEASE_EXPIRED_RECOVERED'),
+      'MongoDB must persist lease-recovery history in the atomic claim before event publication; observed: ' +
+        JSON.stringify(staleClaimObservation),
+    );
+    assert.ok(
+      staleClaimObservation?.claimedHistory?.some(entry => entry.errorCode === 'LEASE_EXPIRED_RECOVERED'),
+      'Mongoose claim result must expose the persisted recovery history to the publisher; observed: ' +
+        JSON.stringify(staleClaimObservation),
+    );
+    const afterStaleRecovery = await applicationModel.findById(stale.record._id).lean();
+    const afterStaleRecoveryRaw = await applicationModel.collection.findOne({ _id: stale.record._id });
+    assert.equal(String(afterStaleRecovery._id), String(stale.record._id),
+      'scoped Mongoose readback must preserve the requested fixture _id');
+    assert.equal(afterStaleRecovery.domainEventOutbox[0].status, 'PUBLISHED');
+    assert.ok(afterStaleRecoveryRaw.domainEventOutbox[0].attemptHistory.some((entry) => entry.errorCode === 'LEASE_EXPIRED_RECOVERED'),
+      'raw MongoDB document must retain lease-recovery history after successful publication; mongoose=' +
+        JSON.stringify(afterStaleRecovery.domainEventOutbox[0].attemptHistory) +
+        '; raw=' + JSON.stringify(afterStaleRecoveryRaw.domainEventOutbox[0].attemptHistory) +
+        '; claim=' + JSON.stringify(staleClaimObservation) +
+        '; acknowledgement=' + JSON.stringify(staleAcknowledgementObservation));
+    assert.ok(afterStaleRecovery.domainEventOutbox[0].attemptHistory?.some((entry) => entry.errorCode === 'LEASE_EXPIRED_RECOVERED'),
+      'Mongoose lean reads must expose persisted lease-recovery history; history=' +
+        JSON.stringify(afterStaleRecovery.domainEventOutbox[0].attemptHistory) +
+        '; raw=' + JSON.stringify(afterStaleRecoveryRaw.domainEventOutbox[0].attemptHistory));
+    assert.equal(emitted.filter(item => item.eventId === stale.eventId).length, 1);
+
+    // Legacy PROCESSING rows without a lease timestamp are also recoverable.
+    const legacy = await createOutboxRecord({ status: 'PROCESSING', lockedAt: null });
+    await runDispatcher();
+    const afterLegacyRecovery = await applicationModel.findById(legacy.record._id).lean();
+    assert.equal(afterLegacyRecovery.domainEventOutbox[0].status, 'PUBLISHED');
+    assert.equal(emitted.filter(item => item.eventId === legacy.eventId).length, 1);
+
+    // A live/manual replay has a longer lease than an automatic worker. The
+    // regular two-minute recovery pass must not steal a still-active replay.
+    const manualLease = await createOutboxRecord({
+      status: 'PROCESSING', claimKind: 'MANUAL_REPLAY',
+      lockedAt: new Date(Date.now() - 3 * 60 * 1000),
+    });
+    await runDispatcher();
+    let manualLeaseState = await applicationModel.findById(manualLease.record._id).lean();
+    assert.equal(manualLeaseState.domainEventOutbox[0].status, 'PROCESSING',
+      'automatic workers must not reclaim a manual replay before its ten-minute lease expires');
+    await applicationModel.updateOne(
+      { _id: manualLease.record._id, 'domainEventOutbox.eventId': manualLease.eventId },
+      { $set: { 'domainEventOutbox.$.lockedAt': new Date(Date.now() - 11 * 60 * 1000) } },
+    );
+    await runDispatcher();
+    manualLeaseState = await applicationModel.findById(manualLease.record._id).lean();
+    assert.equal(manualLeaseState.domainEventOutbox[0].status, 'PUBLISHED',
+      'a crashed manual replay becomes recoverable after its ten-minute lease');
+    assert.ok(manualLeaseState.domainEventOutbox[0].attemptHistory.some((entry) => entry.errorCode === 'MANUAL_REPLAY_LEASE_EXPIRED'),
+      'expired manual replay lease recovery must remain in the bounded attempt history after publication');
+
+    // A real Mongo TCP outage must not acknowledge or drop a pending event.
+    const mongoRecovery = await createOutboxRecord();
+    setMongoProxyAvailable(false);
+    try {
+      await assert.rejects(() => runDispatcher());
+    } finally {
+      setMongoProxyAvailable(true);
+    }
+    await waitForMongoRecovery();
+    await runDispatcher();
+    const afterMongoRecovery = await applicationModel.findById(mongoRecovery.record._id).lean();
+    assert.equal(afterMongoRecovery.domainEventOutbox[0].status, 'PUBLISHED');
+    assert.equal(emitted.filter(item => item.eventId === mongoRecovery.eventId).length, 1);
+
+    // A terminal FAILED event is visible to operations with a bounded history
+    // and can be replayed exactly once using its original eventId.
+    const failed = await createOutboxRecord({ status: 'FAILED' });
+    await applicationModel.updateOne(
+      { _id: failed.record._id, 'domainEventOutbox.eventId': failed.eventId },
+      { $set: {
+        'domainEventOutbox.$.attempts': 12,
+        'domainEventOutbox.$.lastError': 'PUBLISH_FAILED',
+        'domainEventOutbox.$.attemptHistory': [{
+          attempt: 12, kind: 'AUTOMATIC', outcome: 'FAILED',
+          errorCode: 'PUBLISH_FAILED', at: new Date(),
+        }],
+      } },
+    );
+    const alertsResponse = await request('/users/admin/seller-applications/alerts?limit=200', { token: adminToken });
+    await expectStatus(alertsResponse, 200);
+    const alerts = await alertsResponse.json();
+    const failedAlert = alerts.deliveryFailures.items.find(item => item.jobId === failed.eventId);
+    assert.ok(failedAlert, 'FAILED domain event must appear in operational alerts');
+    assert.equal(failedAlert.lastError, 'PUBLISH_FAILED');
+    assert.equal(failedAlert.attemptHistory.at(-1).errorCode, 'PUBLISH_FAILED');
+    assert.equal('payload' in failedAlert, false, 'operational alert must not expose event payload/PII');
+
+    const replayResponse = await request('/users/admin/seller-applications/' + failed.record._id + '/events/' + failed.eventId + '/replay', {
+      method: 'POST', token: adminToken,
+    });
+    await expectStatus(replayResponse, 200);
+    const replayResult = await replayResponse.json();
+    assert.equal(replayResult.status, 'PUBLISHED');
+    assert.equal(replayResult.eventId, failed.eventId);
+    const afterReplay = await applicationModel.findById(failed.record._id).lean();
+    assert.equal(afterReplay.domainEventOutbox[0].eventId, failed.eventId);
+    assert.equal(afterReplay.domainEventOutbox[0].status, 'PUBLISHED');
+    assert.equal(afterReplay.domainEventOutbox[0].replayCount, 1);
+    assert.equal(afterReplay.domainEventOutbox[0].attemptHistory.at(-1).kind, 'MANUAL_REPLAY');
+
+    assert.equal(afterReplay.domainEventOutbox[0].attemptHistory.at(-1).actorId, adminId);
+
+    // Competing real MongoDB replay requests must have exactly one winner.
+    const failedRace = await createOutboxRecord({ status: 'FAILED' });
+    await applicationModel.updateOne(
+      { _id: failedRace.record._id, 'domainEventOutbox.eventId': failedRace.eventId },
+      { $set: { 'domainEventOutbox.$.attempts': 12, 'domainEventOutbox.$.lastError': 'PUBLISH_FAILED' } },
+    );
+    const replayRoute = '/users/admin/seller-applications/' + failedRace.record._id + '/events/' + failedRace.eventId + '/replay';
+    const replayRace = await Promise.all([
+      request(replayRoute, { method: 'POST', token: adminToken }),
+      request(replayRoute, { method: 'POST', token: adminToken }),
+    ]);
+    assert.deepEqual(replayRace.map(response => response.status).sort(), [200, 409],
+      'MongoDB CAS must allow exactly one concurrent HTTP replay request');
+    const afterReplayRace = await applicationModel.findById(failedRace.record._id).lean();
+    assert.equal(afterReplayRace.domainEventOutbox[0].replayCount, 1);
+    assert.equal(afterReplayRace.domainEventOutbox[0].status, 'PUBLISHED');
+    assert.equal(afterReplayRace.domainEventOutbox[0].eventId, failedRace.eventId);
+
+    // The Domain Event dispatcher is Mongo-owned and must remain operable
+    // during a Redis outage without taking a Redis lock.
+    const redisRecovery = await createOutboxRecord();
+    const proxyUrl = await startRedisProxy(redisUrl);
+    const isolatedRedis = new Redis(proxyUrl, { maxRetriesPerRequest: 1, retryStrategy: () => 100 });
+    const originalServiceRedis = sellerApplicationService.redis;
+    try {
+      await isolatedRedis.ping();
+      sellerApplicationService.redis = isolatedRedis;
+      setRedisProxyAvailable(false);
+      await new Promise((resolve, reject) => {
+        if (isolatedRedis.status !== 'ready') return resolve();
+        isolatedRedis.once('reconnecting', resolve);
+        setTimeout(() => reject(new Error('Redis client did not observe injected outage')), 5000);
+      });
+      assert.notEqual(isolatedRedis.status, 'ready');
+      await runDispatcher();
+      const afterRedisOutage = await applicationModel.findById(redisRecovery.record._id).lean();
+      assert.equal(afterRedisOutage.domainEventOutbox[0].status, 'PUBLISHED',
+        'durable Domain Event dispatch must not depend on Redis availability');
+    } finally {
+      setRedisProxyAvailable(true);
+      sellerApplicationService.redis = originalServiceRedis;
+      await waitForRedisRecovery(isolatedRedis);
+      isolatedRedis.disconnect();
+      await closeTcpServer(redisProxyServer, redisProxySockets);
+      redisProxyServer = undefined;
+    }
+  } finally {
+    applicationModel.findOne = originalFindOne;
+    sellerApplicationService.model.findOne = originalServiceModelFindOne;
+    sellerApplicationService.eventEmitter.emitAsync = originalEmitAsync;
+    sellerApplicationService.dispatchDomainEventOutbox = originalDispatch;
+    pausedCronJobs.forEach(job => job.start());
+    await applicationModel.deleteMany({ _id: { $in: createdIds } });
+  }
+});
+
+test('E2E durable consumer inbox deduplicates eventId atomically with MongoDB side effects', { skip: !enabled, timeout: 60000 }, async () => {
+  await setupPromise;
+  const inbox = app.select(DomainEventInboxModuleClass).get(MongoDomainEventInboxServiceClass);
+  const effects = mongoConnection.collection('domain_event_inbox_test_effects');
+  const consumerName = 'seller-application-inbox-e2e';
+  const event = {
+    eventId: randomUUID(),
+    eventName: 'SellerApplicationLifecycleEvent',
+    schemaVersion: 1,
+    correlationId: randomUUID(),
+  };
+  const effectId = 'success:' + event.eventId;
+  const eventIds = [event.eventId];
+  const effectIds = [effectId, 'independent:' + event.eventId];
+
+  try {
+    let applied = 0;
+    const first = await inbox.consume(consumerName, event, async session => {
+      applied += 1;
+      await effects.insertOne({ _id: effectId, eventId: event.eventId, appliedAt: new Date() }, { session });
+    });
+    assert.equal(first, 'PROCESSED');
+    assert.equal(applied, 1);
+
+    const duplicate = await inbox.consume(consumerName, event, async session => {
+      applied += 1;
+      await effects.insertOne({ _id: effectId, eventId: event.eventId, appliedAt: new Date() }, { session });
+    });
+    assert.equal(duplicate, 'DUPLICATE');
+    await assert.rejects(() => inbox.consume(consumerName, {
+      ...event, eventName: 'DifferentEventUsingSameId',
+    }, async () => undefined), /DOMAIN_EVENT_IDENTITY_CONFLICT/,
+    'reusing eventId for a different event envelope must be rejected');
+    assert.equal(applied, 1, 'a redelivered event must not re-run the consumer callback');
+    assert.equal(await effects.countDocuments({ _id: effectId }), 1);
+    await assert.rejects(() => inbox.consume(consumerName + ':unrelated-duplicate', event, async session => {
+      // This duplicate belongs to the consumer's business collection, not the
+      // inbox unique key; it must remain a visible handler failure.
+      await effects.insertOne({ _id: effectId, eventId: event.eventId }, { session });
+    }), error => error?.code === 11000,
+    'an unrelated business unique-key violation must not be mistaken for an inbox duplicate');
+
+    // A failure after a local write must roll back both the write and inbox
+    // receipt, allowing a later delivery to apply the effect exactly once.
+    const retryEvent = { ...event, eventId: randomUUID() };
+    eventIds.push(retryEvent.eventId);
+    const retryEffectId = 'retry:' + retryEvent.eventId;
+    effectIds.push(retryEffectId);
+    await assert.rejects(() => inbox.consume(consumerName, retryEvent, async session => {
+      await effects.insertOne({ _id: retryEffectId, eventId: retryEvent.eventId }, { session });
+      throw new Error('injected consumer failure');
+    }), /injected consumer failure/);
+    assert.equal(await effects.countDocuments({ _id: retryEffectId }), 0,
+      'failed consumer transaction must roll back its local side effect');
+    const retried = await inbox.consume(consumerName, retryEvent, async session => {
+      await effects.insertOne({ _id: retryEffectId, eventId: retryEvent.eventId }, { session });
+    });
+    assert.equal(retried, 'PROCESSED');
+    assert.equal(await effects.countDocuments({ _id: retryEffectId }), 1);
+
+    // Concurrent duplicate deliveries must contend on the unique
+    // (consumerName,eventId) key and commit one local effect only.
+    const raceEvent = { ...event, eventId: randomUUID() };
+    eventIds.push(raceEvent.eventId);
+    const raceEffectId = 'race:' + raceEvent.eventId;
+    effectIds.push(raceEffectId);
+    const raceResults = await Promise.all([
+      inbox.consume(consumerName, raceEvent, async session => {
+        await effects.insertOne({ _id: raceEffectId, eventId: raceEvent.eventId }, { session });
+      }),
+      inbox.consume(consumerName, raceEvent, async session => {
+        await effects.insertOne({ _id: raceEffectId, eventId: raceEvent.eventId }, { session });
+      }),
+    ]);
+    assert.deepEqual([...raceResults].sort(), ['DUPLICATE', 'PROCESSED']);
+    assert.equal(await effects.countDocuments({ _id: raceEffectId }), 1,
+      'concurrent redelivery must persist exactly one local effect');
+
+    // The same event may be handled by distinct logical consumers, while each
+    // consumer still receives a single durable application of that event.
+    const secondConsumer = await inbox.consume(consumerName + ':independent', event, async session => {
+      await effects.insertOne({ _id: 'independent:' + event.eventId, eventId: event.eventId }, { session });
+    });
+    assert.equal(secondConsumer, 'PROCESSED');
+    assert.equal(await effects.countDocuments({ _id: 'independent:' + event.eventId }), 1);
+  } finally {
+    await effects.deleteMany({ eventId: { $in: eventIds } });
+    await effects.deleteMany({ _id: { $in: effectIds } });
+    await mongoConnection.collection('domain_event_inbox').deleteMany({
+      consumerName: { $in: [consumerName, consumerName + ':independent'] },
+      eventId: { $in: eventIds },
+    });
+  }
 });
 
 test('E2E teardown closes app, Redis, ClamAV and private test storage', { skip: !enabled, timeout: 30_000 }, async () => {

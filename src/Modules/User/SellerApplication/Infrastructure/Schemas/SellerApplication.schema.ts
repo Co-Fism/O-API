@@ -50,6 +50,8 @@ export interface SellerApplicationDomainEventOutboxItem {
   attempts: number;
   nextAttemptAt: Date;
   lockedAt?: Date | null;
+  /** Fences stale workers: only the current lease owner may acknowledge or retry. */
+  lockToken?: string | null;
   publishedAt?: Date | null;
   lastError?: string | null;
   createdAt: Date;

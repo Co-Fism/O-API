@@ -1588,6 +1588,20 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
     // a later history overwrite without mocking MongoDB or changing dispatcher behavior.
     const originalFindOneAndUpdate = sellerApplicationService.model.findOneAndUpdate;
     let staleClaimObservation;
+    let staleAcknowledgementObservation;
+    const originalOutboxUpdateOne = sellerApplicationService.model.updateOne;
+    sellerApplicationService.model.updateOne = async function (filter, update, ...args) {
+      const result = await originalOutboxUpdateOne.call(this, filter, update, ...args);
+      if (String(filter?._id) === String(stale.record._id)) {
+        const raw = await applicationModel.collection.findOne({ _id: stale.record._id });
+        staleAcknowledgementObservation = {
+          updateHistory: update?.$set?.['domainEventOutbox.$.attemptHistory'] ?? null,
+          storedHistory: raw?.domainEventOutbox?.find(item => item.eventId === stale.eventId)?.attemptHistory ?? [],
+          matchedCount: result?.matchedCount,
+        };
+      }
+      return result;
+    };
     sellerApplicationService.model.findOneAndUpdate = async function (filter, ...args) {
       const claimed = await originalFindOneAndUpdate.call(this, filter, ...args);
       if (String(filter?._id) === String(stale.record._id)) {
@@ -1605,6 +1619,7 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
       await runDispatcher();
     } finally {
       sellerApplicationService.model.findOneAndUpdate = originalFindOneAndUpdate;
+      sellerApplicationService.model.updateOne = originalOutboxUpdateOne;
     }
     assert.ok(
       staleClaimObservation?.storedHistory?.some(entry => entry.errorCode === 'LEASE_EXPIRED_RECOVERED'),
@@ -1619,7 +1634,8 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
     const afterStaleRecovery = await applicationModel.findById(stale.record._id).lean();
     assert.equal(afterStaleRecovery.domainEventOutbox[0].status, 'PUBLISHED');
     assert.ok(afterStaleRecovery.domainEventOutbox[0].attemptHistory.some((entry) => entry.errorCode === 'LEASE_EXPIRED_RECOVERED'),
-      'stale automatic lease recovery must remain in the bounded attempt history after successful publication');
+      'stale automatic lease recovery must remain in the bounded attempt history after successful publication; claim=' +
+        JSON.stringify(staleClaimObservation) + '; acknowledgement=' + JSON.stringify(staleAcknowledgementObservation));
     assert.equal(emitted.filter(item => item.eventId === stale.eventId).length, 1);
 
     // Legacy PROCESSING rows without a lease timestamp are also recoverable.

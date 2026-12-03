@@ -92,6 +92,7 @@ test('shared audit is transaction-bound, append-only, hash chained, tamper evide
     assert.equal(partialChain.valid, true);
     assert.equal(partialChain.complete, false, 'a bounded page must not claim whole-stream verification');
 
+    const originalRecord = await records.findOne({ streamId, sequence: 4 });
     await records.updateOne({ streamId, sequence: 4 }, { $set: { 'record.details.revision': 999 } });
     const tampered = await storeV2.verifyStream(streamId);
     assert.equal(tampered.valid, false);
@@ -100,7 +101,7 @@ test('shared audit is transaction-bound, append-only, hash chained, tamper evide
 
     const cleanRecord = await records.findOne({ streamId, sequence: 4 });
     await records.updateOne({ streamId, sequence: 4 }, { $set: {
-      'record.details.revision': cleanRecord.record.details.revision,
+      'record.details.revision': originalRecord.record.details.revision,
       signature: 'f'.repeat(64),
     } });
     const signatureTamper = await storeV2.verifyStream(streamId);

@@ -85,6 +85,26 @@ function otpHash(purpose, application, user, target, code) {
     .digest('hex');
 }
 
+async function resolveMongoPrimaryUri(replicaSetUri) {
+  const discoveryConnection = await mongoose.createConnection(replicaSetUri, {
+    serverSelectionTimeoutMS: 10_000,
+    maxPoolSize: 2,
+  }).asPromise();
+  try {
+    const hello = await discoveryConnection.db.admin().command({ hello: 1 });
+    if (hello.isWritablePrimary !== true || typeof hello.me !== 'string') {
+      throw new Error('MongoDB replica-set discovery did not return a writable primary.');
+    }
+    const primaryAddress = new URL('mongodb://' + hello.me);
+    const target = new URL(replicaSetUri);
+    target.hostname = primaryAddress.hostname;
+    target.port = primaryAddress.port;
+    return target.toString();
+  } finally {
+    await discoveryConnection.close();
+  }
+}
+
 async function startMongoProxy(targetUri) {
   const target = new URL(targetUri);
   if (!['mongodb:', 'mongodb+srv:'].includes(target.protocol) || target.protocol === 'mongodb+srv:') {
@@ -430,7 +450,8 @@ async function setup() {
   testStartedAt = new Date();
 
   process.env.NODE_ENV = 'test';
-  process.env.MONGO_URI = await startMongoProxy(mongoUri);
+  const currentPrimaryUri = await resolveMongoPrimaryUri(mongoUri);
+  process.env.MONGO_URI = await startMongoProxy(currentPrimaryUri);
   process.env.JWT_SECRET = jwtSecret;
   process.env.OTP_HASH_SECRET = otpSecret;
   process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY = auditSecret;

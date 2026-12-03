@@ -144,7 +144,7 @@ export class SellerApplicationDocumentsController {
   }
 
   @Post('admin/seller-applications/:applicationId/documents/:documentId/review')
-  @ApiBody({ schema: { type: 'object', required: ['decision'], properties: { decision: { type: 'string', enum: ['APPROVED', 'REJECTED'] }, reason: { type: 'string', maxLength: 1000 }, acceptedAsKind: { type: 'string', enum: Object.values(SellerDocumentKind), description: 'فقط برای تأیید مدرک OTHER و فقط یکی از مدارک الزامی نوع کسب‌وکار.' } } } })
+  @ApiBody({ schema: { type: 'object', required: ['decision'], properties: { decision: { type: 'string', enum: ['APPROVED', 'REJECTED'] }, reason: { type: 'string', maxLength: 1000 }, acceptedAsKind: { type: 'string', enum: [SellerDocumentKind.IDENTITY_FRONT, SellerDocumentKind.IDENTITY_BACK, SellerDocumentKind.BUSINESS_LICENSE, SellerDocumentKind.COMPANY_REGISTRATION, SellerDocumentKind.OFFICIAL_GAZETTE, SellerDocumentKind.LEGAL_ESTABLISHMENT, SellerDocumentKind.REPRESENTATIVE_AUTHORITY], description: 'فقط برای تأیید مدرک OTHER و فقط یکی از مدارک الزامی نوع کسب‌وکار.' } } } })
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
   @ApiOperation({ summary: 'بررسی مستقل یک مدرک', description: 'هر مدرک جداگانه تأیید یا رد می‌شود؛ برای رد، reason الزامی است. برای مدرک OTHER، بازبین می‌تواند در زمان تأیید acceptedAsKind را به یکی از مدارک الزامی نوع کسب‌وکار نگاشت کند؛ این نگاشت فقط پس از تأیید بازبین معتبر است.' })
   reviewDocument(

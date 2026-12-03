@@ -128,7 +128,7 @@ export function mergeSellerApplicationDraftProfile(
   }
   const { businessType: _businessType, ...incomingFields } = raw;
   const previousType = current.businessType as SellerBusinessType | undefined;
-  if (previousType && incomingType !== undefined && previousType !== incomingType) {
+  if (incomingType !== undefined && previousType !== incomingType) {
     const allowedIncomingFields: Record<SellerBusinessType, ReadonlySet<string>> = {
       [SellerBusinessType.INDIVIDUAL]: new Set(['nationalId']),
       [SellerBusinessType.SOLE_PROPRIETOR]: new Set(['nationalId', 'licenseNumber']),
@@ -148,7 +148,7 @@ export function mergeSellerApplicationDraftProfile(
   };
   const nextType = merged.businessType as SellerBusinessType | undefined;
 
-  if (previousType && nextType && previousType !== nextType) {
+  if (nextType && previousType !== nextType) {
     const allowedTypeFields: Record<SellerBusinessType, ReadonlySet<string>> = {
       [SellerBusinessType.INDIVIDUAL]: new Set(['nationalId']),
       [SellerBusinessType.SOLE_PROPRIETOR]: new Set(['nationalId', 'licenseNumber']),

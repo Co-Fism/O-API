@@ -24,5 +24,5 @@ export interface InboxPersistencePort {
     policy: InboxConsumerPolicy,
     applyLocalEffects: (session: ClientSession) => Promise<void>,
   ): Promise<InboxConsumeResult>;
-  purgeExpiredProcessed(options?: { now?: Date; limit?: number; consumerName?: string }): Promise<number>;
+  purgeExpiredProcessed(options?: { limit?: number; consumerName?: string }): Promise<number>;
 }

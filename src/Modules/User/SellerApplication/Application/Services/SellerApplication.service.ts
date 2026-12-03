@@ -3364,13 +3364,12 @@ export class SellerApplicationService {
         },
         $inc: { __v: 1 },
       };
-      // Record an abandoned lease when recovering a crashed worker/replay. The
-      // raw exception is unavailable (and may have been sensitive); use a
-      // stable operational code instead.
+      // Keep the exact history we submit in the CAS locally. Mongoose may
+      // hydrate the returned document from its pre-update array snapshot when
+      // updating a Mixed array through the positional operator; the database
+      // write itself is authoritative, not that potentially stale projection.
+      let claimedAttemptHistory = [...(candidate.attemptHistory ?? [])];
       if (candidate.status === 'PROCESSING') {
-        // Materialize the bounded history in the same CAS update as the lease
-        // claim. This avoids relying on a nested $push against the Mixed
-        // outbox array and makes the recovery record part of the claimed state.
         const recoveryAttempt: SellerApplicationDomainEventAttempt = {
           attempt: (Number(candidate.attempts) || 0) + 1,
           kind: candidate.claimKind === 'MANUAL_REPLAY' ? 'MANUAL_REPLAY' : 'AUTOMATIC',
@@ -3379,10 +3378,8 @@ export class SellerApplicationService {
           errorCode: candidate.claimKind === 'MANUAL_REPLAY' ? 'MANUAL_REPLAY_LEASE_EXPIRED' : 'LEASE_EXPIRED_RECOVERED',
           at: now,
         };
-        claimMutation.$set['domainEventOutbox.$.attemptHistory'] = [
-          ...(candidate.attemptHistory ?? []),
-          recoveryAttempt,
-        ].slice(-50);
+        claimedAttemptHistory = [...claimedAttemptHistory, recoveryAttempt].slice(-50);
+        claimMutation.$set['domainEventOutbox.$.attemptHistory'] = claimedAttemptHistory;
       }
       const claimed = await this.model.findOneAndUpdate(
         { _id: application._id, domainEventOutbox: { $elemMatch: {

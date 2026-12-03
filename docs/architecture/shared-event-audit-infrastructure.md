@@ -152,7 +152,7 @@ An attempt is never mutated into another attempt. Recovery appends a new attempt
 - [x] Add a shared Inbox persistence port and MongoDB adapter with unique `(consumerName,eventId)` receipts.
 - [x] Store only a SHA-256 fingerprint of the canonical immutable event envelope; never persist the full payload in the receipt.
 - [x] Detect eventId reuse with changed payload, tenant, operation, correlation or schema metadata as an identity conflict.
-- [x] Commit receipt creation, bounded admission counters and MongoDB-local business effects in one transaction.
+- [x] Commit receipt creation, bounded admission counters and MongoDB-local business effects in one transaction; only a final PROCESSED receipt can be acknowledged as a duplicate.
 - [x] Enforce consumer-wide and tenant-scoped per-window admission limits; rejected events leave no receipt or charged quota.
 - [x] Enforce hard lifetime receipt capacity per consumer and per tenant; permanent receipts cannot grow beyond the configured cap. Capacity is released only when an eligible TTL receipt is transactionally purged.
 - [x] Calculate admission windows, receipt timestamps and expiry using MongoDB server time; purge rechecks expiry against server time to prevent worker clock skew from deleting early.

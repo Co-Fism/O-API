@@ -164,15 +164,19 @@ export class SellerApplicationService {
     });
   }
 
-  private sanitizeAuditDetails(value: unknown): unknown {
+  private sanitizeAuditDetails(value: unknown, fieldName?: string): unknown {
     if (value instanceof Date) return value;
-    if (typeof value === 'string') return sanitizeDecisionReason(value);
+    // Stable internal identifiers are metadata, not free-text and must remain correlatable.
+    if (typeof value === 'string') {
+      if (/^(applicationId|documentId|actorId|reviewerId|previousReviewerId|correlationId|causationId|operationId|attemptId|eventId|tenantId|jobId)$/i.test(fieldName ?? '')) return value;
+      return sanitizeDecisionReason(value);
+    }
     if (Array.isArray(value)) return value.map(item => this.sanitizeAuditDetails(item));
     if (!value || typeof value !== 'object') return value;
     const result: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
       if (/password|secret|token|otp|storagekey|content.?hash|file.?name|original.?name|national.?id|phone|email/i.test(key)) continue;
-      result[key] = this.sanitizeAuditDetails(entry);
+      result[key] = this.sanitizeAuditDetails(entry, key);
     }
     return result;
   }

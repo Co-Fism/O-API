@@ -104,6 +104,19 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
     const compactReceipt = await receipts.findOne({ consumerName: consumers[0], eventId: firstEvent.eventId });
     assert.equal(compactReceipt?.payload, undefined, 'Inbox must never persist the full event payload');
     assert.match(compactReceipt?.fingerprint ?? '', /^[0-9a-f]{64}$/);
+    assert.equal(compactReceipt?.fingerprintVersion, 1);
+
+    const cyclicPayload = {};
+    cyclicPayload.self = cyclicPayload;
+    const cyclicEvent = event({ payload: cyclicPayload });
+    await assert.rejects(
+      () => store.consume(consumers[0], cyclicEvent, policy(), async () => undefined),
+      /cyclic values/,
+    );
+    await assert.rejects(
+      () => store.consume(consumers[0], { ...event(), unexpected: 'unfingerprinted-data' }, policy(), async () => undefined),
+      /unsupported envelope fields/,
+    );
 
     const rollbackEvent = event();
     const rollbackEffect = 'rollback:' + rollbackEvent.eventId;
@@ -221,6 +234,7 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
       schemaVersion: 1,
       tenantId: 'tenant-inbox-test',
       fingerprint: '0'.repeat(64),
+      fingerprintVersion: 1,
       status: 'PROCESSING',
       receivedAt: new Date(),
       processedAt: new Date(),

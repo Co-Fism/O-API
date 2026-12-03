@@ -38,6 +38,8 @@ export interface OutboxClaim {
 export interface OutboxClaimOptions {
   leaseMs: number;
   tenantId?: string;
+  /** Maximum number of delivery attempts for this event. */
+  maxAttempts?: number;
   /** Test-only clock override. Production claims use MongoDB server time. */
   now?: Date;
 }

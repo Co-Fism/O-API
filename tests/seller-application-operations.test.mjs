@@ -793,6 +793,7 @@ function domainEventOutboxHarness(event, options = {}) {
   const published = [];
   const ackFilters = [];
   let ackFailuresRemaining = options.ackFailures ?? 0;
+  let crashAtAck = options.crashAtAck ?? false;
   const service = serviceWithoutDependencies();
   service.eventEmitter.emitAsync = async (name, payload) => {
     published.push({ name, payload: structuredClone(payload) });
@@ -828,9 +829,10 @@ function domainEventOutboxHarness(event, options = {}) {
       const expected = filter.domainEventOutbox.$elemMatch;
       if (item.eventId !== expected.eventId || item.status !== expected.status ||
           (expected.lockToken && item.lockToken !== expected.lockToken)) return { matchedCount: 0 };
+      if (crashAtAck) throw new Error('simulated process termination at publish/ack boundary');
       if (update.$set['domainEventOutbox.$.status'] === 'PUBLISHED' && ackFailuresRemaining > 0) {
         ackFailuresRemaining -= 1;
-        throw new Error('simulated process crash at publish/ack boundary');
+        throw new Error('simulated acknowledgement write failure');
       }
       for (const [key, value] of Object.entries(update.$set)) {
         const field = key.replace('domainEventOutbox.$.', '');
@@ -839,7 +841,7 @@ function domainEventOutboxHarness(event, options = {}) {
       return { matchedCount: 1 };
     },
   };
-  return { service, app, published, ackFilters };
+  return { service, app, published, ackFilters, resumeAfterCrash: () => { crashAtAck = false; } };
 }
 
 test('two concurrent workers cannot claim and publish the same pending event simultaneously', async () => {
@@ -873,18 +875,22 @@ test('stale PROCESSING jobs are reclaimed after a crash with a new fencing token
   assert.equal(harness.app.domainEventOutbox[0].lockToken, null);
 });
 
-test('publish followed by acknowledgement failure is redelivered with the same eventId', async () => {
+test('process crash after publish and before PUBLISHED acknowledgement causes safe redelivery with the same eventId', async () => {
   const event = {
     eventId: 'crash-boundary-event', eventName: 'SellerApplicationCreatedEvent',
     payload: { applicationId: 'crash-app' }, status: 'PENDING', attempts: 0,
     nextAttemptAt: new Date(Date.now() - 1000), lockedAt: null, createdAt: new Date(),
   };
-  const harness = domainEventOutboxHarness(event, { ackFailures: 1 });
-  await harness.service.dispatchDomainEventOutbox();
-  assert.equal(harness.published.length, 1, 'first publish happened before the acknowledgement write failed');
-  assert.equal(harness.app.domainEventOutbox[0].status, 'PENDING');
-  assert.equal(harness.app.domainEventOutbox[0].attempts, 1);
-  harness.app.domainEventOutbox[0].nextAttemptAt = new Date(Date.now() - 1000);
+  const harness = domainEventOutboxHarness(event, { crashAtAck: true });
+  await assert.rejects(() => harness.service.dispatchDomainEventOutbox(), /simulated process termination/);
+  assert.equal(harness.published.length, 1, 'event was externally emitted before process termination');
+  assert.equal(harness.app.domainEventOutbox[0].status, 'PROCESSING',
+    'the dead process cannot acknowledge or reset its claimed event');
+  assert.ok(harness.app.domainEventOutbox[0].lockToken);
+
+  // Model lease expiry after the crashed process is gone; another worker recovers it.
+  harness.app.domainEventOutbox[0].lockedAt = new Date(Date.now() - 5 * 60 * 1000);
+  harness.resumeAfterCrash();
   await harness.service.dispatchDomainEventOutbox();
   assert.equal(harness.published.length, 2);
   assert.equal(harness.published[0].payload.eventId, 'crash-boundary-event');

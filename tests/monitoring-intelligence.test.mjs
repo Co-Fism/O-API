@@ -5,7 +5,7 @@ import { MonitoringIntelligenceService } from '../src/Modules/Bots/MI/Applicatio
 const fixtures = [
     { time: new Date().toISOString(), category: 'slow', event: 'mongodb.slow_operation', command: 'find', database: 'shop', durationMs: 10, route: '/products' },
     { time: new Date().toISOString(), category: 'slow', event: 'mongodb.slow_operation', command: 'find', database: 'shop', durationMs: 30, route: '/products' },
-    { time: new Date().toISOString(), category: 'serverError', event: 'http.exception', message: 'Internal error' },
+    { time: new Date().toISOString(), category: 'serverError', event: 'http.exception', message: 'secret user@example.com token abc123' },
     { time: new Date().toISOString(), category: 'clientError', event: 'http.validation', message: 'Invalid input' },
 ];
 
@@ -24,6 +24,7 @@ test('overview aggregates categories, endpoint groups and slow latency percentil
     assert.equal(result.categories.slow, 2);
     assert.equal(result.categories.serverError, 1);
     assert.equal(result.endpoints[0].key, '/products');
+    assert.equal(result.byCategory, undefined);
     assert.equal(result.slowOperations.latency.averageMs, 20);
     assert.equal(result.slowOperations.latency.p50Ms, 10);
     assert.equal(result.slowOperations.latency.p95Ms, 30);
@@ -34,6 +35,8 @@ test('error analysis separates error categories and groups recurring events', as
     const result = await createService().errors('24h');
     assert.equal(result.count, 2);
     assert.equal(result.byEvent.length, 2);
+    assert.equal(result.byEvent.some((item) => item.key.includes('secret') || item.key.includes('user@example.com')), false);
+    assert.equal(result.byEvent.some((item) => item.key === 'http.exception'), true);
 });
 
 test('rejects unsupported time ranges', async () => {

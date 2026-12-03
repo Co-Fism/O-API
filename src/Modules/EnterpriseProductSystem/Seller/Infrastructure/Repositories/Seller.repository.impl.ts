@@ -91,7 +91,7 @@ export class SellerRepository implements ISellerRepository {
       };
     }
     if (query.q?.trim()) {
-      const escaped = query.q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\query.q.trim().replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')');
+      const escaped = query.q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       match.$or = [
         { name: { $regex: escaped, $options: 'i' } },
         { slug: { $regex: escaped, $options: 'i' } },

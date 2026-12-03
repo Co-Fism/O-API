@@ -264,18 +264,6 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
           retentionMode: policy.retention.mode,
         };
         await this.receipts.insertOne(receipt, { session });
-        if (policy.retention.mode === 'TTL') {
-          if (!event.occurredAt) throw new TypeError('INBOX_TTL_REQUIRES_OCCURRED_AT');
-          const clock = await this.receipts.aggregate([
-            { $match: { consumerName, eventId: event.eventId } },
-            { $project: { serverNow: '$NOW' } },
-          ], { session }).next() as { serverNow?: Date } | null;
-          if (!clock?.serverNow) throw new Error('SHARED_INBOX_SERVER_CLOCK_UNAVAILABLE');
-          const eventAgeMs = clock.serverNow.getTime() - Date.parse(event.occurredAt);
-          if (eventAgeMs > policy.retention.maxRedeliveryWindowSeconds * 1000 || eventAgeMs < -60_000) {
-            throw new TypeError('INBOX_EVENT_OUTSIDE_REDELIVERY_WINDOW');
-          }
-        }
         await this.receipts.updateOne(
           { consumerName, eventId: event.eventId, fingerprint: identity.fingerprint, status: 'PROCESSING' },
           [{
@@ -288,6 +276,22 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
           }],
           { session },
         );
+        const clockReceipt = await this.receipts.findOne(
+          { consumerName, eventId: event.eventId, fingerprint: identity.fingerprint },
+          { session },
+        );
+        if (!clockReceipt?.receivedAt) throw new Error('SHARED_INBOX_SERVER_CLOCK_UNAVAILABLE');
+        const serverNow = clockReceipt.receivedAt;
+        if (policy.retention.mode === 'TTL') {
+          if (!event.occurredAt) throw new TypeError('INBOX_TTL_REQUIRES_OCCURRED_AT');
+          const eventAgeMs = serverNow.getTime() - Date.parse(event.occurredAt);
+          if (eventAgeMs > policy.retention.maxRedeliveryWindowSeconds * 1000 || eventAgeMs < -60_000) {
+            throw new TypeError('INBOX_EVENT_OUTSIDE_REDELIVERY_WINDOW');
+          }
+        }
+        const windowMs = policy.admissionWindowSeconds * 1000;
+        const windowStart = new Date(Math.floor(serverNow.getTime() / windowMs) * windowMs);
+        const bucketExpiresAt = new Date(windowStart.getTime() + windowMs * 2);
 
         await this.chargeCapacity(consumerName, 'GLOBAL', policy.maxStoredReceipts, 'CONSUMER', session);
         if (tenantId !== null) {
@@ -298,12 +302,12 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
         }
 
         await this.chargeAdmission(
-          consumerName, 'GLOBAL', policy.admissionWindowSeconds,
+          consumerName, 'GLOBAL', windowStart, bucketExpiresAt,
           policy.maxEventsPerWindow, 'CONSUMER', session,
         );
         if (tenantId !== null) {
           await this.chargeAdmission(
-            consumerName, 'TENANT:' + tenantId, policy.admissionWindowSeconds,
+            consumerName, 'TENANT:' + tenantId, windowStart, bucketExpiresAt,
             policy.maxEventsPerTenantWindow, 'TENANT', session,
           );
         }
@@ -421,25 +425,19 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
   private async chargeAdmission(
     consumerName: string,
     scopeKey: string,
-    windowSeconds: number,
+    windowStart: Date,
+    expiresAt: Date,
     limit: number,
     scope: 'CONSUMER' | 'TENANT',
     session: ClientSession,
   ): Promise<void> {
-    // Use MongoDB server time so worker clock skew cannot bypass admission windows.
-    const serverWindow = { $dateTrunc: { date: '$$NOW', unit: 'second', binSize: windowSeconds } };
-    const filter = { consumerName, scopeKey, $expr: { $eq: ['$windowStart', serverWindow] } };
-    const updated = await this.admission.findOneAndUpdate(
-      filter,
-      [{
-        $set: {
-          count: { $add: [{ $ifNull: ['$count', 0] }, 1] },
-          windowStart: serverWindow,
-          expiresAt: { $dateAdd: { startDate: serverWindow, unit: 'second', amount: windowSeconds * 2 } },
-        },
-      }],
-      { upsert: true, returnDocument: 'after', includeResultMetadata: false, session },
-    ) as AdmissionBucket | null;
-    if (!updated || updated.count > limit) throw new InboxAdmissionLimitError(scope);
+    const key = { consumerName, scopeKey, windowStart };
+    await this.admission.updateOne(
+      key,
+      { $inc: { count: 1 }, $setOnInsert: { expiresAt } },
+      { upsert: true, session },
+    );
+    const bucket = await this.admission.findOne(key, { session });
+    if (!bucket || bucket.count > limit) throw new InboxAdmissionLimitError(scope);
   }
 }

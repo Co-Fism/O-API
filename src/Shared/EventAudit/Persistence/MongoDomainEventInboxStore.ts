@@ -19,6 +19,7 @@ type StoredReceipt = {
   schemaVersion: number;
   tenantId: string | null;
   fingerprint: string;
+  fingerprintVersion: 1;
   status: 'PROCESSING' | 'PROCESSED';
   receivedAt: Date;
   processedAt?: Date;
@@ -118,6 +119,10 @@ function canonicalJson(value: unknown, maxBytes: number): string {
 }
 
 function validateConsumerAndEvent(consumerName: string, event: InboxEventEnvelope): void {
+  const allowedFields = new Set(['eventId', 'eventName', 'schemaVersion', 'correlationId', 'operationId', 'tenantId', 'module', 'causationId', 'occurredAt', 'payload']);
+  if (Object.keys(event).some(key => !allowedFields.has(key))) {
+    throw new TypeError('Inbox event contains unsupported envelope fields.');
+  }
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$/.test(consumerName)) {
     throw new TypeError('consumerName must be a stable 3-128 character identifier.');
   }
@@ -251,6 +256,7 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
           schemaVersion: event.schemaVersion,
           tenantId,
           fingerprint: identity.fingerprint,
+          fingerprintVersion: 1,
           status: 'PROCESSING',
           receivedAt: new Date(0),
           policyId: policy.policyId,
@@ -307,7 +313,7 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
       const receipt = await this.receipts.findOne({ consumerName, eventId: event.eventId });
       if (!receipt) throw error;
       if (
-        receipt.fingerprint !== identity.fingerprint ||
+        receipt.fingerprintVersion !== 1 || receipt.fingerprint !== identity.fingerprint ||
         receipt.eventName !== event.eventName ||
         receipt.schemaVersion !== event.schemaVersion ||
         receipt.tenantId !== tenantId

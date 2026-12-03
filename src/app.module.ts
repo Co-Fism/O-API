@@ -28,6 +28,7 @@ import { AddressModule } from './Modules/Address/Address.module.js';
 import { WalletModule } from './Modules/Wallet/Wallet.module.js';
 import { SupportModule } from './Modules/Support/Support.module.js';
 import { EnterpriseProductSystemModule } from './Modules/EnterpriseProductSystem/EnterpriseProductSystem.module.js';
+import { MIModule } from './Modules/Bots/MI/MI.module.js';
 import { SentryModule } from '@sentry/nestjs/setup';
 import { MonitoringModule } from './Shared/Monitoring/Monitoring.module.js';
 import { RequestContextInterceptor } from './Shared/Monitoring/RequestContext.interceptor.js';
@@ -167,6 +168,7 @@ class EnvironmentAwareThrottlerGuard extends ThrottlerGuard {
         WalletModule,
         SupportModule,
         EnterpriseProductSystemModule,
+        MIModule,
     ],
     controllers: [],
     providers: [

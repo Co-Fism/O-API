@@ -70,16 +70,16 @@ export class MongoDomainEventDispatcher {
   }
 
   async dispatchOne(tenantId?: string): Promise<DispatchOutcome> {
-    const claim = await this.outbox.claimNext({ leaseMs: this.leaseMs, ...(tenantId ? { tenantId } : {}) });
+    const claim = await this.outbox.claimNext({ leaseMs: this.leaseMs, maxAttempts: this.retryPolicy.maxAttempts, ...(tenantId ? { tenantId } : {}) });
     if (!claim) return { status: 'IDLE' };
     return this.publishClaim(claim);
   }
 
-  async runBatch(tenantId?: string): Promise<DispatchOutcome[]> {
+  async runBatch(tenantId?: string, signal?: AbortSignal): Promise<DispatchOutcome[]> {
     const outcomes: DispatchOutcome[] = [];
     let claimedCount = 0;
     const worker = async (): Promise<void> => {
-      while (claimedCount < this.maxEventsPerBatch) {
+      while (claimedCount < this.maxEventsPerBatch && !signal?.aborted) {
         // JavaScript's synchronous increment makes this local batch budget race-safe.
         const reservation = claimedCount++;
         if (reservation >= this.maxEventsPerBatch) return;
@@ -90,6 +90,33 @@ export class MongoDomainEventDispatcher {
     };
     await Promise.all(Array.from({ length: this.concurrency }, () => worker()));
     return outcomes;
+  }
+
+  /**
+   * Long-running polling loop. Aborting stops new claims after the current
+   * bounded batch; in-flight publishes are bounded by publishTimeoutMs.
+   * Persistence failures intentionally escape so the process supervisor can restart the worker.
+   */
+  async run(signal: AbortSignal, options: { tenantId?: string; pollIntervalMs?: number } = {}): Promise<void> {
+    const pollIntervalMs = options.pollIntervalMs ?? 1000;
+    if (!Number.isSafeInteger(pollIntervalMs) || pollIntervalMs < 50 || pollIntervalMs > 60_000) {
+      throw new TypeError('pollIntervalMs must be between 50 and 60000 milliseconds.');
+    }
+    while (!signal.aborted) {
+      const outcomes = await this.runBatch(options.tenantId, signal);
+      if (signal.aborted) return;
+      if (outcomes.length === 0) {
+        await new Promise<void>(resolve => {
+          const finish = (): void => {
+            clearTimeout(timer);
+            signal.removeEventListener('abort', finish);
+            resolve();
+          };
+          const timer = setTimeout(finish, pollIntervalMs);
+          signal.addEventListener('abort', finish, { once: true });
+        });
+      }
+    }
   }
 
   private async publishClaim(claim: OutboxClaim): Promise<DispatchOutcome> {

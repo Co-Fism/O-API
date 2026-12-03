@@ -44,6 +44,7 @@ import { SellerDocumentAccessAuditSchema, SellerDocumentAccessOperation, SellerD
 import { RedisCapacityLimiter, type RedisCapacityLease } from '../../../../../Shared/Redis/RedisCapacityLimiter.service.js';
 import type { SellerDocumentAccessAuditDocument } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
 import { SellerApplicationLifecycleAuditService } from '../../Infrastructure/Audit/SellerApplicationLifecycleAudit.service.js';
+import { currentSellerApplicationCorrelationId } from '../../Infrastructure/Audit/SellerApplicationLifecycleContext.js';
 
 // Keep libvips from creating a large per-process worker pool under upload load.
 sharp.concurrency(1);
@@ -57,6 +58,23 @@ function sanitizeDecisionReason(value: string): string {
     .slice(0, 1000);
 }
 
+const DOMAIN_EVENT_PAYLOAD_FIELDS: Record<string, readonly string[]> = {
+  SellerApplicationCreatedEvent: ['applicationId', 'occurredAt'],
+  SellerApplicationSubmittedEvent: ['applicationId', 'revision', 'occurredAt'],
+  SellerApplicationDecisionRecordedEvent: ['applicationId', 'status', 'actorId', 'actorType', 'reason', 'occurredAt'],
+  SellerApplicationActivationEvent: ['applicationId', 'action', 'occurredAt'],
+  SellerApplicationLifecycleEvent: ['applicationId', 'action', 'actorId', 'previousStatus', 'status', 'occurredAt', 'documentId', 'decision', 'documentKind', 'mappedDocumentKind', 'previousReviewStatus', 'previousReviewerId', 'reviewerId'],
+};
+function allowlistedDomainEventPayload(eventName: string, source: Record<string, unknown>): Record<string, unknown> {
+  const fields = DOMAIN_EVENT_PAYLOAD_FIELDS[eventName];
+  if (!fields) throw new Error('UNSUPPORTED_DOMAIN_EVENT');
+  const payload: Record<string, unknown> = {};
+  for (const field of fields) {
+    const value = source[field];
+    if (value !== undefined) payload[field] = field === 'reason' && typeof value === 'string' ? sanitizeDecisionReason(value) : value;
+  }
+  return payload;
+}
 function otpHash(purpose: 'CONTACT_VERIFICATION' | 'SELLER_ACTIVATION', applicationId: string, userId: string, target: string, code: string): string {
   const secret = process.env.OTP_HASH_SECRET ?? process.env.JWT_SECRET;
   if (
@@ -161,24 +179,17 @@ export class SellerApplicationService {
 
   private async audit(app: SellerApplicationDocument, action: string, actorId: string, details: Record<string, unknown> = {}): Promise<void> {
     const at = new Date();
-    app.audit.push({ action, actorId, details: { ...details, status: app.status }, at });
-    const documentId = typeof details.documentId === 'string' && /^[0-9a-f-]{36}$/i.test(details.documentId)
-      ? details.documentId
-      : null;
-
-    // Lifecycle evidence is a commit prerequisite. If the dedicated audit sink
-    // is unavailable, do not persist the business mutation without its evidence.
+    // This signed row is pre-commit intent, not proof of a committed mutation.
+    // The embedded audit and outbox records are persisted with the state change.
+    const correlationId = currentSellerApplicationCorrelationId() ?? randomUUID();
+    app.audit.push({ action, actorId, correlationId, evidenceType: 'COMMITTED_WITH_APPLICATION', details: { ...details, status: app.status }, at });
+    const documentId = typeof details.documentId === 'string' && /^[0-9a-f-]{36}$/i.test(details.documentId) ? details.documentId : null;
     await this.lifecycleAudit.record({
       operation: 'seller_application.lifecycle.' + action.toLowerCase().replace(/[^a-z0-9_.-]/g, '_'),
-      applicationId: app.id,
-      documentId,
-      actorId,
-      method: 'INTERNAL',
+      applicationId: app.id, documentId, actorId, method: 'INTERNAL',
       route: 'lifecycle/' + action.toLowerCase(),
-      outcome: 'ATTEMPTED',
-      statusCode: 102,
-      durationMs: 0,
-      correlationId: randomUUID(),
+      evidenceType: 'PRE_COMMIT_INTENT', outcome: 'ATTEMPTED', statusCode: 102,
+      durationMs: 0, correlationId,
     });
 
     // OTP dispatches, reads, failed proofs and background reconciliation are
@@ -309,11 +320,13 @@ export class SellerApplicationService {
 
   private createDomainEventOutboxItems(aggregate: SellerApplication): SellerApplicationDomainEventOutboxItem[] {
     const now = new Date();
+    const correlationId = currentSellerApplicationCorrelationId() ?? randomUUID();
     return aggregate.getDomainEvents().map((event) => {
-      const payload = { ...(event as unknown as Record<string, unknown>) };
-      if (typeof payload.reason === 'string') payload.reason = sanitizeDecisionReason(payload.reason);
-      return { eventId: randomUUID(), eventName: event.constructor.name, payload, status: 'PENDING' as const,
-        attempts: 0, nextAttemptAt: now, lockedAt: null, publishedAt: null, lastError: null, createdAt: now };
+      const eventName = event.constructor.name;
+      const payload = allowlistedDomainEventPayload(eventName, event as unknown as Record<string, unknown>);
+      return { eventId: randomUUID(), eventName, schemaVersion: 1, correlationId, payload,
+        status: 'PENDING' as const, attempts: 0, nextAttemptAt: now, lockedAt: null,
+        publishedAt: null, lastError: null, createdAt: now };
     });
   }
 
@@ -345,7 +358,9 @@ export class SellerApplicationService {
     return {
       eventId: randomUUID(),
       eventName: 'SellerApplicationLifecycleEvent',
-      payload: { applicationId, action, actorId, previousStatus, status, occurredAt, ...safeDetails },
+      schemaVersion: 1,
+      correlationId: currentSellerApplicationCorrelationId() ?? randomUUID(),
+      payload: allowlistedDomainEventPayload('SellerApplicationLifecycleEvent', { applicationId, action, actorId, previousStatus, status, occurredAt, ...safeDetails }),
       status: 'PENDING',
       attempts: 0,
       nextAttemptAt: occurredAt,
@@ -2595,10 +2610,11 @@ export class SellerApplicationService {
           actorId: userId,
           method: 'INTERNAL',
           route: 'lifecycle/activation-retryable-failure',
+          evidenceType: 'PRE_COMMIT_INTENT',
           outcome: 'ATTEMPTED',
           statusCode: 102,
           durationMs: 0,
-          correlationId: randomUUID(),
+          correlationId: currentSellerApplicationCorrelationId() ?? randomUUID(),
         });
         const retryApplication = await this.model.findOne({ _id: app.id, status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS });
         if (retryApplication) {
@@ -3126,6 +3142,7 @@ export class SellerApplicationService {
         actorId: 'system',
         method: 'INTERNAL',
         route: 'lifecycle/application-retention-deleted',
+        evidenceType: 'PRE_COMMIT_INTENT',
         outcome: 'ATTEMPTED',
         statusCode: 102,
         durationMs: 0,
@@ -3194,7 +3211,11 @@ export class SellerApplicationService {
       if (!event) continue;
       try {
         if (!allowedEventNames.has(event.eventName)) throw new Error('UNSUPPORTED_DOMAIN_EVENT');
-        await this.eventEmitter.emitAsync(event.eventName, { ...event.payload, eventId: event.eventId });
+        // Legacy rows without a version are v1; explicit unknown versions fail closed.
+        const schemaVersion = event.schemaVersion ?? 1;
+        if (schemaVersion !== 1) throw new Error('UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION');
+        const payload = allowlistedDomainEventPayload(event.eventName, event.payload);
+        await this.eventEmitter.emitAsync(event.eventName, { ...payload, eventId: event.eventId, eventName: event.eventName, schemaVersion, correlationId: event.correlationId ?? null });
         const published = await this.model.updateOne(
           { _id: claimed._id, domainEventOutbox: { $elemMatch: { eventId: event.eventId, status: 'PROCESSING' } } },
           { $set: {

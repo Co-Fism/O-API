@@ -111,6 +111,7 @@ test('review assignment audit attributes the action and the workload owner separ
       status: 'PENDING_REVIEW',
       __v: 7,
       reviewOwnerId: null,
+      audit: [],
     }),
     findOneAndUpdate: async (_filter, updateDoc) => {
       operationOrder.push('database-update');

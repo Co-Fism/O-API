@@ -173,22 +173,18 @@ export class SellerApplicationService {
 
     // Lifecycle evidence is a commit prerequisite. If the dedicated audit sink
     // is unavailable, do not persist the business mutation without its evidence.
-    try {
-      await this.lifecycleAudit.record({
-        operation: 'seller_application.lifecycle.' + action.toLowerCase().replace(/[^a-z0-9_.-]/g, '_'),
-        applicationId: app.id,
-        documentId,
-        actorId,
-        method: 'INTERNAL',
-        route: 'lifecycle/' + action.toLowerCase(),
-        outcome: 'ATTEMPTED',
-        statusCode: 102,
-        durationMs: 0,
-        correlationId: randomUUID(),
-      });
-    } catch {
-      throw new ServiceUnavailableException('Seller application audit is unavailable; the operation was not committed.');
-    }
+    await this.lifecycleAudit.record({
+      operation: 'seller_application.lifecycle.' + action.toLowerCase().replace(/[^a-z0-9_.-]/g, '_'),
+      applicationId: app.id,
+      documentId,
+      actorId,
+      method: 'INTERNAL',
+      route: 'lifecycle/' + action.toLowerCase(),
+      outcome: 'ATTEMPTED',
+      statusCode: 102,
+      durationMs: 0,
+      correlationId: randomUUID(),
+    });
 
     // OTP dispatches, reads, failed proofs and background reconciliation are
     // deliberately excluded: they must not let an abandoned application live forever.

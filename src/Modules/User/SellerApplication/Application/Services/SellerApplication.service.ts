@@ -2556,18 +2556,85 @@ export class SellerApplicationService {
       applicantUserId: userId,
       status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
     });
-    if (
-      !app
-    ) {
+    if (!app) {
       throw new NotFoundException('Seller activation not found.');
     }
-    const aggregate = this.toDomain(app); aggregate.declineActivation();
-    this.queueDomainEvents(app, aggregate);
-    app.status = aggregate.getStatus();
-    app.statusChangedAt = new Date();
-    await this.audit(app, 'ACTIVATION_DECLINED', userId);
-    await app.save();
-    return { status: app.status };
+
+    // Share the exact activation lease with completeActivation. Redis serializes
+    // normal requests across replicas; Mongo's conditional single-document
+    // update below remains the authoritative CAS if a lease expires or a
+    // process pauses unexpectedly.
+    const lockKey = 'seller-activation:lock:' + app.id;
+    const lockToken = randomUUID();
+    const lock = await this.redis.set(lockKey, lockToken, 'EX', 600, 'NX');
+    if (lock !== 'OK') {
+      throw new ConflictException('Seller activation is already being processed.');
+    }
+
+    try {
+      const current = await this.model.findOne({
+        _id: app._id,
+        applicantUserId: userId,
+        status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+      });
+      if (!current) {
+        throw new ConflictException('Seller activation state changed; reload and retry.');
+      }
+
+      const now = new Date();
+      if (!current.activationExpiresAt || current.activationExpiresAt.getTime() <= now.getTime()) {
+        throw new ConflictException('Seller activation has expired or is unavailable.');
+      }
+
+      const aggregate = this.toDomain(current);
+      aggregate.declineActivation();
+      const domainEvents = this.createDomainEventOutboxItems(aggregate);
+      aggregate.clearEvents();
+
+      // Keep the independently signed lifecycle evidence as a prerequisite.
+      // Its embedded audit entry and the state + Domain Event Outbox are then
+      // committed together by the atomic Mongo update.
+      await this.audit(current, 'ACTIVATION_DECLINED', userId);
+      const auditEntry = current.audit[current.audit.length - 1];
+
+      const updated = await this.model.findOneAndUpdate(
+        {
+          _id: current._id,
+          applicantUserId: userId,
+          status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+          activationExpiresAt: { $gt: now },
+          retentionCleanupQueued: { $ne: true },
+          __v: current.__v,
+        },
+        {
+          $set: {
+            status: SellerApplicationStatus.DECLINED,
+            statusChangedAt: now,
+            lastActivityAt: current.lastActivityAt ?? now,
+          },
+          $inc: { __v: 1 },
+          $push: {
+            domainEventOutbox: { $each: domainEvents },
+            audit: auditEntry,
+          },
+        },
+        { new: true },
+      );
+
+      if (!updated) {
+        throw new ConflictException('Seller activation state changed; reload and retry.');
+      }
+
+      return { status: updated.status };
+    } finally {
+      // Never release a lock acquired by another replica after this lease expires.
+      await this.redis.eval(
+        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+        1,
+        lockKey,
+        lockToken,
+      );
+    }
   }
 
   /**

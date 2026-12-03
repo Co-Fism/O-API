@@ -42,7 +42,7 @@ export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
   private readonly signer: HmacSha256AuditSigner;
 
   constructor(
-    @InjectConnection() private readonly connection: Connection,
+    @InjectConnection() connection: Connection,
     @Inject(AUDIT_KEY_PROVIDER) keys: AuditKeyProvider,
   ) {
     this.records = connection.collection(RECORDS);

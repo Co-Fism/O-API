@@ -54,3 +54,26 @@ PERMANENT is a conservative technical setting, not a universal legal conclusion 
 - Existing Seller Application embedded outbox remains untouched during Phase 1.
 - Retention cannot delete undelivered, leased, failed, held or permanent events. When an eligible TTL Outbox event is purged, its delivery-attempt records are deleted in the same transaction so retention does not leave orphaned attempt metadata.
 - Dispatcher, consumer inbox, audit signing and production migration remain separate delivery phases.
+
+
+## Decision: shared transactional consumer Inbox
+
+The shared Inbox stores one compact receipt per `(consumerName,eventId)`. Its unique index is global to the consumer key, not tenant-scoped: a caller cannot multiply receipts by changing tenantId. The receipt stores immutable event metadata and a SHA-256 fingerprint of a canonical serialization of the complete immutable envelope, including payload, tenant, operation, correlation, schema and causation fields. The payload itself is never stored in the receipt. Reuse of an eventId with a different fingerprint is rejected as an identity conflict.
+
+Receipt insertion, admission quota increments, local MongoDB effects and the transition from PROCESSING to PROCESSED run in one MongoDB transaction. External network effects remain forbidden inside the callback and must be represented by a downstream Outbox. Duplicate-key handling is limited to the named Inbox unique index; unrelated business unique-key errors are propagated.
+
+### Storage-abuse controls
+
+Every consumer has a versioned policy with a maximum canonical envelope size, a consumer-wide event admission budget, and a tenant budget. Admission buckets use unique per-window keys and are incremented inside the same transaction as receipt/effects. A quota rejection aborts the transaction, so it leaves neither a receipt nor a charged counter. The consumer-wide budget prevents attackers from bypassing storage limits by rotating tenant identifiers; tenant-scoped limits additionally isolate noisy tenants. Consumers requiring tenant isolation must set `requireTenantId`.
+
+The policy is not a substitute for authenticating the producer and deriving tenantId from trusted identity. Untrusted payload fields must never establish tenant scope.
+
+### Inbox retention
+
+PERMANENT receipts are compact idempotency tombstones and are not automatically deleted. TTL is allowed only when its duration exceeds the consumer's maximum automatic redelivery and manual replay window by at least 60 seconds. Only expired PROCESSED TTL receipts may be removed by a bounded explicit purge. PROCESSING receipts and PERMANENT receipts are never purged. Admission counters are short-lived operational data and may use a TTL index.
+
+There is no mathematically safe way to both forget an idempotency key and guarantee that an arbitrarily old replay can never reapply an effect. Therefore financial/irreversible consumers must use PERMANENT receipts or an independently permanent business uniqueness constraint. TTL is appropriate only for consumers whose replay horizon is explicitly bounded.
+
+### Legacy compatibility and migration
+
+The existing `domain_event_inbox` collection is retained unchanged while the new shared Inbox uses `shared_domain_event_inbox`. The migration creates and verifies new collections/indexes but does not copy historical receipts: the legacy collection did not store the full immutable envelope or payload fingerprint, so a trustworthy fingerprint cannot be reconstructed from old rows. Consumers must remain on the legacy path until receipt history has been reconciled and a controlled cutover is approved. Never run one logical consumer through both Inbox collections concurrently.

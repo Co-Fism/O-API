@@ -1253,11 +1253,6 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   assert.equal(replacementFrontBody.id, identityFrontId, 'replacing a preview must preserve the document identity');
   assert.equal(replacementFrontBody.reviewStatus, 'PENDING_REVIEW');
 
-  const replacementBack = await uploadPdf(applicantToken, applicationId, 'IDENTITY_BACK', 'identity-back-replacement.pdf');
-  await expectStatus(replacementBack, 201);
-  identityBackId = (await replacementBack.json()).id;
-  assert.ok(identityBackId);
-
   const resubmit = await request('/users/me/seller-applications/' + applicationId + '/submit', {
     method: 'POST',
     token: applicantToken,

@@ -1583,7 +1583,34 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
       status: 'PROCESSING',
       lockedAt: new Date(Date.now() - 5 * 60 * 1000),
     });
-    await runDispatcher();
+    // Observe the atomic claim at the database boundary, before publication can
+    // mutate the same outbox item. This distinguishes a failed claim write from
+    // a later history overwrite without mocking MongoDB or changing dispatcher behavior.
+    const originalFindOneAndUpdate = sellerApplicationService.model.findOneAndUpdate;
+    let staleClaimObservation;
+    sellerApplicationService.model.findOneAndUpdate = async function (filter, ...args) {
+      const claimed = await originalFindOneAndUpdate.call(this, filter, ...args);
+      if (String(filter?._id) === String(stale.record._id)) {
+        const raw = await applicationModel.collection.findOne({ _id: stale.record._id });
+        const claimedEvent = claimed?.domainEventOutbox?.find(item => item.eventId === stale.eventId);
+        const storedEvent = raw?.domainEventOutbox?.find(item => item.eventId === stale.eventId);
+        staleClaimObservation = {
+          claimedHistory: claimedEvent?.attemptHistory ?? [],
+          storedHistory: storedEvent?.attemptHistory ?? [],
+        };
+      }
+      return claimed;
+    };
+    try {
+      await runDispatcher();
+    } finally {
+      sellerApplicationService.model.findOneAndUpdate = originalFindOneAndUpdate;
+    }
+    assert.ok(
+      staleClaimObservation?.storedHistory?.some(entry => entry.errorCode === 'LEASE_EXPIRED_RECOVERED'),
+      'MongoDB must persist lease-recovery history in the atomic claim before event publication; observed: ' +
+        JSON.stringify(staleClaimObservation),
+    );
     const afterStaleRecovery = await applicationModel.findById(stale.record._id).lean();
     assert.equal(afterStaleRecovery.domainEventOutbox[0].status, 'PUBLISHED');
     assert.ok(afterStaleRecovery.domainEventOutbox[0].attemptHistory.some((entry) => entry.errorCode === 'LEASE_EXPIRED_RECOVERED'),

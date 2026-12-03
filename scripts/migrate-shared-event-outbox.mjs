@@ -47,7 +47,28 @@ try {
     await collection.createIndex(keys, options);
   }
 
-  console.log('Shared domain-event outbox collection and indexes are ready. No event data was modified.');
+const attemptsCollectionName = 'shared_domain_event_delivery_attempts';
+  const attemptsExists = await database.listCollections({ name: attemptsCollectionName }, { nameOnly: true }).toArray();
+  if (attemptsExists.length === 0) await database.createCollection(attemptsCollectionName);
+  const attemptsCollection = database.collection(attemptsCollectionName);
+  const attemptIndexes = [
+    [{ attemptId: 1 }, { unique: true, name: 'uniq_shared_delivery_attempt_id' }],
+    [{ eventId: 1, attemptNumber: 1 }, { unique: true, name: 'uniq_shared_delivery_event_attempt_number' }],
+  ];
+  const existingAttemptIndexes = await attemptsCollection.listIndexes().toArray();
+  for (const [keys, options] of attemptIndexes) {
+    const existing = existingAttemptIndexes.find(index => index.name === options.name);
+    if (existing) {
+      const sameKeys = JSON.stringify(existing.key) === JSON.stringify(keys);
+      const sameUnique = Boolean(existing.unique) === Boolean(options.unique);
+      if (!sameKeys || !sameUnique) {
+        throw new Error('Existing delivery-attempt index has an incompatible definition: ' + options.name + '. Resolve it manually; migration will not drop indexes.');
+      }
+    }
+    await attemptsCollection.createIndex(keys, options);
+  }
+
+  console.log('Shared domain-event outbox and delivery-attempt collections and indexes are ready. No event data was modified.');
 } catch (error) {
   console.error('Shared domain-event outbox migration failed:', error);
   process.exitCode = 1;

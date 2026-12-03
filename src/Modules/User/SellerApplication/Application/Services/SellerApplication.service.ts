@@ -332,9 +332,7 @@ export class SellerApplicationService {
     delete (value as any).documentCleanupOutbox;
     delete (value as any).sensitiveAccessAudit;
     if (Array.isArray((value as any).documentRefs)) {
-      (value as any).documentRefs = (value as any).documentRefs.map(
-        ({ storageKey, ...document }: Record<string, unknown>) => document,
-      );
+      (value as any).documentRefs = (value as any).documentRefs.map(({ storageKey, ...document }: Record<string, any>) => ({ ...document, title: document.documentKind ? sellerDocumentTitle(document.documentKind, document.documentTitle) : null }));
     }
     return value;
   }
@@ -463,9 +461,13 @@ export class SellerApplicationService {
     }
     if (!Object.values(SellerDocumentKind).includes(documentKind)) throw new BadRequestException('A valid documentKind is required.');
     let normalizedDocumentTitle: string | null = null;
-    try {
-      normalizedDocumentTitle = documentKind === SellerDocumentKind.OTHER ? sellerDocumentTitle(documentKind, documentTitle) : (documentTitle === undefined || documentTitle.trim() === '' ? null : (() => { throw new Error('Custom document titles are only allowed for OTHER documents.'); })());
-    } catch (error) { throw new BadRequestException(error instanceof Error ? error.message : 'Invalid document title.'); }
+    if (documentKind === SellerDocumentKind.OTHER) {
+      if (typeof documentTitle !== 'string') throw new BadRequestException('A custom title is required for OTHER documents.');
+      try { normalizedDocumentTitle = sellerDocumentTitle(documentKind, documentTitle); }
+      catch (error) { throw new BadRequestException(error instanceof Error ? error.message : 'Invalid document title.'); }
+    } else if (documentTitle !== undefined && documentTitle !== null && (typeof documentTitle !== 'string' || documentTitle.trim() !== '')) {
+      throw new BadRequestException('Custom document titles are only allowed for OTHER documents.');
+    }
     const businessType = app.profile?.businessType as SellerBusinessType | undefined;
     // The profile is a partial draft until the applicant selects a supported business type.
     // Validate the persisted value before calling policy helpers: those helpers intentionally
@@ -623,6 +625,7 @@ export class SellerApplicationService {
       reviewStatus: document.reviewStatus,
       documentKind: document.documentKind,
       documentTitle: normalizedDocumentTitle,
+      title: sellerDocumentTitle(document.documentKind, normalizedDocumentTitle),
     };
   }
 
@@ -697,7 +700,8 @@ export class SellerApplicationService {
     const documents = (app.documentRefs ?? []).map((doc: any) => ({
       id: doc.id,
       documentKind: doc.documentKind ?? null,
-      documentTitle: doc.documentKind ? sellerDocumentTitle(doc.documentKind, doc.documentTitle) : null,
+      documentTitle: doc.documentKind === SellerDocumentKind.OTHER ? doc.documentTitle ?? null : null,
+      title: doc.documentKind ? sellerDocumentTitle(doc.documentKind, doc.documentTitle) : null,
       mappedDocumentKind: doc.mappedDocumentKind ?? null,
       reviewStatus: doc.reviewStatus ?? SellerDocumentReviewStatus.PENDING_SCAN,
       scannedAt: doc.scannedAt ?? null,
@@ -713,6 +717,7 @@ export class SellerApplicationService {
     const missingDocuments = required.filter(kind => !documents.some(doc =>
       doc.documentKind === kind && [SellerDocumentReviewStatus.PENDING_REVIEW, SellerDocumentReviewStatus.APPROVED].includes(doc.reviewStatus),
     ));
+    const pendingMappingDocumentIds = documents.filter(doc => doc.documentKind === SellerDocumentKind.OTHER && !doc.mappedDocumentKind && doc.reviewStatus === SellerDocumentReviewStatus.PENDING_REVIEW && doc.scannedAt && (app.documentRefs ?? []).some((raw: any) => raw.id === doc.id && typeof raw.storageKey === 'string' && raw.storageKey.length > 0)).map(doc => doc.id);
     const scanProblemDocumentIds = documents.filter(doc => !doc.scannedAt || doc.reviewStatus === SellerDocumentReviewStatus.PENDING_SCAN || doc.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED).map(doc => doc.id);
     const previewDocumentIds = documents.filter(doc => doc.reviewStatus === SellerDocumentReviewStatus.PREVIEW).map(doc => doc.id);
     const missingApprovedKinds = required.filter(kind => !documents.some(doc =>
@@ -723,9 +728,10 @@ export class SellerApplicationService {
       businessType: app.profile?.businessType ?? null,
       requiredDocuments: required,
       missingDocuments,
+      pendingMappingDocumentIds,
       unapprovedDocuments: unapprovedDocumentIds,
       profileValid,
-      readyForSubmission: profileValid && required.length > 0 && missingDocuments.length === 0 && scanProblemDocumentIds.length === 0 && previewDocumentIds.length === 0 && incompatibleDocumentIds.length === 0,
+      readyForSubmission: profileValid && required.length > 0 && missingDocuments.length <= pendingMappingDocumentIds.length && scanProblemDocumentIds.length === 0 && previewDocumentIds.length === 0 && incompatibleDocumentIds.length === 0,
       scanProblemDocumentIds,
       previewDocumentIds,
       incompatibleDocuments,
@@ -767,7 +773,7 @@ export class SellerApplicationService {
       await this.audit(app, 'DOCUMENT_REVIEWED', actorId, { documentId, decision, reason: safeReason });
       lease.assertActive();
       await app.save();
-      return { documentId, reviewStatus: document.reviewStatus, documentKind: document.documentKind, documentTitle: document.documentKind ? sellerDocumentTitle(document.documentKind, document.documentTitle) : null, mappedDocumentKind: document.mappedDocumentKind ?? null };
+      return { documentId, reviewStatus: document.reviewStatus, documentKind: document.documentKind, documentTitle: document.documentKind === SellerDocumentKind.OTHER ? document.documentTitle ?? null : null, title: document.documentKind ? sellerDocumentTitle(document.documentKind, document.documentTitle) : null, mappedDocumentKind: document.mappedDocumentKind ?? null };
     });
   }
 
@@ -1076,8 +1082,9 @@ export class SellerApplicationService {
     const missingDocuments = requiredDocuments.filter(kind =>
       !cleanDocuments.some((doc: any) => doc.documentKind === kind && doc.reviewStatus !== SellerDocumentReviewStatus.REJECTED),
     );
-    if (missingDocuments.length) {
-      throw new BadRequestException({ message: 'Required documents are missing or have not passed malware scanning.', missingDocuments });
+    const pendingMappingDocuments = (app.documentRefs ?? []).filter((doc: any) => doc.documentKind === SellerDocumentKind.OTHER && !doc.mappedDocumentKind && doc.reviewStatus === SellerDocumentReviewStatus.PENDING_REVIEW && doc.scannedAt && typeof doc.storageKey === 'string' && doc.storageKey.length > 0);
+    if (missingDocuments.length > pendingMappingDocuments.length) {
+      throw new BadRequestException({ message: 'Required documents are missing. Upload the missing document kinds or provide enough titled OTHER documents for reviewer mapping after submission.', missingDocuments, pendingMappingDocumentIds: pendingMappingDocuments.map((doc: any) => doc.id) });
     }
     // Profile and required documents are validated before the one-time OTP is consumed.
     lease.assertActive();

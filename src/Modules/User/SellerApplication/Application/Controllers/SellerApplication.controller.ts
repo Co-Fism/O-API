@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Inject, Param, ParseIntPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Inject, Param, ParseIntPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../../../../../Shared/Guards/JwtAuth.guard.js';
@@ -265,6 +265,7 @@ export class SellerApplicationController {
   }
 
   @Post('admin/seller-applications/:applicationId/events/:eventId/replay')
+  @HttpCode(HttpStatus.OK)
   @Throttle({ short: { limit: 3, ttl: 60000 } })
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
   @ApiOperation({

@@ -2233,6 +2233,10 @@ export class SellerApplicationService {
       const currentUser = await this.users.findById(UserId.createFromPlain(userId));
 
       if (currentUser?.getRole().getValue() === UserRole.SELLER) {
+        const recoveredAggregate = this.toDomain(app);
+        recoveredAggregate.completeActivation();
+        const domainEvents = this.createDomainEventOutboxItems(recoveredAggregate);
+        recoveredAggregate.clearEvents();
         await this.audit(app, 'ACTIVATION_RECOVERED', userId, { recoveredFromPersistedSellerRole: true });
         const recoveredAt = new Date();
         const result = await this.model.updateOne(
@@ -2247,6 +2251,7 @@ export class SellerApplicationService {
               activatedAt: recoveredAt,
             },
             $push: {
+              domainEventOutbox: { $each: domainEvents },
               audit: {
                 action: 'ACTIVATION_RECOVERED',
                 actorId: userId,
@@ -2269,6 +2274,10 @@ export class SellerApplicationService {
         if (lockExists === 0) {
           const now = new Date();
           if (!app.activationExpiresAt || app.activationExpiresAt.getTime() <= now.getTime()) {
+            const expiredAggregate = this.toDomain(app);
+            expiredAggregate.expire();
+            const domainEvents = this.createDomainEventOutboxItems(expiredAggregate);
+            expiredAggregate.clearEvents();
             await this.audit(app, 'ACTIVATION_EXPIRED', userId, { recoveredStaleActivation: true });
             await this.model.updateOne(
               {
@@ -2283,6 +2292,7 @@ export class SellerApplicationService {
               {
                 $set: { status: SellerApplicationStatus.EXPIRED, statusChangedAt: now },
                 $push: {
+                  domainEventOutbox: { $each: domainEvents },
                   audit: {
                     action: 'ACTIVATION_EXPIRED',
                     actorId: userId,
@@ -2326,6 +2336,10 @@ export class SellerApplicationService {
       (!app.activationExpiresAt || app.activationExpiresAt.getTime() <= Date.now())
     ) {
       const now = new Date();
+      const expiredAggregate = this.toDomain(app);
+      expiredAggregate.expire();
+      const domainEvents = this.createDomainEventOutboxItems(expiredAggregate);
+      expiredAggregate.clearEvents();
       await this.audit(app, 'ACTIVATION_EXPIRED', userId, { activationWindowExpired: true });
       await this.model.updateOne(
         {
@@ -2340,6 +2354,7 @@ export class SellerApplicationService {
         {
           $set: { status: SellerApplicationStatus.EXPIRED, statusChangedAt: now },
           $push: {
+            domainEventOutbox: { $each: domainEvents },
             audit: {
               action: 'ACTIVATION_EXPIRED',
               actorId: userId,
@@ -2547,6 +2562,10 @@ export class SellerApplicationService {
     }).limit(100);
 
     for (const application of expiredApplications) {
+      const expiredAggregate = this.toDomain(application);
+      expiredAggregate.expire();
+      const domainEvents = this.createDomainEventOutboxItems(expiredAggregate);
+      expiredAggregate.clearEvents();
       await this.audit(application, 'ACTIVATION_EXPIRED', 'system', { source: 'activation_expiry_cron' });
       await this.model.updateOne(
         {
@@ -2561,6 +2580,7 @@ export class SellerApplicationService {
         {
           $set: { status: SellerApplicationStatus.EXPIRED, statusChangedAt: now },
           $push: {
+            domainEventOutbox: { $each: domainEvents },
             audit: {
               action: 'ACTIVATION_EXPIRED',
               actorId: 'system',
@@ -2689,6 +2709,11 @@ export class SellerApplicationService {
         : isExpired
           ? 'ACTIVATION_EXPIRED'
           : 'ACTIVATION_RECOVERABLE_RETRY';
+      const recoveryAggregate = this.toDomain(application);
+      if (isSeller) recoveryAggregate.completeActivation();
+      else if (isExpired) recoveryAggregate.expire();
+      const domainEvents = this.createDomainEventOutboxItems(recoveryAggregate);
+      recoveryAggregate.clearEvents();
       await this.audit(application, recoveryAction, 'system', { recoveredStaleActivation: true, nextStatus });
 
       await this.model.updateOne(
@@ -2705,6 +2730,7 @@ export class SellerApplicationService {
           },
           $inc: { __v: 1 },
           $push: {
+            ...(domainEvents.length ? { domainEventOutbox: { $each: domainEvents } } : {}),
             audit: {
               action: isSeller
                 ? 'ACTIVATION_RECOVERED'

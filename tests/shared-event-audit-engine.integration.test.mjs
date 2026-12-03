@@ -6,6 +6,7 @@ import {
   createAuditRecord,
   MongoAppendOnlyAuditStore,
   StaticAuditKeyring,
+  createAuditStreamId,
 } from '../src/Shared/EventAudit/index.ts';
 
 const mongoUri = process.env.SELLER_APPLICATION_TEST_MONGO_URI;
@@ -20,7 +21,7 @@ test('shared audit is transaction-bound, append-only, hash chained, tamper evide
   assert.match(databaseName, /(^|_)test($|_)/i, 'refusing to run against a database not clearly named as a test database');
   await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000, maxPoolSize: 20 });
   const db = mongoose.connection.db;
-  const streamId = 'test:' + randomUUID();
+  const streamId = createAuditStreamId({ module: 'SellerApplication' });
   const records = db.collection('shared_audit_records');
   const heads = db.collection('shared_audit_stream_heads');
   const keyringV1 = new StaticAuditKeyring('audit-v1', { 'audit-v1': keyA });
@@ -74,7 +75,7 @@ test('shared audit is transaction-bound, append-only, hash chained, tamper evide
 
     const valid = await storeV2.verifyStream(streamId);
     assert.deepEqual(valid, {
-      streamId, checked: 2, valid: true, firstInvalidSequence: null, reason: 'OK',
+      streamId, checked: 2, valid: true, complete: true, firstInvalidSequence: null, reason: 'OK',
     }, 'old signatures must remain verifiable after key rotation');
 
     const concurrent = await Promise.all(Array.from({ length: 8 }, (_, index) =>

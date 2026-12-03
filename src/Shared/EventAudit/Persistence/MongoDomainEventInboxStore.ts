@@ -10,6 +10,7 @@ import type {
 
 const RECEIPTS = 'shared_domain_event_inbox';
 const ADMISSION = 'shared_domain_event_inbox_admission';
+const CAPACITY = 'shared_domain_event_inbox_capacity';
 
 type StoredReceipt = {
   consumerName: string;
@@ -27,6 +28,8 @@ type StoredReceipt = {
   expiresAt?: Date;
 };
 
+type CapacityCounter = { consumerName: string; scopeKey: string; count: number };
+
 type AdmissionBucket = {
   consumerName: string;
   scopeKey: string;
@@ -34,6 +37,14 @@ type AdmissionBucket = {
   count: number;
   expiresAt: Date;
 };
+
+export class InboxStorageCapacityError extends Error {
+  readonly code = 'INBOX_STORAGE_CAPACITY_EXCEEDED';
+  constructor(readonly scope: 'CONSUMER' | 'TENANT') {
+    super('INBOX_STORAGE_CAPACITY_EXCEEDED');
+    this.name = 'InboxStorageCapacityError';
+  }
+}
 
 export class InboxAdmissionLimitError extends Error {
   readonly code = 'INBOX_ADMISSION_LIMIT_EXCEEDED';
@@ -185,10 +196,12 @@ function isInboxReceiptConflict(error: unknown): boolean {
 export class MongoDomainEventInboxStore implements InboxPersistencePort {
   private readonly receipts;
   private readonly admission;
+  private readonly capacity;
 
   constructor(private readonly connection: Connection) {
     this.receipts = connection.collection<StoredReceipt>(RECEIPTS);
     this.admission = connection.collection<AdmissionBucket>(ADMISSION);
+    this.capacity = connection.collection<CapacityCounter>(CAPACITY);
   }
 
   async ensureIndexes(): Promise<void> {
@@ -203,6 +216,10 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
     await this.admission.createIndex(
       { consumerName: 1, scopeKey: 1, windowStart: 1 },
       { unique: true, name: 'uniq_shared_inbox_admission_window' },
+    );
+    await this.capacity.createIndex(
+      { consumerName: 1, scopeKey: 1 },
+      { unique: true, name: 'uniq_shared_inbox_capacity_scope' },
     );
     await this.admission.createIndex(
       { expiresAt: 1 },
@@ -253,6 +270,14 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
           }],
           { session },
         );
+
+        await this.chargeCapacity(consumerName, 'GLOBAL', policy.maxStoredReceipts, 'CONSUMER', session);
+        if (tenantId !== null) {
+          await this.chargeCapacity(
+            consumerName, 'TENANT:' + tenantId,
+            policy.maxStoredReceiptsPerTenant, 'TENANT', session,
+          );
+        }
 
         await this.chargeAdmission(
           consumerName, 'GLOBAL', policy.admissionWindowSeconds,
@@ -309,12 +334,65 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
       expiresAt: { $lte: now },
       ...(options.consumerName ? { consumerName: options.consumerName } : {}),
     };
-    const candidates = await this.receipts.find(filter).project({ consumerName: 1, eventId: 1 }).limit(limit).toArray();
-    if (candidates.length === 0) return 0;
-    const result = await this.receipts.bulkWrite(candidates.map(candidate => ({
-      deleteOne: { filter: { ...filter, consumerName: candidate.consumerName, eventId: candidate.eventId } },
-    })), { ordered: false });
-    return result.deletedCount;
+    const candidates = await this.receipts.find(filter)
+      .project({ consumerName: 1, eventId: 1, tenantId: 1 })
+      .limit(limit)
+      .toArray();
+    let deleted = 0;
+    for (const candidate of candidates) {
+      const session = await this.connection.startSession();
+      let removed = false;
+      try {
+        await session.withTransaction(async () => {
+          removed = false;
+          const result = await this.receipts.deleteOne({
+            ...filter,
+            consumerName: candidate.consumerName,
+            eventId: candidate.eventId,
+          }, { session });
+          if (result.deletedCount === 1) {
+            await this.decrementCapacity(candidate.consumerName, 'GLOBAL', false, session);
+            if (candidate.tenantId) {
+              await this.decrementCapacity(candidate.consumerName, 'TENANT:' + candidate.tenantId, true, session);
+            }
+            removed = true;
+          }
+        });
+      } finally {
+        await session.endSession();
+      }
+      if (removed) deleted++;
+    }
+    return deleted;
+  }
+
+  private async chargeCapacity(
+    consumerName: string,
+    scopeKey: string,
+    limit: number,
+    scope: 'CONSUMER' | 'TENANT',
+    session: ClientSession,
+  ): Promise<void> {
+    const key = { consumerName, scopeKey };
+    await this.capacity.updateOne(key, { $inc: { count: 1 } }, { upsert: true, session });
+    const counter = await this.capacity.findOne(key, { session });
+    if (!counter || counter.count > limit) throw new InboxStorageCapacityError(scope);
+  }
+
+  private async decrementCapacity(
+    consumerName: string,
+    scopeKey: string,
+    removeWhenZero: boolean,
+    session: ClientSession,
+  ): Promise<void> {
+    const key = { consumerName, scopeKey };
+    const updated = await this.capacity.updateOne(key, { $inc: { count: -1 } }, { session });
+    if (updated.matchedCount !== 1) throw new Error('SHARED_INBOX_CAPACITY_COUNTER_MISSING');
+    const counter = await this.capacity.findOne(key, { session });
+    if (!counter || counter.count < 0) throw new Error('SHARED_INBOX_CAPACITY_COUNTER_CORRUPT');
+    if (removeWhenZero && counter.count === 0) {
+      await this.capacity.deleteOne(key, { session });
+    }
   }
 
   private async chargeAdmission(

@@ -3,6 +3,19 @@ import { IntelligenceCategory, IntelligenceLogRecord } from '../../Domain/Entiti
 import { IIntelligenceLogRepository, INTELLIGENCE_LOG_REPOSITORY } from '../../Domain/Repositories/IntelligenceLog.repository.interface.js';
 
 const ERROR_CATEGORIES: IntelligenceCategory[] = ['serverError', 'clientError', 'databaseError', 'security', 'incident'];
+function safeGroupKey(value: unknown): string {
+    if (typeof value !== 'string') return 'unknown';
+    const normalized = value.trim().split(/[?#]/, 1)[0]
+        .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/gi, ':id')
+        .replace(/\b[0-9a-f]{24}\b/gi, ':id')
+        .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, ':ip')
+        .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, ':email')
+        .replace(/\/(?:\d{2,}|[A-Za-z0-9_-]{32,})(?=\/|$)/g, '/:id')
+        .replace(/[^a-zA-Z0-9_.:/-]/g, '_')
+        .slice(0, 100);
+    return normalized || 'unknown';
+}
+
 const ALL_CATEGORIES: IntelligenceCategory[] = [
     'slow', 'database', 'databaseError', 'token', 'security', 'serverError',
     'clientError', 'throttle', 'business', 'background', 'external', 'incident',
@@ -53,7 +66,7 @@ export class MonitoringIntelligenceService {
     private group(records: IntelligenceLogRecord[], keyOf: (record: IntelligenceLogRecord) => string, limit = 10) {
         const groups = new Map<string, { count: number; totalDurationMs: number; durationCount: number; minDurationMs: number | null; maxDurationMs: number | null }>();
         for (const record of records) {
-            const key = keyOf(record) || 'unknown';
+            const key = safeGroupKey(keyOf(record));
             const duration = this.duration(record);
             const current = groups.get(key) ?? { count: 0, totalDurationMs: 0, durationCount: 0, minDurationMs: null, maxDurationMs: null };
             current.count++;
@@ -83,9 +96,9 @@ export class MonitoringIntelligenceService {
             range, generatedAt: new Date().toISOString(), recordsAnalyzed: records.length,
             endpoints: this.group(
                 records.filter((record) => typeof record.route === 'string' || typeof record.path === 'string'),
-                (record) => String(record.route ?? record.path),
+                (record) => safeGroupKey(record.route ?? record.path),
             ),
-            categories: byCategory, errors: { count: errors.length, top: this.group(errors, (r) => String(r.event ?? r.message ?? 'unknown')) },
+            categories: byCategory, errors: { count: errors.length, top: this.group(errors, (r) => String(r.event ?? r.category ?? 'unknown')) },
             slowOperations: { count: slow.length, latency: this.latencySummary(slow), top: this.group(slow, (r) => String(r.command ?? r.operation ?? r.event ?? 'unknown')) },
         };
     }
@@ -94,7 +107,7 @@ export class MonitoringIntelligenceService {
         const records = await this.read(range, limit, ERROR_CATEGORIES);
         return {
             range, generatedAt: new Date().toISOString(), count: records.length,
-            byEvent: this.group(records, (r) => String(r.event ?? r.message ?? 'unknown')),
+            byEvent: this.group(records, (r) => String(r.event ?? r.category ?? 'unknown')),
             byCategory: this.group(records, (r) => String(r.category ?? 'unknown')),
         };
     }

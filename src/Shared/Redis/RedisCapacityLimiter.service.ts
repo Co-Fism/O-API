@@ -26,7 +26,37 @@ export interface RedisCapacityLease {
  */
 @Injectable()
 export class RedisCapacityLimiter implements OnModuleDestroy {
-  constructor(@Inject('UPLOAD_CAPACITY_REDIS_CLIENT') private readonly redis: Redis) {}
+  private readonly activeLeaseLossHandlers = new Set<() => void>();
+  private redisAvailable: boolean;
+
+  constructor(@Inject('UPLOAD_CAPACITY_REDIS_CLIENT') private readonly redis: Redis) {
+    this.redisAvailable = redis.status === 'ready';
+    // A lease must be invalidated as soon as ioredis observes a broken socket.
+    // Heartbeats remain as a second line of defence for lost/expired ownership.
+    redis.on('close', this.markRedisUnavailable);
+    redis.on('reconnecting', this.markRedisUnavailable);
+    redis.on('end', this.markRedisUnavailable);
+    redis.on('ready', this.markRedisAvailable);
+  }
+
+  private readonly markRedisUnavailable = (): void => {
+    this.redisAvailable = false;
+    for (const markLeaseLost of this.activeLeaseLossHandlers) markLeaseLost();
+  };
+
+  private readonly markRedisAvailable = (): void => {
+    this.redisAvailable = true;
+  };
+
+  private isRedisAvailable(): boolean {
+    return this.redisAvailable && this.redis.status === 'ready';
+  }
+
+  private assertRedisAvailable(): void {
+    if (!this.isRedisAvailable()) {
+      throw new ServiceUnavailableException('Capacity control is temporarily unavailable.');
+    }
+  }
 
   async onModuleDestroy(): Promise<void> {
     this.redis.disconnect();
@@ -54,6 +84,8 @@ export class RedisCapacityLimiter implements OnModuleDestroy {
       { length: capacity },
       (_, slot) => `oapi:capacity:${resource}:${slot}`,
     );
+    this.assertRedisAvailable();
+
     let acquiredSlot: number;
     try {
       // One atomic Lua operation avoids partial multi-command reservations and
@@ -65,6 +97,9 @@ export class RedisCapacityLimiter implements OnModuleDestroy {
         token,
         String(leaseMs),
       ));
+      // Do not grant a lease if the connection dropped while the reservation
+      // command was in flight, even if ioredis delivered a late command result.
+      this.assertRedisAvailable();
     } catch {
       throw new ServiceUnavailableException('Capacity control is temporarily unavailable.');
     }
@@ -82,21 +117,22 @@ export class RedisCapacityLimiter implements OnModuleDestroy {
     let released = false;
     let lost = false;
     let renewing = false;
+    const markLeaseLost = (): void => {
+      if (released || lost) return;
+      lost = true;
+      onLost?.();
+    };
+    this.activeLeaseLossHandlers.add(markLeaseLost);
+
     const heartbeat = setInterval(() => {
       if (released || lost || renewing) return;
       renewing = true;
       void this.redis.eval(RENEW_SCRIPT, 1, leaseKey, token, String(leaseMs))
         .then(result => {
-          if (result !== 1 && !released && !lost) {
-            lost = true;
-            onLost?.();
-          }
+          if (result !== 1) markLeaseLost();
         })
         .catch(() => {
-          if (!released && !lost) {
-            lost = true;
-            onLost?.();
-          }
+          markLeaseLost();
         })
         .finally(() => { renewing = false; });
     }, Math.max(500, Math.min(2000, Math.floor(leaseMs / 3))));
@@ -104,6 +140,7 @@ export class RedisCapacityLimiter implements OnModuleDestroy {
 
     return {
       assertActive: () => {
+        if (!this.isRedisAvailable()) markLeaseLost();
         if (released || lost) {
           throw new ServiceUnavailableException('Capacity lease was lost; the operation was stopped safely.');
         }
@@ -111,6 +148,7 @@ export class RedisCapacityLimiter implements OnModuleDestroy {
       release: async () => {
         if (released) return;
         released = true;
+        this.activeLeaseLossHandlers.delete(markLeaseLost);
         clearInterval(heartbeat);
         try {
           await this.redis.eval(RELEASE_SCRIPT, 1, leaseKey, token);

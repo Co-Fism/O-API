@@ -792,14 +792,14 @@ export class SellerApplicationService {
   }
 
   async requestContactOtp(userId: string, applicationId: string, requestedChannel?: 'EMAIL' | 'SMS') {
-    const user = await this.getApplicant(userId);
-    const app = await this.getOwned(applicationId, userId);
-    if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
-    if (
-      TERMINAL.includes(app.status) || app.status === SellerApplicationStatus.PENDING_REVIEW
-    ) {
-      throw new ConflictException('Application is not eligible for contact verification.');
-    }
+    return this.withApplicationMutationLease(applicationId, async lease => {
+      const user = await this.getApplicant(userId);
+      const app = await this.getOwned(applicationId, userId);
+      if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
+      if (![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED].includes(app.status)) {
+        throw new ConflictException('Application is not eligible for contact verification.');
+      }
+      lease.assertActive();
     const email = user.getEmail()?.getValue();
     const phone = user.getPhonenumber()?.getValue();
     const priority = (process.env.SELLER_CONTACT_PRIORITY ?? 'EMAIL').toUpperCase();
@@ -892,6 +892,7 @@ export class SellerApplicationService {
     // Persist the dispatch intent before the external side effect. If audit
     // persistence fails, invalidate the Redis challenge and do not send an OTP.
     try {
+      lease.assertActive();
       await this.audit(app, 'CONTACT_OTP_DISPATCH_ATTEMPTED', userId, { channel });
     } catch (error) {
       await this.redis.del(key).catch(() => undefined);
@@ -899,6 +900,7 @@ export class SellerApplicationService {
     }
 
     try {
+      lease.assertActive();
       if (selectedChannel === 'EMAIL') {
         await this.notifications.sendEmailStrict(
           target,
@@ -915,8 +917,15 @@ export class SellerApplicationService {
       await this.redis.del(key).catch(() => undefined);
       throw error;
     }
-    await app.save();
+    try {
+      lease.assertActive();
+      await app.save();
+    } catch (error) {
+      await this.redis.del(key).catch(() => undefined);
+      throw error;
+    }
     return { requestId, channel: selectedChannel, expiresInSeconds: OTP_TTL, message: 'Verification code sent.' };
+    });
   }
 
   private async consumeOtp(

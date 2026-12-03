@@ -1189,6 +1189,27 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   assert.equal(previewBody.documentStatus, 'PREVIEW');
   assert.equal(previewBody.applicationStatus, 'CHANGES_REQUESTED');
 
+  const resubmissionOtp = await request('/users/me/seller-applications/' + applicationId + '/contact-otp', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ channel: 'EMAIL' }),
+  });
+  await expectStatus(resubmissionOtp, 201);
+  const resubmissionChallenge = await resubmissionOtp.json();
+  const resubmissionCode = capturedOtpCodes.at(-1);
+  assert.match(resubmissionCode ?? '', /^\\d{6}$/);
+
+  const blockedPreviewSubmit = await request('/users/me/seller-applications/' + applicationId + '/submit', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestId: resubmissionChallenge.requestId, code: resubmissionCode }),
+  });
+  assert.equal(blockedPreviewSubmit.status, 400, 'a PREVIEW document must block submission');
+  assert.equal(await redis.exists('seller-application:otp:' + resubmissionChallenge.requestId), 1,
+    'submission validation must not consume the OTP while a preview document remains');
+
   const replacementFront = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT', 'identity-front-replacement.pdf');
   await expectStatus(replacementFront, 201);
   const replacementFrontBody = await replacementFront.json();
@@ -1200,16 +1221,6 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   identityBackId = (await replacementBack.json()).id;
   assert.ok(identityBackId);
 
-  const resubmissionOtp = await request('/users/me/seller-applications/' + applicationId + '/contact-otp', {
-    method: 'POST',
-    token: applicantToken,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ channel: 'EMAIL' }),
-  });
-  await expectStatus(resubmissionOtp, 201);
-  const resubmissionChallenge = await resubmissionOtp.json();
-  const resubmissionCode = capturedOtpCodes.at(-1);
-  assert.match(resubmissionCode ?? '', /^\d{6}$/);
   const resubmit = await request('/users/me/seller-applications/' + applicationId + '/submit', {
     method: 'POST',
     token: applicantToken,

@@ -131,3 +131,16 @@ test('switching to a legal entity preserves common fields but does not fabricate
   assert.equal('representativeName' in merged, false);
   assert.equal('representativeNationalId' in merged, false);
 });
+
+
+test('draft saves also repair legacy stale fields for the currently selected business type', () => {
+  const current = {
+    ...common,
+    businessType: SellerBusinessType.INDIVIDUAL,
+    nationalId: '0123456789',
+    licenseNumber: 'LEGACY-STALE-LICENSE',
+  };
+  const merged = mergeSellerApplicationDraftProfile(current, { storefrontName: 'Updated Store' });
+  assert.equal(merged.storefrontName, 'Updated Store');
+  assert.equal('licenseNumber' in merged, false);
+});

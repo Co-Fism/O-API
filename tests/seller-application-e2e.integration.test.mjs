@@ -1274,7 +1274,7 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   await expectStatus(postDeleteOtp, 201);
   const postDeleteChallenge = await postDeleteOtp.json();
   const postDeleteCode = capturedOtpCodes.at(-1);
-  assert.match(postDeleteCode ?? '', /^\\d{6}$/);
+  assert.match(postDeleteCode ?? '', /^\d{6}$/);
   const finalResubmit = await request('/users/me/seller-applications/' + applicationId + '/submit', {
     method: 'POST',
     token: applicantToken,

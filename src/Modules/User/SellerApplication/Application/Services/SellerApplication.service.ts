@@ -37,14 +37,13 @@ import {
 } from '../Dtos/SellerApplication.dto.js';
 import { PrivateSellerDocumentStorage } from '../../Infrastructure/Storage/PrivateSellerDocumentStorage.service.js';
 import { UserSchema, UserDocument } from '../../../Infrastructure/Schemas/User.schema.js';
-import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus, requiredSellerDocuments, validateSellerApplicationProfile, validateSellerApplicationDraft, mergeSellerApplicationDraftProfile, documentKindsForBusinessType, requiredDocumentKindsForBusinessType, type SellerApplicationProfile } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
+import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus, requiredSellerDocuments, validateSellerApplicationProfile, validateSellerApplicationDraft, mergeSellerApplicationDraftProfile, documentKindsForBusinessType, requiredDocumentKindsForBusinessType, sellerDocumentTitle, type SellerApplicationProfile } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
 import { SELLER_DOCUMENT_MALWARE_SCANNER } from '../Ports/SellerDocumentMalwareScanner.port.js';
 import type { SellerDocumentMalwareScannerPort } from '../Ports/SellerDocumentMalwareScanner.port.js';
 import { SellerDocumentAccessAuditSchema, SellerDocumentAccessOperation, SellerDocumentAccessOutcome } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
 import { RedisCapacityLimiter, type RedisCapacityLease } from '../../../../../Shared/Redis/RedisCapacityLimiter.service.js';
 import type { SellerDocumentAccessAuditDocument } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
 import { SellerApplicationLifecycleAuditService } from '../../Infrastructure/Audit/SellerApplicationLifecycleAudit.service.js';
-import { sellerDocumentTitle } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
 
 // Keep libvips from creating a large per-process worker pool under upload load.
 sharp.concurrency(1);

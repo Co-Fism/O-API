@@ -1205,7 +1205,7 @@ export class SellerApplicationService {
     const aggregate = this.toDomain(app);
     aggregate.verifyContact(proof.channel, proof.target);
     aggregate.submitForReview();
-    this.queueDomainEvents(app, aggregate);
+    this.queueDomainEvents(app, aggregate, userId);
     app.businessType = app.profile.businessType as SellerBusinessType;
     app.verifiedChannel = proof.channel;
     app.verifiedContact = proof.target;

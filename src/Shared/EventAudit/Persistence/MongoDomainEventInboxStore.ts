@@ -345,7 +345,7 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
       $expr: { $lte: ['$expiresAt', '$$NOW'] },
       ...(options.consumerName ? { consumerName: options.consumerName } : {}),
     };
-    const candidates = await this.receipts.find(filter)
+    const candidates = await this.receipts.find(filter as never)
       .project({ consumerName: 1, eventId: 1, tenantId: 1 })
       .limit(limit)
       .toArray();
@@ -360,7 +360,7 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
             ...safeDeleteFilter,
             consumerName: candidate.consumerName,
             eventId: candidate.eventId,
-          }, { session });
+          } as never, { session });
           if (result.deletedCount === 1) {
             await this.decrementCapacity(candidate.consumerName, 'GLOBAL', false, session);
             if (candidate.tenantId) {
@@ -427,8 +427,7 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
         },
       }],
       { upsert: true, returnDocument: 'after', includeResultMetadata: false, session },
-    ) as AdmissionBucket | { value?: AdmissionBucket | null } | null;
-    const bucket = updated && 'value' in updated ? updated.value : updated;
-    if (!bucket || bucket.count > limit) throw new InboxAdmissionLimitError(scope);
+    ) as AdmissionBucket | null;
+    if (!updated || updated.count > limit) throw new InboxAdmissionLimitError(scope);
   }
 }

@@ -66,6 +66,31 @@ test('normalized profile replacement removes fields that are no longer valid for
 });
 
 
+test('retrying an incomplete activation restores the pending state and emits a retryable event', () => {
+  const now = new Date();
+  const app = SellerApplication.restore({
+    id: 'application-retryable',
+    applicantUserId: 'user-retryable',
+    status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+    profile: {},
+    documentRefs: [],
+    verifiedChannel: 'EMAIL',
+    verifiedContact: 'owner@example.test',
+    reviewOwnerId: null,
+    decision: null,
+    activationExpiresAt: new Date(Date.now() + 60_000),
+    activationApprovedBy: 'admin-1',
+    activatedAt: null,
+    submittedAt: now,
+    revision: 1,
+    createdAt: now,
+    updatedAt: now,
+  });
+  app.retryActivation();
+  assert.equal(app.getStatus(), SellerApplicationStatus.APPROVED_ACTIVATION_PENDING);
+  assert.equal(app.getDomainEvents().at(-1).action, 'RETRYABLE');
+});
+
 test('activation with missing expiry metadata fails closed into EXPIRED and emits a domain event', () => {
   const now = new Date();
   const app = SellerApplication.restore({

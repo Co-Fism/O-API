@@ -1631,7 +1631,11 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
     assert.equal(failedAlert.attemptHistory.at(-1).errorCode, 'PUBLISH_FAILED');
     assert.equal('payload' in failedAlert, false, 'operational alert must not expose event payload/PII');
 
-    const replayResult = await sellerApplicationService.replayDomainEvent(adminId, String(failed.record._id), failed.eventId);
+    const replayResponse = await request('/users/admin/seller-applications/' + failed.record._id + '/events/' + failed.eventId + '/replay', {
+      method: 'POST', token: adminToken,
+    });
+    await expectStatus(replayResponse, 200);
+    const replayResult = await replayResponse.json();
     assert.equal(replayResult.status, 'PUBLISHED');
     assert.equal(replayResult.eventId, failed.eventId);
     const afterReplay = await applicationModel.findById(failed.record._id).lean();
@@ -1648,12 +1652,13 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
       { _id: failedRace.record._id, 'domainEventOutbox.eventId': failedRace.eventId },
       { $set: { 'domainEventOutbox.$.attempts': 12, 'domainEventOutbox.$.lastError': 'PUBLISH_FAILED' } },
     );
-    const replayRace = await Promise.allSettled([
-      sellerApplicationService.replayDomainEvent(adminId, String(failedRace.record._id), failedRace.eventId),
-      sellerApplicationService.replayDomainEvent(adminId, String(failedRace.record._id), failedRace.eventId),
+    const replayRoute = '/users/admin/seller-applications/' + failedRace.record._id + '/events/' + failedRace.eventId + '/replay';
+    const replayRace = await Promise.all([
+      request(replayRoute, { method: 'POST', token: adminToken }),
+      request(replayRoute, { method: 'POST', token: adminToken }),
     ]);
-    assert.equal(replayRace.filter(result => result.status === 'fulfilled').length, 1);
-    assert.equal(replayRace.filter(result => result.status === 'rejected').length, 1);
+    assert.deepEqual(replayRace.map(response => response.status).sort(), [200, 409],
+      'MongoDB CAS must allow exactly one concurrent HTTP replay request');
     const afterReplayRace = await applicationModel.findById(failedRace.record._id).lean();
     assert.equal(afterReplayRace.domainEventOutbox[0].replayCount, 1);
     assert.equal(afterReplayRace.domainEventOutbox[0].status, 'PUBLISHED');

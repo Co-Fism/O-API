@@ -1,10 +1,13 @@
 import 'reflect-metadata';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ForbiddenException, NotFoundException, ConflictException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException, ConflictException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { SellerApplicationService } from '../src/Modules/User/SellerApplication/Application/Services/SellerApplication.service.ts';
 import { SellerApplicationStatus } from '../src/Modules/User/SellerApplication/Domain/Enums/SellerApplicationStatus.enum.ts';
 import { SellerDocumentReviewStatus } from '../src/Modules/User/SellerApplication/Domain/Policies/SellerApplicationVerification.policy.ts';
+import { JwtAuthGuard } from '../src/Shared/Guards/JwtAuth.guard.ts';
+import { OptionalJwtAuthGuard } from '../src/Shared/Guards/OptionalJwtAuth.guard.ts';
+import { TokenRevocationService } from '../src/Shared/Security/TokenRevocation.service.ts';
 
 function serviceWithoutDependencies() {
   return Object.create(SellerApplicationService.prototype);
@@ -128,4 +131,54 @@ test('inactive or low-level ADMIN accounts cannot use full-review authorization'
     () => service.assertReviewer('64b000000000000000000012'),
     error => error instanceof ForbiddenException,
   );
+});
+
+function authContext(request) {
+  return { switchToHttp: () => ({ getRequest: () => request }) };
+}
+
+test('token revocation Redis outage is surfaced as 503, never converted to an authentication success', async () => {
+  const revocation = new TokenRevocationService({
+    async mget() { throw Object.assign(new Error('Redis connection refused'), { code: 'ECONNREFUSED' }); },
+  });
+  await assert.rejects(
+    () => revocation.isRevoked({ sub: 'user-1', jti: 'token-1', ver: 0 }),
+    error => error instanceof ServiceUnavailableException && error.getStatus() === 503,
+  );
+});
+
+test('required JWT guard preserves 503 when the revocation store is unavailable', async () => {
+  const request = { headers: { authorization: 'Bearer valid-token' } };
+  const guard = new JwtAuthGuard(
+    { verifyAsync: async () => ({ sub: 'user-1', role: 'USER', jti: 'token-1', ver: 0 }) },
+    { isRevoked: async () => { throw new ServiceUnavailableException('revocation unavailable'); } },
+  );
+  await assert.rejects(
+    () => guard.canActivate(authContext(request)),
+    error => error instanceof ServiceUnavailableException && error.getStatus() === 503,
+  );
+  assert.equal(request.user, undefined);
+});
+
+test('optional JWT guard does not downgrade a valid token to anonymous when revocation is unavailable', async () => {
+  const request = { headers: { authorization: 'Bearer valid-token' } };
+  const guard = new OptionalJwtAuthGuard(
+    { verifyAsync: async () => ({ sub: 'user-1', role: 'USER', jti: 'token-1', ver: 0 }) },
+    { isRevoked: async () => { throw new ServiceUnavailableException('revocation unavailable'); } },
+  );
+  await assert.rejects(
+    () => guard.canActivate(authContext(request)),
+    error => error instanceof ServiceUnavailableException && error.getStatus() === 503,
+  );
+  assert.equal(request.user, undefined);
+});
+
+test('optional JWT guard still permits anonymous access when the supplied token is invalid', async () => {
+  const request = { headers: { authorization: 'Bearer invalid-token' } };
+  const guard = new OptionalJwtAuthGuard(
+    { verifyAsync: async () => { throw new UnauthorizedException('invalid token'); } },
+    { isRevoked: async () => false },
+  );
+  assert.equal(await guard.canActivate(authContext(request)), true);
+  assert.equal(request.user, undefined);
 });

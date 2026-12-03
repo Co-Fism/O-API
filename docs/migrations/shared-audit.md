@@ -1,0 +1,75 @@
+# Shared Audit Engine — Migration and Integration Guide
+
+## Status and scope
+
+The shared append-only Audit Engine is implemented as an infrastructure primitive. It is not yet wired into Seller Application or exposed through an operational read API. Existing Seller Application lifecycle audit records remain in their current collection and continue using their existing key until a separately reviewed cutover.
+
+## Provisioning
+
+1. Provision MongoDB as a replica set or sharded cluster; append requires transactions.
+2. Run `MONGO_URI=<deployment-uri> pnpm run migrate:shared-audit` with a deployment-only database principal.
+3. Provide the API process with a KMS/secret-manager-backed implementation of `AuditKeyProvider`. Its `activeKey()` must return a stable key ID and at least 32 bytes of HMAC key material; `keyById(keyId)` must resolve historical versions.
+4. Register `SharedAuditModule.register(keyProvider)` in the Nest application after the Mongoose connection is configured.
+5. Configure the API database principal to insert/find audit records and update only the stream-head collection. It must not update/delete records. Use a separate deployment principal for collection/index migrations.
+6. Back up and retain historical key versions. Never remove a verification key while records signed by it remain subject to retention or legal hold.
+
+Do not use `StaticAuditKeyring` as a production key custody system. It is intended for tests and controlled local use.
+
+## Evidence boundary
+
+- `PRE_COMMIT_INTENT`: append in its own durable transaction before attempting the business mutation. It proves intent/attempt only, not that the mutation happened.
+- `COMMITTED`: append inside the exact MongoDB transaction/session that commits the business mutation. If the audit append fails, abort the mutation for every operation class whose policy requires committed evidence.
+- `HTTP_OUTCOME`: append after response completion. It is supplemental and cannot be atomic with the already completed HTTP response; failure must be reported through a bounded operational signal.
+- `DELIVERY_ATTEMPT`: use only for a real delivery execution and preserve eventId/operationId/attemptId semantics.
+
+Every record must use an explicitly reviewed action and a module-owned details allowlist before production adoption. The generic contract rejects known sensitive key names, but it cannot infer whether arbitrary free-text values contain personal or confidential data.
+
+## Transactional append example
+
+```ts
+const record = createAuditRecord({
+  operationId,
+  correlationId,
+  module: 'SellerApplication',
+  action: 'seller_application.approved',
+  evidenceType: 'COMMITTED',
+  outcome: 'SUCCEEDED',
+  actorId,
+  details: { applicationRef, resultingRevision },
+});
+
+const streamId = createAuditStreamId(record);
+await connection.transaction(async session => {
+  await applicationCollection.updateOne(
+    { _id: applicationId, revision: expectedRevision },
+    { $set: { status: 'APPROVED' }, $inc: { revision: 1 } },
+    { session },
+  );
+  await auditStore.append(record, streamId, session);
+});
+```
+
+The mutation's compare-and-set predicate, the actual domain constraints and all local effects remain the owning module's responsibility. Do not call external services inside this transaction; represent remote effects with an Outbox event.
+
+## Integrity verification
+
+`verifyStream(streamId, { afterSequence, limit })` returns:
+- `valid`: every checked row passed canonical record hash, previous-hash continuity and HMAC verification.
+- `complete`: the requested suffix reached the current stream head. A page that hits its limit reports `complete: false`, even when the scanned rows are valid.
+- `firstInvalidSequence` and a normalized reason when integrity fails.
+
+A full-stream verification starts at sequence zero. A suffix verification trusts the prior row's hash as its starting anchor and does not claim to re-verify that prior row. Preserve this distinction in operational reporting.
+
+## Known trust boundary and remaining production gates
+
+HMAC protects against modification by parties that cannot access the signing key. The in-database stream head detects ordinary tail deletion, but a database administrator able to rewrite both the record collection and stream-head collection could truncate the entire chain. Periodically export signed stream-head checkpoints to independently controlled immutable storage/WORM or a separate checkpoint service before claiming administrator-level tamper evidence.
+
+The following are not enabled by this guide:
+- KMS/secret-manager adapter implementation and key-custody operations.
+- External immutable stream-head checkpointing.
+- Strict module/action detail-policy registry and per-action allowlist enforcement.
+- Tenant/actor-authorized audit reads, export approval, and operational control plane.
+- Seller Application historical audit migration and rollback.
+- Mutation-class-specific fail-closed/best-effort decisions.
+
+Do not enable production writers until those gates are reviewed and tested for the relevant operation classes.

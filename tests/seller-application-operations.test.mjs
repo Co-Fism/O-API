@@ -3,10 +3,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { SellerApplicationService } from '../src/Modules/User/SellerApplication/Application/Services/SellerApplication.service.ts';
+import { SellerApplication } from '../src/Modules/User/SellerApplication/Domain/Entities/SellerApplication.entity.ts';
 
 function serviceWithoutDependencies() {
   const service = Object.create(SellerApplicationService.prototype);
   service.lifecycleAudit = { record: async () => undefined };
+  service.eventEmitter = { emitAsync: async () => [] };
   service.capacity = {
     acquire: async () => ({ assertActive: () => undefined, release: async () => undefined }),
   };
@@ -164,4 +166,86 @@ test('reviewer performance pipeline attributes assignment workload to the assign
     addFields.performanceReviewerId.$cond[1],
     { $ifNull: ['$audit.details.assignedReviewerId', { $ifNull: ['$audit.details.reviewerId', '$audit.actorId'] }] },
   );
+  const finalGroup = pipeline.filter(stage => stage.$group).at(-1);
+  assert.equal(finalGroup.$group._id, '$_id.reviewerId',
+    'the final aggregation must group by the reviewer identity established in the first group, not a nonexistent actorId');
+  assert.ok(pipeline.some(stage => stage.$match?.performanceReviewerId?.$type === 'string'),
+    'invalid/empty reviewer identities must not collapse into a null bucket');
 });
+
+test('domain events are durably queued with stable IDs before publication', () => {
+  const service = serviceWithoutDependencies();
+  const app = { domainEventOutbox: [] };
+  const aggregate = SellerApplication.create('64b000000000000000000099', '64b000000000000000000098');
+  service.queueDomainEvents(app, aggregate);
+  assert.equal(app.domainEventOutbox.length, 1);
+  const event = app.domainEventOutbox[0];
+  assert.equal(event.eventName, 'SellerApplicationCreatedEvent');
+  assert.match(event.eventId, /^[0-9a-f-]{36}$/i);
+  assert.equal(event.status, 'PENDING');
+  assert.equal(event.attempts, 0);
+  assert.equal(aggregate.getDomainEvents().length, 0, 'events are cleared only after they have been copied into the durable outbox');
+});
+
+test('domain event outbox emits asynchronously and acknowledges only after successful publication', async () => {
+  const service = serviceWithoutDependencies();
+  const now = new Date();
+  const event = {
+    eventId: 'event-1',
+    eventName: 'SellerApplicationCreatedEvent',
+    payload: { applicationId: 'app-1', applicantUserId: 'user-1' },
+    status: 'PENDING',
+    attempts: 0,
+    nextAttemptAt: now,
+    createdAt: now,
+  };
+  const app = { _id: 'app-1', domainEventOutbox: [event] };
+  let emitted;
+  service.eventEmitter.emitAsync = async (name, payload) => { emitted = { name, payload }; return []; };
+  service.model = {
+    findOne: () => ({ sort: async () => app.domainEventOutbox.some(item => item.status === 'PENDING') ? app : null }),
+    findOneAndUpdate: async () => {
+      event.status = 'PROCESSING';
+      return app;
+    },
+    updateOne: async (_filter, update) => {
+      if (update.$set['domainEventOutbox.$.status'] === 'PUBLISHED') event.status = 'PUBLISHED';
+      return { matchedCount: 1 };
+    },
+  };
+  await service.dispatchDomainEventOutbox();
+  assert.equal(emitted.name, 'SellerApplicationCreatedEvent');
+  assert.equal(emitted.payload.eventId, 'event-1');
+  assert.equal(event.status, 'PUBLISHED');
+});
+
+test('failed domain event publication remains durable and retryable', async () => {
+  const service = serviceWithoutDependencies();
+  const now = new Date();
+  const event = {
+    eventId: 'event-2',
+    eventName: 'SellerApplicationSubmittedEvent',
+    payload: { applicationId: 'app-2' },
+    status: 'PENDING',
+    attempts: 0,
+    nextAttemptAt: now,
+    createdAt: now,
+  };
+  const app = { _id: 'app-2', domainEventOutbox: [event] };
+  service.eventEmitter.emitAsync = async () => { throw new Error('listener unavailable'); };
+  service.model = {
+    findOne: () => ({ sort: async () => app.domainEventOutbox.some(item => item.status === 'PENDING' || item.status === 'FAILED') && item.nextAttemptAt <= new Date() ? app : null }),
+    findOneAndUpdate: async () => { event.status = 'PROCESSING'; return app; },
+    updateOne: async (_filter, update) => {
+      event.status = update.$set['domainEventOutbox.$.status'];
+      event.attempts = update.$set['domainEventOutbox.$.attempts'];
+      event.nextAttemptAt = update.$set['domainEventOutbox.$.nextAttemptAt'];
+      return { matchedCount: 1 };
+    },
+  };
+  await service.dispatchDomainEventOutbox();
+  assert.equal(event.status, 'PENDING');
+  assert.equal(event.attempts, 1);
+  assert.ok(event.nextAttemptAt > now);
+});
+

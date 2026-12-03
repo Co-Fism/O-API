@@ -196,6 +196,8 @@ export class SellerApplicationService {
       'DRAFT_CREATED', 'DRAFT_SAVED', 'DRAFT_UPDATED',
       'DOCUMENT_SCAN_FAILED', 'DOCUMENT_REPLACED', 'DOCUMENT_UPLOADED',
       'DOCUMENT_REVIEWED', 'DOCUMENT_REMOVED', 'SUBMITTED',
+      'REVIEW_ASSIGNED', 'REVIEW_REASSIGNED', 'CHANGES_REQUESTED',
+      'APPROVED_ACTIVATION_PENDING', 'REJECTED', 'CANCELLED_BY_APPLICANT',
       'ACTIVATION_STARTED', 'ACTIVATION_COMPLETED', 'ACTIVATION_DECLINED',
     ]);
     if (actorId !== 'system' && meaningfulActions.has(action)) app.lastActivityAt = at;
@@ -1049,6 +1051,7 @@ export class SellerApplicationService {
       const currentStatus = app.status;
 
       if (currentStatus === SellerApplicationStatus.DRAFT) {
+        await this.audit(app, 'CANCELLED_BY_APPLICANT', userId, { previousStatus: currentStatus, draftDeletion: true });
         // A draft has no retained business history. Detach it atomically and
         // queue private-file deletion; the shared finalizer removes the record
         // only after encrypted storage cleanup succeeds.
@@ -1123,6 +1126,7 @@ export class SellerApplicationService {
         throw new ConflictException('This application is already completed, cancelled, or cannot be cancelled in its current state.');
       }
 
+      await this.audit(app, 'CANCELLED_BY_APPLICANT', userId, { previousStatus: currentStatus });
       if ((app.notificationOutbox ?? []).some((event: any) => event.status === 'PROCESSING')) {
         throw new ConflictException('A notification is currently being delivered. Retry cancellation shortly.');
       }
@@ -1470,6 +1474,7 @@ export class SellerApplicationService {
 
     const now = new Date();
     const previousReviewerId = app.reviewOwnerId ?? null;
+    await this.audit(app, previousReviewerId && previousReviewerId !== reviewerId ? 'REVIEW_REASSIGNED' : 'REVIEW_ASSIGNED', actorId, { previousReviewerId, reviewerId });
     const updated = await this.model.findOneAndUpdate(
       {
         _id: applicationId,
@@ -1803,6 +1808,7 @@ export class SellerApplicationService {
     const reason = sanitizeDecisionReason(dto.reason?.trim() || 'Additional information required.');
     const aggregate = this.toDomain(app);
     aggregate.requestChanges(actorId, actorType, reason);
+    await this.audit(app, 'CHANGES_REQUESTED', actorId, { reason });
 
     const now = new Date();
     const updated = await this.model.findOneAndUpdate(
@@ -1866,6 +1872,7 @@ export class SellerApplicationService {
     if (notApproved.length || unapprovedDocumentIds.length) throw new ConflictException({ message: 'Every required document must be present and every uploaded document must be approved before application approval.', missingRequiredKinds: notApproved, unapprovedDocumentIds });
     const aggregate = this.toDomain(app);
     aggregate.approve(actorId, actorType, activationExpiry, reason);
+    await this.audit(app, 'APPROVED_ACTIVATION_PENDING', actorId, { expiresAt: activationExpiry, reason });
 
     const now = new Date();
     const updated = await this.model.findOneAndUpdate(
@@ -1932,6 +1939,7 @@ export class SellerApplicationService {
     const reason = sanitizeDecisionReason(dto.reason?.trim() || 'Application rejected.');
     const aggregate = this.toDomain(app);
     aggregate.reject(actorId, actorType, reason);
+    await this.audit(app, 'REJECTED', actorId, { reason, applicantProfileCleared: true, documentReferencesCleared: true });
 
     const removedDocuments = [...(app.documentRefs ?? [])];
     const now = new Date();
@@ -2004,6 +2012,7 @@ export class SellerApplicationService {
     if (app.status !== SellerApplicationStatus.REJECTED) {
       throw new ConflictException('Only a rejected application can be released.');
     }
+    await this.audit(app, 'REAPPLICATION_RELEASE_REQUESTED', actorId, { notificationQueued: true });
     const now = new Date();
     const eventId = randomUUID();
     const updated = await this.model.findOneAndUpdate(
@@ -2073,6 +2082,7 @@ export class SellerApplicationService {
       const currentUser = await this.users.findById(UserId.createFromPlain(userId));
 
       if (currentUser?.getRole().getValue() === UserRole.SELLER) {
+        await this.audit(app, 'ACTIVATION_RECOVERED', userId, { recoveredFromPersistedSellerRole: true });
         const recoveredAt = new Date();
         const result = await this.model.updateOne(
           {
@@ -2108,6 +2118,7 @@ export class SellerApplicationService {
         if (lockExists === 0) {
           const now = new Date();
           if (!app.activationExpiresAt || app.activationExpiresAt.getTime() <= now.getTime()) {
+            await this.audit(app, 'ACTIVATION_EXPIRED', userId, { recoveredStaleActivation: true });
             await this.model.updateOne(
               {
                 _id: app.id,
@@ -2132,6 +2143,7 @@ export class SellerApplicationService {
               },
             );
           } else {
+            await this.audit(app, 'ACTIVATION_RECOVERABLE_RETRY', userId, { reason: 'No active processing lock and account is not yet a seller.' });
             await this.model.updateOne(
               {
                 _id: app.id,
@@ -2163,6 +2175,7 @@ export class SellerApplicationService {
       (!app.activationExpiresAt || app.activationExpiresAt.getTime() <= Date.now())
     ) {
       const now = new Date();
+      await this.audit(app, 'ACTIVATION_EXPIRED', userId, { activationWindowExpired: true });
       await this.model.updateOne(
         {
           _id: app.id,
@@ -2365,6 +2378,7 @@ export class SellerApplicationService {
     }).limit(100);
 
     for (const application of expiredApplications) {
+      await this.audit(application, 'ACTIVATION_EXPIRED', 'system', { source: 'activation_expiry_cron' });
       await this.model.updateOne(
         {
           _id: application._id,
@@ -2420,6 +2434,7 @@ export class SellerApplicationService {
         .map((document: any) => ({ cleanupId: randomUUID(), storageKey: document.storageKey, status: 'PENDING', attempts: 0, nextAttemptAt: nowForRecord, createdAt: nowForRecord }));
 
       if (isDraft) {
+        await this.audit(app, 'DRAFT_RETENTION_QUEUED', 'system', { reason: '30 days without meaningful activity' });
         await this.model.updateOne(
           { _id: app._id, status: SellerApplicationStatus.DRAFT, retentionCleanupQueued: { $ne: true }, $or: [
             { lastActivityAt: { $lte: cutoff } },
@@ -2439,6 +2454,7 @@ export class SellerApplicationService {
 
       const alreadyQueued = (app.notificationOutbox ?? []).some((event: any) => event.type === 'EXPIRED');
       if (alreadyQueued) continue;
+      await this.audit(app, 'APPLICATION_RETENTION_EXPIRED', 'system', { previousStatus: currentStatus, reason: '30 days without meaningful activity' });
       await this.model.updateOne(
         { _id: app._id, status: currentStatus, retentionCleanupQueued: { $ne: true }, $or: [
             { lastActivityAt: { $lte: cutoff } },
@@ -2499,6 +2515,12 @@ export class SellerApplicationService {
         : isExpired
           ? SellerApplicationStatus.EXPIRED
           : SellerApplicationStatus.APPROVED_ACTIVATION_PENDING;
+      const recoveryAction = isSeller
+        ? 'ACTIVATION_RECOVERED'
+        : isExpired
+          ? 'ACTIVATION_EXPIRED'
+          : 'ACTIVATION_RECOVERABLE_RETRY';
+      await this.audit(application, recoveryAction, 'system', { recoveredStaleActivation: true, nextStatus });
 
       await this.model.updateOne(
         {
@@ -2716,6 +2738,17 @@ export class SellerApplicationService {
     for (const candidate of readyForRetentionDeletion as any[]) {
       // Remove access records first: if this fails, the application remains
       // queued and this finalizer retries on the next scheduled pass.
+      await this.lifecycleAudit.record({
+        operation: 'seller_application.lifecycle.application_retention_deleted',
+        applicationId: String(candidate._id),
+        actorId: 'system',
+        method: 'INTERNAL',
+        route: 'lifecycle/application-retention-deleted',
+        outcome: 'ATTEMPTED',
+        statusCode: 102,
+        durationMs: 0,
+        correlationId: randomUUID(),
+      });
       await this.accessAuditModel.deleteMany({ applicationId: String(candidate._id) });
       const deleted = await this.model.deleteOne({
         _id: candidate._id,

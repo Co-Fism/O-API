@@ -76,9 +76,9 @@ function signToken(sub, role, ttlSeconds = 3600) {
   return unsigned + '.' + signature;
 }
 
-function otpHash(application, user, target, code) {
+function otpHash(purpose, application, user, target, code) {
   return createHmac('sha256', otpSecret)
-    .update(['seller_activation', application, user, target, code].join(':'))
+    .update([purpose, application, user, target, code].join(':'))
     .digest('hex');
 }
 
@@ -378,9 +378,10 @@ async function request(route, options = {}) {
   });
 }
 
-async function uploadPdf(token, application, kind, filename = 'identity.pdf') {
+async function uploadPdf(token, application, kind, filename = 'identity.pdf', documentTitle) {
   const form = new FormData();
   form.set('documentKind', kind);
+  if (documentTitle !== undefined) form.set('documentTitle', documentTitle);
   form.set('file', new Blob([Buffer.from('%PDF-1.7\nE2E seller application document\n%%EOF')], {
     type: 'application/pdf',
   }), filename);
@@ -567,7 +568,7 @@ async function cleanup() {
   if (redis && fixtureIds.length) {
     await attempt('Redis fixture keys', () => redis.del(...fixtureIds.flatMap(id => [
       'auth:token-version:' + id,
-      'seller-application:contact-otp:rate:' + id,
+      'seller-application:contact_verification:otp:rate:' + id,
     ])));
   }
   if (applicationModel && fixtureIds.length) {
@@ -1127,6 +1128,7 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   const challenge = await redis.hgetall('seller-application:otp:' + otpResult.requestId);
   assert.equal(challenge.userId, applicantId);
   assert.equal(challenge.applicationId, applicationId);
+  assert.equal(challenge.purpose, 'CONTACT_VERIFICATION');
   assert.ok(challenge.hash);
 
   await new Promise(resolve => setTimeout(resolve, 300));
@@ -1185,6 +1187,10 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   });
   await expectStatus(submit, 201);
   assert.equal((await submit.json()).status, 'PENDING_REVIEW');
+  const contactOtpAfterSubmission = await request('/users/me/seller-applications/' + applicationId + '/contact-otp', {
+    method: 'POST', token: applicantToken, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ channel: 'EMAIL' }),
+  });
+  assert.equal(contactOtpAfterSubmission.status, 409, 'contact-verification OTP must not be issued after submission');
 
   const forbiddenTypeSwitch = await request('/users/me/seller-applications/' + applicationId, {
     method: 'PATCH',
@@ -1329,7 +1335,7 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
 
   // Contact-verification dispatch limits were exercised earlier in this test. Reset only
   // the test user's short-lived counter so activation OTP is tested as a separate flow.
-  await redis.del('seller-application:contact-otp:rate:' + applicantId);
+  await redis.del('seller-application:contact_verification:otp:rate:' + applicantId);
   const activationOtp = await request('/users/me/seller-activation/request-otp', {
     method: 'POST',
     token: applicantToken,
@@ -1338,6 +1344,8 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   });
   await expectStatus(activationOtp, 201);
   const activationChallenge = await activationOtp.json();
+  const activationChallengeData = await redis.hgetall('seller-application:otp:' + activationChallenge.requestId);
+  assert.equal(activationChallengeData.purpose, 'SELLER_ACTIVATION');
   const activationCode = capturedOtpCodes.at(-1);
   assert.match(activationCode ?? '', /^\d{6}$/);
 
@@ -1382,6 +1390,98 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   assert.equal((await newTokenStatus.json()).status, 'COMPLETED');
 });
 
+
+
+test('E2E OTHER document title can be mapped by an assigned reviewer to one missing required kind', { skip: !enabled, timeout: 60000 }, async () => {
+  await setupPromise;
+  const created = await request('/users/me/seller-applications', {
+    method: 'POST', token: otherApplicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profile: {
+      businessType: 'OTHER_LEGAL_ENTITY',
+      legalName: 'E2E Other Legal Entity',
+      storefrontName: 'E2E Other Entity Store',
+      province: 'Tehran',
+      registrationNumber: 'OTHER-REG-2026-01',
+      representativeName: 'نماینده حقوقی',
+      representativeNationalId: '0123456789',
+    } }),
+  });
+  await expectStatus(created, 201);
+  const createdBody = await created.json();
+  const otherApplicationId = createdBody._id ?? createdBody.id;
+  assert.ok(otherApplicationId);
+
+  const supplemental = await uploadPdf(otherApplicantToken, otherApplicationId, 'OTHER', 'legal-establishment.pdf', 'گواهی تأسیس شخصیت حقوقی');
+  await expectStatus(supplemental, 201);
+  const supplementalBody = await supplemental.json();
+  const authority = await uploadPdf(otherApplicantToken, otherApplicationId, 'REPRESENTATIVE_AUTHORITY', 'representative-authority.pdf');
+  await expectStatus(authority, 201);
+  const authorityBody = await authority.json();
+
+  const beforeSubmit = await request('/users/me/seller-applications/' + otherApplicationId + '/verification', { token: otherApplicantToken });
+  await expectStatus(beforeSubmit, 200);
+  const beforeSubmitBody = await beforeSubmit.json();
+  assert.ok(beforeSubmitBody.missingDocuments.includes('LEGAL_ESTABLISHMENT'));
+  assert.ok(beforeSubmitBody.pendingMappingDocumentIds.includes(supplementalBody.id));
+  assert.equal(beforeSubmitBody.readyForSubmission, true,
+    'a clean titled OTHER document is only a reviewer-mapping candidate, not an automatically satisfied required document');
+
+  const otp = await request('/users/me/seller-applications/' + otherApplicationId + '/contact-otp', {
+    method: 'POST', token: otherApplicantToken,
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ channel: 'EMAIL' }),
+  });
+  await expectStatus(otp, 201);
+  const otpBody = await otp.json();
+  const otpCode = capturedOtpCodes.at(-1);
+  assert.match(otpCode ?? '', /^\d{6}$/);
+  const submit = await request('/users/me/seller-applications/' + otherApplicationId + '/submit', {
+    method: 'POST', token: otherApplicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestId: otpBody.requestId, code: otpCode }),
+  });
+  await expectStatus(submit, 201);
+
+  const assignment = await request('/users/admin/seller-applications/' + otherApplicationId + '/review', {
+    method: 'POST', token: adminToken,
+  });
+  await expectStatus(assignment, 201);
+  const mapSupplemental = await request('/users/admin/seller-applications/' + otherApplicationId + '/documents/' + supplementalBody.id + '/review', {
+    method: 'POST', token: adminToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision: 'APPROVED', acceptedAsKind: 'LEGAL_ESTABLISHMENT' }),
+  });
+  await expectStatus(mapSupplemental, 201);
+  const mappedBody = await mapSupplemental.json();
+  assert.equal(mappedBody.documentKind, 'OTHER');
+  assert.equal(mappedBody.documentTitle, 'گواهی تأسیس شخصیت حقوقی');
+  assert.equal(mappedBody.mappedDocumentKind, 'LEGAL_ESTABLISHMENT');
+
+  const reviewAuthority = await request('/users/admin/seller-applications/' + otherApplicationId + '/documents/' + authorityBody.id + '/review', {
+    method: 'POST', token: adminToken,
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision: 'APPROVED' }),
+  });
+  await expectStatus(reviewAuthority, 201);
+  const ready = await request('/users/me/seller-applications/' + otherApplicationId + '/verification', { token: otherApplicantToken });
+  await expectStatus(ready, 200);
+  assert.equal((await ready.json()).readyForApplicationApproval, true);
+
+  const approval = await request('/users/admin/seller-applications/' + otherApplicationId + '/approve', {
+    method: 'POST', token: adminToken,
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}),
+  });
+  await expectStatus(approval, 201);
+  assert.equal((await approval.json()).status, 'APPROVED_ACTIVATION_PENDING');
+
+  const historyResponse = await request('/users/admin/seller-applications/' + otherApplicationId + '/history', { token: adminToken });
+  await expectStatus(historyResponse, 200);
+  const history = await historyResponse.json();
+  const domainEventNames = (history.systemJobs?.domainEvents ?? []).map(event => event.eventName);
+  assert.ok(domainEventNames.includes('SellerApplicationCreatedEvent'));
+  assert.ok(domainEventNames.includes('SellerApplicationSubmittedEvent'));
+  assert.ok(domainEventNames.includes('SellerApplicationDecisionRecordedEvent'),
+    'domain events must be durably recorded with the corresponding lifecycle transitions');
+});
 
 test('E2E teardown closes app, Redis, ClamAV and private test storage', { skip: !enabled, timeout: 30_000 }, async () => {
   await setupPromise.catch(error => {

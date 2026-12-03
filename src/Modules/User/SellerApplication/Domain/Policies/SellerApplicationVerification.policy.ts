@@ -9,7 +9,7 @@ export enum SellerDocumentKind {
   REPRESENTATIVE_IDENTITY = 'REPRESENTATIVE_IDENTITY', BUSINESS_LICENSE = 'BUSINESS_LICENSE',
   COMPANY_REGISTRATION = 'COMPANY_REGISTRATION', OFFICIAL_GAZETTE = 'OFFICIAL_GAZETTE',
   TAX_REGISTRATION = 'TAX_REGISTRATION', LEGAL_ESTABLISHMENT = 'LEGAL_ESTABLISHMENT',
-  REPRESENTATIVE_AUTHORITY = 'REPRESENTATIVE_AUTHORITY',
+  REPRESENTATIVE_AUTHORITY = 'REPRESENTATIVE_AUTHORITY', OTHER = 'OTHER',
 }
 export enum SellerDocumentReviewStatus {
   PENDING_SCAN = 'PENDING_SCAN', PREVIEW = 'PREVIEW', PENDING_REVIEW = 'PENDING_REVIEW',
@@ -64,8 +64,8 @@ const PROFILE_FIELDS = new Set([
 const REQUIRED_DOCUMENTS: Record<SellerBusinessType, readonly SellerDocumentKind[]> = {
   [SellerBusinessType.INDIVIDUAL]: [SellerDocumentKind.IDENTITY_FRONT, SellerDocumentKind.IDENTITY_BACK],
   [SellerBusinessType.SOLE_PROPRIETOR]: [SellerDocumentKind.IDENTITY_FRONT, SellerDocumentKind.IDENTITY_BACK, SellerDocumentKind.BUSINESS_LICENSE],
-  [SellerBusinessType.REGISTERED_COMPANY]: [SellerDocumentKind.REPRESENTATIVE_IDENTITY, SellerDocumentKind.COMPANY_REGISTRATION, SellerDocumentKind.OFFICIAL_GAZETTE, SellerDocumentKind.REPRESENTATIVE_AUTHORITY],
-  [SellerBusinessType.OTHER_LEGAL_ENTITY]: [SellerDocumentKind.REPRESENTATIVE_IDENTITY, SellerDocumentKind.LEGAL_ESTABLISHMENT, SellerDocumentKind.REPRESENTATIVE_AUTHORITY],
+  [SellerBusinessType.REGISTERED_COMPANY]: [SellerDocumentKind.COMPANY_REGISTRATION, SellerDocumentKind.OFFICIAL_GAZETTE, SellerDocumentKind.REPRESENTATIVE_AUTHORITY],
+  [SellerBusinessType.OTHER_LEGAL_ENTITY]: [SellerDocumentKind.LEGAL_ESTABLISHMENT, SellerDocumentKind.REPRESENTATIVE_AUTHORITY],
 };
 const COMMON_REQUIRED = ['legalName','storefrontName','province'] as const;
 const COMMON_OPTIONAL = ['city', 'address', 'taxNumber'] as const;
@@ -188,9 +188,37 @@ export function validateSellerApplicationDraft(input: unknown): Partial<SellerAp
   return { ...value } as Partial<SellerApplicationProfile>;
 }
 
+const OPTIONAL_DOCUMENTS: Record<SellerBusinessType, readonly SellerDocumentKind[]> = {
+  [SellerBusinessType.INDIVIDUAL]: [SellerDocumentKind.TAX_REGISTRATION, SellerDocumentKind.OTHER],
+  [SellerBusinessType.SOLE_PROPRIETOR]: [SellerDocumentKind.TAX_REGISTRATION, SellerDocumentKind.OTHER],
+  [SellerBusinessType.REGISTERED_COMPANY]: [SellerDocumentKind.REPRESENTATIVE_IDENTITY, SellerDocumentKind.TAX_REGISTRATION, SellerDocumentKind.OTHER],
+  [SellerBusinessType.OTHER_LEGAL_ENTITY]: [SellerDocumentKind.REPRESENTATIVE_IDENTITY, SellerDocumentKind.TAX_REGISTRATION, SellerDocumentKind.OTHER],
+};
+
+const DOCUMENT_TITLES: Record<Exclude<SellerDocumentKind, SellerDocumentKind.OTHER>, string> = {
+  [SellerDocumentKind.IDENTITY_FRONT]: 'روی کارت ملی',
+  [SellerDocumentKind.IDENTITY_BACK]: 'پشت کارت ملی',
+  [SellerDocumentKind.REPRESENTATIVE_IDENTITY]: 'مدرک هویتی نماینده',
+  [SellerDocumentKind.BUSINESS_LICENSE]: 'پروانه کسب',
+  [SellerDocumentKind.COMPANY_REGISTRATION]: 'مدرک ثبت شرکت',
+  [SellerDocumentKind.OFFICIAL_GAZETTE]: 'آخرین آگهی روزنامه رسمی',
+  [SellerDocumentKind.TAX_REGISTRATION]: 'گواهی ثبت‌نام مالیاتی',
+  [SellerDocumentKind.LEGAL_ESTABLISHMENT]: 'مدرک تأسیس شخصیت حقوقی',
+  [SellerDocumentKind.REPRESENTATIVE_AUTHORITY]: 'مدرک اختیار یا سمت نماینده',
+};
+
+export function sellerDocumentTitle(kind: SellerDocumentKind, customTitle?: string | null): string {
+  if (kind === SellerDocumentKind.OTHER) {
+    const title = typeof customTitle === 'string' ? customTitle.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim() : '';
+    if (!title || title.length > 120) throw new Error('A custom title of 1 to 120 characters is required for OTHER documents.');
+    return title;
+  }
+  return DOCUMENT_TITLES[kind as Exclude<SellerDocumentKind, SellerDocumentKind.OTHER>];
+}
+
 export function documentKindsForBusinessType(type: SellerBusinessType): SellerDocumentKind[] {
   if (!Object.values(SellerBusinessType).includes(type)) throw new Error('A supported businessType is required.');
-  return [...REQUIRED_DOCUMENTS[type], SellerDocumentKind.TAX_REGISTRATION];
+  return [...REQUIRED_DOCUMENTS[type], ...OPTIONAL_DOCUMENTS[type]];
 }
 
 export function requiredDocumentKindsForBusinessType(type: SellerBusinessType): SellerDocumentKind[] {

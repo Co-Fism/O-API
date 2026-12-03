@@ -18,6 +18,7 @@ import { isDeepStrictEqual } from 'node:util';
 import sharp from 'sharp';
 import { JwtService } from '@nestjs/jwt';
 import { Cron } from '@nestjs/schedule';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { UserService } from '../../../Application/Services/User.service.js';
 import { IUserRepository } from '../../../Domain/Repositories/User.repository.interface.js';
 import { UserId } from '../../../Domain/ValueObjects/UserId.vo.js';
@@ -25,7 +26,7 @@ import { UserRole } from '../../../Domain/Enums/Role.enum.js';
 import { AdminLevel } from '../../../Domain/Enums/AdminLevel.enum.js';
 import { UserStatus } from '../../../Domain/Enums/Status.enum.js';
 import { NotificationService } from '../../../../Notification/Application/Services/Notification.service.js';
-import { SellerApplicationSchema, SellerApplicationDocument, SellerApplicationNotificationOutboxItem, SellerApplicationDocumentCleanupItem } from '../../Infrastructure/Schemas/SellerApplication.schema.js';
+import { SellerApplicationSchema, SellerApplicationDocument, SellerApplicationNotificationOutboxItem, SellerApplicationDocumentCleanupItem, SellerApplicationDomainEventOutboxItem } from '../../Infrastructure/Schemas/SellerApplication.schema.js';
 import { SellerApplicationStatus } from '../../Domain/Enums/SellerApplicationStatus.enum.js';
 import { SellerApplication, } from '../../Domain/Entities/SellerApplication.entity.js';
 import { SellerApplicationActorType } from '../../Domain/Enums/SellerApplicationActorType.enum.js';
@@ -36,7 +37,7 @@ import {
 } from '../Dtos/SellerApplication.dto.js';
 import { PrivateSellerDocumentStorage } from '../../Infrastructure/Storage/PrivateSellerDocumentStorage.service.js';
 import { UserSchema, UserDocument } from '../../../Infrastructure/Schemas/User.schema.js';
-import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus, requiredSellerDocuments, validateSellerApplicationProfile, validateSellerApplicationDraft, mergeSellerApplicationDraftProfile, documentKindsForBusinessType, requiredDocumentKindsForBusinessType, type SellerApplicationProfile } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
+import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus, requiredSellerDocuments, validateSellerApplicationProfile, validateSellerApplicationDraft, mergeSellerApplicationDraftProfile, documentKindsForBusinessType, requiredDocumentKindsForBusinessType, sellerDocumentTitle, type SellerApplicationProfile } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
 import { SELLER_DOCUMENT_MALWARE_SCANNER } from '../Ports/SellerDocumentMalwareScanner.port.js';
 import type { SellerDocumentMalwareScannerPort } from '../Ports/SellerDocumentMalwareScanner.port.js';
 import { SellerDocumentAccessAuditSchema, SellerDocumentAccessOperation, SellerDocumentAccessOutcome } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
@@ -56,14 +57,14 @@ function sanitizeDecisionReason(value: string): string {
     .slice(0, 1000);
 }
 
-function otpHash(applicationId: string, userId: string, target: string, code: string): string {
+function otpHash(purpose: 'CONTACT_VERIFICATION' | 'SELLER_ACTIVATION', applicationId: string, userId: string, target: string, code: string): string {
   const secret = process.env.OTP_HASH_SECRET ?? process.env.JWT_SECRET;
   if (
     !secret
   ) {
     throw new Error('OTP_HASH_SECRET or JWT_SECRET must be configured.');
   }
-  return createHmac('sha256', secret).update(['seller_activation', applicationId, userId, target, code].join(':')).digest('hex');
+  return createHmac('sha256', secret).update([purpose, applicationId, userId, target, code].join(':')).digest('hex');
 }
 
 @Injectable()
@@ -81,6 +82,7 @@ export class SellerApplicationService {
     private readonly documentStorage: PrivateSellerDocumentStorage,
     @Inject(SELLER_DOCUMENT_MALWARE_SCANNER) private readonly malwareScanner: SellerDocumentMalwareScannerPort,
     private readonly lifecycleAudit: SellerApplicationLifecycleAuditService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   private async getApplicant(userId: string) {
@@ -248,6 +250,8 @@ export class SellerApplicationService {
       });
     }
 
+    if (app.isNew) this.queueDomainEvents(app, SellerApplication.create(app.id, userId));
+
     let businessTypeChange: { from: string; to: string } | undefined;
     if (dto.profile) {
       const incomingProfile = dto.profile as Record<string, unknown>;
@@ -303,16 +307,31 @@ export class SellerApplicationService {
     }
   }
 
+  private createDomainEventOutboxItems(aggregate: SellerApplication): SellerApplicationDomainEventOutboxItem[] {
+    const now = new Date();
+    return aggregate.getDomainEvents().map((event) => {
+      const payload = { ...(event as unknown as Record<string, unknown>) };
+      if (typeof payload.reason === 'string') payload.reason = sanitizeDecisionReason(payload.reason);
+      return { eventId: randomUUID(), eventName: event.constructor.name, payload, status: 'PENDING' as const,
+        attempts: 0, nextAttemptAt: now, lockedAt: null, publishedAt: null, lastError: null, createdAt: now };
+    });
+  }
+
+  private queueDomainEvents(app: SellerApplicationDocument, aggregate: SellerApplication): void {
+    const entries = this.createDomainEventOutboxItems(aggregate);
+    if (entries.length) app.domainEventOutbox.push(...entries as any[]);
+    aggregate.clearEvents();
+  }
+
   private publicView(app: SellerApplicationDocument) {
     const value = app.toObject();
     delete (value as any).audit;
     delete (value as any).notificationOutbox;
+    delete (value as any).domainEventOutbox;
     delete (value as any).documentCleanupOutbox;
     delete (value as any).sensitiveAccessAudit;
     if (Array.isArray((value as any).documentRefs)) {
-      (value as any).documentRefs = (value as any).documentRefs.map(
-        ({ storageKey, ...document }: Record<string, unknown>) => document,
-      );
+      (value as any).documentRefs = (value as any).documentRefs.map(({ storageKey, ...document }: Record<string, any>) => ({ ...document, title: document.documentKind ? sellerDocumentTitle(document.documentKind, document.documentTitle) : null }));
     }
     return value;
   }
@@ -391,7 +410,7 @@ export class SellerApplicationService {
     }, 120_000, () => image?.destroy());
   }
 
-  async uploadDocument(userId: string, applicationId: string, file: Express.Multer.File, documentKind: SellerDocumentKind) {
+  async uploadDocument(userId: string, applicationId: string, file: Express.Multer.File, documentKind: SellerDocumentKind, documentTitle?: string) {
     // Authorization must precede acquiring the shared application mutation lease.
     await this.getApplicant(userId);
     await this.getOwned(applicationId, userId);
@@ -401,13 +420,13 @@ export class SellerApplicationService {
     }
     try {
       lease.assertActive();
-      return await this.performUploadDocument(userId, applicationId, file, documentKind, lease);
+      return await this.performUploadDocument(userId, applicationId, file, documentKind, documentTitle, lease);
     } finally {
       await lease.release();
     }
   }
 
-  private async performUploadDocument(userId: string, applicationId: string, file: Express.Multer.File, documentKind: SellerDocumentKind, lease: RedisCapacityLease) {
+  private async performUploadDocument(userId: string, applicationId: string, file: Express.Multer.File, documentKind: SellerDocumentKind, documentTitle: string | undefined, lease: RedisCapacityLease) {
     await this.getApplicant(userId);
     const app = await this.getOwned(applicationId, userId);
     if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
@@ -440,6 +459,14 @@ export class SellerApplicationService {
       throw new BadRequestException('Processed document exceeds the 10 MB storage limit.');
     }
     if (!Object.values(SellerDocumentKind).includes(documentKind)) throw new BadRequestException('A valid documentKind is required.');
+    let normalizedDocumentTitle: string | null = null;
+    if (documentKind === SellerDocumentKind.OTHER) {
+      if (typeof documentTitle !== 'string') throw new BadRequestException('A custom title is required for OTHER documents.');
+      try { normalizedDocumentTitle = sellerDocumentTitle(documentKind, documentTitle); }
+      catch (error) { throw new BadRequestException(error instanceof Error ? error.message : 'Invalid document title.'); }
+    } else if (documentTitle !== undefined && documentTitle !== null && (typeof documentTitle !== 'string' || documentTitle.trim() !== '')) {
+      throw new BadRequestException('Custom document titles are only allowed for OTHER documents.');
+    }
     const businessType = app.profile?.businessType as SellerBusinessType | undefined;
     // The profile is a partial draft until the applicant selects a supported business type.
     // Validate the persisted value before calling policy helpers: those helpers intentionally
@@ -453,10 +480,10 @@ export class SellerApplicationService {
       throw new BadRequestException('documentKind is not applicable to the selected business type.');
     }
     const failedScanForKind = app.documentRefs.find((item: any) =>
-      item.documentKind === documentKind && item.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED,
+      item.documentKind === documentKind && (documentKind !== SellerDocumentKind.OTHER || item.documentTitle === normalizedDocumentTitle) && item.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED,
     );
     const previewDocumentForKind = app.documentRefs.find((item: any) =>
-      item.documentKind === documentKind && item.reviewStatus === SellerDocumentReviewStatus.PREVIEW,
+      item.documentKind === documentKind && (documentKind !== SellerDocumentKind.OTHER || item.documentTitle === normalizedDocumentTitle) && item.reviewStatus === SellerDocumentReviewStatus.PREVIEW,
     );
     const isImageUpload = normalized.mimeType.startsWith('image/');
     const isPdfUpload = normalized.mimeType === 'application/pdf';
@@ -464,7 +491,7 @@ export class SellerApplicationService {
       ? createHash('sha256').update(normalized.buffer).digest('hex')
       : null;
     const duplicateImage = contentHash
-      ? app.documentRefs.find((item: any) => item.contentHash === contentHash && item.documentKind === documentKind)
+      ? app.documentRefs.find((item: any) => item.contentHash === contentHash && item.documentKind === documentKind && (documentKind !== SellerDocumentKind.OTHER || item.documentTitle === normalizedDocumentTitle))
       : undefined;
     const failedScanSameCategory = !!failedScanForKind && (
       (isImageUpload && failedScanForKind.mimeType?.startsWith('image/')) ||
@@ -510,6 +537,7 @@ export class SellerApplicationService {
           size: normalized.buffer.length,
           uploadedAt: new Date(),
           documentKind,
+          documentTitle: normalizedDocumentTitle,
           reviewStatus: SellerDocumentReviewStatus.SCAN_FAILED,
           scanEngine: 'CLAMAV',
           scannedAt: new Date(),
@@ -547,6 +575,8 @@ export class SellerApplicationService {
       uploadedAt: new Date(),
       ...(contentHash ? { contentHash } : {}),
       documentKind,
+      documentTitle: normalizedDocumentTitle,
+      mappedDocumentKind: null,
       reviewStatus: SellerDocumentReviewStatus.PENDING_REVIEW,
       scanEngine: scan.engine,
       scannedAt: new Date(),
@@ -593,6 +623,8 @@ export class SellerApplicationService {
       scanStatus: 'CLEAN',
       reviewStatus: document.reviewStatus,
       documentKind: document.documentKind,
+      documentTitle: normalizedDocumentTitle,
+      title: sellerDocumentTitle(document.documentKind, normalizedDocumentTitle),
     };
   }
 
@@ -667,6 +699,9 @@ export class SellerApplicationService {
     const documents = (app.documentRefs ?? []).map((doc: any) => ({
       id: doc.id,
       documentKind: doc.documentKind ?? null,
+      documentTitle: doc.documentKind === SellerDocumentKind.OTHER ? doc.documentTitle ?? null : null,
+      title: doc.documentKind ? sellerDocumentTitle(doc.documentKind, doc.documentTitle) : null,
+      mappedDocumentKind: doc.mappedDocumentKind ?? null,
       reviewStatus: doc.reviewStatus ?? SellerDocumentReviewStatus.PENDING_SCAN,
       scannedAt: doc.scannedAt ?? null,
       reviewReason: doc.reviewReason ?? null,
@@ -681,30 +716,32 @@ export class SellerApplicationService {
     const missingDocuments = required.filter(kind => !documents.some(doc =>
       doc.documentKind === kind && [SellerDocumentReviewStatus.PENDING_REVIEW, SellerDocumentReviewStatus.APPROVED].includes(doc.reviewStatus),
     ));
+    const pendingMappingDocumentIds = documents.filter(doc => doc.documentKind === SellerDocumentKind.OTHER && !doc.mappedDocumentKind && doc.reviewStatus === SellerDocumentReviewStatus.PENDING_REVIEW && doc.scannedAt && (app.documentRefs ?? []).some((raw: any) => raw.id === doc.id && typeof raw.storageKey === 'string' && raw.storageKey.length > 0)).map(doc => doc.id);
     const scanProblemDocumentIds = documents.filter(doc => !doc.scannedAt || doc.reviewStatus === SellerDocumentReviewStatus.PENDING_SCAN || doc.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED).map(doc => doc.id);
     const previewDocumentIds = documents.filter(doc => doc.reviewStatus === SellerDocumentReviewStatus.PREVIEW).map(doc => doc.id);
     const missingApprovedKinds = required.filter(kind => !documents.some(doc =>
-      doc.documentKind === kind && doc.reviewStatus === SellerDocumentReviewStatus.APPROVED,
+      (doc.documentKind === kind || (doc.documentKind === SellerDocumentKind.OTHER && doc.mappedDocumentKind === kind)) && doc.reviewStatus === SellerDocumentReviewStatus.APPROVED,
     ));
     const unapprovedDocumentIds = documents.filter(doc => doc.reviewStatus !== SellerDocumentReviewStatus.APPROVED).map(doc => doc.id);
     return {
       businessType: app.profile?.businessType ?? null,
       requiredDocuments: required,
       missingDocuments,
+      pendingMappingDocumentIds,
       unapprovedDocuments: unapprovedDocumentIds,
       profileValid,
-      readyForSubmission: profileValid && required.length > 0 && missingDocuments.length === 0 && scanProblemDocumentIds.length === 0 && previewDocumentIds.length === 0 && incompatibleDocumentIds.length === 0,
+      readyForSubmission: profileValid && required.length > 0 && missingDocuments.length <= pendingMappingDocumentIds.length && scanProblemDocumentIds.length === 0 && previewDocumentIds.length === 0 && incompatibleDocumentIds.length === 0,
       scanProblemDocumentIds,
       previewDocumentIds,
       incompatibleDocuments,
       incompatibleDocumentIds,
-      readyForApplicationApproval: profileValid && required.length > 0 && missingApprovedKinds.length === 0 && unapprovedDocumentIds.length === 0 && scanProblemDocumentIds.length === 0,
+      readyForApplicationApproval: profileValid && required.length > 0 && missingApprovedKinds.length === 0 && unapprovedDocumentIds.length === 0 && scanProblemDocumentIds.length === 0 && incompatibleDocumentIds.length === 0,
       unapprovedDocumentIds,
       documents,
     };
   }
 
-  async reviewDocument(actorId: string, applicationId: string, documentId: string, decision: 'APPROVED' | 'REJECTED', reason?: string) {
+  async reviewDocument(actorId: string, applicationId: string, documentId: string, decision: 'APPROVED' | 'REJECTED', reason?: string, acceptedAsKind?: SellerDocumentKind) {
     await this.assertReviewer(actorId);
     return this.withApplicationMutationLease(applicationId, async lease => {
       if (!['APPROVED', 'REJECTED'].includes(decision)) throw new BadRequestException('Invalid document review decision.');
@@ -718,6 +755,16 @@ export class SellerApplicationService {
       if (reason !== undefined && typeof reason !== 'string') throw new BadRequestException('Document review reason must be a string.');
       const safeReason = reason?.trim() ? sanitizeDecisionReason(reason.trim()).slice(0, 1000) : null;
       if (decision === 'REJECTED' && !safeReason) throw new BadRequestException('A rejection reason is required.');
+      if (acceptedAsKind !== undefined) {
+        if (decision !== 'APPROVED' || document.documentKind !== SellerDocumentKind.OTHER) throw new BadRequestException('Only an approved OTHER document can be mapped to a required document kind.');
+        let requiredKinds: SellerDocumentKind[];
+        try { requiredKinds = requiredDocumentKindsForBusinessType(app.profile.businessType as SellerBusinessType); } catch { throw new ConflictException('Application business type is not valid for document mapping.'); }
+        if (!requiredKinds.includes(acceptedAsKind)) throw new BadRequestException('OTHER documents can only be mapped to a required kind for the selected business type.');
+        const alreadySatisfied = app.documentRefs.some((item: any) => item.id !== documentId && ![SellerDocumentReviewStatus.REJECTED, SellerDocumentReviewStatus.SCAN_FAILED, SellerDocumentReviewStatus.PREVIEW].includes(item.reviewStatus) && (item.documentKind === acceptedAsKind || (item.documentKind === SellerDocumentKind.OTHER && item.mappedDocumentKind === acceptedAsKind)));
+        if (alreadySatisfied) throw new ConflictException('Another non-rejected document is already assigned to this required document kind.');
+      } else if (document.documentKind === SellerDocumentKind.OTHER && decision === 'APPROVED') { document.mappedDocumentKind = null; }
+      if (document.documentKind !== SellerDocumentKind.OTHER && acceptedAsKind !== undefined) throw new BadRequestException('Only OTHER documents may be mapped to a required document kind.');
+      document.mappedDocumentKind = acceptedAsKind ?? (decision === 'REJECTED' ? null : document.mappedDocumentKind ?? null);
       document.reviewStatus = decision === 'APPROVED' ? SellerDocumentReviewStatus.APPROVED : SellerDocumentReviewStatus.REJECTED;
       document.reviewReason = safeReason;
       document.reviewedBy = actorId;
@@ -725,7 +772,7 @@ export class SellerApplicationService {
       await this.audit(app, 'DOCUMENT_REVIEWED', actorId, { documentId, decision, reason: safeReason });
       lease.assertActive();
       await app.save();
-      return { documentId, reviewStatus: document.reviewStatus };
+      return { documentId, reviewStatus: document.reviewStatus, documentKind: document.documentKind, documentTitle: document.documentKind === SellerDocumentKind.OTHER ? document.documentTitle ?? null : null, title: document.documentKind ? sellerDocumentTitle(document.documentKind, document.documentTitle) : null, mappedDocumentKind: document.mappedDocumentKind ?? null };
     });
   }
 
@@ -759,6 +806,7 @@ export class SellerApplicationService {
         reviewReason: document.reviewReason ?? null,
       };
       document.reviewStatus = SellerDocumentReviewStatus.PREVIEW;
+      document.mappedDocumentKind = null;
       document.reviewReason = null;
       document.reviewedBy = null;
       document.reviewedAt = null;
@@ -833,129 +881,89 @@ export class SellerApplicationService {
     });
   }
 
-  async requestContactOtp(userId: string, applicationId: string, requestedChannel?: 'EMAIL' | 'SMS') {
+  async requestContactOtp(
+    userId: string,
+    applicationId: string,
+    requestedChannel?: 'EMAIL' | 'SMS',
+    purpose: 'CONTACT_VERIFICATION' | 'SELLER_ACTIVATION' = 'CONTACT_VERIFICATION',
+  ) {
     await this.getApplicant(userId);
     await this.getOwned(applicationId, userId);
     return this.withApplicationMutationLease(applicationId, async lease => {
       const user = await this.getApplicant(userId);
       const app = await this.getOwned(applicationId, userId);
       if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
-      if (![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED, SellerApplicationStatus.APPROVED_ACTIVATION_PENDING, SellerApplicationStatus.ACTIVATION_IN_PROGRESS].includes(app.status)) {
-        throw new ConflictException('Application is not eligible for contact verification.');
+      const eligibleStatuses = purpose === 'SELLER_ACTIVATION'
+        ? [SellerApplicationStatus.APPROVED_ACTIVATION_PENDING]
+        : [SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED];
+      if (!eligibleStatuses.includes(app.status)) throw new ConflictException('Application is not eligible for this OTP purpose in its current state.');
+      if (purpose === 'SELLER_ACTIVATION' && (!app.activationExpiresAt || app.activationExpiresAt.getTime() <= Date.now())) {
+        throw new ConflictException('Seller activation is expired or unavailable.');
       }
       lease.assertActive();
       const email = user.getEmail()?.getValue();
       const phone = user.getPhonenumber()?.getValue();
       const priority = (process.env.SELLER_CONTACT_PRIORITY ?? 'EMAIL').toUpperCase();
       let channel: 'EMAIL' | 'SMS' | null = requestedChannel ?? null;
-      if (!channel) {
-        channel =
-          priority === 'SMS'
-            ? phone
-              ? 'SMS'
-              : email
-                ? 'EMAIL'
-                : null
-            : email
-              ? 'EMAIL'
-              : phone
-                ? 'SMS'
-                : null;
-      }
+      if (!channel) channel = priority === 'SMS' ? (phone ? 'SMS' : email ? 'EMAIL' : null) : (email ? 'EMAIL' : phone ? 'SMS' : null);
       const selectedChannel = channel;
-      if (
-        !selectedChannel
-      ) {
-        throw new BadRequestException('No verified contact method is available.');
-      }
+      if (!selectedChannel) throw new BadRequestException('No verified contact method is available.');
       const target = selectedChannel === 'EMAIL' ? email : phone;
-      if (
-        typeof target !== 'string' || target.length === 0
-      ) {
-        throw new BadRequestException('No verified contact method is available for the selected channel.');
-      }
-      const rateLimitKey = 'seller-application:contact-otp:rate:' + userId;
+      if (typeof target !== 'string' || target.length === 0) throw new BadRequestException('No verified contact method is available for the selected channel.');
+
+      const rateLimitKey = 'seller-application:' + purpose.toLowerCase() + ':otp:rate:' + userId;
       let requestCount: number;
       try {
         requestCount = Number(await this.redis.eval(
           "local count = redis.call('INCR', KEYS[1]); if count == 1 then redis.call('EXPIRE', KEYS[1], 60) end; return count",
-          1,
-          rateLimitKey,
+          1, rateLimitKey,
         ));
       } catch {
         throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
       }
-      if (requestCount > 3) {
-        throw new HttpException(
-          'Too many seller application verification requests. Try again later.',
-          HttpStatus.TOO_MANY_REQUESTS,
-        );
-      }
+      if (requestCount > 3) throw new HttpException('Too many seller application verification requests. Try again later.', HttpStatus.TOO_MANY_REQUESTS);
 
       const requestId = randomUUID();
       const code = randomInt(100000, 1000000).toString();
       const key = 'seller-application:otp:' + requestId;
       try {
-        const result = await this.redis
-        .multi()
-        .hset(
-          key,
-          'userId',
-          userId,
-          'applicationId',
-          applicationId,
-          'target',
-          target,
-          'channel',
-          selectedChannel,
-          'hash',
-          otpHash(applicationId, userId, target, code),
-          'attempts',
-          '0',
-        )
-        .expire(key, OTP_TTL)
-        .exec();
+        const result = await this.redis.multi()
+          .hset(key,
+            'userId', userId,
+            'applicationId', applicationId,
+            'purpose', purpose,
+            'target', target,
+            'channel', selectedChannel,
+            'hash', otpHash(purpose, applicationId, userId, target, code),
+            'attempts', '0',
+          )
+          .expire(key, OTP_TTL)
+          .exec();
         if (!result || result.some(([error]) => error !== null)) throw new Error('OTP challenge persistence failed.');
-
       } catch {
         await this.redis.del(key).catch(() => undefined);
         throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
       }
-      if (
-        ![
-          SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
-          SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
-        ].includes(app.status)
-      ) {
+
+      if (purpose === 'CONTACT_VERIFICATION') {
         const aggregate = this.toDomain(app);
         aggregate.requestContactVerification(selectedChannel);
         app.status = aggregate.getStatus();
         app.statusChangedAt = new Date();
       }
-
-      // Persist the dispatch intent before the external side effect. If audit
-      // persistence fails, invalidate the Redis challenge and do not send an OTP.
       try {
         lease.assertActive();
-        await this.audit(app, 'CONTACT_OTP_DISPATCH_ATTEMPTED', userId, { channel });
+        await this.audit(app, 'CONTACT_OTP_DISPATCH_ATTEMPTED', userId, { channel: selectedChannel, purpose });
       } catch (error) {
         await this.redis.del(key).catch(() => undefined);
         throw error;
       }
-
       try {
         lease.assertActive();
         if (selectedChannel === 'EMAIL') {
-          await this.notifications.sendEmailStrict(
-            target,
-            'Seller application verification',
-            'Your verification code is: ' + code,
-          );
+          await this.notifications.sendEmailStrict(target, purpose === 'SELLER_ACTIVATION' ? 'Seller activation verification' : 'Seller application verification', 'Your verification code is: ' + code);
         } else {
-          await this.notifications.sendSmsStrict(
-            target,
-            'Your seller application verification code is: ' + code,
-          );
+          await this.notifications.sendSmsStrict(target, 'Your verification code is: ' + code);
         }
       } catch (error) {
         await this.redis.del(key).catch(() => undefined);
@@ -977,6 +985,7 @@ export class SellerApplicationService {
     applicationId: string,
     requestId: string,
     code: string,
+    expectedPurpose: 'CONTACT_VERIFICATION' | 'SELLER_ACTIVATION',
   ): Promise<{ channel: 'EMAIL' | 'SMS'; target: string }> {
     const key = 'seller-application:otp:' + requestId;
     let raw: Record<string, string>;
@@ -988,13 +997,14 @@ export class SellerApplicationService {
     if (
       raw.userId !== userId ||
       raw.applicationId !== applicationId ||
+      raw.purpose !== expectedPurpose ||
       !raw.hash ||
       !raw.target ||
       (raw.channel !== 'EMAIL' && raw.channel !== 'SMS')
     ) {
       throw new UnauthorizedException('Verification challenge is invalid or expired.');
     }
-    const supplied = otpHash(applicationId, userId, raw.target, code);
+    const supplied = otpHash(expectedPurpose, applicationId, userId, raw.target, code);
     let result: unknown;
     try {
       result = await this.redis.eval(`local h=redis.call('HGET',KEYS[1],'hash'); if not h then return -1 end
@@ -1072,16 +1082,18 @@ export class SellerApplicationService {
     const missingDocuments = requiredDocuments.filter(kind =>
       !cleanDocuments.some((doc: any) => doc.documentKind === kind && doc.reviewStatus !== SellerDocumentReviewStatus.REJECTED),
     );
-    if (missingDocuments.length) {
-      throw new BadRequestException({ message: 'Required documents are missing or have not passed malware scanning.', missingDocuments });
+    const pendingMappingDocuments = (app.documentRefs ?? []).filter((doc: any) => doc.documentKind === SellerDocumentKind.OTHER && !doc.mappedDocumentKind && doc.reviewStatus === SellerDocumentReviewStatus.PENDING_REVIEW && doc.scannedAt && typeof doc.storageKey === 'string' && doc.storageKey.length > 0);
+    if (missingDocuments.length > pendingMappingDocuments.length) {
+      throw new BadRequestException({ message: 'Required documents are missing. Upload the missing document kinds or provide enough titled OTHER documents for reviewer mapping after submission.', missingDocuments, pendingMappingDocumentIds: pendingMappingDocuments.map((doc: any) => doc.id) });
     }
     // Profile and required documents are validated before the one-time OTP is consumed.
     lease.assertActive();
-    const proof = await this.consumeOtp(userId, applicationId, requestId, code);
+    const proof = await this.consumeOtp(userId, applicationId, requestId, code, 'CONTACT_VERIFICATION');
     lease.assertActive();
     const aggregate = this.toDomain(app);
     aggregate.verifyContact(proof.channel, proof.target);
     aggregate.submitForReview();
+    this.queueDomainEvents(app, aggregate);
     app.businessType = app.profile.businessType as SellerBusinessType;
     app.verifiedChannel = proof.channel;
     app.verifiedContact = proof.target;
@@ -1757,8 +1769,9 @@ export class SellerApplicationService {
         rejected: { $sum: { $cond: [{ $eq: ['$audit.action', 'REJECTED'] }, 1, 0] } },
         changesRequested: { $sum: { $cond: [{ $eq: ['$audit.action', 'CHANGES_REQUESTED'] }, 1, 0] } },
       } },
+      { $match: { '_id.reviewerId': { $type: 'string', $ne: '' } } },
       { $group: {
-        _id: '$_id.actorId',
+        _id: '$_id.reviewerId',
         assigned: { $sum: '$assignedCount' },
         reviewed: { $sum: '$decisionCount' },
         documentsReviewed: { $sum: '$documentsReviewed' },
@@ -1900,6 +1913,7 @@ export class SellerApplicationService {
           deliveredChannel: event.deliveredChannel ?? null,
           deliveredAt: event.deliveredAt ?? null, lastError: event.lastError ? sanitizeDecisionReason(String(event.lastError)).slice(0, 500) : null,
         })),
+        domainEvents: (app.domainEventOutbox ?? []).map((event: any) => ({ eventId: event.eventId, eventName: event.eventName, status: event.status, attempts: event.attempts, createdAt: event.createdAt, publishedAt: event.publishedAt ?? null, lastError: event.lastError ?? null })),
         documentCleanup: (app.documentCleanupOutbox ?? []).map((item: any) => ({
           cleanupId: item.cleanupId, status: item.status, attempts: item.attempts,
           createdAt: item.createdAt, deliveredAt: item.deliveredAt ?? null,
@@ -1926,6 +1940,8 @@ export class SellerApplicationService {
       const reason = sanitizeDecisionReason(dto.reason?.trim() || 'Additional information required.');
       const aggregate = this.toDomain(app);
       aggregate.requestChanges(actorId, actorType, reason);
+      const domainEvents = this.createDomainEventOutboxItems(aggregate);
+      aggregate.clearEvents();
       await this.audit(app, 'CHANGES_REQUESTED', actorId, { reason });
 
       const now = new Date();
@@ -1953,6 +1969,7 @@ export class SellerApplicationService {
             reviewCompletedAt: now,
           },
           $push: {
+            domainEventOutbox: { $each: domainEvents },
             audit: {
               action: 'CHANGES_REQUESTED',
               actorId,
@@ -1990,11 +2007,13 @@ export class SellerApplicationService {
       let requiredKinds: SellerDocumentKind[];
       try { requiredKinds = requiredSellerDocuments(app.profile); }
       catch { throw new ConflictException('Application profile is no longer valid for approval.'); }
-      const notApproved = requiredKinds.filter(kind => !app.documentRefs.some((doc: any) => doc.documentKind === kind && doc.reviewStatus === SellerDocumentReviewStatus.APPROVED));
+      const notApproved = requiredKinds.filter(kind => !app.documentRefs.some((doc: any) => (doc.documentKind === kind || (doc.documentKind === SellerDocumentKind.OTHER && doc.mappedDocumentKind === kind)) && doc.reviewStatus === SellerDocumentReviewStatus.APPROVED));
       const unapprovedDocumentIds = app.documentRefs.filter((doc: any) => doc.reviewStatus !== SellerDocumentReviewStatus.APPROVED).map((doc: any) => doc.id);
       if (notApproved.length || unapprovedDocumentIds.length) throw new ConflictException({ message: 'Every required document must be present and every uploaded document must be approved before application approval.', missingRequiredKinds: notApproved, unapprovedDocumentIds });
       const aggregate = this.toDomain(app);
       aggregate.approve(actorId, actorType, activationExpiry, reason);
+      const domainEvents = this.createDomainEventOutboxItems(aggregate);
+      aggregate.clearEvents();
       await this.audit(app, 'APPROVED_ACTIVATION_PENDING', actorId, { expiresAt: activationExpiry, reason });
 
       const now = new Date();
@@ -2022,6 +2041,7 @@ export class SellerApplicationService {
             reviewCompletedAt: now,
           },
           $push: {
+            domainEventOutbox: { $each: domainEvents },
             audit: {
               action: 'APPROVED_ACTIVATION_PENDING',
               actorId,
@@ -2065,6 +2085,8 @@ export class SellerApplicationService {
       const reason = sanitizeDecisionReason(dto.reason?.trim() || 'Application rejected.');
       const aggregate = this.toDomain(app);
       aggregate.reject(actorId, actorType, reason);
+      const domainEvents = this.createDomainEventOutboxItems(aggregate);
+      aggregate.clearEvents();
       await this.audit(app, 'REJECTED', actorId, { reason, applicantProfileCleared: true, documentReferencesCleared: true });
 
       const removedDocuments = [...(app.documentRefs ?? [])];
@@ -2096,6 +2118,7 @@ export class SellerApplicationService {
             reviewOwnerId: null,
           },
           $push: {
+            domainEventOutbox: { $each: domainEvents },
             audit: { action: 'REJECTED', actorId, details: { reason, status: SellerApplicationStatus.REJECTED, applicantProfileCleared: true, documentReferencesCleared: true }, at: now },
             notificationOutbox: {
               eventId: randomUUID(),
@@ -2210,6 +2233,10 @@ export class SellerApplicationService {
       const currentUser = await this.users.findById(UserId.createFromPlain(userId));
 
       if (currentUser?.getRole().getValue() === UserRole.SELLER) {
+        const recoveredAggregate = this.toDomain(app);
+        recoveredAggregate.completeActivation();
+        const domainEvents = this.createDomainEventOutboxItems(recoveredAggregate);
+        recoveredAggregate.clearEvents();
         await this.audit(app, 'ACTIVATION_RECOVERED', userId, { recoveredFromPersistedSellerRole: true });
         const recoveredAt = new Date();
         const result = await this.model.updateOne(
@@ -2224,6 +2251,7 @@ export class SellerApplicationService {
               activatedAt: recoveredAt,
             },
             $push: {
+              domainEventOutbox: { $each: domainEvents },
               audit: {
                 action: 'ACTIVATION_RECOVERED',
                 actorId: userId,
@@ -2246,6 +2274,10 @@ export class SellerApplicationService {
         if (lockExists === 0) {
           const now = new Date();
           if (!app.activationExpiresAt || app.activationExpiresAt.getTime() <= now.getTime()) {
+            const expiredAggregate = this.toDomain(app);
+            expiredAggregate.expire();
+            const domainEvents = this.createDomainEventOutboxItems(expiredAggregate);
+            expiredAggregate.clearEvents();
             await this.audit(app, 'ACTIVATION_EXPIRED', userId, { recoveredStaleActivation: true });
             await this.model.updateOne(
               {
@@ -2260,6 +2292,7 @@ export class SellerApplicationService {
               {
                 $set: { status: SellerApplicationStatus.EXPIRED, statusChangedAt: now },
                 $push: {
+                  domainEventOutbox: { $each: domainEvents },
                   audit: {
                     action: 'ACTIVATION_EXPIRED',
                     actorId: userId,
@@ -2271,15 +2304,21 @@ export class SellerApplicationService {
               },
             );
           } else {
+            const retryAggregate = this.toDomain(app);
+            retryAggregate.retryActivation();
+            const domainEvents = this.createDomainEventOutboxItems(retryAggregate);
+            retryAggregate.clearEvents();
             await this.audit(app, 'ACTIVATION_RECOVERABLE_RETRY', userId, { reason: 'No active processing lock and account is not yet a seller.' });
             await this.model.updateOne(
               {
                 _id: app.id,
                 status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+                activationExpiresAt: { $gt: now },
               },
               {
                 $set: { status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING, statusChangedAt: now },
                 $push: {
+                  domainEventOutbox: { $each: domainEvents },
                   audit: {
                     action: 'ACTIVATION_RECOVERABLE_RETRY',
                     actorId: userId,
@@ -2303,6 +2342,10 @@ export class SellerApplicationService {
       (!app.activationExpiresAt || app.activationExpiresAt.getTime() <= Date.now())
     ) {
       const now = new Date();
+      const expiredAggregate = this.toDomain(app);
+      expiredAggregate.expire();
+      const domainEvents = this.createDomainEventOutboxItems(expiredAggregate);
+      expiredAggregate.clearEvents();
       await this.audit(app, 'ACTIVATION_EXPIRED', userId, { activationWindowExpired: true });
       await this.model.updateOne(
         {
@@ -2317,6 +2360,7 @@ export class SellerApplicationService {
         {
           $set: { status: SellerApplicationStatus.EXPIRED, statusChangedAt: now },
           $push: {
+            domainEventOutbox: { $each: domainEvents },
             audit: {
               action: 'ACTIVATION_EXPIRED',
               actorId: userId,
@@ -2353,18 +2397,23 @@ export class SellerApplicationService {
     }
 
     if (!app.activationExpiresAt || app.activationExpiresAt.getTime() <= Date.now()) {
-      if (app.activationExpiresAt) {
-        const aggregate = this.toDomain(app);
-        aggregate.expire();
-        app.status = aggregate.getStatus();
-        app.statusChangedAt = new Date();
-        await this.audit(app, 'ACTIVATION_EXPIRED', userId);
-        await app.save();
-      }
+      await this.withApplicationMutationLease(app.id, async lease => {
+        const latest = await this.model.findOne({ _id: app.id, applicantUserId: userId, status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING });
+        if (latest && (!latest.activationExpiresAt || latest.activationExpiresAt.getTime() <= Date.now())) {
+          const aggregate = this.toDomain(latest);
+          aggregate.expire();
+          this.queueDomainEvents(latest, aggregate);
+          latest.status = aggregate.getStatus();
+          latest.statusChangedAt = new Date();
+          await this.audit(latest, 'ACTIVATION_EXPIRED', userId);
+          lease.assertActive();
+          await latest.save();
+        }
+      });
       throw new ConflictException('Seller activation is expired or unavailable.');
     }
 
-    return this.requestContactOtp(userId, app.id, requestedChannel);
+    return this.requestContactOtp(userId, app.id, requestedChannel, 'SELLER_ACTIVATION');
   }
 
   async completeActivation(userId: string, dto: CompleteSellerActivationDto) {
@@ -2383,11 +2432,19 @@ export class SellerApplicationService {
       throw new ConflictException('Seller activation expiry is missing; administrator reconciliation is required.');
     }
     if (app.activationExpiresAt.getTime() <= Date.now()) {
-      const expiredAggregate = this.toDomain(app); expiredAggregate.expire();
-      app.status = expiredAggregate.getStatus();
-      app.statusChangedAt = new Date();
-      await this.audit(app, 'ACTIVATION_EXPIRED', userId);
-      await app.save();
+      await this.withApplicationMutationLease(app.id, async lease => {
+        const latest = await this.model.findOne({ _id: app.id, applicantUserId: userId, status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING });
+        if (latest?.activationExpiresAt && latest.activationExpiresAt.getTime() <= Date.now()) {
+          const expiredAggregate = this.toDomain(latest);
+          expiredAggregate.expire();
+          this.queueDomainEvents(latest, expiredAggregate);
+          latest.status = expiredAggregate.getStatus();
+          latest.statusChangedAt = new Date();
+          await this.audit(latest, 'ACTIVATION_EXPIRED', userId);
+          lease.assertActive();
+          await latest.save();
+        }
+      });
       throw new ConflictException('Seller activation has expired. The existing application record must be removed before a new application can be created.');
     }
     if (
@@ -2414,9 +2471,10 @@ export class SellerApplicationService {
         throw new ConflictException('Activation was already consumed.');
       }
       // Consume OTP only after validation, lock acquisition and state re-check.
-      const proof = await this.consumeOtp(userId, app.id, dto.requestId, dto.code);
+      const proof = await this.consumeOtp(userId, app.id, dto.requestId, dto.code, 'SELLER_ACTIVATION');
       const operationId = randomUUID();
       const activationAggregate = this.toDomain(current); activationAggregate.startActivation();
+      this.queueDomainEvents(current, activationAggregate);
       current.status = activationAggregate.getStatus();
       current.statusChangedAt = new Date();
       await this.audit(current, 'ACTIVATION_STARTED', userId, { operationId, channel: proof.channel });
@@ -2437,6 +2495,7 @@ export class SellerApplicationService {
         ver: await this.redis.get('auth:token-version:' + userId).then(v => Number(v || 0)),
       });
       const completedAggregate = this.toDomain(current); completedAggregate.completeActivation();
+      this.queueDomainEvents(current, completedAggregate);
       current.status = completedAggregate.getStatus();
       current.statusChangedAt = new Date();
       current.activatedAt = completedAggregate.toPrimitives().activatedAt;
@@ -2459,18 +2518,26 @@ export class SellerApplicationService {
           durationMs: 0,
           correlationId: randomUUID(),
         });
-        await this.model.updateOne(
-          {
-            _id: app.id,
-            status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
-          },
-          {
-            $set: {
-              status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
-              statusChangedAt: new Date(),
-            },
-          },
-        );
+        const retryApplication = await this.model.findOne({ _id: app.id, status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS });
+        if (retryApplication) {
+          try {
+            const retryAggregate = this.toDomain(retryApplication);
+            retryAggregate.retryActivation();
+            const domainEvents = this.createDomainEventOutboxItems(retryAggregate);
+            retryAggregate.clearEvents();
+            await this.model.updateOne(
+              { _id: app.id, status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS, activationExpiresAt: { $gt: new Date() } },
+              {
+                $set: { status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING, statusChangedAt: new Date() },
+                $push: { domainEventOutbox: { $each: domainEvents } },
+                $inc: { __v: 1 },
+              },
+            );
+          } catch {
+            // If the activation window expired during rollback, leave the
+            // in-progress record for the reconciler to expire fail-closed.
+          }
+        }
       }
       throw error;
     } finally {
@@ -2495,6 +2562,7 @@ export class SellerApplicationService {
       throw new NotFoundException('Seller activation not found.');
     }
     const aggregate = this.toDomain(app); aggregate.declineActivation();
+    this.queueDomainEvents(app, aggregate);
     app.status = aggregate.getStatus();
     app.statusChangedAt = new Date();
     await this.audit(app, 'ACTIVATION_DECLINED', userId);
@@ -2519,6 +2587,10 @@ export class SellerApplicationService {
     }).limit(100);
 
     for (const application of expiredApplications) {
+      const expiredAggregate = this.toDomain(application);
+      expiredAggregate.expire();
+      const domainEvents = this.createDomainEventOutboxItems(expiredAggregate);
+      expiredAggregate.clearEvents();
       await this.audit(application, 'ACTIVATION_EXPIRED', 'system', { source: 'activation_expiry_cron' });
       await this.model.updateOne(
         {
@@ -2533,6 +2605,7 @@ export class SellerApplicationService {
         {
           $set: { status: SellerApplicationStatus.EXPIRED, statusChangedAt: now },
           $push: {
+            domainEventOutbox: { $each: domainEvents },
             audit: {
               action: 'ACTIVATION_EXPIRED',
               actorId: 'system',
@@ -2661,6 +2734,12 @@ export class SellerApplicationService {
         : isExpired
           ? 'ACTIVATION_EXPIRED'
           : 'ACTIVATION_RECOVERABLE_RETRY';
+      const recoveryAggregate = this.toDomain(application);
+      if (isSeller) recoveryAggregate.completeActivation();
+      else if (isExpired) recoveryAggregate.expire();
+      else recoveryAggregate.retryActivation();
+      const domainEvents = this.createDomainEventOutboxItems(recoveryAggregate);
+      recoveryAggregate.clearEvents();
       await this.audit(application, recoveryAction, 'system', { recoveredStaleActivation: true, nextStatus });
 
       await this.model.updateOne(
@@ -2677,6 +2756,7 @@ export class SellerApplicationService {
           },
           $inc: { __v: 1 },
           $push: {
+            ...(domainEvents.length ? { domainEventOutbox: { $each: domainEvents } } : {}),
             audit: {
               action: isSeller
                 ? 'ACTIVATION_RECOVERED'
@@ -2870,6 +2950,7 @@ export class SellerApplicationService {
     const readyForRetentionDeletion = await this.model.find({
       retentionCleanupQueued: true,
       documentCleanupOutbox: { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } },
+      domainEventOutbox: { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } },
       $or: [
         { status: SellerApplicationStatus.DRAFT },
         { status: { $ne: SellerApplicationStatus.COMPLETED }, notificationOutbox: { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },
@@ -2895,6 +2976,7 @@ export class SellerApplicationService {
         _id: candidate._id,
         retentionCleanupQueued: true,
         documentCleanupOutbox: { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } },
+        domainEventOutbox: { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } },
         $or: [
           { status: SellerApplicationStatus.DRAFT },
           { status: { $ne: SellerApplicationStatus.COMPLETED }, notificationOutbox: { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },
@@ -2905,6 +2987,76 @@ export class SellerApplicationService {
         // The record may have been removed by another replica; no audit rows
         // remain because the idempotent delete above already ran.
         continue;
+      }
+    }
+  }
+
+  /**
+   * Durable at-least-once domain-event publication. Event IDs are stable
+   * idempotency keys: a crash after emission but before acknowledgement may
+   * cause redelivery, but cannot silently lose a committed domain event.
+   */
+  @Cron('*/10 * * * * *')
+  async dispatchDomainEventOutbox(): Promise<void> {
+    const allowedEventNames = new Set([
+      'SellerApplicationCreatedEvent', 'SellerApplicationSubmittedEvent',
+      'SellerApplicationDecisionRecordedEvent', 'SellerApplicationActivationEvent',
+    ]);
+    for (let processed = 0; processed < 50; processed += 1) {
+      const now = new Date();
+      const staleLockBefore = new Date(now.getTime() - 2 * 60 * 1000);
+      const application = await this.model.findOne({
+        domainEventOutbox: { $elemMatch: { $or: [
+          { status: { $in: ['PENDING', 'FAILED'] }, nextAttemptAt: { $lte: now } },
+          { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
+        ] } },
+      }).sort({ createdAt: 1 });
+      if (!application) return;
+      const candidate = (application.domainEventOutbox ?? []).find((item: any) =>
+        ((item.status === 'PENDING' || item.status === 'FAILED') && item.nextAttemptAt <= now) ||
+        (item.status === 'PROCESSING' && !!item.lockedAt && item.lockedAt <= staleLockBefore),
+      ) as SellerApplicationDomainEventOutboxItem | undefined;
+      if (!candidate) continue;
+      const claimed = await this.model.findOneAndUpdate(
+        { _id: application._id, domainEventOutbox: { $elemMatch: {
+          eventId: candidate.eventId,
+          $or: [
+            { status: { $in: ['PENDING', 'FAILED'] }, nextAttemptAt: { $lte: now } },
+            { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
+          ],
+        } } },
+        { $set: { 'domainEventOutbox.$.status': 'PROCESSING', 'domainEventOutbox.$.lockedAt': now }, $inc: { __v: 1 } },
+        { new: true },
+      );
+      if (!claimed) continue;
+      const event = (claimed.domainEventOutbox ?? []).find((item: any) => item.eventId === candidate.eventId) as SellerApplicationDomainEventOutboxItem | undefined;
+      if (!event) continue;
+      try {
+        if (!allowedEventNames.has(event.eventName)) throw new Error('UNSUPPORTED_DOMAIN_EVENT');
+        await this.eventEmitter.emitAsync(event.eventName, { ...event.payload, eventId: event.eventId });
+        const published = await this.model.updateOne(
+          { _id: claimed._id, domainEventOutbox: { $elemMatch: { eventId: event.eventId, status: 'PROCESSING' } } },
+          { $set: {
+            'domainEventOutbox.$.status': 'PUBLISHED',
+            'domainEventOutbox.$.publishedAt': new Date(),
+            'domainEventOutbox.$.lockedAt': null,
+            'domainEventOutbox.$.lastError': null,
+          }, $inc: { __v: 1 } },
+        );
+        if (!published.matchedCount) throw new Error('DOMAIN_EVENT_STATE_CHANGED_AFTER_PUBLISH');
+      } catch (error) {
+        const attempts = event.attempts + 1;
+        const retryDelayMs = Math.min(60 * 60 * 1000, 15_000 * (2 ** Math.min(attempts, 8)));
+        await this.model.updateOne(
+          { _id: claimed._id, domainEventOutbox: { $elemMatch: { eventId: event.eventId, status: 'PROCESSING' } } },
+          { $set: {
+            'domainEventOutbox.$.status': attempts >= 12 ? 'FAILED' : 'PENDING',
+            'domainEventOutbox.$.attempts': attempts,
+            'domainEventOutbox.$.nextAttemptAt': new Date(Date.now() + retryDelayMs),
+            'domainEventOutbox.$.lockedAt': null,
+            'domainEventOutbox.$.lastError': error instanceof Error && error.message === 'UNSUPPORTED_DOMAIN_EVENT' ? 'UNSUPPORTED_DOMAIN_EVENT' : 'PUBLISH_FAILED',
+          }, $inc: { __v: 1 } },
+        );
       }
     }
   }

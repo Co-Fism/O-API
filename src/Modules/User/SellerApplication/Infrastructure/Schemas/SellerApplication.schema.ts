@@ -14,6 +14,8 @@ export class SellerApplicationDocumentRef {
   @Prop({ type: Number, required: true }) size!: number;
   @Prop({ type: String, default: null }) contentHash?: string | null;
   @Prop({ type: String, enum: SellerDocumentKind, default: null }) documentKind?: SellerDocumentKind | null;
+  @Prop({ type: String, default: null, maxlength: 120 }) documentTitle?: string | null;
+  @Prop({ type: String, enum: SellerDocumentKind, default: null }) mappedDocumentKind?: SellerDocumentKind | null;
   @Prop({ type: String, required: true, enum: Object.values(SellerDocumentReviewStatus), default: SellerDocumentReviewStatus.PENDING_SCAN }) reviewStatus!: SellerDocumentReviewStatus;
   @Prop({ type: String, default: null }) scanEngine?: string | null;
   @Prop({ type: Date, default: null }) scannedAt?: Date | null;
@@ -33,6 +35,19 @@ export interface SellerApplicationNotificationOutboxItem {
   lockedAt?: Date | null;
   deliveredAt?: Date | null;
   deliveredChannel?: 'EMAIL' | 'SMS' | null;
+  lastError?: string | null;
+  createdAt: Date;
+}
+
+export interface SellerApplicationDomainEventOutboxItem {
+  eventId: string;
+  eventName: string;
+  payload: Record<string, unknown>;
+  status: 'PENDING' | 'PROCESSING' | 'PUBLISHED' | 'FAILED';
+  attempts: number;
+  nextAttemptAt: Date;
+  lockedAt?: Date | null;
+  publishedAt?: Date | null;
   lastError?: string | null;
   createdAt: Date;
 }
@@ -79,6 +94,7 @@ export class SellerApplicationSchema {
   @Prop({ type: [Object], default: [] }) audit!: Array<Record<string, unknown>>;
   @Prop({ type: [Object], default: [] }) sensitiveAccessAudit!: Array<Record<string, unknown>>;
   @Prop({ type: [Object], default: [] }) notificationOutbox!: SellerApplicationNotificationOutboxItem[];
+  @Prop({ type: [Object], default: [] }) domainEventOutbox!: SellerApplicationDomainEventOutboxItem[];
   @Prop({ type: [Object], default: [] }) documentCleanupOutbox!: SellerApplicationDocumentCleanupItem[];
   createdAt!: Date;
   updatedAt!: Date;
@@ -116,6 +132,7 @@ SellerApplicationSchemaFactory.index({ status: 1, submittedAt: -1 });
 SellerApplicationSchemaFactory.index({ 'profile.nationalId': 1 });
 SellerApplicationSchemaFactory.index({ 'notificationOutbox.status': 1, 'notificationOutbox.nextAttemptAt': 1 });
 SellerApplicationSchemaFactory.index({ 'documentCleanupOutbox.status': 1, 'documentCleanupOutbox.nextAttemptAt': 1 });
+SellerApplicationSchemaFactory.index({ 'domainEventOutbox.status': 1, 'domainEventOutbox.nextAttemptAt': 1 });
 SellerApplicationSchemaFactory.index(
   { 'notificationOutbox.status': 1, 'notificationOutbox.lockedAt': 1 },
   { name: 'seller_application_notification_lock_idx' },
@@ -123,4 +140,8 @@ SellerApplicationSchemaFactory.index(
 SellerApplicationSchemaFactory.index(
   { 'documentCleanupOutbox.status': 1, 'documentCleanupOutbox.lockedAt': 1 },
   { name: 'seller_application_cleanup_lock_idx' },
+);
+SellerApplicationSchemaFactory.index(
+  { 'domainEventOutbox.status': 1, 'domainEventOutbox.lockedAt': 1 },
+  { name: 'seller_application_domain_event_lock_idx' },
 );

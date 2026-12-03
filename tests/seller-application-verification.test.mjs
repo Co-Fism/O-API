@@ -8,6 +8,7 @@ import {
   validateSellerApplicationDraft,
   isDocumentKindAllowedForBusiness,
   mergeSellerApplicationDraftProfile,
+  sellerDocumentTitle,
 } from '../src/Modules/User/SellerApplication/Domain/Policies/SellerApplicationVerification.policy.ts';
 
 const common = { legalName: 'نمونه', storefrontName: 'فروشگاه نمونه', province: 'تهران' };
@@ -24,12 +25,12 @@ test('sole proprietor profile requires identity and business license', () => {
 
 test('registered company requires registration, official gazette and representative authority', () => {
   const profile = { ...common, businessType: SellerBusinessType.REGISTERED_COMPANY, registrationNumber: '12345', representativeName: 'مدیر نمونه', representativeNationalId: '0123456789' };
-  assert.deepEqual(requiredSellerDocuments(profile), [SellerDocumentKind.REPRESENTATIVE_IDENTITY, SellerDocumentKind.COMPANY_REGISTRATION, SellerDocumentKind.OFFICIAL_GAZETTE, SellerDocumentKind.REPRESENTATIVE_AUTHORITY]);
+  assert.deepEqual(requiredSellerDocuments(profile), [SellerDocumentKind.COMPANY_REGISTRATION, SellerDocumentKind.OFFICIAL_GAZETTE, SellerDocumentKind.REPRESENTATIVE_AUTHORITY]);
 });
 
 test('other legal entity requires establishment and representative authority documents', () => {
   const profile = { ...common, businessType: SellerBusinessType.OTHER_LEGAL_ENTITY, registrationNumber: '12345', representativeName: 'نماینده نمونه', representativeNationalId: '0123456789' };
-  assert.deepEqual(requiredSellerDocuments(profile), [SellerDocumentKind.REPRESENTATIVE_IDENTITY, SellerDocumentKind.LEGAL_ESTABLISHMENT, SellerDocumentKind.REPRESENTATIVE_AUTHORITY]);
+  assert.deepEqual(requiredSellerDocuments(profile), [SellerDocumentKind.LEGAL_ESTABLISHMENT, SellerDocumentKind.REPRESENTATIVE_AUTHORITY]);
 });
 
 test('unsupported business type and invalid identity data are rejected', () => {
@@ -143,4 +144,28 @@ test('draft saves also repair legacy stale fields for the currently selected bus
   const merged = mergeSellerApplicationDraftProfile(current, { storefrontName: 'Updated Store' });
   assert.equal(merged.storefrontName, 'Updated Store');
   assert.equal('licenseNumber' in merged, false);
+});
+
+test('OTHER is an optional titled document and never enters a required-document policy', () => {
+  const individual = { ...common, businessType: SellerBusinessType.INDIVIDUAL, nationalId: '0123456789' };
+  assert.equal(isDocumentKindAllowedForBusiness(individual, SellerDocumentKind.OTHER), true);
+  assert.equal(requiredSellerDocuments(individual).includes(SellerDocumentKind.OTHER), false);
+  assert.equal(sellerDocumentTitle(SellerDocumentKind.OTHER, '  مجوز   تکمیلی  '), 'مجوز تکمیلی');
+  assert.equal(sellerDocumentTitle(SellerDocumentKind.OTHER, 'عنوان\nمدرک'), 'عنوان مدرک');
+  assert.throws(() => sellerDocumentTitle(SellerDocumentKind.OTHER, 'x'.repeat(121)), /120 characters/i);
+  assert.throws(() => sellerDocumentTitle(SellerDocumentKind.OTHER, '  '), /custom title/i);
+  assert.equal(sellerDocumentTitle(SellerDocumentKind.IDENTITY_FRONT), 'روی کارت ملی');
+});
+
+test('legal-entity document policy follows the agreed required and optional split', () => {
+  const company = { ...common, businessType: SellerBusinessType.REGISTERED_COMPANY, registrationNumber: '12345', representativeName: 'مدیر', representativeNationalId: '0123456789' };
+  const otherEntity = { ...common, businessType: SellerBusinessType.OTHER_LEGAL_ENTITY, registrationNumber: '12345', representativeName: 'نماینده', representativeNationalId: '0123456789' };
+  assert.deepEqual(requiredSellerDocuments(company), [
+    SellerDocumentKind.COMPANY_REGISTRATION, SellerDocumentKind.OFFICIAL_GAZETTE, SellerDocumentKind.REPRESENTATIVE_AUTHORITY,
+  ]);
+  assert.deepEqual(requiredSellerDocuments(otherEntity), [
+    SellerDocumentKind.LEGAL_ESTABLISHMENT, SellerDocumentKind.REPRESENTATIVE_AUTHORITY,
+  ]);
+  assert.equal(isDocumentKindAllowedForBusiness(company, SellerDocumentKind.REPRESENTATIVE_IDENTITY), true);
+  assert.equal(isDocumentKindAllowedForBusiness(otherEntity, SellerDocumentKind.REPRESENTATIVE_IDENTITY), true);
 });

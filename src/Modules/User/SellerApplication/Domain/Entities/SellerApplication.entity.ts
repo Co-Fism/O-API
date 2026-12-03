@@ -289,6 +289,24 @@ export class SellerApplication extends AggregateRoot {
     );
   }
 
+  retryActivation(): void {
+    if (this.props.status !== Status.ACTIVATION_IN_PROGRESS) {
+      this.invalid(Status.APPROVED_ACTIVATION_PENDING);
+    }
+    if (!this.props.activationExpiresAt || this.props.activationExpiresAt.getTime() <= Date.now()) {
+      throw Error.ex(Reason.ACTIVATION_EXPIRED);
+    }
+    this.props.status = Status.APPROVED_ACTIVATION_PENDING;
+    this.touch();
+    this.addEvent(
+      new SellerApplicationActivationEvent(
+        this.props.id,
+        this.props.applicantUserId,
+        'RETRYABLE',
+      ),
+    );
+  }
+
   completeActivation(): void {
     if (this.props.status !== Status.ACTIVATION_IN_PROGRESS) {
       this.invalid(Status.COMPLETED);
@@ -334,10 +352,7 @@ export class SellerApplication extends AggregateRoot {
       this.invalid(Status.EXPIRED);
     }
 
-    if (
-      !this.props.activationExpiresAt ||
-      this.props.activationExpiresAt.getTime() > Date.now()
-    ) {
+    if (this.props.activationExpiresAt && this.props.activationExpiresAt.getTime() > Date.now()) {
       throw Error.ex(Reason.INVALID_TRANSITION, 'not-expired-yet');
     }
 

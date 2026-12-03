@@ -2392,13 +2392,19 @@ export class SellerApplicationService {
 
     if (!app.activationExpiresAt || app.activationExpiresAt.getTime() <= Date.now()) {
       if (app.activationExpiresAt) {
-        const aggregate = this.toDomain(app);
-        aggregate.expire();
-        this.queueDomainEvents(app, aggregate);
-        app.status = aggregate.getStatus();
-        app.statusChangedAt = new Date();
-        await this.audit(app, 'ACTIVATION_EXPIRED', userId);
-        await app.save();
+        await this.withApplicationMutationLease(app.id, async lease => {
+          const latest = await this.model.findOne({ _id: app.id, applicantUserId: userId, status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING });
+          if (latest?.activationExpiresAt && latest.activationExpiresAt.getTime() <= Date.now()) {
+            const aggregate = this.toDomain(latest);
+            aggregate.expire();
+            this.queueDomainEvents(latest, aggregate);
+            latest.status = aggregate.getStatus();
+            latest.statusChangedAt = new Date();
+            await this.audit(latest, 'ACTIVATION_EXPIRED', userId);
+            lease.assertActive();
+            await latest.save();
+          }
+        });
       }
       throw new ConflictException('Seller activation is expired or unavailable.');
     }

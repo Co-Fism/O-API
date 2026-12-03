@@ -101,7 +101,7 @@ try {
       const outcomes = await dispatcher.runBatch(undefined, abortController.signal);
       await connection.db.admin().command({ ping: 1 });
       await redis.ping();
-      consecutivePersistenceErrors = 0;
+      consecutiveDependencyErrors = 0;
       metrics.batches++;
       for (const outcome of outcomes) {
         if (outcome.status === 'PUBLISHED') metrics.published++;
@@ -121,7 +121,7 @@ try {
           event: 'shared_event_dispatcher_metrics',
           workerId,
           ...metrics,
-          consecutivePersistenceErrors,
+          consecutiveDependencyErrors,
         }));
         for (const key of Object.keys(metrics)) metrics[key] = 0;
         lastMetricsAt = now;
@@ -129,7 +129,7 @@ try {
 
       if (outcomes.length === 0) await wait(pollIntervalMs, abortController.signal);
     } catch (error) {
-      consecutivePersistenceErrors++;
+      consecutiveDependencyErrors++;
       metrics.dependencyErrors++;
       console.error(JSON.stringify({
         level: 'error',
@@ -137,9 +137,9 @@ try {
         workerId,
         errorName: error instanceof Error ? error.name : 'UnknownError',
         errorCode: typeof error?.code === 'string' ? error.code.slice(0, 100) : 'DEPENDENCY_FAILURE',
-        consecutivePersistenceErrors,
+        consecutiveDependencyErrors,
       }));
-      const backoff = Math.min(30_000, 500 * (2 ** Math.min(consecutivePersistenceErrors, 6)));
+      const backoff = Math.min(30_000, 500 * (2 ** Math.min(consecutiveDependencyErrors, 6)));
       await wait(backoff + Math.floor(Math.random() * Math.max(1, backoff / 4)), abortController.signal);
     }
   }

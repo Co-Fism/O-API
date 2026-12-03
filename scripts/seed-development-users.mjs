@@ -1,10 +1,10 @@
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 
-const nodeEnv = process.env.NODE_ENV ?? 'development';
+const nodeEnv = process.env.NODE_ENV;
 
 if (nodeEnv !== 'development') {
-    console.log(`[dev-seed] Skipped (NODE_ENV=${nodeEnv}).`);
+    console.log(`[dev-seed] Skipped (NODE_ENV=${nodeEnv ?? 'unset'}).`);
     process.exit(0);
 }
 

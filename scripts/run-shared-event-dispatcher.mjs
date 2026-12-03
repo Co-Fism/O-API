@@ -60,6 +60,9 @@ const redis = process.env.REDIS_URL
       ...redisOptions,
     });
 
+redis.on('error', error => console.error(JSON.stringify({ level: 'error', event: 'shared_event_dispatcher_redis_client_error', errorName: error instanceof Error ? error.name : 'UnknownError' })));
+connection.on('error', error => console.error(JSON.stringify({ level: 'error', event: 'shared_event_dispatcher_mongo_client_error', errorName: error instanceof Error ? error.name : 'UnknownError' })));
+
 const outbox = new MongoDomainEventOutboxStore(connection);
 const publisher = new RedisStreamDomainEventPublisher(redis, streamKey);
 const dispatcher = new MongoDomainEventDispatcher(outbox, publisher, {
@@ -74,8 +77,8 @@ const stop = () => abortController.abort();
 process.once('SIGINT', stop);
 process.once('SIGTERM', stop);
 
-const metrics = { batches: 0, published: 0, retryScheduled: 0, failed: 0, leaseLost: 0, persistenceErrors: 0 };
-let consecutivePersistenceErrors = 0;
+const metrics = { batches: 0, published: 0, retryScheduled: 0, failed: 0, leaseLost: 0, dependencyErrors: 0 };
+let consecutiveDependencyErrors = 0;
 let lastMetricsAt = Date.now();
 
 console.log(JSON.stringify({
@@ -125,7 +128,7 @@ try {
       if (outcomes.length === 0) await wait(pollIntervalMs, abortController.signal);
     } catch (error) {
       consecutivePersistenceErrors++;
-      metrics.persistenceErrors++;
+      metrics.dependencyErrors++;
       console.error(JSON.stringify({
         level: 'error',
         event: 'shared_event_dispatcher_dependency_failure',

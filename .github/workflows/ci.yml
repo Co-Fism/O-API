@@ -83,6 +83,10 @@ jobs:
         timeout-minutes: 10
         run: pnpm install --frozen-lockfile --config.strict-peer-dependencies=false --config.dangerously-allow-all-builds=true
 
+      - name: Prepare shared Outbox schema in isolated test database
+        timeout-minutes: 3
+        run: MONGO_URI="$SELLER_APPLICATION_TEST_MONGO_URI" pnpm run migrate:shared-event-outbox
+
       - name: Prepare shared Inbox schema in isolated test database
         timeout-minutes: 3
         run: MONGO_URI="$SELLER_APPLICATION_TEST_MONGO_URI" pnpm run migrate:shared-event-inbox

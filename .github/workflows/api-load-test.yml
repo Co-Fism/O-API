@@ -1,0 +1,66 @@
+name: API Load Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      duration_seconds:
+        description: Seconds per concurrency stage
+        required: true
+        default: "15"
+        type: string
+      stages:
+        description: Comma-separated increasing concurrency levels
+        required: true
+        default: "10,25,50,100"
+        type: string
+      max_concurrency:
+        description: Safety ceiling for concurrent requests
+        required: true
+        default: "100"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  load-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Validate target configuration
+        env:
+          BASE_URL: ${{ vars.STRESS_BASE_URL }}
+          PATHS: ${{ vars.STRESS_TEST_PATHS }}
+        run: |
+          test -n "$BASE_URL" || { echo "Repository variable STRESS_BASE_URL is required"; exit 1; }
+          test -n "$PATHS" || { echo "Repository variable STRESS_TEST_PATHS is required (approved GET paths only)"; exit 1; }
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run staged API load test
+        env:
+          STRESS_BASE_URL: ${{ vars.STRESS_BASE_URL }}
+          STRESS_TEST_PATHS: ${{ vars.STRESS_TEST_PATHS }}
+          STRESS_AUTHORIZATION: ${{ secrets.STRESS_AUTHORIZATION }}
+          STRESS_DURATION_SECONDS: ${{ inputs.duration_seconds }}
+          STRESS_STAGES: ${{ inputs.stages }}
+          STRESS_MAX_CONCURRENCY: ${{ inputs.max_concurrency }}
+          STRESS_REPORT_FILE: artifacts/api-load-report.json
+          STRESS_MAX_ERROR_RATE: ${{ vars.STRESS_MAX_ERROR_RATE }}
+          STRESS_MAX_P95_MS: ${{ vars.STRESS_MAX_P95_MS }}
+        run: node scripts/api-load-test.mjs
+
+      - name: Upload load report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: o-api-load-test-report
+          path: artifacts/api-load-report.json
+          if-no-files-found: warn
+          retention-days: 30

@@ -1202,6 +1202,13 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   assert.ok(afterInfectedReplacement.documentRefs.some(document => document.reviewStatus === 'SCAN_FAILED'),
     'the rejected replacement attempt must remain represented as scan-failure metadata');
 
+  const rejectedReplacement = afterInfectedReplacement.documentRefs.find(document => document.reviewStatus === 'SCAN_FAILED');
+  const removeRejectedReplacement = await request('/users/me/seller-applications/' + applicationId + '/documents/' + rejectedReplacement.id, {
+    method: 'DELETE',
+    token: applicantToken,
+  });
+  await expectStatus(removeRejectedReplacement, 200);
+
   const resubmissionOtp = await request('/users/me/seller-applications/' + applicationId + '/contact-otp', {
     method: 'POST',
     token: applicantToken,

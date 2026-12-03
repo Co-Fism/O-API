@@ -11,6 +11,7 @@ const HEADS = 'shared_audit_stream_heads';
 const ZERO_HASH = '0'.repeat(64);
 
 function canonical(value: unknown): string {
+  if (value instanceof Date) return JSON.stringify(value.toISOString());
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
   const object = value as Record<string, unknown>;

@@ -144,7 +144,7 @@ export class MongoDomainEventOutboxStore implements OutboxPersistencePort {
           ],
         };
         if (options.tenantId) exhaustedFilter.tenantId = options.tenantId;
-        const exhausted = await this.collection.find(exhaustedFilter as never)
+        const exhausted = await this.collection.find(exhaustedFilter as never, { session } as never)
           .project({ eventId: 1, currentAttemptId: 1 })
           .limit(100)
           .toArray();
@@ -342,8 +342,10 @@ export class MongoDomainEventOutboxStore implements OutboxPersistencePort {
     let deleted = 0;
     for (const candidate of candidates) {
       const session = await this.connection.startSession();
+      let removed = false;
       try {
         await session.withTransaction(async () => {
+          removed = false;
           const result = await this.collection.deleteOne({
             ...filter,
             eventId: candidate.eventId,
@@ -354,12 +356,13 @@ export class MongoDomainEventOutboxStore implements OutboxPersistencePort {
           } as never, { session });
           if (result.deletedCount === 1) {
             await this.attempts.deleteMany({ eventId: candidate.eventId } as never, { session });
-            deleted++;
+            removed = true;
           }
         });
       } finally {
         await session.endSession();
       }
+      if (removed) deleted++;
     }
     return deleted;
   }

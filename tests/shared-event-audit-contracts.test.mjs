@@ -128,6 +128,10 @@ test('audit record requires explicit evidence classification and normalized outc
 
   assert.match(record.auditId, /^[0-9a-f-]{36}$/i);
   assert.equal(record.evidenceType, 'COMMITTED');
+  assert.equal(AuditRecordSchema.safeParse({ ...record, outcome: 'FAILED' }).success, false,
+    'COMMITTED evidence cannot describe a failed or uncommitted mutation');
+  assert.equal(AuditRecordSchema.safeParse({ ...record, evidenceType: 'PRE_COMMIT_INTENT', outcome: 'SUCCEEDED' }).success, false,
+    'pre-commit intent must never be represented as a committed success');
   assert.equal(AuditRecordSchema.safeParse({
     ...record,
     evidenceType: 'SUCCESS',

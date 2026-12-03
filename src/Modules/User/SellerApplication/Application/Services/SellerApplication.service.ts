@@ -3355,13 +3355,19 @@ export class SellerApplicationService {
         await this.eventEmitter.emitAsync(event.eventName, { ...payload, eventId: event.eventId, eventName: event.eventName, schemaVersion, correlationId: event.correlationId ?? null });
         const published = await this.model.updateOne(
           { _id: claimed._id, domainEventOutbox: { $elemMatch: { eventId: event.eventId, status: 'PROCESSING', lockToken } } },
-          { $set: {
-            'domainEventOutbox.$.status': 'PUBLISHED',
-            'domainEventOutbox.$.publishedAt': new Date(),
-            'domainEventOutbox.$.lockedAt': null,
-            'domainEventOutbox.$.lockToken': null,
-            'domainEventOutbox.$.lastError': null,
-          }, $inc: { __v: 1 } },
+          {
+            $set: {
+              'domainEventOutbox.$.status': 'PUBLISHED',
+              'domainEventOutbox.$.publishedAt': new Date(),
+              'domainEventOutbox.$.lockedAt': null,
+              'domainEventOutbox.$.lockToken': null,
+              'domainEventOutbox.$.lastError': null,
+            },
+            $push: { 'domainEventOutbox.$.attemptHistory': { $each: [{
+              attempt: (Number(event.attempts) || 0) + 1, kind: 'AUTOMATIC', outcome: 'PUBLISHED', at: new Date(),
+            }], $slice: -50 } },
+            $inc: { __v: 1 },
+          },
         );
         if (!published.matchedCount) throw new Error('DOMAIN_EVENT_STATE_CHANGED_AFTER_PUBLISH');
       } catch (error) {
@@ -3380,7 +3386,15 @@ export class SellerApplicationService {
               : error instanceof Error && error.message === 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION'
                 ? 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION'
                 : 'PUBLISH_FAILED',
-          }, $inc: { __v: 1 } },
+          },
+          $push: { 'domainEventOutbox.$.attemptHistory': { $each: [{
+            attempt: attempts, kind: 'AUTOMATIC', outcome: 'FAILED',
+            errorCode: error instanceof Error && ['UNSUPPORTED_DOMAIN_EVENT', 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION'].includes(error.message)
+              ? error.message : 'PUBLISH_FAILED',
+            at: new Date(),
+          }], $slice: -50 } },
+          $inc: { __v: 1 },
+        },
         );
       }
     }

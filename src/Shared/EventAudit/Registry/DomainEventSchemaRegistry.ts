@@ -1,5 +1,6 @@
 import type { ZodType } from 'zod';
 import { parseDomainEventEnvelope, type DomainEventEnvelope } from '../Contracts/DomainEventEnvelope.js';
+import { deepFreezeJson, type JsonValue } from '../Contracts/JsonValue.js';
 
 export class UnsupportedDomainEventVersionError extends Error {
   constructor(
@@ -37,6 +38,7 @@ export class DomainEventSchemaRegistry {
     }
 
     const payload = schema.parse(envelope.payload);
+    deepFreezeJson(payload as JsonValue);
     return Object.freeze({ ...envelope, payload }) as DomainEventEnvelope;
   }
 

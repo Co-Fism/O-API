@@ -36,7 +36,7 @@ The existing Seller Application embedded outbox and `MongoDomainEventInboxServic
 - `module`, `eventName`, `schemaVersion`: routing and compatibility contract.
 - `occurredAt`: domain occurrence time, not publish or receive time.
 
-The initial code implements validated envelope, attempt and audit contracts plus a version-aware payload schema registry. Persistence and transport are intentionally not wired yet.
+The shared kernel now includes validated event contracts, a version-aware schema registry, transactional MongoDB Outbox persistence, durable delivery-attempt records, and a transport-neutral bounded dispatcher. Existing Seller Application producers and consumers are still not wired to this shared path.
 
 ## 4. Target components
 
@@ -135,11 +135,18 @@ An attempt is never mutated into another attempt. Recovery appends a new attempt
 - **Gate:** transaction rollback removes both business mutation and outbox row; competing workers cannot claim the same live lease; stale workers cannot acknowledge; permanent/held/undelivered records cannot be purged.
 
 ### Phase 2 — Dispatcher and retry engine
-- Implement bounded polling, concurrency limits, backoff+jitter and graceful shutdown.
-- Add publisher port and deterministic failure classification.
-- Make FAILED terminal; expose controlled manual replay.
-- Test Redis outage independence, MongoDB outage/reconnection, process restart and poison events.
-- **Gate:** no unbounded memory growth, retry storm or hidden event loss.
+- [x] Add a transport-neutral publisher port; publisher success means durable transport acceptance, not consumer completion.
+- [x] Add bounded batch polling, concurrency and batch-size limits, publish timeout and graceful stop.
+- [x] Add capped exponential full-jitter backoff and normalized retryable/non-retryable error classification.
+- [x] Persist a unique attempt record atomically with each claim; atomically complete the attempt with Outbox acknowledgement/retry/failure.
+- [x] Use MongoDB server time for production lease eligibility and lease fencing; allow an explicit clock only in tests.
+- [x] Enforce the retry budget in persistence, including a crashed final attempt whose lease expires.
+- [x] Keep the same eventId across redelivery and assign a new attemptId for every claim/recovery.
+- [x] Cascade delivery-attempt cleanup in the same transaction as eligible TTL Outbox deletion.
+- [ ] Add an end-to-end transport integration test for broker acceptance followed by process death before acknowledgement.
+- [ ] Add fault-injection tests for MongoDB outage/reconnection, process restart and permanently invalid/poison events.
+- [ ] Add worker health/metrics and deployment wiring; the dispatcher is currently an explicit service, not automatically started by Nest.
+- **Gate:** no unbounded memory growth, retry storm or hidden event loss; transport acceptance crash window is proven with the real publisher adapter.
 
 ### Phase 3 — Inbox consolidation
 - Extract the existing Mongo inbox behind the shared contract without breaking its public token.
@@ -219,4 +226,4 @@ The policy must be selected by the event owner at schema registration, not infer
 
 ## 10. Current implementation boundary
 
-Phase 0 contracts and Phase 1 persistence primitives are present on this branch. The Mongo adapter requires the business mutation and outbox append to share one active MongoDB transaction/session. Existing Seller Application embedded outbox remains unchanged and is not dual-published or migrated in this phase. Dispatcher scheduling, bounded retry orchestration, inbox consolidation, audit engine and production rollout migration remain future phases. A green CI run is necessary but does not alone establish production readiness.
+Phase 0 contracts, Phase 1 persistence, and the initial Phase 2 dispatcher/retry engine are present on this branch. The Mongo adapter requires the business mutation and outbox append to share one active MongoDB transaction/session. Claim + attempt creation and delivery completion + Outbox state transition are also transactional. Existing Seller Application embedded outbox remains unchanged and is not dual-published or migrated. The dispatcher is not yet automatically wired into application lifecycle, and a production transport adapter, end-to-end broker crash-window proof, Mongo outage/reconnection tests, operational metrics and deployment runbook remain outstanding. A green CI run is necessary but does not alone establish production readiness.

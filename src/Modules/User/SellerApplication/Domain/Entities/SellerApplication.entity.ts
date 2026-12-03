@@ -334,10 +334,7 @@ export class SellerApplication extends AggregateRoot {
       this.invalid(Status.EXPIRED);
     }
 
-    if (
-      !this.props.activationExpiresAt ||
-      this.props.activationExpiresAt.getTime() > Date.now()
-    ) {
+    if (this.props.activationExpiresAt && this.props.activationExpiresAt.getTime() > Date.now()) {
       throw Error.ex(Reason.INVALID_TRANSITION, 'not-expired-yet');
     }
 

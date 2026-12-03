@@ -1611,6 +1611,11 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
       'MongoDB must persist lease-recovery history in the atomic claim before event publication; observed: ' +
         JSON.stringify(staleClaimObservation),
     );
+    assert.ok(
+      staleClaimObservation?.claimedHistory?.some(entry => entry.errorCode === 'LEASE_EXPIRED_RECOVERED'),
+      'Mongoose claim result must expose the persisted recovery history to the publisher; observed: ' +
+        JSON.stringify(staleClaimObservation),
+    );
     const afterStaleRecovery = await applicationModel.findById(stale.record._id).lean();
     assert.equal(afterStaleRecovery.domainEventOutbox[0].status, 'PUBLISHED');
     assert.ok(afterStaleRecovery.domainEventOutbox[0].attemptHistory.some((entry) => entry.errorCode === 'LEASE_EXPIRED_RECOVERED'),

@@ -3223,25 +3223,35 @@ export class SellerApplicationService {
       const staleLockBefore = new Date(now.getTime() - 2 * 60 * 1000);
       const application = await this.model.findOne({
         domainEventOutbox: { $elemMatch: { $or: [
-          { status: { $in: ['PENDING', 'FAILED'] }, nextAttemptAt: { $lte: now } },
+          // FAILED is terminal after the retry budget is exhausted. It must
+          // never silently re-enter the automatic delivery queue.
+          { status: 'PENDING', nextAttemptAt: { $lte: now } },
           { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
         ] } },
       }).sort({ createdAt: 1 });
       if (!application) return;
       const candidate = (application.domainEventOutbox ?? []).find((item: any) =>
-        ((item.status === 'PENDING' || item.status === 'FAILED') && item.nextAttemptAt <= now) ||
+        (item.status === 'PENDING' && item.nextAttemptAt <= now) ||
         (item.status === 'PROCESSING' && !!item.lockedAt && item.lockedAt <= staleLockBefore),
       ) as SellerApplicationDomainEventOutboxItem | undefined;
       if (!candidate) continue;
+      // Every claim gets a fresh fencing token. If a worker stalls beyond its
+      // lease and another worker reclaims the event, the stale worker cannot
+      // acknowledge or reschedule the newer worker's claim.
+      const lockToken = randomUUID();
       const claimed = await this.model.findOneAndUpdate(
         { _id: application._id, domainEventOutbox: { $elemMatch: {
           eventId: candidate.eventId,
           $or: [
-            { status: { $in: ['PENDING', 'FAILED'] }, nextAttemptAt: { $lte: now } },
+            { status: 'PENDING', nextAttemptAt: { $lte: now } },
             { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
           ],
         } } },
-        { $set: { 'domainEventOutbox.$.status': 'PROCESSING', 'domainEventOutbox.$.lockedAt': now }, $inc: { __v: 1 } },
+        { $set: {
+          'domainEventOutbox.$.status': 'PROCESSING',
+          'domainEventOutbox.$.lockedAt': now,
+          'domainEventOutbox.$.lockToken': lockToken,
+        }, $inc: { __v: 1 } },
         { new: true },
       );
       if (!claimed) continue;
@@ -3255,11 +3265,12 @@ export class SellerApplicationService {
         const payload = allowlistedDomainEventPayload(event.eventName, event.payload);
         await this.eventEmitter.emitAsync(event.eventName, { ...payload, eventId: event.eventId, eventName: event.eventName, schemaVersion, correlationId: event.correlationId ?? null });
         const published = await this.model.updateOne(
-          { _id: claimed._id, domainEventOutbox: { $elemMatch: { eventId: event.eventId, status: 'PROCESSING' } } },
+          { _id: claimed._id, domainEventOutbox: { $elemMatch: { eventId: event.eventId, status: 'PROCESSING', lockToken } } },
           { $set: {
             'domainEventOutbox.$.status': 'PUBLISHED',
             'domainEventOutbox.$.publishedAt': new Date(),
             'domainEventOutbox.$.lockedAt': null,
+            'domainEventOutbox.$.lockToken': null,
             'domainEventOutbox.$.lastError': null,
           }, $inc: { __v: 1 } },
         );
@@ -3268,12 +3279,13 @@ export class SellerApplicationService {
         const attempts = event.attempts + 1;
         const retryDelayMs = Math.min(60 * 60 * 1000, 15_000 * (2 ** Math.min(attempts, 8)));
         await this.model.updateOne(
-          { _id: claimed._id, domainEventOutbox: { $elemMatch: { eventId: event.eventId, status: 'PROCESSING' } } },
+          { _id: claimed._id, domainEventOutbox: { $elemMatch: { eventId: event.eventId, status: 'PROCESSING', lockToken } } },
           { $set: {
             'domainEventOutbox.$.status': attempts >= 12 ? 'FAILED' : 'PENDING',
             'domainEventOutbox.$.attempts': attempts,
             'domainEventOutbox.$.nextAttemptAt': new Date(Date.now() + retryDelayMs),
             'domainEventOutbox.$.lockedAt': null,
+            'domainEventOutbox.$.lockToken': null,
             'domainEventOutbox.$.lastError': error instanceof Error && error.message === 'UNSUPPORTED_DOMAIN_EVENT'
               ? 'UNSUPPORTED_DOMAIN_EVENT'
               : error instanceof Error && error.message === 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION'

@@ -1,5 +1,7 @@
 <h1 align="center">O-API</h1>
-<h2 align="center">v0.22.12</h2>
+<h2 align="center">Documentation snapshot: main / proposed v0.30.0 milestone</h2>
+
+> The repository package version remains `v0.26.17`; `v0.30.0` is proposed and has not been released. The directory tree below is a high-level architectural snapshot, not an exhaustive generated file listing.
 
 
 <pre>
@@ -192,12 +194,14 @@ O-API/
 └── tsconfig.json
 </pre>
 
-## Current module map (v0.22.12)
+## Current module map (main branch)
 
-The tree above is a high-level snapshot. The current src/Modules directory contains:
+The tree above is a partial high-level snapshot and predates several recently integrated systems. The current application also includes the following major module areas:
 
 - Address
 - Auth
+- Enterprise Product System
+- Seller Application
 - Cart
 - Notification
 - Order
@@ -207,8 +211,9 @@ The tree above is a high-level snapshot. The current src/Modules directory conta
 - Support
 - User
 - Wallet
+- Monitoring Intelligence (integrated with shared monitoring infrastructure)
 
-Cross-cutting services live under src/Shared, including authentication composition, configuration, decorators, domain utilities, exception filters, guards, interceptors, ports, Redis, security, storage, utilities, and validators.
+Cross-cutting services live under src/Shared, including authentication composition, configuration, decorators, domain utilities, exception filters, guards, interceptors, ports, Redis, security, storage, monitoring/evidence handling, utilities, and validators.
 
 ### Recent structural additions
 
@@ -217,5 +222,10 @@ Cross-cutting services live under src/Shared, including authentication compositi
 - Redis-backed OTP requests and login challenges support isolated, expiring authentication state.
 - Shared security/session infrastructure supports revocation of active sessions and outstanding challenges.
 - Swagger groups Auth and User operations into focused sections.
+- Enterprise Product and Seller Application workflows are integrated into the application composition and exercised by dedicated integration/security test suites.
+- Seller Application uses business-profile-specific document policies, malware scanning, private encrypted persistence, document review states, and bounded access auditing.
+- Monitoring Intelligence adds bounded evidence/log processing and integrates with distributed monitoring; Redis Streams, fencing-aware coordination, hash-chain evidence, and recovery tests support the monitoring pipeline.
+
+The detailed experimental-system boundaries and known limitations are documented in [Experimental Systems](Docs/EXPERIMENTAL-SYSTEMS.md).
 
 See the individual documents in Docs/ and the migration notes in docs/migrations/ for behavior and deployment details.

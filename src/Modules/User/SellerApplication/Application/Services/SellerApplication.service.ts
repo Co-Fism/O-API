@@ -318,20 +318,58 @@ export class SellerApplicationService {
     }
   }
 
-  private createDomainEventOutboxItems(aggregate: SellerApplication): SellerApplicationDomainEventOutboxItem[] {
+  private createDomainEventOutboxItems(
+    aggregate: SellerApplication,
+    previousStatus?: SellerApplicationStatus,
+    actorId = 'system',
+  ): SellerApplicationDomainEventOutboxItem[] {
     const now = new Date();
     const correlationId = currentSellerApplicationCorrelationId() ?? randomUUID();
-    return aggregate.getDomainEvents().map((event) => {
+    const entries = aggregate.getDomainEvents().map((event) => {
       const eventName = event.constructor.name;
       const payload = allowlistedDomainEventPayload(eventName, event as unknown as Record<string, unknown>);
       return { eventId: randomUUID(), eventName, schemaVersion: 1, correlationId, payload,
         status: 'PENDING' as const, attempts: 0, nextAttemptAt: now, lockedAt: null,
         publishedAt: null, lastError: null, createdAt: now };
     });
+
+    // Semantic domain events describe the business operation; this companion
+    // lifecycle event records the exact persisted state transition uniformly.
+    // Keeping both avoids forcing consumers to infer previousStatus from
+    // operation-specific event shapes.
+    const nextStatus = aggregate.getStatus() as SellerApplicationStatus;
+    if (previousStatus !== undefined && previousStatus !== nextStatus) {
+      const actionByTarget: Partial<Record<SellerApplicationStatus, string>> = {
+        [SellerApplicationStatus.PENDING_REVIEW]: 'SUBMITTED',
+        [SellerApplicationStatus.CHANGES_REQUESTED]: 'CHANGES_REQUESTED',
+        [SellerApplicationStatus.APPROVED_ACTIVATION_PENDING]:
+          previousStatus === SellerApplicationStatus.ACTIVATION_IN_PROGRESS
+            ? 'ACTIVATION_RECOVERABLE_RETRY'
+            : 'APPROVED_ACTIVATION_PENDING',
+        [SellerApplicationStatus.REJECTED]: 'REJECTED',
+        [SellerApplicationStatus.ACTIVATION_IN_PROGRESS]: 'ACTIVATION_STARTED',
+        [SellerApplicationStatus.COMPLETED]: 'ACTIVATION_COMPLETED',
+        [SellerApplicationStatus.DECLINED]: 'ACTIVATION_DECLINED',
+        [SellerApplicationStatus.EXPIRED]: 'ACTIVATION_EXPIRED',
+      };
+      const action = actionByTarget[nextStatus];
+      if (!action) {
+        throw new Error('UNMAPPED_SELLER_APPLICATION_STATUS_TRANSITION:' + previousStatus + '->' + nextStatus);
+      }
+      entries.push(this.createLifecycleDomainEventOutboxItem(
+        aggregate.toPrimitives().id,
+        action,
+        actorId,
+        previousStatus,
+        nextStatus,
+        now,
+      ));
+    }
+    return entries;
   }
 
   private queueDomainEvents(app: SellerApplicationDocument, aggregate: SellerApplication): void {
-    const entries = this.createDomainEventOutboxItems(aggregate);
+    const entries = this.createDomainEventOutboxItems(aggregate, app.status, 'system');
     if (entries.length) app.domainEventOutbox.push(...entries as any[]);
     aggregate.clearEvents();
   }
@@ -2037,7 +2075,7 @@ export class SellerApplicationService {
       const reason = sanitizeDecisionReason(dto.reason?.trim() || 'Additional information required.');
       const aggregate = this.toDomain(app);
       aggregate.requestChanges(actorId, actorType, reason);
-      const domainEvents = this.createDomainEventOutboxItems(aggregate);
+      const domainEvents = this.createDomainEventOutboxItems(aggregate, app.status, actorId);
       aggregate.clearEvents();
       await this.audit(app, 'CHANGES_REQUESTED', actorId, { reason });
 
@@ -2109,7 +2147,7 @@ export class SellerApplicationService {
       if (notApproved.length || unapprovedDocumentIds.length) throw new ConflictException({ message: 'Every required document must be present and every uploaded document must be approved before application approval.', missingRequiredKinds: notApproved, unapprovedDocumentIds });
       const aggregate = this.toDomain(app);
       aggregate.approve(actorId, actorType, activationExpiry, reason);
-      const domainEvents = this.createDomainEventOutboxItems(aggregate);
+      const domainEvents = this.createDomainEventOutboxItems(aggregate, app.status, actorId);
       aggregate.clearEvents();
       await this.audit(app, 'APPROVED_ACTIVATION_PENDING', actorId, { expiresAt: activationExpiry, reason });
 
@@ -2182,7 +2220,7 @@ export class SellerApplicationService {
       const reason = sanitizeDecisionReason(dto.reason?.trim() || 'Application rejected.');
       const aggregate = this.toDomain(app);
       aggregate.reject(actorId, actorType, reason);
-      const domainEvents = this.createDomainEventOutboxItems(aggregate);
+      const domainEvents = this.createDomainEventOutboxItems(aggregate, app.status, actorId);
       aggregate.clearEvents();
       await this.audit(app, 'REJECTED', actorId, { reason, applicantProfileCleared: true, documentReferencesCleared: true });
 
@@ -2332,7 +2370,7 @@ export class SellerApplicationService {
       if (currentUser?.getRole().getValue() === UserRole.SELLER) {
         const recoveredAggregate = this.toDomain(app);
         recoveredAggregate.completeActivation();
-        const domainEvents = this.createDomainEventOutboxItems(recoveredAggregate);
+        const domainEvents = this.createDomainEventOutboxItems(recoveredAggregate, app.status, userId);
         recoveredAggregate.clearEvents();
         await this.audit(app, 'ACTIVATION_RECOVERED', userId, { recoveredFromPersistedSellerRole: true });
         const recoveredAt = new Date();
@@ -2373,7 +2411,7 @@ export class SellerApplicationService {
           if (!app.activationExpiresAt || app.activationExpiresAt.getTime() <= now.getTime()) {
             const expiredAggregate = this.toDomain(app);
             expiredAggregate.expire();
-            const domainEvents = this.createDomainEventOutboxItems(expiredAggregate);
+            const domainEvents = this.createDomainEventOutboxItems(expiredAggregate, app.status, userId);
             expiredAggregate.clearEvents();
             await this.audit(app, 'ACTIVATION_EXPIRED', userId, { recoveredStaleActivation: true });
             await this.model.updateOne(
@@ -2403,7 +2441,7 @@ export class SellerApplicationService {
           } else {
             const retryAggregate = this.toDomain(app);
             retryAggregate.retryActivation();
-            const domainEvents = this.createDomainEventOutboxItems(retryAggregate);
+            const domainEvents = this.createDomainEventOutboxItems(retryAggregate, app.status, userId);
             retryAggregate.clearEvents();
             await this.audit(app, 'ACTIVATION_RECOVERABLE_RETRY', userId, { reason: 'No active processing lock and account is not yet a seller.' });
             await this.model.updateOne(
@@ -2441,7 +2479,7 @@ export class SellerApplicationService {
       const now = new Date();
       const expiredAggregate = this.toDomain(app);
       expiredAggregate.expire();
-      const domainEvents = this.createDomainEventOutboxItems(expiredAggregate);
+      const domainEvents = this.createDomainEventOutboxItems(expiredAggregate, app.status, userId);
       expiredAggregate.clearEvents();
       await this.audit(app, 'ACTIVATION_EXPIRED', userId, { activationWindowExpired: true });
       await this.model.updateOne(
@@ -2621,7 +2659,7 @@ export class SellerApplicationService {
           try {
             const retryAggregate = this.toDomain(retryApplication);
             retryAggregate.retryActivation();
-            const domainEvents = this.createDomainEventOutboxItems(retryAggregate);
+            const domainEvents = this.createDomainEventOutboxItems(retryAggregate, retryApplication.status, userId);
             retryAggregate.clearEvents();
             await this.model.updateOne(
               { _id: app.id, status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS, activationExpiresAt: { $gt: new Date() } },
@@ -2686,7 +2724,7 @@ export class SellerApplicationService {
 
       const aggregate = this.toDomain(current);
       aggregate.declineActivation();
-      const domainEvents = this.createDomainEventOutboxItems(aggregate);
+      const domainEvents = this.createDomainEventOutboxItems(aggregate, current.status, userId);
       // This aggregate is request-scoped and is discarded after the outbox
       // payload is copied. Clearing its in-memory event buffer is unnecessary;
       // the durable outbox is the source of truth from this point onward.
@@ -2756,7 +2794,7 @@ export class SellerApplicationService {
     for (const application of expiredApplications) {
       const expiredAggregate = this.toDomain(application);
       expiredAggregate.expire();
-      const domainEvents = this.createDomainEventOutboxItems(expiredAggregate);
+      const domainEvents = this.createDomainEventOutboxItems(expiredAggregate, application.status, 'system');
       expiredAggregate.clearEvents();
       await this.audit(application, 'ACTIVATION_EXPIRED', 'system', { source: 'activation_expiry_cron' });
       await this.model.updateOne(
@@ -2914,7 +2952,7 @@ export class SellerApplicationService {
       if (isSeller) recoveryAggregate.completeActivation();
       else if (isExpired) recoveryAggregate.expire();
       else recoveryAggregate.retryActivation();
-      const domainEvents = this.createDomainEventOutboxItems(recoveryAggregate);
+      const domainEvents = this.createDomainEventOutboxItems(recoveryAggregate, application.status, 'system');
       recoveryAggregate.clearEvents();
       await this.audit(application, recoveryAction, 'system', { recoveredStaleActivation: true, nextStatus });
 

@@ -1198,7 +1198,7 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   await expectStatus(resubmissionOtp, 201);
   const resubmissionChallenge = await resubmissionOtp.json();
   const resubmissionCode = capturedOtpCodes.at(-1);
-  assert.match(resubmissionCode ?? '', /^\\d{6}$/);
+  assert.match(resubmissionCode ?? '', /^\d{6}$/);
 
   const blockedPreviewSubmit = await request('/users/me/seller-applications/' + applicationId + '/submit', {
     method: 'POST',

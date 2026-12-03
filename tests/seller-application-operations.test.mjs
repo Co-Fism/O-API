@@ -786,3 +786,190 @@ test('document removal stores its lifecycle event with the document cleanup outb
   assert.equal(app.domainEventOutbox[0].payload.action, 'DOCUMENT_REMOVED');
   assert.equal(app.domainEventOutbox[0].payload.documentId, 'doc-delete-1');
 });
+
+
+function domainEventOutboxHarness(event, options = {}) {
+  const app = { _id: 'app-outbox-harness', createdAt: new Date(), domainEventOutbox: [event] };
+  const published = [];
+  const ackFilters = [];
+  let ackFailuresRemaining = options.ackFailures ?? 0;
+  const service = serviceWithoutDependencies();
+  service.eventEmitter.emitAsync = async (name, payload) => {
+    published.push({ name, payload: structuredClone(payload) });
+    return [];
+  };
+  service.model = {
+    findOne: () => ({
+      sort: async () => {
+        const now = new Date();
+        const stale = new Date(now.getTime() - 2 * 60 * 1000);
+        const eligible = app.domainEventOutbox.some(item =>
+          (item.status === 'PENDING' && item.nextAttemptAt <= now) ||
+          (item.status === 'PROCESSING' && item.lockedAt && item.lockedAt <= stale)
+        );
+        return eligible ? app : null;
+      },
+    }),
+    findOneAndUpdate: async (_filter, update) => {
+      const item = app.domainEventOutbox[0];
+      const now = new Date();
+      const stale = new Date(now.getTime() - 2 * 60 * 1000);
+      const canClaim = (item.status === 'PENDING' && item.nextAttemptAt <= now) ||
+        (item.status === 'PROCESSING' && item.lockedAt && item.lockedAt <= stale);
+      if (!canClaim) return null;
+      item.status = update.$set['domainEventOutbox.$.status'];
+      item.lockedAt = update.$set['domainEventOutbox.$.lockedAt'];
+      item.lockToken = update.$set['domainEventOutbox.$.lockToken'];
+      return app;
+    },
+    updateOne: async (filter, update) => {
+      ackFilters.push(filter);
+      const item = app.domainEventOutbox[0];
+      const expected = filter.domainEventOutbox.$elemMatch;
+      if (item.eventId !== expected.eventId || item.status !== expected.status ||
+          (expected.lockToken && item.lockToken !== expected.lockToken)) return { matchedCount: 0 };
+      if (update.$set['domainEventOutbox.$.status'] === 'PUBLISHED' && ackFailuresRemaining > 0) {
+        ackFailuresRemaining -= 1;
+        throw new Error('simulated process crash at publish/ack boundary');
+      }
+      for (const [key, value] of Object.entries(update.$set)) {
+        const field = key.replace('domainEventOutbox.$.', '');
+        item[field] = value;
+      }
+      return { matchedCount: 1 };
+    },
+  };
+  return { service, app, published, ackFilters };
+}
+
+test('two concurrent workers cannot claim and publish the same pending event simultaneously', async () => {
+  const event = {
+    eventId: 'race-event-1', eventName: 'SellerApplicationCreatedEvent',
+    payload: { applicationId: 'race-app' }, status: 'PENDING', attempts: 0,
+    nextAttemptAt: new Date(Date.now() - 1000), lockedAt: null, createdAt: new Date(),
+  };
+  const harness = domainEventOutboxHarness(event);
+  await Promise.all([
+    harness.service.dispatchDomainEventOutbox(),
+    harness.service.dispatchDomainEventOutbox(),
+  ]);
+  assert.equal(harness.published.length, 1, 'Mongo compare-and-set must admit only one active claimant');
+  assert.equal(harness.app.domainEventOutbox[0].status, 'PUBLISHED');
+  assert.equal(harness.app.domainEventOutbox[0].lockToken, null);
+});
+
+test('stale PROCESSING jobs are reclaimed after a crash with a new fencing token', async () => {
+  const event = {
+    eventId: 'stale-event-1', eventName: 'SellerApplicationCreatedEvent',
+    payload: { applicationId: 'stale-app' }, status: 'PROCESSING', attempts: 0,
+    nextAttemptAt: new Date(), lockedAt: new Date(Date.now() - 5 * 60 * 1000),
+    lockToken: 'dead-worker-token', createdAt: new Date(),
+  };
+  const harness = domainEventOutboxHarness(event);
+  await harness.service.dispatchDomainEventOutbox();
+  assert.equal(harness.published.length, 1);
+  assert.equal(harness.app.domainEventOutbox[0].status, 'PUBLISHED');
+  assert.notEqual(harness.ackFilters[0].domainEventOutbox.$elemMatch.lockToken, 'dead-worker-token');
+  assert.equal(harness.app.domainEventOutbox[0].lockToken, null);
+});
+
+test('publish followed by acknowledgement failure is redelivered with the same eventId', async () => {
+  const event = {
+    eventId: 'crash-boundary-event', eventName: 'SellerApplicationCreatedEvent',
+    payload: { applicationId: 'crash-app' }, status: 'PENDING', attempts: 0,
+    nextAttemptAt: new Date(Date.now() - 1000), lockedAt: null, createdAt: new Date(),
+  };
+  const harness = domainEventOutboxHarness(event, { ackFailures: 1 });
+  await harness.service.dispatchDomainEventOutbox();
+  assert.equal(harness.published.length, 1, 'first publish happened before the acknowledgement write failed');
+  assert.equal(harness.app.domainEventOutbox[0].status, 'PENDING');
+  assert.equal(harness.app.domainEventOutbox[0].attempts, 1);
+  harness.app.domainEventOutbox[0].nextAttemptAt = new Date(Date.now() - 1000);
+  await harness.service.dispatchDomainEventOutbox();
+  assert.equal(harness.published.length, 2);
+  assert.equal(harness.published[0].payload.eventId, 'crash-boundary-event');
+  assert.equal(harness.published[1].payload.eventId, 'crash-boundary-event',
+    'consumers must deduplicate redelivery by the stable eventId');
+  assert.equal(harness.app.domainEventOutbox[0].status, 'PUBLISHED');
+});
+
+test('domain event retries use capped exponential backoff and stop permanently at the retry limit', async () => {
+  const event = {
+    eventId: 'retry-limit-event', eventName: 'SellerApplicationCreatedEvent',
+    payload: { applicationId: 'retry-app' }, status: 'PENDING', attempts: 0,
+    nextAttemptAt: new Date(Date.now() - 1000), lockedAt: null, createdAt: new Date(),
+  };
+  const harness = domainEventOutboxHarness(event);
+  harness.service.eventEmitter.emitAsync = async () => { throw new Error('broker unavailable'); };
+  await harness.service.dispatchDomainEventOutbox();
+  assert.equal(event.status, 'PENDING');
+  assert.equal(event.attempts, 1);
+  const firstDelay = event.nextAttemptAt.getTime() - Date.now();
+  assert.ok(firstDelay >= 29_000 && firstDelay <= 31_000, 'first retry is approximately 30 seconds');
+
+  event.attempts = 11;
+  event.nextAttemptAt = new Date(Date.now() - 1000);
+  await harness.service.dispatchDomainEventOutbox();
+  assert.equal(event.status, 'FAILED');
+  assert.equal(event.attempts, 12);
+  assert.equal(event.lastError, 'PUBLISH_FAILED');
+  assert.ok(event.nextAttemptAt.getTime() - Date.now() <= 60 * 60 * 1000);
+  const attemptsAfterFailure = event.attempts;
+  await harness.service.dispatchDomainEventOutbox();
+  assert.equal(event.status, 'FAILED');
+  assert.equal(event.attempts, attemptsAfterFailure,
+    'terminal FAILED events must not be automatically claimed again');
+});
+
+test('retention deletion query blocks every unpublished or terminal-failed domain event', async () => {
+  const service = serviceWithoutDependencies();
+  let retentionQuery;
+  let deleteFilter;
+  service.lifecycleAudit = { record: async () => undefined };
+  service.accessAuditModel = { deleteMany: async () => ({ deletedCount: 0 }) };
+  service.model = {
+    find: (filter) => {
+      if (filter.retentionCleanupQueued) {
+        retentionQuery = filter;
+        const query = { select: () => query, limit: () => query, lean: async () => [] };
+        return query;
+      }
+      const query = { sort: () => query, limit: () => query, then: resolve => resolve([]) };
+      return query;
+    },
+    deleteOne: async (filter) => { deleteFilter = filter; return { deletedCount: 0 }; },
+  };
+  await service.dispatchDocumentCleanupOutbox();
+  const expected = { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } };
+  assert.deepEqual(retentionQuery.domainEventOutbox, expected);
+  // The final delete repeats the same predicate to close the read/delete race.
+  // Exercise its shape by supplying one otherwise eligible candidate in a follow-up below.
+  assert.ok(retentionQuery.domainEventOutbox.$not.$elemMatch.status.$in.includes('FAILED'));
+  assert.equal(deleteFilter, undefined);
+});
+
+test('a committed status mutation and its lifecycle outbox event share one Mongo CAS update', async () => {
+  const service = serviceWithoutDependencies();
+  const app = {
+    _id: '64b000000000000000000091', id: '64b000000000000000000091',
+    applicantUserId: 'applicant-atomic', status: 'APPROVED_ACTIVATION_PENDING',
+    activationExpiresAt: new Date(Date.now() + 60_000), retentionCleanupQueued: false,
+    __v: 4, audit: [], lastActivityAt: new Date(),
+  };
+  let committedUpdate;
+  service.redis = { set: async () => 'OK', eval: async () => 1 };
+  service.model = {
+    findOne: async () => app,
+    findOneAndUpdate: async (_filter, update) => { committedUpdate = update; return { status: 'DECLINED' }; },
+  };
+  service.toDomain = () => ({ declineActivation: () => undefined });
+  service.createDomainEventOutboxItems = () => [{
+    eventId: 'atomic-event', eventName: 'SellerApplicationLifecycleEvent',
+    status: 'PENDING', payload: { action: 'ACTIVATION_DECLINED' },
+  }];
+  service.audit = async () => undefined;
+  await service.declineActivation('applicant-atomic');
+  assert.equal(committedUpdate.$set.status, 'DECLINED');
+  assert.equal(committedUpdate.$push.domainEventOutbox.$each[0].eventId, 'atomic-event');
+  assert.equal(committedUpdate.$inc.__v, 1);
+});

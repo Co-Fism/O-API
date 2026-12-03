@@ -26,6 +26,36 @@ services:
       timeout: 3s
       retries: 10
     restart: always
+  event-dispatcher:
+    build: .
+    container_name: shop-event-dispatcher
+    command: ["node", "scripts/run-shared-event-dispatcher.mjs"]
+    env_file:
+      - .env
+    environment:
+      SHARED_EVENT_DISPATCHER_HEALTH_FILE: /tmp/shared-event-dispatcher.heartbeat
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    profiles:
+      - event-dispatcher
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "const fs=require('node:fs');const p='/tmp/shared-event-dispatcher.heartbeat';if(!fs.existsSync(p)||Date.now()-fs.statSync(p).mtimeMs>30000)process.exit(1)"
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+    restart: always
   clamav:
     image: clamav/clamav:stable
     container_name: shop-clamav

@@ -118,8 +118,21 @@ export function mergeSellerApplicationDraftProfile(
   current: Record<string, unknown>,
   incoming: unknown,
 ): Partial<SellerApplicationProfile> {
-  const partial = validateSellerApplicationDraft(incoming);
-  const merged: Record<string, unknown> = { ...current, ...partial };
+  if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) throw new Error('Profile must be an object.');
+  const raw = incoming as Record<string, unknown>;
+  const unknownFields = Object.keys(raw).filter(key => !PROFILE_FIELDS.has(key));
+  if (unknownFields.length) throw new Error(`Unsupported profile field: ${unknownFields[0]}.`);
+  const incomingType = raw.businessType;
+  if (incomingType !== undefined && !Object.values(SellerBusinessType).includes(incomingType as SellerBusinessType)) {
+    throw new Error('A supported businessType is required.');
+  }
+  const { businessType: _businessType, ...incomingFields } = raw;
+  const partial = validateSellerApplicationDraft(incomingFields);
+  const merged: Record<string, unknown> = {
+    ...current,
+    ...partial,
+    ...(incomingType !== undefined ? { businessType: incomingType } : {}),
+  };
   const previousType = current.businessType as SellerBusinessType | undefined;
   const nextType = merged.businessType as SellerBusinessType | undefined;
 

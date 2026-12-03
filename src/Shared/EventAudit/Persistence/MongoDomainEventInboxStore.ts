@@ -20,7 +20,7 @@ type StoredReceipt = {
   fingerprint: string;
   status: 'PROCESSING' | 'PROCESSED';
   receivedAt: Date;
-  processedAt: Date;
+  processedAt?: Date;
   policyId: string;
   policyVersion: number;
   retentionMode: 'TTL' | 'PERMANENT';
@@ -43,28 +43,67 @@ export class InboxAdmissionLimitError extends Error {
   }
 }
 
-function canonicalJson(value: unknown): string {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
-    return JSON.stringify(value);
-  }
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw new TypeError('Inbox event contains a non-finite number.');
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']';
-  if (typeof value === 'object') {
-    const prototype = Object.getPrototypeOf(value);
-    if (prototype !== Object.prototype && prototype !== null) {
-      throw new TypeError('Inbox event must contain plain JSON objects only.');
+function canonicalJson(value: unknown, maxBytes: number): string {
+  const chunks: string[] = [];
+  const ancestors = new Set<object>();
+  let bytes = 0;
+  const append = (part: string): void => {
+    bytes += Buffer.byteLength(part, 'utf8');
+    if (bytes > maxBytes) throw new TypeError('INBOX_ENVELOPE_TOO_LARGE');
+    chunks.push(part);
+  };
+  const write = (current: unknown, depth: number): void => {
+    if (depth > 16) throw new TypeError('INBOX_ENVELOPE_NESTING_TOO_DEEP');
+    if (current === null) { append('null'); return; }
+    if (typeof current === 'string') {
+      if (current.length > 4096) throw new TypeError('Inbox event string exceeds the supported limit.');
+      append(JSON.stringify(current)); return;
     }
-    const record = value as Record<string, unknown>;
-    const keys = Object.keys(record).sort();
-    return '{' + keys.map(key => {
-      if (record[key] === undefined) throw new TypeError('Inbox event cannot contain undefined values.');
-      return JSON.stringify(key) + ':' + canonicalJson(record[key]);
-    }).join(',') + '}';
-  }
-  throw new TypeError('Inbox event must contain JSON-compatible values only.');
+    if (typeof current === 'boolean') { append(current ? 'true' : 'false'); return; }
+    if (typeof current === 'number') {
+      if (!Number.isFinite(current)) throw new TypeError('Inbox event contains a non-finite number.');
+      append(JSON.stringify(current)); return;
+    }
+    if (Array.isArray(current)) {
+      if (current.length > 100) throw new TypeError('Inbox event array exceeds the supported item limit.');
+      if (ancestors.has(current)) throw new TypeError('Inbox event cannot contain cyclic values.');
+      ancestors.add(current);
+      append('[');
+      current.forEach((item, index) => {
+        if (index > 0) append(',');
+        write(item, depth + 1);
+      });
+      append(']');
+      ancestors.delete(current);
+      return;
+    }
+    if (typeof current === 'object') {
+      const prototype = Object.getPrototypeOf(current);
+      if (prototype !== Object.prototype && prototype !== null) {
+        throw new TypeError('Inbox event must contain plain JSON objects only.');
+      }
+      if (ancestors.has(current)) throw new TypeError('Inbox event cannot contain cyclic values.');
+      const record = current as Record<string, unknown>;
+      const keys = Object.keys(record).sort();
+      if (keys.length > 100) throw new TypeError('Inbox event object exceeds the supported property limit.');
+      ancestors.add(current);
+      append('{');
+      keys.forEach((key, index) => {
+        if (key.length > 128 || record[key] === undefined) {
+          throw new TypeError('Inbox event contains an invalid object key or undefined value.');
+        }
+        if (index > 0) append(',');
+        append(JSON.stringify(key) + ':');
+        write(record[key], depth + 1);
+      });
+      append('}');
+      ancestors.delete(current);
+      return;
+    }
+    throw new TypeError('Inbox event must contain JSON-compatible values only.');
+  };
+  write(value, 0);
+  return chunks.join('');
 }
 
 function validateConsumerAndEvent(consumerName: string, event: InboxEventEnvelope): void {
@@ -95,8 +134,8 @@ function validateConsumerAndEvent(consumerName: string, event: InboxEventEnvelop
   }
 }
 
-function eventFingerprint(event: InboxEventEnvelope): { fingerprint: string; canonical: string } {
-  const payload = event.payload === undefined ? null : JsonValueSchema.parse(event.payload);
+function eventFingerprint(event: InboxEventEnvelope, maxBytes: number): { fingerprint: string; canonical: string } {
+  const payload = event.payload === undefined ? null : event.payload;
   if (payload !== null && (typeof payload !== 'object' || Array.isArray(payload))) {
     throw new TypeError('Inbox event payload must be a JSON object.');
   }
@@ -112,7 +151,8 @@ function eventFingerprint(event: InboxEventEnvelope): { fingerprint: string; can
     occurredAt: event.occurredAt ?? null,
     payload,
   };
-  const canonical = canonicalJson(immutableIdentity);
+  const canonical = canonicalJson(immutableIdentity, maxBytes);
+  if (payload !== null) JsonValueSchema.parse(payload);
   return {
     canonical,
     fingerprint: createHash('sha256').update(canonical, 'utf8').digest('hex'),
@@ -169,10 +209,7 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
     if (policy.requireTenantId && !event.tenantId) {
       throw new TypeError('INBOX_TENANT_ID_REQUIRED');
     }
-    const identity = eventFingerprint(event);
-    if (Buffer.byteLength(identity.canonical, 'utf8') > policy.maxEnvelopeBytes) {
-      throw new TypeError('INBOX_ENVELOPE_TOO_LARGE');
-    }
+    const identity = eventFingerprint(event, policy.maxEnvelopeBytes);
 
     const now = new Date();
     const windowMs = policy.admissionWindowSeconds * 1000;
@@ -194,7 +231,6 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
           fingerprint: identity.fingerprint,
           status: 'PROCESSING',
           receivedAt: now,
-          processedAt: now,
           policyId: policy.policyId,
           policyVersion: policy.policyVersion,
           retentionMode: policy.retention.mode,

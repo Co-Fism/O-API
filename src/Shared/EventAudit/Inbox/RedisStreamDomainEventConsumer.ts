@@ -89,9 +89,12 @@ function parseEntries(value: unknown): StreamEntry[] {
   return result;
 }
 
-function parseClaimedEntries(value: unknown): StreamEntry[] {
-  if (!Array.isArray(value) || value.length < 2) return [];
-  return parseEntries([[null, value[1]]]);
+function parseClaimResult(value: unknown): { nextCursor: string; entries: StreamEntry[] } {
+  if (!Array.isArray(value) || value.length < 2) return { nextCursor: '0-0', entries: [] };
+  return {
+    nextCursor: typeof value[0] === 'string' ? value[0] : '0-0',
+    entries: parseEntries([[null, value[1]]]),
+  };
 }
 
 function isIdentityConflict(error: unknown): boolean {
@@ -113,6 +116,7 @@ export class RedisStreamDomainEventConsumer {
   private readonly maxDeliveryAttempts: number;
   private readonly supportedEventNames: ReadonlySet<string>;
   private running = false;
+  private claimCursor = '0-0';
 
   constructor(
     private readonly redis: RedisCallClient,
@@ -180,9 +184,11 @@ export class RedisStreamDomainEventConsumer {
 
       const claimedRaw = await this.redis.call(
         'XAUTOCLAIM', this.streamKey, this.groupName, this.consumerId,
-        String(this.claimIdleMs), '0-0', 'COUNT', String(this.batchSize),
+        String(this.claimIdleMs), this.claimCursor, 'COUNT', String(this.batchSize),
       );
-      const claimedEntries = parseClaimedEntries(claimedRaw);
+      const claimResult = parseClaimResult(claimedRaw);
+      this.claimCursor = claimResult.nextCursor;
+      const claimedEntries = claimResult.entries;
       const remaining = Math.max(0, this.batchSize - claimedEntries.length);
       const freshRaw = remaining > 0
         ? await this.redis.call(

@@ -799,6 +799,41 @@ test('E2E negative matrix: authentication, role, ownership, route authorization 
     'rejected HTTP authorization attempts must be captured with a normalized route in the dedicated audit collection',
   );
 
+  const mutationLease = await globalCapacityLimiter.acquire('seller-application-mutation:' + applicationId, 1, 120_000);
+  assert.ok(mutationLease, 'test must acquire the exact shared application mutation lease');
+  try {
+    const blockedProfileEdit = await request('/users/me/seller-applications/' + applicationId, {
+      method: 'PATCH', token: applicantToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile: { storefrontName: 'Must Wait For Mutation Lease' } }),
+    });
+    assert.equal(blockedProfileEdit.status, 409, 'profile edits must use the same application mutation lease');
+    const blockedUpload = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT', 'blocked-by-mutation-lease.pdf');
+    assert.equal(blockedUpload.status, 409, 'document upload must share the application mutation lease');
+    const blockedSubmit = await request('/users/me/seller-applications/' + applicationId + '/submit', {
+      method: 'POST', token: applicantToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requestId: randomUUID(), code: '000000' }),
+    });
+    assert.equal(blockedSubmit.status, 409, 'submission must share the application mutation lease');
+    const blockedOtp = await request('/users/me/seller-applications/' + applicationId + '/contact-otp', {
+      method: 'POST', token: applicantToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channel: 'EMAIL' }),
+    });
+    assert.equal(blockedOtp.status, 409, 'contact verification must share the application mutation lease');
+    const blockedDelete = await request('/users/me/seller-applications/' + applicationId + '/documents/' + randomUUID(), {
+      method: 'DELETE', token: applicantToken,
+    });
+    assert.equal(blockedDelete.status, 409, 'document deletion must share the application mutation lease');
+    const blockedPreview = await request('/users/me/seller-applications/' + applicationId + '/documents/' + randomUUID() + '/preview', {
+      method: 'PATCH', token: applicantToken,
+    });
+    assert.equal(blockedPreview.status, 409, 'document preview restoration must share the application mutation lease');
+  } finally {
+    await mutationLease.release();
+  }
+
   const stillDraft = await applicationModel.findById(applicationId).lean();
   assert.equal(stillDraft.status, 'DRAFT', 'negative route probes must not mutate application state');
   assert.equal(stillDraft.documentRefs.length, 0, 'rejected multipart probes must not persist document references');
@@ -950,8 +985,24 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
     assert.notEqual(isolatedCapacityRedis.status, 'ready', 'outage request must start only after the Redis client has observed disconnection');
     const documentsBeforeOutage = await applicationModel.findById(applicationId).select('documents').lean();
     const filesBeforeOutage = await readdir(privateRoot);
+    const profileBeforeMutationOutage = await applicationModel.findById(applicationId).select('profile revision').lean();
+    const redisOutageProfileEdit = await request('/users/me/seller-applications/' + applicationId, {
+      method: 'PATCH', token: applicantToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile: { storefrontName: 'Must Not Persist During Mutation Redis Outage' } }),
+    });
+    assert.equal(redisOutageProfileEdit.status, 503, 'profile mutation must fail closed when the shared Redis lease is unavailable');
+    const redisOutageSubmit = await request('/users/me/seller-applications/' + applicationId + '/submit', {
+      method: 'POST', token: applicantToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requestId: randomUUID(), code: '000000' }),
+    });
+    assert.equal(redisOutageSubmit.status, 503, 'submission must fail closed when the shared Redis lease is unavailable');
     const redisOutageUpload = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT', 'redis-outage.pdf');
     assert.equal(redisOutageUpload.status, 503, 'upload admission Redis network outage must reject before Multer buffers the file');
+    const profileAfterMutationOutage = await applicationModel.findById(applicationId).select('profile revision').lean();
+    assert.equal(profileAfterMutationOutage.revision, profileBeforeMutationOutage.revision);
+    assert.equal(profileAfterMutationOutage.profile.storefrontName, profileBeforeMutationOutage.profile.storefrontName);
     const documentsAfterOutage = await applicationModel.findById(applicationId).select('documents').lean();
     const filesAfterOutage = await readdir(privateRoot);
     assert.deepEqual(documentsAfterOutage?.documents ?? [], documentsBeforeOutage?.documents ?? [], 'a rejected admission must not reach document persistence');

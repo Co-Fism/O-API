@@ -105,6 +105,8 @@ test('review assignment audit attributes the action and the workload owner separ
   service.lifecycleAudit = {
     record: async (event) => {
       operationOrder.push('lifecycle-audit');
+      assert.equal(event.evidenceType, 'PRE_COMMIT_INTENT');
+      assert.equal(event.outcome, 'ATTEMPTED');
       assert.match(event.operation, /review_assigned/);
       assert.equal(event.actorId, assignerId);
     },
@@ -131,7 +133,7 @@ test('review assignment audit attributes the action and the workload owner separ
   await service.assignReview(assignerId, applicationId, reviewerId);
 
   assert.deepEqual(operationOrder, ['lifecycle-audit', 'database-update'],
-    'the independent lifecycle audit must be durable before the state transition');
+    'the signed row is pre-commit intent; the Mongo CAS is the commit proof');
   const event = update.$push.audit;
   assert.equal(event.actorId, assignerId);
   assert.equal(event.details.assignedBy, assignerId);
@@ -181,6 +183,9 @@ test('domain events are durably queued with stable IDs before publication', () =
   assert.equal(app.domainEventOutbox.length, 1);
   const event = app.domainEventOutbox[0];
   assert.equal(event.eventName, 'SellerApplicationCreatedEvent');
+  assert.equal(event.schemaVersion, 1);
+  assert.equal(event.payload.applicationId, '64b000000000000000000099');
+  assert.equal('applicantUserId' in event.payload, false);
   assert.match(event.eventId, /^[0-9a-f-]{36}$/i);
   assert.equal(event.status, 'PENDING');
   assert.equal(event.attempts, 0);
@@ -216,6 +221,9 @@ test('domain event outbox emits asynchronously and acknowledges only after succe
   await service.dispatchDomainEventOutbox();
   assert.equal(emitted.name, 'SellerApplicationCreatedEvent');
   assert.equal(emitted.payload.eventId, 'event-1');
+  assert.equal(emitted.payload.eventName, 'SellerApplicationCreatedEvent');
+  assert.equal(emitted.payload.schemaVersion, 1);
+  assert.equal('applicantUserId' in emitted.payload, false, 'legacy payloads are allowlisted before publication');
   assert.equal(event.status, 'PUBLISHED');
 });
 
@@ -419,6 +427,8 @@ test('lifecycle event payload is minimal and contains no applicant or document P
   );
 
   assert.equal(event.eventName, 'SellerApplicationLifecycleEvent');
+  assert.equal(event.schemaVersion, 1);
+  assert.ok(event.correlationId);
   assert.deepEqual(Object.keys(event.payload).sort(), [
     'action', 'actorId', 'applicationId', 'occurredAt', 'previousStatus', 'status',
   ]);
@@ -592,6 +602,8 @@ test('lifecycle event metadata is allowlisted and excludes arbitrary sensitive f
   assert.equal(event.payload.documentId, 'doc-1');
   assert.equal(event.payload.decision, 'APPROVED');
   assert.equal(event.payload.documentKind, 'IDENTITY_FRONT');
+  assert.equal(event.schemaVersion, 1);
+  assert.ok(event.correlationId);
   assert.equal('nationalId' in event.payload, false);
   assert.equal('originalName' in event.payload, false);
   assert.equal('storageKey' in event.payload, false);

@@ -18,12 +18,13 @@ on:
       - main
       - UpMaster
       - Module/AdvancedUserModule
+      - Module/EnterpriseProductSystem
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       REDIS_URL: redis://127.0.0.1:6379
       SELLER_APPLICATION_TEST_MONGO_URI: mongodb://127.0.0.1:27017/seller_application_test
@@ -66,7 +67,55 @@ jobs:
         run: pnpm install --frozen-lockfile --config.strict-peer-dependencies=false --config.dangerously-allow-all-builds=true
 
       - name: Build project
+        timeout-minutes: 8
         run: pnpm run build
+
+      - name: Verify required Enterprise Product and Seller Application suites
+        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem'
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { existsSync, readFileSync } from 'node:fs';
+
+          const packageJson = JSON.parse(readFileSync('package.json', 'utf8'));
+          const requiredScripts = [
+            'test:enterprise-product',
+            'test:seller-application',
+            'test:seller-application-e2e',
+          ];
+          const requiredFiles = [
+            'tests/enterprise-product-master-product.test.mjs',
+            'tests/seller-application-domain.test.mjs',
+            'tests/seller-application-verification.test.mjs',
+            'tests/seller-document-malware-scanner.test.mjs',
+            'tests/seller-application-operations.test.mjs',
+            'tests/seller-application-security.test.mjs',
+            'tests/seller-application-mongo.integration.test.mjs',
+            'tests/seller-application-otp.integration.test.mjs',
+            'tests/seller-application-activation-recovery.integration.test.mjs',
+            'tests/seller-application-lifecycle-audit.test.mjs',
+            'tests/redis-capacity-limiter.test.mjs',
+            'tests/seller-document-upload-admission.test.mjs',
+            'tests/seller-application-e2e.integration.test.mjs',
+          ];
+
+          const missingScripts = requiredScripts.filter(name => typeof packageJson.scripts?.[name] !== 'string');
+          const missingFiles = requiredFiles.filter(path => !existsSync(path));
+          if (missingScripts.length || missingFiles.length) {
+            console.error(JSON.stringify({ missingScripts, missingFiles }, null, 2));
+            process.exit(1);
+          }
+
+          for (const key of ['REDIS_URL', 'SELLER_APPLICATION_TEST_MONGO_URI']) {
+            if (!process.env[key]) throw new Error(`Required CI environment variable ${key} is missing`);
+          }
+
+          const databaseName = new URL(process.env.SELLER_APPLICATION_TEST_MONGO_URI).pathname.replace(/^\\/+/, '');
+          if (!/(^|_)test($|_)/i.test(databaseName)) {
+            throw new Error('Seller Application integration tests must use an explicitly named test database');
+          }
+          console.log('Required suites, scripts, Redis URL and isolated MongoDB test database are present.');
+          NODE
 
       - name: Validate Docker Compose configuration
         run: |
@@ -94,26 +143,32 @@ jobs:
           test -z "$(find "$private_docs" "$private_apps" -mindepth 1 -print -quit)"
 
       - name: Test distributed monitoring lock
+        timeout-minutes: 4
         run: pnpm run test:monitoring-lock
 
       - name: Test monitoring fencing against real Redis
+        timeout-minutes: 6
         run: pnpm run test:monitoring-redis
 
       - name: Test monitoring load and recovery reliability
+        timeout-minutes: 6
         run: pnpm run test:monitoring-reliability
 
       - name: Test staged API load runner
+        timeout-minutes: 4
         run: pnpm run test:api-load
 
       - name: Test Enterprise Product domain
-        if: hashFiles('tests/enterprise-product-master-product.test.mjs') != ''
+        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem'
+        timeout-minutes: 4
         run: pnpm run test:enterprise-product
 
       - name: Test Seller Application domain, security, OTP and recovery
-        if: hashFiles('tests/seller-application-domain.test.mjs') != ''
+        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem'
+        timeout-minutes: 12
         run: pnpm run test:seller-application
 
       - name: Test Seller Application live HTTP E2E and dependency connectivity
-        if: hashFiles('tests/seller-application-e2e.integration.test.mjs') != ''
-        timeout-minutes: 8
+        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem'
+        timeout-minutes: 12
         run: pnpm run test:seller-application-e2e

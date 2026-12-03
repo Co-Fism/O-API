@@ -54,3 +54,13 @@ test('seller application rejection clears document references and records domain
   assert.equal(app.getDocumentRefs().length, 0);
   assert.ok(app.getDomainEvents().length >= 2);
 });
+
+
+test('normalized profile replacement removes fields that are no longer valid for the selected business type', () => {
+  const app = SellerApplication.create('application-profile-replacement', 'user-profile-replacement');
+  app.updateProfile({ businessType: 'SOLE_PROPRIETOR', legalName: 'Sample Store', licenseNumber: 'LICENSE-1' });
+  app.replaceProfile({ businessType: 'INDIVIDUAL', legalName: 'Sample Store' });
+  assert.equal(app.getProfile().businessType, 'INDIVIDUAL');
+  assert.equal('licenseNumber' in app.getProfile(), false);
+  assert.equal(app.getProfile().legalName, 'Sample Store');
+});

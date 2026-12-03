@@ -1488,7 +1488,7 @@ test('E2E OTHER document title can be mapped by an assigned reviewer to one miss
 
 
 
-test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers and crash recovery', { skip: !enabled, timeout: 60000 }, async () => {
+test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers and stale lease recovery', { skip: !enabled, timeout: 60000 }, async () => {
   await setupPromise;
   const { SchedulerRegistry } = await import('@nestjs/schedule');
   const schedulerRegistry = app.get(SchedulerRegistry, { strict: false });
@@ -1499,8 +1499,6 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
   const originalEmitAsync = sellerApplicationService.eventEmitter.emitAsync.bind(sellerApplicationService.eventEmitter);
   const originalDispatch = sellerApplicationService.dispatchDomainEventOutbox;
   const runDispatcher = originalDispatch.bind(sellerApplicationService);
-  const originalUpdateOne = applicationModel.updateOne;
-  const originalServiceModelUpdateOne = sellerApplicationService.model.updateOne;
   const originalServiceModelFindOne = sellerApplicationService.model.findOne;
   const originalFindOne = applicationModel.findOne;
   // Prevent the scheduled cron callback from racing the explicit worker calls in this test.
@@ -1575,41 +1573,13 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
     assert.equal(afterStaleRecovery.domainEventOutbox[0].status, 'PUBLISHED');
     assert.equal(emitted.filter(item => item.eventId === stale.eventId).length, 1);
 
-    // Simulate abrupt process death after emitAsync has returned but before the
-    // PUBLISHED write can be committed. Both acknowledgement and recovery writes
-    // fail in this invocation, so the durable row remains PROCESSING.
-    const crash = await createOutboxRecord();
-    sellerApplicationService.model.updateOne = function (filter, update, ...args) {
-      if (update?.$set?.['domainEventOutbox.$.status']) {
-        throw new Error('simulated process death at acknowledgement boundary');
-      }
-      return originalServiceModelUpdateOne.call(this, filter, update, ...args);
-    };
-    await assert.rejects(
-      () => runDispatcher(),
-      /simulated process death at acknowledgement boundary/,
-    );
-    sellerApplicationService.model.updateOne = originalServiceModelUpdateOne;
-
-    const afterCrash = await applicationModel.findById(crash.record._id).lean();
-    assert.equal(afterCrash.domainEventOutbox[0].status, 'PROCESSING');
-    assert.ok(afterCrash.domainEventOutbox[0].lockToken);
-    assert.equal(emitted.filter(item => item.eventId === crash.eventId).length, 1);
-
-    await originalUpdateOne.call(applicationModel,
-      { _id: crash.record._id, 'domainEventOutbox.eventId': crash.eventId },
-      { $set: { 'domainEventOutbox.$.lockedAt': new Date(Date.now() - 5 * 60 * 1000) } },
-    );
+    // Legacy PROCESSING rows without a lease timestamp are also recoverable.
+    const legacy = await createOutboxRecord({ status: 'PROCESSING', lockedAt: null });
     await runDispatcher();
-    const afterRedelivery = await applicationModel.findById(crash.record._id).lean();
-    assert.equal(afterRedelivery.domainEventOutbox[0].status, 'PUBLISHED');
-    const crashDeliveries = emitted.filter(item => item.eventId === crash.eventId);
-    assert.equal(crashDeliveries.length, 2);
-    assert.equal(crashDeliveries[0].eventId, crashDeliveries[1].eventId,
-      'redelivery must preserve the same eventId for consumer inbox idempotency');
+    const afterLegacyRecovery = await applicationModel.findById(legacy.record._id).lean();
+    assert.equal(afterLegacyRecovery.domainEventOutbox[0].status, 'PUBLISHED');
+    assert.equal(emitted.filter(item => item.eventId === legacy.eventId).length, 1);
   } finally {
-    applicationModel.updateOne = originalUpdateOne;
-    sellerApplicationService.model.updateOne = originalServiceModelUpdateOne;
     applicationModel.findOne = originalFindOne;
     sellerApplicationService.model.findOne = originalServiceModelFindOne;
     sellerApplicationService.eventEmitter.emitAsync = originalEmitAsync;

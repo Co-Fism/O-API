@@ -1558,10 +1558,17 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
   // Keep the test's workers scoped to its own fixtures while preserving real
   // Mongo query, positional update and atomic compare-and-set behavior.
   applicationModel.findOne = function (filter, ...args) {
-    return originalFindOne.call(this, { ...filter, _id: { $in: createdIds } }, ...args);
+    // Keep the caller's exact selector (notably findById's _id) and intersect
+    // it with this test's fixture boundary. Overwriting _id here makes
+    // findById read an arbitrary fixture and can produce false persistence bugs.
+    return originalFindOne.call(this, {
+      $and: [filter ?? {}, { _id: { $in: createdIds } }],
+    }, ...args);
   };
   sellerApplicationService.model.findOne = function (filter, ...args) {
-    return originalServiceModelFindOne.call(this, { ...filter, _id: { $in: createdIds } }, ...args);
+    return originalServiceModelFindOne.call(this, {
+      $and: [filter ?? {}, { _id: { $in: createdIds } }],
+    }, ...args);
   };
 
   try {
@@ -1633,6 +1640,8 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
     );
     const afterStaleRecovery = await applicationModel.findById(stale.record._id).lean();
     const afterStaleRecoveryRaw = await applicationModel.collection.findOne({ _id: stale.record._id });
+    assert.equal(String(afterStaleRecovery._id), String(stale.record._id),
+      'scoped Mongoose readback must preserve the requested fixture _id');
     assert.equal(afterStaleRecovery.domainEventOutbox[0].status, 'PUBLISHED');
     assert.ok(afterStaleRecoveryRaw.domainEventOutbox[0].attemptHistory.some((entry) => entry.errorCode === 'LEASE_EXPIRED_RECOVERED'),
       'raw MongoDB document must retain lease-recovery history after successful publication; mongoose=' +

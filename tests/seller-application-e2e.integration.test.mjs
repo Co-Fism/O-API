@@ -618,11 +618,12 @@ test('E2E success: authenticated applicant creates and reads a private seller ap
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       profile: {
-        businessType: 'INDIVIDUAL',
+        businessType: 'SOLE_PROPRIETOR',
         legalName: 'E2E Applicant Legal Name',
         storefrontName: 'E2E Store',
         province: 'Tehran',
         nationalId: '0123456789',
+        licenseNumber: 'E2E-LICENSE-001',
       },
     }),
   });
@@ -637,6 +638,19 @@ test('E2E success: authenticated applicant creates and reads a private seller ap
   assert.equal(body.status, 'DRAFT');
   assert.equal(body.audit, undefined, 'embedded internal audit must not be exposed in the public response');
   assert.equal(body.documentRefs?.some(item => 'storageKey' in item), false, 'private storage keys must never be exposed');
+
+  // A preview-stage business type change must clear stale fields from the old type.
+  const typeSwitch = await request('/users/me/seller-applications/' + applicationId, {
+    method: 'PATCH',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profile: { businessType: 'INDIVIDUAL', licenseNumber: 'E2E-LICENSE-001' } }),
+  });
+  await expectStatus(typeSwitch, 200);
+  const switched = await typeSwitch.json();
+  assert.equal(switched.profile.businessType, 'INDIVIDUAL');
+  assert.equal('licenseNumber' in switched.profile, false, 'fields incompatible with the new business type must be removed');
+  assert.equal(switched.profile.storefrontName, 'E2E Store', 'common profile fields must be preserved');
 
   const list = await request('/users/me/seller-applications', { token: applicantToken });
   assert.equal(list.status, 200);
@@ -1095,6 +1109,64 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   });
   await expectStatus(submit, 201);
   assert.equal((await submit.json()).status, 'PENDING_REVIEW');
+
+  const forbiddenTypeSwitch = await request('/users/me/seller-applications/' + applicationId, {
+    method: 'PATCH',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profile: { businessType: 'SOLE_PROPRIETOR', licenseNumber: 'MUST-NOT-BE-APPLIED' } }),
+  });
+  assert.equal(forbiddenTypeSwitch.status, 409, 'business type must be immutable after submission');
+
+  // Applicants may remove a submitted document, or return one to PREVIEW.
+  // Both operations reopen the application for changes and release its reviewer assignment.
+  const deleteSubmitted = await request('/users/me/seller-applications/' + applicationId + '/documents/' + identityBackId, {
+    method: 'DELETE',
+    token: applicantToken,
+  });
+  await expectStatus(deleteSubmitted, 200);
+  const deletedSubmittedBody = await deleteSubmitted.json();
+  assert.equal(deletedSubmittedBody.deleted, true);
+  assert.equal((await applicationModel.findById(applicationId).lean()).status, 'CHANGES_REQUESTED');
+
+  const returnToPreview = await request('/users/me/seller-applications/' + applicationId + '/documents/' + identityFrontId + '/preview', {
+    method: 'PATCH',
+    token: applicantToken,
+  });
+  await expectStatus(returnToPreview, 200);
+  const previewBody = await returnToPreview.json();
+  assert.equal(previewBody.documentStatus, 'PREVIEW');
+  assert.equal(previewBody.applicationStatus, 'CHANGES_REQUESTED');
+
+  const replacementFront = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT', 'identity-front-replacement.pdf');
+  await expectStatus(replacementFront, 201);
+  const replacementFrontBody = await replacementFront.json();
+  assert.equal(replacementFrontBody.id, identityFrontId, 'replacing a preview must preserve the document identity');
+  assert.equal(replacementFrontBody.reviewStatus, 'PENDING_REVIEW');
+
+  const replacementBack = await uploadPdf(applicantToken, applicationId, 'IDENTITY_BACK', 'identity-back-replacement.pdf');
+  await expectStatus(replacementBack, 201);
+  identityBackId = (await replacementBack.json()).id;
+  assert.ok(identityBackId);
+
+  const resubmissionOtp = await request('/users/me/seller-applications/' + applicationId + '/contact-otp', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ channel: 'EMAIL' }),
+  });
+  await expectStatus(resubmissionOtp, 201);
+  const resubmissionChallenge = await resubmissionOtp.json();
+  const resubmissionCode = capturedOtpCodes.at(-1);
+  assert.match(resubmissionCode ?? '', /^\\d{6}$/);
+  const resubmit = await request('/users/me/seller-applications/' + applicationId + '/submit', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestId: resubmissionChallenge.requestId, code: resubmissionCode }),
+  });
+  await expectStatus(resubmit, 201);
+  assert.equal((await resubmit.json()).status, 'PENDING_REVIEW');
 
   const assign = await request('/users/admin/seller-applications/' + applicationId + '/review', {
     method: 'POST',

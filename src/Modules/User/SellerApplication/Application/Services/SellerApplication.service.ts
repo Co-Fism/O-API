@@ -3416,7 +3416,7 @@ export class SellerApplicationService {
               'domainEventOutbox.$.claimKind': null,
               'domainEventOutbox.$.lastError': null,
               'domainEventOutbox.$.attemptHistory': [
-                ...(event.attemptHistory ?? []),
+                ...claimedAttemptHistory,
                 {
                   attempt: (Number(event.attempts) || 0) + 1,
                   kind: 'AUTOMATIC',
@@ -3447,7 +3447,7 @@ export class SellerApplicationService {
                 ? 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION'
                 : 'PUBLISH_FAILED',
             'domainEventOutbox.$.attemptHistory': [
-              ...(event.attemptHistory ?? []),
+              ...claimedAttemptHistory,
               {
                 attempt: attempts,
                 kind: 'AUTOMATIC',

@@ -49,3 +49,22 @@ export type {
   OutboxEventStatus,
   StoredOutboxEvent,
 } from './Persistence/OutboxPersistencePort.js';
+
+export {
+  MongoDomainEventDispatcher,
+  type DispatcherOptions,
+  type DispatchOutcome,
+} from './Dispatcher/MongoDomainEventDispatcher.js';
+
+export {
+  calculateRetryDelayMs,
+  DEFAULT_OUTBOX_RETRY_POLICY,
+  type RetryPolicyOptions,
+} from './Dispatcher/RetryPolicy.js';
+
+export {
+  NonRetryablePublishError,
+  RetryablePublishError,
+  type DomainEventPublisher,
+  type EventPublishContext,
+} from './Dispatcher/DomainEventPublisher.js';

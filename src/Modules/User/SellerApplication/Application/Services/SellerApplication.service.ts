@@ -714,7 +714,7 @@ export class SellerApplicationService {
       document.reviewedBy = actorId;
       document.reviewedAt = new Date();
       await this.audit(app, 'DOCUMENT_REVIEWED', actorId, { documentId, decision, reason: safeReason });
-  lease.assertActive();
+      lease.assertActive();
       await app.save();
       return { documentId, reviewStatus: document.reviewStatus };
     });
@@ -823,131 +823,131 @@ export class SellerApplicationService {
         throw new ConflictException('Application is not eligible for contact verification.');
       }
       lease.assertActive();
-    const email = user.getEmail()?.getValue();
-    const phone = user.getPhonenumber()?.getValue();
-    const priority = (process.env.SELLER_CONTACT_PRIORITY ?? 'EMAIL').toUpperCase();
-    let channel: 'EMAIL' | 'SMS' | null = requestedChannel ?? null;
-    if (!channel) {
-      channel =
-        priority === 'SMS'
-          ? phone
-            ? 'SMS'
+      const email = user.getEmail()?.getValue();
+      const phone = user.getPhonenumber()?.getValue();
+      const priority = (process.env.SELLER_CONTACT_PRIORITY ?? 'EMAIL').toUpperCase();
+      let channel: 'EMAIL' | 'SMS' | null = requestedChannel ?? null;
+      if (!channel) {
+        channel =
+          priority === 'SMS'
+            ? phone
+              ? 'SMS'
+              : email
+                ? 'EMAIL'
+                : null
             : email
               ? 'EMAIL'
-              : null
-          : email
-            ? 'EMAIL'
-            : phone
-              ? 'SMS'
-              : null;
-    }
-    const selectedChannel = channel;
-    if (
-      !selectedChannel
-    ) {
-      throw new BadRequestException('No verified contact method is available.');
-    }
-    const target = selectedChannel === 'EMAIL' ? email : phone;
-    if (
-      typeof target !== 'string' || target.length === 0
-    ) {
-      throw new BadRequestException('No verified contact method is available for the selected channel.');
-    }
-    const rateLimitKey = 'seller-application:contact-otp:rate:' + userId;
-    let requestCount: number;
-    try {
-      requestCount = Number(await this.redis.eval(
-        "local count = redis.call('INCR', KEYS[1]); if count == 1 then redis.call('EXPIRE', KEYS[1], 60) end; return count",
-        1,
-        rateLimitKey,
-      ));
-    } catch {
-      throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
-    }
-    if (requestCount > 3) {
-      throw new HttpException(
-        'Too many seller application verification requests. Try again later.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
-
-    const requestId = randomUUID();
-    const code = randomInt(100000, 1000000).toString();
-    const key = 'seller-application:otp:' + requestId;
-    try {
-      const result = await this.redis
-      .multi()
-      .hset(
-        key,
-        'userId',
-        userId,
-        'applicationId',
-        applicationId,
-        'target',
-        target,
-        'channel',
-        selectedChannel,
-        'hash',
-        otpHash(applicationId, userId, target, code),
-        'attempts',
-        '0',
-      )
-      .expire(key, OTP_TTL)
-      .exec();
-      if (!result || result.some(([error]) => error !== null)) throw new Error('OTP challenge persistence failed.');
-
-    } catch {
-      await this.redis.del(key).catch(() => undefined);
-      throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
-    }
-    if (
-      ![
-        SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
-        SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
-      ].includes(app.status)
-    ) {
-      const aggregate = this.toDomain(app);
-      aggregate.requestContactVerification(selectedChannel);
-      app.status = aggregate.getStatus();
-      app.statusChangedAt = new Date();
-    }
-
-    // Persist the dispatch intent before the external side effect. If audit
-    // persistence fails, invalidate the Redis challenge and do not send an OTP.
-    try {
-      lease.assertActive();
-      await this.audit(app, 'CONTACT_OTP_DISPATCH_ATTEMPTED', userId, { channel });
-    } catch (error) {
-      await this.redis.del(key).catch(() => undefined);
-      throw error;
-    }
-
-    try {
-      lease.assertActive();
-      if (selectedChannel === 'EMAIL') {
-        await this.notifications.sendEmailStrict(
-          target,
-          'Seller application verification',
-          'Your verification code is: ' + code,
-        );
-      } else {
-        await this.notifications.sendSmsStrict(
-          target,
-          'Your seller application verification code is: ' + code,
+              : phone
+                ? 'SMS'
+                : null;
+      }
+      const selectedChannel = channel;
+      if (
+        !selectedChannel
+      ) {
+        throw new BadRequestException('No verified contact method is available.');
+      }
+      const target = selectedChannel === 'EMAIL' ? email : phone;
+      if (
+        typeof target !== 'string' || target.length === 0
+      ) {
+        throw new BadRequestException('No verified contact method is available for the selected channel.');
+      }
+      const rateLimitKey = 'seller-application:contact-otp:rate:' + userId;
+      let requestCount: number;
+      try {
+        requestCount = Number(await this.redis.eval(
+          "local count = redis.call('INCR', KEYS[1]); if count == 1 then redis.call('EXPIRE', KEYS[1], 60) end; return count",
+          1,
+          rateLimitKey,
+        ));
+      } catch {
+        throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
+      }
+      if (requestCount > 3) {
+        throw new HttpException(
+          'Too many seller application verification requests. Try again later.',
+          HttpStatus.TOO_MANY_REQUESTS,
         );
       }
-    } catch (error) {
-      await this.redis.del(key).catch(() => undefined);
-      throw error;
-    }
-    try {
-      lease.assertActive();
-      await app.save();
-    } catch (error) {
-      await this.redis.del(key).catch(() => undefined);
-      throw error;
-    }
-    return { requestId, channel: selectedChannel, expiresInSeconds: OTP_TTL, message: 'Verification code sent.' };
+
+      const requestId = randomUUID();
+      const code = randomInt(100000, 1000000).toString();
+      const key = 'seller-application:otp:' + requestId;
+      try {
+        const result = await this.redis
+        .multi()
+        .hset(
+          key,
+          'userId',
+          userId,
+          'applicationId',
+          applicationId,
+          'target',
+          target,
+          'channel',
+          selectedChannel,
+          'hash',
+          otpHash(applicationId, userId, target, code),
+          'attempts',
+          '0',
+        )
+        .expire(key, OTP_TTL)
+        .exec();
+        if (!result || result.some(([error]) => error !== null)) throw new Error('OTP challenge persistence failed.');
+
+      } catch {
+        await this.redis.del(key).catch(() => undefined);
+        throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
+      }
+      if (
+        ![
+          SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+          SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+        ].includes(app.status)
+      ) {
+        const aggregate = this.toDomain(app);
+        aggregate.requestContactVerification(selectedChannel);
+        app.status = aggregate.getStatus();
+        app.statusChangedAt = new Date();
+      }
+
+      // Persist the dispatch intent before the external side effect. If audit
+      // persistence fails, invalidate the Redis challenge and do not send an OTP.
+      try {
+        lease.assertActive();
+        await this.audit(app, 'CONTACT_OTP_DISPATCH_ATTEMPTED', userId, { channel });
+      } catch (error) {
+        await this.redis.del(key).catch(() => undefined);
+        throw error;
+      }
+
+      try {
+        lease.assertActive();
+        if (selectedChannel === 'EMAIL') {
+          await this.notifications.sendEmailStrict(
+            target,
+            'Seller application verification',
+            'Your verification code is: ' + code,
+          );
+        } else {
+          await this.notifications.sendSmsStrict(
+            target,
+            'Your seller application verification code is: ' + code,
+          );
+        }
+      } catch (error) {
+        await this.redis.del(key).catch(() => undefined);
+        throw error;
+      }
+      try {
+        lease.assertActive();
+        await app.save();
+      } catch (error) {
+        await this.redis.del(key).catch(() => undefined);
+        throw error;
+      }
+      return { requestId, channel: selectedChannel, expiresInSeconds: OTP_TTL, message: 'Verification code sent.' };
     });
   }
 
@@ -1562,7 +1562,7 @@ export class SellerApplicationService {
       const now = new Date();
       const previousReviewerId = app.reviewOwnerId ?? null;
       await this.audit(app, previousReviewerId && previousReviewerId !== reviewerId ? 'REVIEW_REASSIGNED' : 'REVIEW_ASSIGNED', actorId, { previousReviewerId, reviewerId });
-  lease.assertActive();
+      lease.assertActive();
       const updated = await this.model.findOneAndUpdate(
         {
           _id: applicationId,
@@ -1901,7 +1901,7 @@ export class SellerApplicationService {
       await this.audit(app, 'CHANGES_REQUESTED', actorId, { reason });
 
       const now = new Date();
-  lease.assertActive();
+      lease.assertActive();
       const updated = await this.model.findOneAndUpdate(
         {
           _id: applicationId,
@@ -1968,7 +1968,7 @@ export class SellerApplicationService {
       await this.audit(app, 'APPROVED_ACTIVATION_PENDING', actorId, { expiresAt: activationExpiry, reason });
 
       const now = new Date();
-  lease.assertActive();
+      lease.assertActive();
       const updated = await this.model.findOneAndUpdate(
         {
           _id: applicationId,

@@ -4,6 +4,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 on:
   push:
     branches:
@@ -64,6 +67,7 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
+        timeout-minutes: 10
         run: pnpm install --frozen-lockfile --config.strict-peer-dependencies=false --config.dangerously-allow-all-builds=true
 
       - name: Build project
@@ -78,55 +82,72 @@ jobs:
           import { existsSync, readFileSync } from 'node:fs';
 
           const packageJson = JSON.parse(readFileSync('package.json', 'utf8'));
-          const requiredScripts = [
-            'test:enterprise-product',
-            'test:seller-application',
-            'test:seller-application-e2e',
-          ];
-          const requiredFiles = [
-            'tests/enterprise-product-master-product.test.mjs',
-            'tests/seller-application-domain.test.mjs',
-            'tests/seller-application-verification.test.mjs',
-            'tests/seller-document-malware-scanner.test.mjs',
-            'tests/seller-application-operations.test.mjs',
-            'tests/seller-application-security.test.mjs',
-            'tests/seller-application-mongo.integration.test.mjs',
-            'tests/seller-application-otp.integration.test.mjs',
-            'tests/seller-application-activation-recovery.integration.test.mjs',
-            'tests/seller-application-lifecycle-audit.test.mjs',
-            'tests/redis-capacity-limiter.test.mjs',
-            'tests/seller-document-upload-admission.test.mjs',
-            'tests/seller-application-e2e.integration.test.mjs',
-          ];
+          const requiredSuites = {
+            'test:enterprise-product': [
+              'tests/enterprise-product-master-product.test.mjs',
+            ],
+            'test:seller-application': [
+              'tests/seller-application-domain.test.mjs',
+              'tests/seller-application-verification.test.mjs',
+              'tests/seller-document-malware-scanner.test.mjs',
+              'tests/seller-application-operations.test.mjs',
+              'tests/seller-application-security.test.mjs',
+              'tests/seller-application-mongo.integration.test.mjs',
+              'tests/seller-application-otp.integration.test.mjs',
+              'tests/seller-application-activation-recovery.integration.test.mjs',
+              'tests/seller-application-lifecycle-audit.test.mjs',
+              'tests/redis-capacity-limiter.test.mjs',
+              'tests/seller-document-upload-admission.test.mjs',
+            ],
+            'test:seller-application-e2e': [
+              'tests/seller-application-e2e.integration.test.mjs',
+            ],
+          };
 
-          const missingScripts = requiredScripts.filter(name => typeof packageJson.scripts?.[name] !== 'string');
-          const missingFiles = requiredFiles.filter(path => !existsSync(path));
-          if (missingScripts.length || missingFiles.length) {
-            console.error(JSON.stringify({ missingScripts, missingFiles }, null, 2));
-            process.exit(1);
+          const errors = [];
+          for (const [scriptName, files] of Object.entries(requiredSuites)) {
+            const script = packageJson.scripts?.[scriptName];
+            if (typeof script !== 'string') {
+              errors.push(`missing package script: ${scriptName}`);
+              continue;
+            }
+            for (const file of files) {
+              if (!existsSync(file)) errors.push(`missing required test file: ${file}`);
+              if (!script.includes(file)) errors.push(`${scriptName} does not execute ${file}`);
+            }
           }
 
           for (const key of ['REDIS_URL', 'SELLER_APPLICATION_TEST_MONGO_URI']) {
-            if (!process.env[key]) throw new Error(`Required CI environment variable ${key} is missing`);
+            if (!process.env[key]) errors.push(`missing required CI environment variable: ${key}`);
           }
 
-          const databaseName = new URL(process.env.SELLER_APPLICATION_TEST_MONGO_URI).pathname.replace(/^\\/+/, '');
-          if (!/(^|_)test($|_)/i.test(databaseName)) {
-            throw new Error('Seller Application integration tests must use an explicitly named test database');
+          if (process.env.SELLER_APPLICATION_TEST_MONGO_URI) {
+            const databaseName = new URL(process.env.SELLER_APPLICATION_TEST_MONGO_URI).pathname.replace(/^\/+/, '');
+            if (!/(^|_)test($|_)/i.test(databaseName)) {
+              errors.push('Seller Application integration tests must use an explicitly named test database');
+            }
           }
-          console.log('Required suites, scripts, Redis URL and isolated MongoDB test database are present.');
+
+          if (errors.length) {
+            console.error(errors.join('\n'));
+            process.exit(1);
+          }
+          console.log('All mandatory suites, test files, package scripts and isolated service settings are verified.');
           NODE
 
       - name: Validate Docker Compose configuration
+        timeout-minutes: 3
         run: |
           cp .env.example .env
+          trap 'rm -f .env' EXIT
           docker compose config --quiet
-          rm .env
 
       - name: Build production Docker image
+        timeout-minutes: 10
         run: docker build --target production -t o-api:seller-application-ci .
 
       - name: Smoke test private storage mounts in production image
+        timeout-minutes: 3
         shell: bash
         run: |
           private_docs="$(mktemp -d)"

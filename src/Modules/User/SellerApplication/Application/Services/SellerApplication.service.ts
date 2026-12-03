@@ -745,6 +745,7 @@ export class SellerApplicationService {
         reviewStatus: document.reviewStatus,
         reviewedBy: document.reviewedBy ?? null,
         reviewedAt: document.reviewedAt ?? null,
+        reviewReason: document.reviewReason ?? null,
       };
       document.reviewStatus = SellerDocumentReviewStatus.PREVIEW;
       document.reviewReason = null;
@@ -762,6 +763,7 @@ export class SellerApplicationService {
         previousReviewStatus: previousReview.reviewStatus,
         previousReviewerId: previousReview.reviewedBy,
         previousReviewedAt: previousReview.reviewedAt,
+        previousReviewReason: previousReview.reviewReason,
         applicationStatusChanged: app.status !== previousApplicationStatus,
         reviewerAssignmentCleared,
       });

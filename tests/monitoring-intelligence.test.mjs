@@ -5,7 +5,7 @@ import { MonitoringIntelligenceService } from '../src/Modules/Bots/MI/Applicatio
 const fixtures = [
     { time: new Date().toISOString(), category: 'slow', event: 'mongodb.slow_operation', command: 'find', database: 'shop', durationMs: 10, route: '/products' },
     { time: new Date().toISOString(), category: 'slow', event: 'mongodb.slow_operation', command: 'find', database: 'shop', durationMs: 30, route: '/products' },
-    { time: new Date().toISOString(), category: 'slow', event: 'http.request', command: 'GET', durationMs: 5, route: '/users/123456' },
+    { time: new Date().toISOString(), category: 'business', event: 'http.request', command: 'GET', durationMs: 5, route: '/users/123456' },
     { time: new Date().toISOString(), category: 'serverError', event: 'http.exception', message: 'secret user@example.com token abc123' },
     { time: new Date().toISOString(), category: 'clientError', event: 'http.validation', message: 'Invalid input' },
 ];

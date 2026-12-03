@@ -2304,15 +2304,21 @@ export class SellerApplicationService {
               },
             );
           } else {
+            const retryAggregate = this.toDomain(app);
+            retryAggregate.retryActivation();
+            const domainEvents = this.createDomainEventOutboxItems(retryAggregate);
+            retryAggregate.clearEvents();
             await this.audit(app, 'ACTIVATION_RECOVERABLE_RETRY', userId, { reason: 'No active processing lock and account is not yet a seller.' });
             await this.model.updateOne(
               {
                 _id: app.id,
                 status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+                activationExpiresAt: { $gt: now },
               },
               {
                 $set: { status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING, statusChangedAt: now },
                 $push: {
+                  domainEventOutbox: { $each: domainEvents },
                   audit: {
                     action: 'ACTIVATION_RECOVERABLE_RETRY',
                     actorId: userId,
@@ -2505,18 +2511,26 @@ export class SellerApplicationService {
           durationMs: 0,
           correlationId: randomUUID(),
         });
-        await this.model.updateOne(
-          {
-            _id: app.id,
-            status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
-          },
-          {
-            $set: {
-              status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
-              statusChangedAt: new Date(),
-            },
-          },
-        );
+        const retryApplication = await this.model.findOne({ _id: app.id, status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS });
+        if (retryApplication) {
+          try {
+            const retryAggregate = this.toDomain(retryApplication);
+            retryAggregate.retryActivation();
+            const domainEvents = this.createDomainEventOutboxItems(retryAggregate);
+            retryAggregate.clearEvents();
+            await this.model.updateOne(
+              { _id: app.id, status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS, activationExpiresAt: { $gt: new Date() } },
+              {
+                $set: { status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING, statusChangedAt: new Date() },
+                $push: { domainEventOutbox: { $each: domainEvents } },
+                $inc: { __v: 1 },
+              },
+            );
+          } catch {
+            // If the activation window expired during rollback, leave the
+            // in-progress record for the reconciler to expire fail-closed.
+          }
+        }
       }
       throw error;
     } finally {
@@ -2716,6 +2730,7 @@ export class SellerApplicationService {
       const recoveryAggregate = this.toDomain(application);
       if (isSeller) recoveryAggregate.completeActivation();
       else if (isExpired) recoveryAggregate.expire();
+      else recoveryAggregate.retryActivation();
       const domainEvents = this.createDomainEventOutboxItems(recoveryAggregate);
       recoveryAggregate.clearEvents();
       await this.audit(application, recoveryAction, 'system', { recoveredStaleActivation: true, nextStatus });

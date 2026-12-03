@@ -797,7 +797,9 @@ test('E2E audit outage: lifecycle mutation fails closed and leaves Mongo state u
   const originalRecord = lifecycleAuditService.record.bind(lifecycleAuditService);
   lifecycleAuditService.record = async event => {
     if (event.operation.startsWith('seller_application.lifecycle.')) {
-      throw new Error('injected dedicated audit sink outage');
+      throw Object.assign(new Error('injected dedicated audit sink outage'), {
+        name: 'MongoServerSelectionError',
+      });
     }
     return originalRecord(event);
   };

@@ -2589,7 +2589,9 @@ export class SellerApplicationService {
       const aggregate = this.toDomain(current);
       aggregate.declineActivation();
       const domainEvents = this.createDomainEventOutboxItems(aggregate);
-      aggregate.clearEvents();
+      // This aggregate is request-scoped and is discarded after the outbox
+      // payload is copied. Clearing its in-memory event buffer is unnecessary;
+      // the durable outbox is the source of truth from this point onward.
 
       // Keep the independently signed lifecycle evidence as a prerequisite.
       // Its embedded audit entry and the state + Domain Event Outbox are then

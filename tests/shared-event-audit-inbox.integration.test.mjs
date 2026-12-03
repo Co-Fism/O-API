@@ -105,6 +105,19 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
     assert.equal(compactReceipt?.payload, undefined, 'Inbox must never persist the full event payload');
     assert.match(compactReceipt?.fingerprint ?? '', /^[0-9a-f]{64}$/);
     assert.equal(compactReceipt?.fingerprintVersion, 1);
+    await receipts.updateOne(
+      { consumerName: consumers[0], eventId: firstEvent.eventId },
+      { $set: { status: 'PROCESSING' } },
+    );
+    await assert.rejects(
+      () => store.consume(consumers[0], firstEvent, policy(), async () => undefined),
+      /SHARED_INBOX_RECEIPT_STATE_INVALID/,
+      'a non-final receipt must never be acknowledged as a completed duplicate',
+    );
+    await receipts.updateOne(
+      { consumerName: consumers[0], eventId: firstEvent.eventId },
+      { $set: { status: 'PROCESSED' } },
+    );
 
     const cyclicPayload = {};
     cyclicPayload.self = cyclicPayload;

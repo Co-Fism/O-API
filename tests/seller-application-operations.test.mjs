@@ -169,7 +169,7 @@ test('reviewer performance pipeline attributes assignment workload to the assign
   const finalGroup = pipeline.filter(stage => stage.$group).at(-1);
   assert.equal(finalGroup.$group._id, '$_id.reviewerId',
     'the final aggregation must group by the reviewer identity established in the first group, not a nonexistent actorId');
-  assert.ok(pipeline.some(stage => stage.$match?.performanceReviewerId?.$type === 'string'),
+  assert.ok(pipeline.some(stage => stage.$match?.['_id.reviewerId']?.$type === 'string'),
     'invalid/empty reviewer identities must not collapse into a null bucket');
 });
 

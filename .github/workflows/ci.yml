@@ -75,7 +75,7 @@ jobs:
         run: pnpm run build
 
       - name: Verify required Enterprise Product and Seller Application suites
-        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem'
+        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem'
         shell: bash
         run: |
           node --input-type=module <<'NODE'
@@ -83,6 +83,9 @@ jobs:
 
           const packageJson = JSON.parse(readFileSync('package.json', 'utf8'));
           const requiredSuites = {
+            'test:monitoring-intelligence': [
+              'tests/monitoring-intelligence.test.mjs',
+            ],
             'test:enterprise-product': [
               'tests/enterprise-product-master-product.test.mjs',
             ],
@@ -163,6 +166,10 @@ jobs:
             -e "const fs=require('node:fs');const path=require('node:path');const roots=['/app/private/seller-documents','/app/private-data/seller-applications'];for(const root of roots){if(!fs.statSync(root).isDirectory())throw new Error('private mount missing: '+root);const file=path.join(root,'.production-volume-probe');fs.writeFileSync(file,'probe',{flag:'wx',mode:0o600});if((fs.statSync(file).mode&0o777)!==0o600)throw new Error('private file permissions are not 0600: '+root);if(fs.existsSync(path.join('/app/public',path.basename(file))))throw new Error('private probe leaked into public assets');fs.unlinkSync(file);}"
           test -z "$(find "$private_docs" "$private_apps" -mindepth 1 -print -quit)"
 
+      - name: Test Monitoring Intelligence aggregation and AI fallback
+        timeout-minutes: 5
+        run: pnpm run test:monitoring-intelligence
+
       - name: Test distributed monitoring lock
         timeout-minutes: 4
         run: pnpm run test:monitoring-lock
@@ -180,16 +187,16 @@ jobs:
         run: pnpm run test:api-load
 
       - name: Test Enterprise Product domain
-        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem'
+        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem'
         timeout-minutes: 4
         run: pnpm run test:enterprise-product
 
       - name: Test Seller Application domain, security, OTP and recovery
-        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem'
+        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem'
         timeout-minutes: 12
         run: pnpm run test:seller-application
 
       - name: Test Seller Application live HTTP E2E and dependency connectivity
-        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem'
+        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem'
         timeout-minutes: 12
         run: pnpm run test:seller-application-e2e

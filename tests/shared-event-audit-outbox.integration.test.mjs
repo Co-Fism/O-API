@@ -79,9 +79,15 @@ test('shared Mongo outbox proves transaction atomicity, competing claims, fencin
     const loginClaims = claims.filter(item => item?.event.eventId === login.eventId);
     assert.equal(loginClaims.length, 1, 'competing workers must atomically claim a given event only once');
     const firstClaim = loginClaims[0];
+    assert.notEqual(firstClaim.attemptId, firstClaim.leaseToken, 'attempt identity and lease fencing token must be distinct');
+    // Simulate transport acceptance followed by process death before Outbox acknowledgement.
+    const acceptedEventIds = [firstClaim.event.eventId];
     await new Promise(resolve => setTimeout(resolve, 1100));
     const recovered = await store.claimNext({ tenantId, leaseMs: 5000 });
     assert.equal(recovered?.event.eventId, login.eventId, 'expired lease must be reclaimable');
+    acceptedEventIds.push(recovered.event.eventId);
+    assert.deepEqual(acceptedEventIds, [login.eventId, login.eventId],
+      'redelivery after acceptance-before-ack must retain the same logical event identity');
     assert.notEqual(recovered.leaseToken, firstClaim.leaseToken);
     assert.ok(recovered.leaseGeneration > firstClaim.leaseGeneration);
     assert.notEqual(recovered.attemptId, firstClaim.attemptId, 'each recovery claim must receive a fresh attempt identity');

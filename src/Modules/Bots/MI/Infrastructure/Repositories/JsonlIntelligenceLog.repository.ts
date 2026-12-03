@@ -22,19 +22,17 @@ export class JsonlIntelligenceLogRepository implements IIntelligenceLogRepositor
     async find(query: IntelligenceQuery): Promise<IntelligenceLogRecord[]> {
         const result: IntelligenceLogRecord[] = [];
         const maxPerFile = Math.max(1, Math.min(20_000, query.limit));
-        let remainingReadBudget = 32 * 1024 * 1024;
+        const maxBytesPerFile = Math.min(8 * 1024 * 1024, Math.floor((32 * 1024 * 1024) / Math.max(1, query.categories.length * 4)));
         for (const category of query.categories) {
             const file = FILES[category];
             if (!file) continue;
             for (const suffix of ['', '.1', '.2', '.3']) {
                 const filePath = path.join(this.directory, file + suffix);
-                if (remainingReadBudget <= 0) break;
                 let fileSize: number;
                 try { fileSize = (await stat(filePath)).size; } catch { continue; }
-                const byteBudget = Math.min(8 * 1024 * 1024, remainingReadBudget, fileSize);
+                const byteBudget = Math.min(maxBytesPerFile, fileSize);
                 if (byteBudget <= 0) continue;
                 const start = Math.max(0, fileSize - byteBudget);
-                remainingReadBudget -= byteBudget;
                 const stream = createReadStream(filePath, { encoding: 'utf8', ...(start > 0 ? { start } : {}) });
                 const lines = createInterface({ input: stream, crlfDelay: Infinity });
                 const tail: string[] = [];

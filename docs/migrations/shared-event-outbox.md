@@ -8,6 +8,8 @@ MONGO_URI="mongodb://.../database?replicaSet=rs0" pnpm run migrate:shared-event-
 
 The target must be a MongoDB replica set or sharded cluster because business mutation + outbox append, claim + attempt creation, and acknowledgement/retry + attempt completion use MongoDB transactions.
 
+The local Docker Compose MongoDB service bootstraps a single-member `rs0` replica set so transactions work out of the box. This is a local development topology, not a failover topology. CI runs the Outbox against a three-member replica set and explicitly steps down the primary to prove driver recovery. Production should use a properly provisioned multi-member replica set with majority write concern, backups and tested election/failover behavior.
+
 The migration creates and verifies:
 
 - `shared_domain_event_outbox`: unique event identity, due-claim, lease-expiry, tenant lookup and guarded-retention indexes.

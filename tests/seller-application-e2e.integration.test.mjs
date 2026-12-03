@@ -1586,6 +1586,7 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
     await runDispatcher();
     const afterStaleRecovery = await applicationModel.findById(stale.record._id).lean();
     assert.equal(afterStaleRecovery.domainEventOutbox[0].status, 'PUBLISHED');
+    assert.equal(afterStaleRecovery.domainEventOutbox[0].attemptHistory[0].errorCode, 'LEASE_EXPIRED_RECOVERED');
     assert.equal(emitted.filter(item => item.eventId === stale.eventId).length, 1);
 
     // Legacy PROCESSING rows without a lease timestamp are also recoverable.
@@ -1613,6 +1614,7 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
     manualLeaseState = await applicationModel.findById(manualLease.record._id).lean();
     assert.equal(manualLeaseState.domainEventOutbox[0].status, 'PUBLISHED',
       'a crashed manual replay becomes recoverable after its ten-minute lease');
+    assert.equal(manualLeaseState.domainEventOutbox[0].attemptHistory[0].errorCode, 'MANUAL_REPLAY_LEASE_EXPIRED');
 
     // A real Mongo TCP outage must not acknowledge or drop a pending event.
     const mongoRecovery = await createOutboxRecord();

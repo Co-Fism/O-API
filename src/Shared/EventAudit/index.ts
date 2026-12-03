@@ -115,3 +115,15 @@ export type {
 } from './Persistence/AuditPersistencePort.js';
 
 export { SharedAuditModule } from './SharedAudit.module.js';
+
+export {
+  RedisStreamDomainEventConsumer,
+  NonRetryableDomainEventConsumerError,
+  type RedisStreamDomainEventConsumerOptions,
+  type RedisStreamDomainEventHandler,
+  type RedisStreamDomainEventPollResult,
+} from './Inbox/RedisStreamDomainEventConsumer.js';
+
+export {
+  SharedMongoDomainEventInboxService,
+} from './Inbox/SharedMongoDomainEventInbox.service.js';

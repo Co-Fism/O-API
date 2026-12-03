@@ -455,6 +455,9 @@ export class SellerApplicationService {
     const failedScanForKind = app.documentRefs.find((item: any) =>
       item.documentKind === documentKind && item.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED,
     );
+    const previewDocumentForKind = app.documentRefs.find((item: any) =>
+      item.documentKind === documentKind && item.reviewStatus === SellerDocumentReviewStatus.PREVIEW,
+    );
     const isImageUpload = normalized.mimeType.startsWith('image/');
     const isPdfUpload = normalized.mimeType === 'application/pdf';
     const contentHash = isImageUpload
@@ -468,10 +471,10 @@ export class SellerApplicationService {
       (isPdfUpload && failedScanForKind.mimeType === 'application/pdf')
     );
     const imageCount = app.documentRefs.filter((item: any) =>
-      item.mimeType?.startsWith('image/') && !(isImageUpload && item.id === failedScanForKind?.id),
+      item.mimeType?.startsWith('image/') && item.id !== previewDocumentForKind?.id && !(isImageUpload && item.id === failedScanForKind?.id),
     ).length;
     const pdfCount = app.documentRefs.filter((item: any) =>
-      item.mimeType === 'application/pdf' && !(isPdfUpload && item.id === failedScanForKind?.id),
+      item.mimeType === 'application/pdf' && item.id !== previewDocumentForKind?.id && !(isPdfUpload && item.id === failedScanForKind?.id),
     ).length;
 
     // Enforce quotas before sending bytes to the scanner. An identical image
@@ -493,8 +496,8 @@ export class SellerApplicationService {
         if (duplicateImage && failedScanForKind) {
           app.documentRefs = app.documentRefs.filter((item: any) => item.id !== failedScanForKind.id);
         }
-        const failedTarget = duplicateImage ?? failedScanForKind;
-        const hasFailureSlot = !!duplicateImage || failedScanSameCategory || (isImageUpload ? imageCount < 5 : pdfCount < 2);
+        const failedTarget = duplicateImage ?? failedScanForKind ?? previewDocumentForKind;
+        const hasFailureSlot = !!duplicateImage || !!previewDocumentForKind || failedScanSameCategory || (isImageUpload ? imageCount < 5 : pdfCount < 2);
         if (!hasFailureSlot) {
           throw new ConflictException(isImageUpload
             ? 'A maximum of 5 images is allowed per seller application.'
@@ -532,7 +535,7 @@ export class SellerApplicationService {
     }
     // Identical normalized images replace the existing image instead of
     // consuming another slot. A prior failed scan of this kind is replaceable.
-    const duplicate = duplicateImage ?? failedScanForKind;
+    const duplicate = duplicateImage ?? failedScanForKind ?? previewDocumentForKind;
 
     lease.assertActive();
     const stored = await this.documentStorage.put(normalized.buffer);

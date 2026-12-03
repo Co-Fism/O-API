@@ -1,0 +1,205 @@
+# Shared Event & Audit Infrastructure
+
+Status: **Foundation in progress — not production-ready as a complete subsystem**
+
+## 1. Purpose and ownership
+
+This is a transport-neutral shared capability under `src/Shared/EventAudit`. It owns event contracts, schema evolution, delivery coordination, consumer idempotency, operation attempts, audit evidence and operational visibility.
+
+It does **not** own business decisions or domain state. Seller Application is the first migration consumer; Product and other modules must adopt the same contracts without importing Seller Application code.
+
+The existing Seller Application embedded outbox and `MongoDomainEventInboxService` are compatibility surfaces during migration. Do not remove, replace or dual-publish them until parity, migration and rollback have been demonstrated.
+
+## 2. Non-negotiable delivery and consistency rules
+
+1. **At-least-once delivery only.** Never promise exactly-once transport. A stable `eventId` identifies one logical event across retries and replay.
+2. **Attempt identity is separate.** Every automatic dispatch, manual replay or recovery gets a new `attemptId`; it never changes `eventId` or the original `operationId`.
+3. **Atomic state plus outbox.** A domain mutation and its outbox append must commit in the same MongoDB transaction, or in the same atomic aggregate-document CAS when the aggregate and outbox share a document. Never publish before durable commit.
+4. **Transactional inbox.** A consumer inserts its unique `(consumerName, eventId)` receipt and applies MongoDB-local effects in one transaction/session. External effects are represented by another outbox and use provider-level idempotency keys.
+5. **Fenced leases.** Every claim uses a fresh unguessable fencing token. Only the current token may acknowledge, retry or release a lease. A stale worker must not overwrite a newer owner's result.
+6. **Bounded retries.** Retry scheduling is durable, capped and observable. Terminal failure is not silently requeued. Manual replay is an explicit, authorized, audited one-shot action.
+7. **Version safety.** Validate the envelope and payload against a registered `eventName + schemaVersion`. Never publish an unsupported explicit version. Legacy records require an explicit compatibility rule, not an implicit fallback.
+8. **Tenant isolation.** If a tenant is present, it is part of every read, unique key, claim, audit query and authorization decision. Never infer tenant identity from untrusted payload fields.
+9. **Data minimization.** Event payloads are allowlisted domain facts, not serialized aggregates, DTOs, documents or request bodies. No credentials, OTPs, contact details, national IDs, storage keys, file contents or raw provider errors.
+10. **Audit evidence is typed.** `PRE_COMMIT_INTENT` is not proof of commit. `COMMITTED` is written at the durable mutation boundary. `HTTP_OUTCOME` describes the request result. `DELIVERY_ATTEMPT` describes transport/consumer execution.
+11. **No hidden success.** A publish attempt is not `PUBLISHED` until the configured transport confirms acceptance. A consumer receipt is not `PROCESSED` until its transaction commits.
+12. **Retention is fenced.** Do not delete an aggregate/tombstone while required outbox delivery or private cleanup remains pending, failed, unknown or leased.
+
+## 3. Canonical identities
+
+- `eventId`: immutable identity of one logical event.
+- `operationId`: identity of the business operation that caused the event; may produce multiple events.
+- `attemptId`: identity of one execution/delivery/replay attempt.
+- `correlationId`: request/workflow trace identity.
+- `causationId`: event or command that directly caused this event.
+- `tenantId`: trusted tenant boundary when multi-tenancy is enabled.
+- `module`, `eventName`, `schemaVersion`: routing and compatibility contract.
+- `occurredAt`: domain occurrence time, not publish or receive time.
+
+The initial code implements validated envelope, attempt and audit contracts plus a version-aware payload schema registry. Persistence and transport are intentionally not wired yet.
+
+## 4. Target components
+
+### A. Shared Event Kernel
+- Immutable envelope and normalized identifiers.
+- Runtime validation and schema registry.
+- Version compatibility policy and explicit upcasters.
+- Domain event naming and payload allowlist conventions.
+- Request/command context propagation.
+- No dependency on MongoDB, Redis, HTTP or a message broker.
+
+### B. Transactional Outbox and Dispatcher
+- Storage port and MongoDB implementation.
+- Atomic append alongside aggregate mutation.
+- Atomic claim with fencing token and lease expiry.
+- Bounded batch size and worker concurrency.
+- At-least-once publisher adapter.
+- Retry policy with capped exponential backoff and jitter.
+- Terminal FAILED state and poison-event isolation.
+- Graceful shutdown and crash recovery.
+
+### C. Transactional Inbox
+- Unique consumer/event receipt.
+- Atomic receipt plus local MongoDB effects.
+- Identity conflict detection if the same eventId arrives with different immutable metadata.
+- Explicit processing state and recovery rules.
+- No remote network calls inside the transaction callback.
+
+### D. Audit Engine
+- Append-only record port and durable implementation.
+- Typed evidence classification and normalized error codes.
+- Canonical serialization and HMAC/signature versioning.
+- Key rotation and verification against historical key versions.
+- Strict redaction/allowlisting before persistence.
+- Separate authorization for write, read, verify and export.
+- Tamper-evidence verification and integrity alerts.
+
+### E. Background Operations
+- Durable operation and attempt records.
+- Lease ownership and fencing.
+- Retry/recovery/manual replay policy.
+- Actor, reason and approval evidence for operator actions.
+- Bounded attempt history and retention.
+
+### F. Observability and Operations
+- Queue depth, oldest pending age, publish latency and retry rates.
+- Counts for PENDING, PROCESSING, PUBLISHED and FAILED.
+- Stale lease and poison-event alerts.
+- Correlation search without exposing payloads.
+- P50/P95/P99 metrics and bounded-cardinality labels.
+- Readiness/liveness separated from dependency diagnostics.
+
+## 5. Delivery semantics and state machines
+
+Outbox state machine:
+
+`PENDING -> PROCESSING -> PUBLISHED`
+
+`PROCESSING -> PENDING` for a retryable failure after the lease is released by its current owner.
+
+`PROCESSING -> FAILED` when the durable retry policy is exhausted or the event is permanently invalid.
+
+A stale PROCESSING lease can be reclaimed only after its lease deadline; the new owner gets a new fencing token. The old owner must be unable to acknowledge.
+
+Inbox state machine:
+
+`RECEIVED -> PROCESSED` in one database transaction. A duplicate key is acknowledged as duplicate only after verifying immutable event identity. Failed transactions leave no committed receipt or local side effect.
+
+Attempt state machine:
+
+`STARTED -> SUCCEEDED | FAILED | ABANDONED`
+
+An attempt is never mutated into another attempt. Recovery appends a new attempt/outcome record or performs an explicitly modelled terminal transition under a fenced claim.
+
+## 6. Phased roadmap and acceptance gates
+
+### Phase 0 — Inventory and contracts (current)
+- [x] Inspect current shared inbox, request context, Seller Application outbox and audit.
+- [x] Add transport-neutral versioned envelope contract.
+- [x] Separate event, operation and attempt identities.
+- [x] Add runtime payload schema registry.
+- [x] Add typed audit evidence contract.
+- [ ] Add ADRs for transaction boundary, storage port and key management.
+- **Gate:** contract tests and TypeScript build pass; no existing consumer behavior changes.
+
+### Phase 1 — Persistence ports and MongoDB outbox
+- Define storage interfaces independently of Mongoose models.
+- Implement transactional append and aggregate-document CAS adapter.
+- Add indexes with explicit migration/rollout procedure.
+- Implement claim/ack/retry with fencing tokens and lease expiry.
+- Add crash-after-publish-before-ack tests and competing-worker tests against real MongoDB.
+- **Gate:** no lost event under tested crash windows; stale workers cannot acknowledge; duplicate publication retains eventId.
+
+### Phase 2 — Dispatcher and retry engine
+- Implement bounded polling, concurrency limits, backoff+jitter and graceful shutdown.
+- Add publisher port and deterministic failure classification.
+- Make FAILED terminal; expose controlled manual replay.
+- Test Redis outage independence, MongoDB outage/reconnection, process restart and poison events.
+- **Gate:** no unbounded memory growth, retry storm or hidden event loss.
+
+### Phase 3 — Inbox consolidation
+- Extract the existing Mongo inbox behind the shared contract without breaking its public token.
+- Enforce unique consumer/event identity and transactional local effects.
+- Add identity-conflict and duplicate-race tests.
+- **Gate:** existing Seller Application consumer behavior remains compatible; duplicate deliveries cannot duplicate local effects.
+
+### Phase 4 — Audit Engine
+- Introduce append-only storage port and durable adapter.
+- Define canonical byte representation before signing.
+- Add HMAC key version, rotation, verification and failure policy.
+- Enforce allowlists, redaction, retention, authorization and export controls.
+- **Gate:** tampering is detected; key rotation preserves historical verification; audit failure policy is explicit for each mutation class.
+
+### Phase 5 — Seller Application migration
+- Adapt Seller Application to shared envelope, operation, attempt, outbox and audit ports.
+- Preserve current event IDs, lifecycle semantics, replay behavior and tombstone guarantees.
+- Use a migration/compatibility adapter; do not dual-publish to two independent outboxes.
+- Compare old/new operational views before removing legacy implementation.
+- **Gate:** full Seller Application lifecycle, concurrency, replay, retention and outage suites pass without weakening assertions.
+
+### Phase 6 — Operational control plane
+- Add authenticated operational queries, alerts, replay approvals and integrity verification.
+- Enforce tenant/actor scoping, pagination caps and payload-free responses.
+- Add metrics and alert thresholds from measured baselines.
+- **Gate:** unauthorized cross-tenant access and unsafe replay tests pass; metrics have bounded cardinality.
+
+### Phase 7 — Product and future module adoption
+- Publish integration guide and event contract conventions.
+- Migrate one module at a time, starting with a low-risk producer/consumer.
+- Require module-owned payload schemas and explicit ownership of side effects.
+- **Gate:** no module imports another module's infrastructure implementation.
+
+### Phase 8 — Production readiness
+- Load, soak, chaos and backup/restore testing.
+- Index and migration rehearsal on production-sized data.
+- Retention/archive and disaster-recovery runbooks.
+- Security review, key custody, alert ownership and on-call procedures.
+- **Gate:** documented SLOs, tested recovery objectives, operational runbooks and rollback plan approved.
+
+## 7. Required test matrix
+
+- Contract: malformed IDs, unknown fields, unsupported versions, invalid payloads, schema duplication and upcasting.
+- Atomicity: mutation rollback also removes outbox append; commit persists both.
+- Concurrency: competing claimants, lease expiry, fencing token replacement and stale acknowledgement.
+- Delivery: publish accepted then process crashes before ack; event is redelivered with same eventId.
+- Inbox: simultaneous duplicates, transaction abort, side-effect rollback and identity conflict.
+- Retry: transient/permanent classification, exponential cap+jitter, terminal FAILED and manual replay.
+- Audit: allowlist/redaction, canonicalization, tamper detection, key rotation, append-only behavior and access isolation.
+- Operations: Mongo outage/recovery, Redis outage independence where applicable, shutdown, restart, poison event and retention race.
+- Security: tenant isolation, actor authorization, replay throttling, no payload leakage, no raw exception leakage.
+- Performance: throughput, bounded memory, queue age, DB index use and P50/P95/P99.
+
+## 8. Production constraints and explicit non-goals
+
+- No exactly-once delivery claim.
+- No external side effect inside a MongoDB transaction.
+- No generic event payload serialization from domain entities.
+- No automatic replay of terminal FAILED events.
+- No destructive retention based only on age.
+- No event payload in operational alert responses.
+- No shared abstraction that leaks Seller Application terminology into the kernel.
+- No production-ready claim until all phase gates and operational readiness checks pass.
+
+## 9. Current implementation boundary
+
+This commit establishes only the initial contract layer and its focused tests. It does not yet provide durable shared outbox storage, a dispatcher, a generalized inbox adapter, a complete Audit Engine, operational endpoints or production readiness. Those are explicit roadmap deliverables, not implied capabilities.

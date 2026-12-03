@@ -318,11 +318,10 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
     }
   }
 
-  async purgeExpiredProcessed(options: { now?: Date; limit?: number; consumerName?: string } = {}): Promise<number> {
-    const now = options.now ?? new Date();
+  async purgeExpiredProcessed(options: { limit?: number; consumerName?: string } = {}): Promise<number> {
     const limit = options.limit ?? 500;
-    if (!Number.isFinite(now.getTime()) || !Number.isSafeInteger(limit) || limit < 1 || limit > 5000) {
-      throw new TypeError('A valid purge time and a limit between 1 and 5000 are required.');
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 5000) {
+      throw new TypeError('A limit between 1 and 5000 is required.');
     }
     if (options.consumerName !== undefined &&
         !/^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$/.test(options.consumerName)) {
@@ -331,7 +330,13 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
     const filter = {
       status: 'PROCESSED',
       retentionMode: 'TTL',
-      expiresAt: { $lte: now },
+      expiresAt: { $lte: new Date() },
+      ...(options.consumerName ? { consumerName: options.consumerName } : {}),
+    };
+    const safeDeleteFilter = {
+      status: 'PROCESSED',
+      retentionMode: 'TTL',
+      $expr: { $lte: ['$expiresAt', '$NOW'] },
       ...(options.consumerName ? { consumerName: options.consumerName } : {}),
     };
     const candidates = await this.receipts.find(filter)
@@ -346,7 +351,7 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
         await session.withTransaction(async () => {
           removed = false;
           const result = await this.receipts.deleteOne({
-            ...filter,
+            ...safeDeleteFilter,
             consumerName: candidate.consumerName,
             eventId: candidate.eventId,
           }, { session });

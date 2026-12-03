@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import type { Connection, ClientSession } from 'mongoose';
 import { AuditRecordSchema, type AuditRecord } from '../Contracts/AuditRecord.js';
-import { HmacSha256AuditSigner, type AuditKeyProvider } from './AuditKeyProvider.js';
+import { AUDIT_KEY_PROVIDER, HmacSha256AuditSigner, type AuditKeyProvider } from './AuditKeyProvider.js';
 import type { AuditPersistencePort, AuditStreamVerification, StoredAuditRecord } from './AuditPersistencePort.js';
 
 const RECORDS = 'shared_audit_records';
@@ -40,7 +40,7 @@ export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
 
   constructor(
     @InjectConnection() private readonly connection: Connection,
-    keys: AuditKeyProvider,
+    @Inject(AUDIT_KEY_PROVIDER) keys: AuditKeyProvider,
   ) {
     this.records = connection.collection(RECORDS);
     this.heads = connection.collection(HEADS);

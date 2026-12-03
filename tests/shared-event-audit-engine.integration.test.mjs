@@ -16,7 +16,7 @@ test('shared audit is transaction-bound, append-only, hash chained, tamper evide
   skip: !mongoUri,
   timeout: 30000,
 }, async () => {
-  const databaseName = new URL(mongoUri).pathname.replace(/^\\//, '');
+  const databaseName = new URL(mongoUri).pathname.slice(1);
   assert.match(databaseName, /(^|_)test($|_)/i, 'refusing to run against a database not clearly named as a test database');
   await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000, maxPoolSize: 20 });
   const db = mongoose.connection.db;

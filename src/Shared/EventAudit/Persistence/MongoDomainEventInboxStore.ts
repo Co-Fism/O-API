@@ -166,6 +166,9 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
   ): Promise<InboxConsumeResult> {
     validateConsumerAndEvent(consumerName, event);
     policy = InboxConsumerPolicySchema.parse(policy);
+    if (policy.requireTenantId && !event.tenantId) {
+      throw new TypeError('INBOX_TENANT_ID_REQUIRED');
+    }
     const identity = eventFingerprint(event);
     if (Buffer.byteLength(identity.canonical, 'utf8') > policy.maxEnvelopeBytes) {
       throw new TypeError('INBOX_ENVELOPE_TOO_LARGE');

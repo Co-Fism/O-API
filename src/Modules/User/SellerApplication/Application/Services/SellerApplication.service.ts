@@ -193,6 +193,7 @@ export class SellerApplicationService {
   }
 
   private async withApplicationMutationLease<T>(applicationId: string, operation: (lease: RedisCapacityLease) => Promise<T>): Promise<T> {
+    if (!isValidObjectId(applicationId)) throw new NotFoundException('Seller application not found.');
     const lease = await this.capacity.acquire('seller-application-mutation:' + applicationId, 1, 120_000);
     if (!lease) throw new ConflictException('Another application operation is in progress. Please retry shortly.');
     try {
@@ -721,6 +722,7 @@ export class SellerApplicationService {
 
   async returnApplicantDocumentToPreview(userId: string, applicationId: string, documentId: string) {
     await this.getApplicant(userId);
+    await this.getOwned(applicationId, userId);
     return this.withApplicationMutationLease(applicationId, async lease => {
       const app = await this.getOwned(applicationId, userId);
       if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
@@ -781,6 +783,7 @@ export class SellerApplicationService {
 
   async deleteApplicantDocument(userId: string, applicationId: string, documentId: string) {
     await this.getApplicant(userId);
+    await this.getOwned(applicationId, userId);
     return this.withApplicationMutationLease(applicationId, async lease => {
       const app = await this.getOwned(applicationId, userId);
       if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
@@ -816,6 +819,8 @@ export class SellerApplicationService {
   }
 
   async requestContactOtp(userId: string, applicationId: string, requestedChannel?: 'EMAIL' | 'SMS') {
+    await this.getApplicant(userId);
+    await this.getOwned(applicationId, userId);
     return this.withApplicationMutationLease(applicationId, async lease => {
       const user = await this.getApplicant(userId);
       const app = await this.getOwned(applicationId, userId);
@@ -1004,6 +1009,8 @@ export class SellerApplicationService {
   }
 
   async submit(userId: string, applicationId: string, requestId: string, code: string) {
+    await this.getApplicant(userId);
+    await this.getOwned(applicationId, userId);
     return this.withApplicationMutationLease(applicationId, async lease => {
       lease.assertActive();
       return this.performSubmit(userId, applicationId, requestId, code, lease);
@@ -1086,9 +1093,7 @@ export class SellerApplicationService {
 
   async cancelMyApplication(userId: string, applicationId: string) {
     await this.getApplicant(userId);
-    if (!isValidObjectId(applicationId)) {
-      throw new NotFoundException('Seller application not found.');
-    }
+    await this.getOwned(applicationId, userId);
 
     // Layer a user-scoped Redis limit over the route-level IP throttle. This
     // remains effective when a client rotates IP addresses.
@@ -1294,6 +1299,7 @@ export class SellerApplicationService {
 
   async updateDraft(userId: string, applicationId: string, dto: SaveSellerApplicationDto) {
     await this.getApplicant(userId);
+    await this.getOwned(applicationId, userId);
     return this.withApplicationMutationLease(applicationId, async lease => {
       const app = await this.getOwned(applicationId, userId);
       if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');

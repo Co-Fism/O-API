@@ -90,3 +90,20 @@ export type {
   InboxEventEnvelope,
   InboxConsumeResult,
 } from './Persistence/InboxPersistencePort.js';
+
+export {
+  HmacSha256AuditSigner,
+  StaticAuditKeyring,
+  type AuditKeyProvider,
+  type AuditSignature,
+} from './Persistence/AuditKeyProvider.js';
+
+export {
+  MongoAppendOnlyAuditStore,
+} from './Persistence/MongoAppendOnlyAuditStore.js';
+
+export type {
+  AuditPersistencePort,
+  StoredAuditRecord,
+  AuditStreamVerification,
+} from './Persistence/AuditPersistencePort.js';

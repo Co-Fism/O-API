@@ -102,7 +102,17 @@ test('Redis Streams consumer commits Inbox effects before ACK, deduplicates, rec
     },
   };
 
-  const consumer = new RedisStreamDomainEventConsumer(redis, inbox, registry, handler, {
+  let failNextAck = false;
+  const consumerRedis = {
+    async call(...args) {
+      if (failNextAck && args[0] === 'XACK') {
+        failNextAck = false;
+        throw new Error('CONSUMER_TEST_ACK_INTERRUPTED');
+      }
+      return redis.call(...args);
+    },
+  };
+  const consumer = new RedisStreamDomainEventConsumer(consumerRedis, inbox, registry, handler, {
     consumerName,
     policy: inboxPolicy(consumerName),
     supportedEventNames: ['Consumer.Test'],
@@ -152,6 +162,23 @@ test('Redis Streams consumer commits Inbox effects before ACK, deduplicates, rec
     assert.equal(recoveredPoll.processed, 1);
     assert.equal(await effects.countDocuments({ _id: failOnceKey }), 1);
     assert.equal(await receipts.countDocuments({ consumerName, eventId: retry.eventId, status: 'PROCESSED' }), 1);
+
+    const ackRecoveryKey = 'effect:ack-recovery:' + suffix;
+    const ackRecovery = makeEvent('Consumer.Test', ackRecoveryKey);
+    await redis.xadd(streamKey, '*', 'eventId', ackRecovery.eventId, 'envelope', JSON.stringify(ackRecovery));
+    failNextAck = true;
+    const committedBeforeAckFailure = await consumer.pollOnce();
+    assert.equal(committedBeforeAckFailure.retrying, 1);
+    assert.equal(await effects.countDocuments({ _id: ackRecoveryKey }), 1);
+    assert.equal(await receipts.countDocuments({ consumerName, eventId: ackRecovery.eventId, status: 'PROCESSED' }), 1,
+      'MongoDB effects and receipt must remain committed when Redis ACK fails');
+
+    await wait(1100);
+    const duplicateAfterAckRecovery = await consumer.pollOnce();
+    assert.equal(duplicateAfterAckRecovery.claimed, 1);
+    assert.equal(duplicateAfterAckRecovery.duplicates, 1);
+    assert.equal(await effects.countDocuments({ _id: ackRecoveryKey }), 1,
+      'recovery after ACK failure must not repeat committed business effects');
 
     const exhausted = makeEvent('Consumer.Test', alwaysFailKey);
     await redis.xadd(streamKey, '*', 'eventId', exhausted.eventId, 'envelope', JSON.stringify(exhausted));

@@ -21,7 +21,7 @@ test('lifecycle audit persists a bounded immutable event with a verifiable HMAC 
   await audit.record({
     operation: 'seller_application.lifecycle.document_uploaded',
     applicationId: '64b000000000000000000001',
-    documentId: '11111111-1111-4111-8111-111111111111',
+    documentId: 'abcdefab-cdef-4abc-8def-abcdefabcdef',
     actorId: 'user-1',
     actorRole: 'CUSTOMER',
     method: 'INTERNAL',
@@ -216,7 +216,7 @@ test('persisted business audit details redact sensitive fields recursively befor
     save: async () => { application.persistedAudit = structuredClone(application.audit); },
   };
   await service.audit(application, 'DOCUMENT_UPLOADED', 'user-1', {
-    documentId: '11111111-1111-4111-8111-111111111111',
+    documentId: 'abcdefab-cdef-4abc-8def-abcdefabcdef',
     contentHash: 'sha256-sensitive-content-hash',
     storageKey: 'private/storage/key',
     originalName: 'passport.pdf',
@@ -227,7 +227,7 @@ test('persisted business audit details redact sensitive fields recursively befor
   await application.save();
 
   const details = application.persistedAudit[0].details;
-  assert.equal(details.documentId, '11111111-1111-4111-8111-111111111111');
+  assert.equal(details.documentId, 'abcdefab-cdef-4abc-8def-abcdefabcdef');
   assert.equal(details.status, 'DRAFT');
   assert.equal(details.nested.safeCount, 7);
   assert.equal(details.safeReason, 'A routine review reason');

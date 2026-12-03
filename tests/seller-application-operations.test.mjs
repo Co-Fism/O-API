@@ -453,3 +453,37 @@ test('domain event dispatcher accepts lifecycle events and acknowledges only aft
   assert.equal(emittedName, 'SellerApplicationLifecycleEvent');
   assert.equal(event.status, 'PUBLISHED');
 });
+
+
+test('non-draft retention expiry stores the lifecycle event atomically with EXPIRED status', async () => {
+  const service = serviceWithoutDependencies();
+  const oldDate = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000);
+  const application = {
+    _id: '64b000000000000000000041',
+    id: '64b000000000000000000041',
+    status: 'PENDING_REVIEW',
+    lastActivityAt: oldDate,
+    updatedAt: oldDate,
+    createdAt: oldDate,
+    retentionCleanupQueued: false,
+    documentRefs: [],
+    notificationOutbox: [],
+    decisionReason: null,
+  };
+  let mutation;
+  service.model = {
+    find: () => ({ limit: async () => [application] }),
+    updateOne: async (_filter, update) => { mutation = update; return { matchedCount: 1 }; },
+  };
+  service.audit = async () => undefined;
+
+  await service.expireInactiveSellerApplications();
+
+  assert.equal(mutation.$set.status, 'EXPIRED');
+  const event = mutation.$push.domainEventOutbox;
+  assert.equal(event.eventName, 'SellerApplicationLifecycleEvent');
+  assert.equal(event.payload.action, 'APPLICATION_RETENTION_EXPIRED');
+  assert.equal(event.payload.previousStatus, 'PENDING_REVIEW');
+  assert.equal(event.payload.status, 'EXPIRED');
+  assert.equal(event.status, 'PENDING');
+});

@@ -119,6 +119,18 @@ function validateConsumerAndEvent(consumerName: string, event: InboxEventEnvelop
   if (!Number.isSafeInteger(event.schemaVersion) || event.schemaVersion < 1 || event.schemaVersion > 2_147_483_647) {
     throw new TypeError('schemaVersion must be a positive supported integer.');
   }
+  if (event.operationId !== undefined &&
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(event.operationId)) {
+    throw new TypeError('operationId must be a UUID.');
+  }
+  if (event.occurredAt !== undefined &&
+      (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(event.occurredAt) ||
+       !Number.isFinite(Date.parse(event.occurredAt)))) {
+    throw new TypeError('occurredAt must be a valid ISO-8601 timestamp with timezone.');
+  }
+  if (event.module !== undefined && !/^[A-Za-z][A-Za-z0-9_-]{1,79}$/.test(event.module)) {
+    throw new TypeError('module is invalid.');
+  }
   for (const [name, value, max] of [
     ['correlationId', event.correlationId, 128],
     ['operationId', event.operationId, 128],
@@ -136,7 +148,7 @@ function validateConsumerAndEvent(consumerName: string, event: InboxEventEnvelop
 
 function eventFingerprint(event: InboxEventEnvelope, maxBytes: number): { fingerprint: string; canonical: string } {
   const payload = event.payload === undefined ? null : event.payload;
-  if (payload !== null && (typeof payload !== 'object' || Array.isArray(payload))) {
+  if (event.payload !== undefined && (payload === null || typeof payload !== 'object' || Array.isArray(payload))) {
     throw new TypeError('Inbox event payload must be a JSON object.');
   }
   const immutableIdentity = {

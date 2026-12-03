@@ -1,0 +1,128 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { Injectable } from '@nestjs/common';
+import { InjectConnection } from '@nestjs/mongoose';
+import type { Connection, ClientSession } from 'mongoose';
+import { AuditRecordSchema, type AuditRecord } from '../Contracts/AuditRecord.js';
+import { HmacSha256AuditSigner, type AuditKeyProvider } from './AuditKeyProvider.js';
+import type { AuditPersistencePort, AuditStreamVerification, StoredAuditRecord } from './AuditPersistencePort.js';
+
+const RECORDS = 'shared_audit_records';
+const HEADS = 'shared_audit_stream_heads';
+const ZERO_HASH = '0'.repeat(64);
+
+function canonical(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+  const object = value as Record<string, unknown>;
+  return '{' + Object.keys(object).sort().map(key => JSON.stringify(key) + ':' + canonical(object[key])).join(',') + '}';
+}
+
+function signedBytes(input: {
+  streamId: string; sequence: number; previousHash: string; recordHash: string; keyId: string;
+}): Buffer {
+  return Buffer.from(canonical(input), 'utf8');
+}
+
+function hashRecord(record: AuditRecord): string {
+  return createHash('sha256').update(canonical(record), 'utf8').digest('hex');
+}
+
+@Injectable()
+export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
+  private readonly records: ReturnType<Connection['collection']>;
+  private readonly heads: ReturnType<Connection['collection']>;
+  private readonly signer: HmacSha256AuditSigner;
+
+  constructor(
+    @InjectConnection() private readonly connection: Connection,
+    keys: AuditKeyProvider,
+  ) {
+    this.records = connection.collection(RECORDS);
+    this.heads = connection.collection(HEADS);
+    this.signer = new HmacSha256AuditSigner(keys);
+  }
+
+  async ensureIndexes(): Promise<void> {
+    await this.records.createIndex({ auditId: 1 }, { unique: true, name: 'uniq_shared_audit_id' });
+    await this.records.createIndex({ streamId: 1, sequence: 1 }, { unique: true, name: 'uniq_shared_audit_stream_sequence' });
+    await this.records.createIndex({ 'record.operationId': 1, 'record.occurredAt': -1 }, { name: 'shared_audit_operation_history' });
+    await this.records.createIndex({ 'record.tenantId': 1, streamId: 1, sequence: -1 }, { name: 'shared_audit_tenant_stream_history' });
+    await this.heads.createIndex({ streamId: 1 }, { unique: true, name: 'uniq_shared_audit_stream_head' });
+  }
+
+  async append(input: AuditRecord, streamId: string, session: ClientSession): Promise<StoredAuditRecord> {
+    if (!session || !session.inTransaction()) throw new Error('SHARED_AUDIT_APPEND_REQUIRES_ACTIVE_TRANSACTION');
+    if (!/^[A-Za-z0-9][A-Za-z0-9:._/-]{0,190}$/.test(streamId)) throw new TypeError('AUDIT_STREAM_ID_INVALID');
+    const record = AuditRecordSchema.parse(input) as AuditRecord;
+    const recordHash = hashRecord(record);
+    const auditId = record.auditId;
+    const appendedAt = new Date();
+    const key = this.signer.sign(Buffer.alloc(0)); // validates active key before touching transactional state
+    const head = await this.heads.findOneAndUpdate(
+      { streamId },
+      [{ $set: {
+        sequence: { $add: [{ $ifNull: ['$sequence', 0] }, 1] },
+        previousHash: { $ifNull: ['$recordHash', ZERO_HASH] },
+        updatedAt: '$$NOW',
+      } }],
+      { upsert: true, returnDocument: 'after', session },
+    ) as unknown as { sequence: number; previousHash: string } | null;
+    if (!head || !Number.isSafeInteger(head.sequence) || head.sequence < 1 || !/^[a-f0-9]{64}$/.test(head.previousHash)) {
+      throw new Error('SHARED_AUDIT_STREAM_HEAD_INVALID');
+    }
+    const signatureInput = {
+      streamId, sequence: head.sequence, previousHash: head.previousHash, recordHash, keyId: key.keyId,
+    };
+    const signature = this.signer.sign(signedBytes(signatureInput));
+    const stored: StoredAuditRecord = {
+      auditId, streamId, sequence: head.sequence, record,
+      previousHash: head.previousHash, recordHash,
+      keyId: signature.keyId, signature: signature.signature, appendedAt,
+    };
+    await this.records.insertOne(stored as never, { session });
+    const headUpdate = await this.heads.updateOne(
+      { streamId, sequence: head.sequence, previousHash: head.previousHash },
+      { $set: { recordHash, keyId: signature.keyId, signature } },
+      { session },
+    );
+    if (headUpdate.matchedCount !== 1) throw new Error('SHARED_AUDIT_STREAM_HEAD_CAS_FAILED');
+    return stored;
+  }
+
+  async verifyStream(streamId: string, options: { afterSequence?: number; limit?: number } = {}): Promise<AuditStreamVerification> {
+    const afterSequence = options.afterSequence ?? 0;
+    const limit = options.limit ?? 1000;
+    if (!/^[A-Za-z0-9][A-Za-z0-9:._/-]{0,190}$/.test(streamId) ||
+        !Number.isSafeInteger(afterSequence) || afterSequence < 0 ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 10_000) {
+      throw new TypeError('AUDIT_VERIFICATION_RANGE_INVALID');
+    }
+    const docs = await this.records.find({ streamId, sequence: { $gt: afterSequence } })
+      .sort({ sequence: 1 }).limit(limit).toArray() as unknown as StoredAuditRecord[];
+    let expectedSequence = afterSequence + 1;
+    let previousHash = afterSequence === 0 ? ZERO_HASH : null;
+    if (afterSequence > 0) {
+      const prior = await this.records.findOne({ streamId, sequence: afterSequence }) as unknown as StoredAuditRecord | null;
+      if (!prior) return { streamId, checked: 0, valid: false, firstInvalidSequence: afterSequence, reason: 'SEQUENCE_GAP' };
+      previousHash = prior.recordHash;
+    }
+    for (const item of docs) {
+      if (item.sequence !== expectedSequence) return { streamId, checked: expectedSequence - afterSequence - 1, valid: false, firstInvalidSequence: expectedSequence, reason: 'SEQUENCE_GAP' };
+      if (item.previousHash !== previousHash) return { streamId, checked: item.sequence - afterSequence - 1, valid: false, firstInvalidSequence: item.sequence, reason: 'PREVIOUS_HASH_MISMATCH' };
+      const parsed = AuditRecordSchema.safeParse(item.record);
+      if (!parsed.success || hashRecord(parsed.data as AuditRecord) !== item.recordHash) {
+        return { streamId, checked: item.sequence - afterSequence - 1, valid: false, firstInvalidSequence: item.sequence, reason: 'RECORD_HASH_MISMATCH' };
+      }
+      const bytes = signedBytes({
+        streamId, sequence: item.sequence, previousHash: item.previousHash,
+        recordHash: item.recordHash, keyId: item.keyId,
+      });
+      if (!this.signer.verify(item.keyId, bytes, item.signature)) {
+        return { streamId, checked: item.sequence - afterSequence - 1, valid: false, firstInvalidSequence: item.sequence, reason: 'SIGNATURE_INVALID' };
+      }
+      previousHash = item.recordHash;
+      expectedSequence++;
+    }
+    return { streamId, checked: docs.length, valid: true, firstInvalidSequence: null, reason: 'OK' };
+  }
+}

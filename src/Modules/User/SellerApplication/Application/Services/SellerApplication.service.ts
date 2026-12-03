@@ -740,7 +740,8 @@ export class SellerApplicationService {
 
       const now = new Date();
       const previousApplicationStatus = app.status;
-      const reviewerAssignmentCleared = [SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(previousApplicationStatus);
+      const reviewerAssignmentCleared = Boolean(app.reviewOwnerId);
+      const applicationReopened = [SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(previousApplicationStatus);
       const previousReview = {
         reviewStatus: document.reviewStatus,
         reviewedBy: document.reviewedBy ?? null,
@@ -763,6 +764,7 @@ export class SellerApplicationService {
         previousReviewerId: previousReview.reviewedBy,
         previousReviewedAt: previousReview.reviewedAt,
         applicationStatusChanged: app.status !== previousApplicationStatus,
+        reviewerAssignmentCleared,
       });
       lease.assertActive();
       await app.save();
@@ -772,6 +774,7 @@ export class SellerApplicationService {
         documentStatus: SellerDocumentReviewStatus.PREVIEW,
         applicationStatus: app.status,
         reviewerAssignmentCleared,
+        applicationReopened,
       };
     });
   }
@@ -785,6 +788,7 @@ export class SellerApplicationService {
         throw new ConflictException('Documents cannot be changed in the current application state.');
       }
       const previousApplicationStatus = app.status;
+      const previousReviewerId = app.reviewOwnerId ?? null;
       if ([SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) {
         app.status = SellerApplicationStatus.CHANGES_REQUESTED;
         app.reviewOwnerId = null;
@@ -798,10 +802,16 @@ export class SellerApplicationService {
       if (document.storageKey) {
         app.documentCleanupOutbox.push({ cleanupId: randomUUID(), storageKey: document.storageKey, status: 'PENDING', attempts: 0, nextAttemptAt: new Date(), createdAt: new Date() });
       }
-      await this.audit(app, 'DOCUMENT_REMOVED', userId, { documentId, previousApplicationStatus, applicationStatusChanged: previousApplicationStatus !== app.status });
+      await this.audit(app, 'DOCUMENT_REMOVED', userId, { documentId, previousApplicationStatus, previousReviewerId, applicationStatusChanged: previousApplicationStatus !== app.status });
       lease.assertActive();
       await app.save();
-      return { deleted: true, documentId, cleanupPending: Boolean(document.storageKey) };
+      return {
+        deleted: true,
+        documentId,
+        cleanupPending: Boolean(document.storageKey),
+        applicationStatus: app.status,
+        reviewerAssignmentCleared: Boolean(previousReviewerId),
+      };
     });
   }
 

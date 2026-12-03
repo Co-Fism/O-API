@@ -14,7 +14,7 @@ function safeGroups(value: unknown): unknown[] {
             .replace(/\b[0-9a-f]{24}\b/gi, ':id')
             .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, ':ip')
             .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, ':email')
-            .replace(/\\/(?:\d{2,}|[A-Za-z0-9_-]{32,})(?=\\/|$)/g, '/:id');
+            .replace(/\/(?:\d{2,}|[A-Za-z0-9_-]{32,})(?=\/|$)/g, '/:id');
         const safeKey = /^[a-zA-Z0-9_.:/-]{1,100}$/.test(normalizedKey) ? normalizedKey : 'redacted';
         return {
             key: safeKey,

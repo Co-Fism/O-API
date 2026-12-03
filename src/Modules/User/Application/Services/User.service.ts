@@ -305,6 +305,7 @@ class UserService {
         const payload = {
             sub: userIdValue,
             role: user.getRole().getValue(),
+            adminLevel: user.getAdminLevel(),
             jti: randomUUID(),
             ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
         };
@@ -341,6 +342,30 @@ class UserService {
     }
 
     // admin
+    async validateSellerActivationCredentials(targetUserId: string, username: string, password: string): Promise<void> {
+        const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
+        if (!targetUser) throw new UserNotFoundException(targetUserId);
+        if (![UserRole.USER, UserRole.CUSTOMER].includes(targetUser.getRole().getValue())) {
+            throw new BadRequestException('Only USER or CUSTOMER accounts can complete seller activation.');
+        }
+        const hasUsername = targetUser.getUsername() !== null;
+        const hasPassword = targetUser.getPassword() !== null;
+        if (hasUsername !== hasPassword) {
+            throw new BadRequestException('Target account has incomplete credentials and must be reviewed.');
+        }
+        if (hasUsername && hasPassword) {
+            throw new BadRequestException('Target account already has credentials.');
+        }
+        const usernameValue = Username.create(username);
+        if (!usernameValue) throw new BadRequestException('Username is required.');
+        if (await this.userRepository.existsByUsername(usernameValue)) {
+            throw InvalidUsernameException.ex(UsernameErrorReason.EXISTS, username);
+        }
+        // Run the same domain password validation before consuming the OTP.
+        const { Password } = await import('../../Domain/ValueObjects/Password.vo.js');
+        await Password.create(password);
+    }
+
     async promoteUser(adminId: string, targetUserId: string, dto: PromoteUserDto): Promise<UserResponseDto> {
         const admin = await this.userRepository.findById(UserId.createFromPlain(adminId));
         const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
@@ -486,6 +511,11 @@ class UserService {
             targetUser.changeAdminLevel(dto.adminLevel, admin);
         }
 
+        // Admin-level claims are embedded in access tokens. Revoke first so a Redis
+        // outage cannot persist a privilege reduction while leaving old elevated tokens valid.
+        if (dto.adminLevel !== undefined) {
+            await this.tokenRevocation.revokeAllUserTokens(targetUserId);
+        }
         await this.userRepository.save(targetUser);
         this.publishEvents(targetUser);
 
@@ -578,6 +608,7 @@ class UserService {
         const accessToken = await this.jwtService.signAsync({
             sub: userIdValue,
             role: user.getRole().getValue(),
+            adminLevel: user.getAdminLevel(),
             jti: randomUUID(),
             ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
         });

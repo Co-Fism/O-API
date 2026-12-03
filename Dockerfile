@@ -18,7 +18,7 @@ COPY . .
 RUN pnpm run build
 
 
-# Production stage
+# Runtime stage
 FROM node:22-slim AS production
 
 WORKDIR /app
@@ -32,7 +32,9 @@ RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
     pnpm install --prod --frozen-lockfile --config.strict-peer-dependencies=false --config.dangerously-allow-all-builds=true
 
 COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/scripts/seed-development-users.mjs ./scripts/seed-development-users.mjs
 
 EXPOSE 3000
 
-CMD ["node", "dist/main.js"]
+# Seed is a no-op outside NODE_ENV=development. In development it runs before NestJS.
+CMD ["sh", "-c", "node scripts/seed-development-users.mjs && node dist/main.js"]

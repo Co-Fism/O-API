@@ -1,0 +1,2961 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  HttpException,
+  HttpStatus,
+  NotFoundException,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { isValidObjectId, Model } from 'mongoose';
+import { Redis } from 'ioredis';
+import { createHash, createHmac, randomInt, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import sharp from 'sharp';
+import { JwtService } from '@nestjs/jwt';
+import { Cron } from '@nestjs/schedule';
+import { UserService } from '../../../Application/Services/User.service.js';
+import { IUserRepository } from '../../../Domain/Repositories/User.repository.interface.js';
+import { UserId } from '../../../Domain/ValueObjects/UserId.vo.js';
+import { UserRole } from '../../../Domain/Enums/Role.enum.js';
+import { AdminLevel } from '../../../Domain/Enums/AdminLevel.enum.js';
+import { UserStatus } from '../../../Domain/Enums/Status.enum.js';
+import { NotificationService } from '../../../../Notification/Application/Services/Notification.service.js';
+import { SellerApplicationSchema, SellerApplicationDocument, SellerApplicationNotificationOutboxItem, SellerApplicationDocumentCleanupItem } from '../../Infrastructure/Schemas/SellerApplication.schema.js';
+import { SellerApplicationStatus } from '../../Domain/Enums/SellerApplicationStatus.enum.js';
+import { SellerApplication, } from '../../Domain/Entities/SellerApplication.entity.js';
+import { SellerApplicationActorType } from '../../Domain/Enums/SellerApplicationActorType.enum.js';
+import {
+  SaveSellerApplicationDto,
+  SellerApplicationDecisionDto,
+  CompleteSellerActivationDto,
+} from '../Dtos/SellerApplication.dto.js';
+import { PrivateSellerDocumentStorage } from '../../Infrastructure/Storage/PrivateSellerDocumentStorage.service.js';
+import { UserSchema, UserDocument } from '../../../Infrastructure/Schemas/User.schema.js';
+import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus, requiredSellerDocuments, validateSellerApplicationProfile, validateSellerApplicationDraft, documentKindsForBusinessType, requiredDocumentKindsForBusinessType, type SellerApplicationProfile } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
+import { SELLER_DOCUMENT_MALWARE_SCANNER } from '../Ports/SellerDocumentMalwareScanner.port.js';
+import type { SellerDocumentMalwareScannerPort } from '../Ports/SellerDocumentMalwareScanner.port.js';
+import { SellerDocumentAccessAuditSchema, SellerDocumentAccessOperation, SellerDocumentAccessOutcome } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
+import { RedisCapacityLimiter, type RedisCapacityLease } from '../../../../../Shared/Redis/RedisCapacityLimiter.service.js';
+import type { SellerDocumentAccessAuditDocument } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
+import { SellerApplicationLifecycleAuditService } from '../../Infrastructure/Audit/SellerApplicationLifecycleAudit.service.js';
+
+// Keep libvips from creating a large per-process worker pool under upload load.
+sharp.concurrency(1);
+
+const TERMINAL = [
+  SellerApplicationStatus.REJECTED,
+  SellerApplicationStatus.COMPLETED,
+  SellerApplicationStatus.DECLINED,
+  SellerApplicationStatus.EXPIRED,
+  SellerApplicationStatus.CANCELLED_BY_APPLICANT,
+];
+const OTP_TTL = 300;
+function sanitizeDecisionReason(value: string): string {
+  return value
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted-email]')
+    .replace(/\b\d{10}\b/g, '[redacted-id]')
+    .replace(/\+?\d[\d\s().-]{7,}\d/g, '[redacted-number]')
+    .slice(0, 1000);
+}
+
+function otpHash(applicationId: string, userId: string, target: string, code: string): string {
+  const secret = process.env.OTP_HASH_SECRET ?? process.env.JWT_SECRET;
+  if (
+    !secret
+  ) {
+    throw new Error('OTP_HASH_SECRET or JWT_SECRET must be configured.');
+  }
+  return createHmac('sha256', secret).update(['seller_activation', applicationId, userId, target, code].join(':')).digest('hex');
+}
+
+@Injectable()
+export class SellerApplicationService {
+  constructor(
+    @InjectModel(SellerApplicationSchema.name) private readonly model: Model<SellerApplicationDocument>,
+    @InjectModel(UserSchema.name) private readonly userModel: Model<UserDocument>,
+    @InjectModel(SellerDocumentAccessAuditSchema.name) private readonly accessAuditModel: Model<SellerDocumentAccessAuditDocument>,
+    @Inject('IUserRepository') private readonly users: IUserRepository,
+    @Inject('REDIS_CLIENT') private readonly redis: Redis,
+    private readonly capacity: RedisCapacityLimiter,
+    private readonly userService: UserService,
+    private readonly jwt: JwtService,
+    private readonly notifications: NotificationService,
+    private readonly documentStorage: PrivateSellerDocumentStorage,
+    @Inject(SELLER_DOCUMENT_MALWARE_SCANNER) private readonly malwareScanner: SellerDocumentMalwareScannerPort,
+    private readonly lifecycleAudit: SellerApplicationLifecycleAuditService,
+  ) {}
+
+  private async getApplicant(userId: string) {
+    const user = await this.users.findById(UserId.createFromPlain(userId));
+    if (
+      !user
+    ) {
+      throw new NotFoundException('User not found.');
+    }
+    if (
+      ![UserRole.USER, UserRole.CUSTOMER].includes(user.getRole().getValue())
+    ) {
+      throw new ForbiddenException('Only USER or CUSTOMER accounts can apply for seller status.');
+    }
+    return user;
+  }
+
+  private async getOwned(applicationId: string, userId: string) {
+    // Reject malformed identifiers before Mongoose casts them. Besides returning
+    // a stable 404, this prevents attacker-controlled cast failures reaching logs.
+    if (!isValidObjectId(applicationId)) {
+      throw new NotFoundException('Seller application not found.');
+    }
+    const app = await this.model.findOne({ _id: applicationId, applicantUserId: userId });
+    if (
+      !app
+    ) {
+      throw new NotFoundException('Seller application not found.');
+    }
+    return app;
+  }
+
+
+  private toDomain(app: SellerApplicationDocument): SellerApplication {
+    const decision = app.decisionActorId ? {
+      actorId: app.decisionActorId,
+      actorType: app.decisionActorType ?? SellerApplicationActorType.ADMIN,
+      reason: app.decisionReason ?? null,
+      decidedAt: app.decidedAt ?? new Date(),
+    } : null;
+    return SellerApplication.restore({
+      id: app.id,
+      applicantUserId: app.applicantUserId,
+      status: app.status,
+      profile: (app.profile ?? {}) as Record<string, unknown>,
+      documentRefs: (app.documentRefs ?? []).filter(item => typeof item.storageKey === 'string' && item.storageKey.length > 0).map(item => ({
+        id: item.id, storageKey: item.storageKey as string, originalName: item.originalName,
+        mimeType: item.mimeType, size: item.size, uploadedAt: item.uploadedAt,
+      })),
+      verifiedChannel: app.verifiedChannel === 'EMAIL' || app.verifiedChannel === 'SMS' ? app.verifiedChannel : null,
+      verifiedContact: app.verifiedContact ?? null,
+      reviewOwnerId: app.reviewOwnerId ?? null,
+      decision,
+      activationExpiresAt: app.activationExpiresAt ?? null,
+      activationApprovedBy: app.activationApprovedBy ?? null,
+      activatedAt: app.activatedAt ?? null,
+      submittedAt: app.submittedAt ?? null,
+      revision: app.revision ?? 1,
+      createdAt: app.createdAt ?? new Date(),
+      updatedAt: app.updatedAt ?? new Date(),
+    });
+  }
+
+  private sanitizeAuditDetails(value: unknown): unknown {
+    if (value instanceof Date) return value;
+    if (typeof value === 'string') return sanitizeDecisionReason(value);
+    if (Array.isArray(value)) return value.map(item => this.sanitizeAuditDetails(item));
+    if (!value || typeof value !== 'object') return value;
+    const result: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (/password|secret|token|otp|storagekey|content.?hash|file.?name|original.?name|national.?id|phone|email/i.test(key)) continue;
+      result[key] = this.sanitizeAuditDetails(entry);
+    }
+    return result;
+  }
+
+  private async audit(app: SellerApplicationDocument, action: string, actorId: string, details: Record<string, unknown> = {}): Promise<void> {
+    const at = new Date();
+    app.audit.push({ action, actorId, details: { ...details, status: app.status }, at });
+    const documentId = typeof details.documentId === 'string' && /^[0-9a-f-]{36}$/i.test(details.documentId)
+      ? details.documentId
+      : null;
+
+    // Lifecycle evidence is a commit prerequisite. If the dedicated audit sink
+    // is unavailable, do not persist the business mutation without its evidence.
+    await this.lifecycleAudit.record({
+      operation: 'seller_application.lifecycle.' + action.toLowerCase().replace(/[^a-z0-9_.-]/g, '_'),
+      applicationId: app.id,
+      documentId,
+      actorId,
+      method: 'INTERNAL',
+      route: 'lifecycle/' + action.toLowerCase(),
+      outcome: 'ATTEMPTED',
+      statusCode: 102,
+      durationMs: 0,
+      correlationId: randomUUID(),
+    });
+
+    // OTP dispatches, reads, failed proofs and background reconciliation are
+    // deliberately excluded: they must not let an abandoned application live forever.
+    const meaningfulActions = new Set([
+      'DRAFT_CREATED', 'DRAFT_SAVED', 'DRAFT_UPDATED',
+      'DOCUMENT_SCAN_FAILED', 'DOCUMENT_REPLACED', 'DOCUMENT_UPLOADED',
+      'DOCUMENT_REVIEWED', 'DOCUMENT_REMOVED', 'SUBMITTED',
+      'REVIEW_ASSIGNED', 'REVIEW_REASSIGNED', 'CHANGES_REQUESTED',
+      'APPROVED_ACTIVATION_PENDING', 'REJECTED', 'CANCELLED_BY_APPLICANT',
+      'ACTIVATION_STARTED', 'ACTIVATION_COMPLETED', 'ACTIVATION_DECLINED',
+    ]);
+    if (actorId !== 'system' && meaningfulActions.has(action)) app.lastActivityAt = at;
+  }
+
+  async saveDraft(userId: string, dto: SaveSellerApplicationDto) {
+    await this.getApplicant(userId);
+
+    // Ensure the unique index even when production disables Mongoose autoIndex.
+    // The deployment migration checks for duplicates before this index is created.
+    await this.model.init();
+    await this.model.collection.createIndex(
+      { applicantUserId: 1 },
+      { unique: true, name: 'uniq_seller_application_per_applicant', partialFilterExpression: { isCurrent: true } },
+    );
+
+    let app = await this.model.findOne({ applicantUserId: userId, isCurrent: true }).sort({ createdAt: -1 });
+
+    if (app) {
+      if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
+      const editableStatuses = [
+        SellerApplicationStatus.DRAFT,
+        SellerApplicationStatus.CONTACT_VERIFICATION_PENDING,
+        SellerApplicationStatus.CHANGES_REQUESTED,
+      ];
+
+      if (!editableStatuses.includes(app.status)) {
+        throw new ConflictException(
+          'An application record already exists for this account and cannot be replaced.',
+        );
+      }
+    } else {
+      app = new this.model({
+        applicantUserId: userId,
+        isCurrent: true,
+        lastActivityAt: new Date(),
+        status: SellerApplicationStatus.DRAFT,
+        profile: {},
+        documentRefs: [],
+        audit: [],
+      });
+    }
+
+    if (dto.profile) {
+      const partialProfile = this.validateDraftProfile(dto.profile);
+      const aggregate = this.toDomain(app);
+      aggregate.updateProfile(partialProfile as Record<string, unknown>);
+      app.profile = aggregate.getProfile() as Partial<SellerApplicationProfile>;
+    }
+
+    app.revision += 1;
+    await this.audit(app, app.isNew ? 'DRAFT_CREATED' : 'DRAFT_SAVED', userId, {
+      revision: app.revision,
+    });
+
+    try {
+      await app.save();
+    } catch (error) {
+      // Concurrent first submissions are serialized by the unique MongoDB index.
+      if (
+        error &&
+        typeof error === 'object' &&
+        'code' in error &&
+        Number((error as { code?: unknown }).code) === 11000
+      ) {
+        throw new ConflictException(
+          'An application record already exists for this account.',
+        );
+      }
+
+      // Optimistic concurrency is expected under simultaneous draft saves.
+      // Identical writes are idempotent; conflicting writes return 409 rather
+      // than leaking a Mongoose VersionError as HTTP 500 or overwriting data.
+      if (error instanceof Error && error.name === 'VersionError' && !app.isNew) {
+        const latest = await this.model.findById(app._id);
+        const editableStatuses = [
+          SellerApplicationStatus.DRAFT,
+          SellerApplicationStatus.CONTACT_VERIFICATION_PENDING,
+          SellerApplicationStatus.CHANGES_REQUESTED,
+        ];
+        if (
+          latest &&
+          !latest.retentionCleanupQueued &&
+          editableStatuses.includes(latest.status) &&
+          isDeepStrictEqual(latest.toObject().profile ?? {}, app.toObject().profile ?? {})
+        ) {
+          return this.publicView(latest);
+        }
+        throw new ConflictException('Application was updated by another request. Reload and retry.');
+      }
+      throw error;
+    }
+
+    return this.publicView(app);
+  }
+
+  private validateDraftProfile(profile: unknown): Partial<SellerApplicationProfile> {
+    try {
+      return validateSellerApplicationDraft(profile);
+    } catch (error) {
+      throw new BadRequestException(
+        error instanceof Error ? error.message : 'Invalid seller application profile.',
+      );
+    }
+  }
+
+  private publicView(app: SellerApplicationDocument) {
+    const value = app.toObject();
+    delete (value as any).audit;
+    delete (value as any).notificationOutbox;
+    delete (value as any).documentCleanupOutbox;
+    delete (value as any).sensitiveAccessAudit;
+    if (Array.isArray((value as any).documentRefs)) {
+      (value as any).documentRefs = (value as any).documentRefs.map(
+        ({ storageKey, ...document }: Record<string, unknown>) => document,
+      );
+    }
+    return value;
+  }
+
+  private matchesDocumentSignature(buffer: Buffer, mimeType: string): boolean {
+    if (
+      mimeType === 'application/pdf'
+    ) {
+      return buffer.subarray(0, 5).toString() === '%PDF-';
+    }
+    if (
+      mimeType === 'image/jpeg'
+    ) {
+      return buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+    }
+    if (
+      mimeType === 'image/png'
+    ) {
+      return buffer.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
+    }
+    if (
+      mimeType === 'image/webp'
+    ) {
+      return buffer.length >= 12 && buffer.subarray(0, 4).toString() === 'RIFF' && buffer.subarray(8, 12).toString() === 'WEBP';
+    }
+    return false;
+  }
+
+  private async normalizeUploadedImage(file: Express.Multer.File): Promise<{ buffer: Buffer; mimeType: string; width: number; height: number }> {
+    const configuredCapacity = Number.parseInt(process.env.SELLER_IMAGE_MAX_CONCURRENT ?? '2', 10);
+    if (!Number.isInteger(configuredCapacity) || configuredCapacity < 1 || configuredCapacity > 32) {
+      throw new ServiceUnavailableException('Image processing capacity is misconfigured.');
+    }
+    let image: ReturnType<typeof sharp> | undefined;
+    return this.capacity.run('seller-image-normalize', configuredCapacity, async lease => {
+      try {
+        image = sharp(file.buffer, {
+          failOn: 'warning',
+          limitInputPixels: 20_000_000,
+          sequentialRead: true,
+        });
+        const metadata = await image.metadata();
+        lease.assertActive();
+        if (!metadata.width || !metadata.height || metadata.width < 64 || metadata.height < 64) {
+          throw new BadRequestException('Image dimensions must be at least 64x64 pixels.');
+        }
+        if (metadata.width > 8000 || metadata.height > 8000 || metadata.width * metadata.height > 20_000_000) {
+          throw new BadRequestException('Image dimensions exceed the safe processing limit.');
+        }
+        const result = await image
+          .rotate()
+          .resize({
+            width: 3000,
+            height: 3000,
+            fit: 'inside',
+            withoutEnlargement: true,
+          })
+          .flatten({ background: '#ffffff' })
+          .jpeg({ quality: 90, mozjpeg: true })
+          .toBuffer({ resolveWithObject: true });
+        lease.assertActive();
+        if (!result.data.length || result.info.width < 1 || result.info.height < 1) {
+          throw new BadRequestException('Image could not be normalized.');
+        }
+        return {
+          buffer: result.data,
+          mimeType: 'image/jpeg',
+          width: result.info.width,
+          height: result.info.height,
+        };
+      } catch (error) {
+        lease.assertActive();
+        if (error instanceof BadRequestException || error instanceof ServiceUnavailableException) throw error;
+        throw new BadRequestException('Image is corrupted, unsupported, or cannot be safely processed.');
+      }
+    }, 120_000, () => image?.destroy());
+  }
+
+  async uploadDocument(userId: string, applicationId: string, file: Express.Multer.File, documentKind: SellerDocumentKind) {
+    // Authorization must precede acquiring the shared application mutation lease.
+    await this.getApplicant(userId);
+    await this.getOwned(applicationId, userId);
+    const lease = await this.capacity.acquire('seller-application-mutation:' + applicationId, 1, 120_000);
+    if (!lease) {
+      throw new ConflictException('Another application document operation is in progress.');
+    }
+    try {
+      lease.assertActive();
+      return await this.performUploadDocument(userId, applicationId, file, documentKind, lease);
+    } finally {
+      await lease.release();
+    }
+  }
+
+  private async performUploadDocument(userId: string, applicationId: string, file: Express.Multer.File, documentKind: SellerDocumentKind, lease: RedisCapacityLease) {
+    await this.getApplicant(userId);
+    const app = await this.getOwned(applicationId, userId);
+    if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
+    if (
+      ![
+        SellerApplicationStatus.DRAFT,
+        SellerApplicationStatus.CONTACT_VERIFICATION_PENDING,
+        SellerApplicationStatus.CHANGES_REQUESTED,
+      ].includes(app.status)
+    ) {
+      throw new ConflictException('Documents cannot be changed in the current application state.');
+    }
+    if (
+      !file?.buffer?.length || file.size > 10 * 1024 * 1024
+    ) {
+      throw new BadRequestException('Invalid document or file exceeds 10 MB.');
+    }
+    const allowed = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
+    if (
+      !allowed.has(file.mimetype) || !this.matchesDocumentSignature(file.buffer, file.mimetype)
+    ) {
+      throw new BadRequestException('Document content does not match an allowed file type.');
+    }
+    const isImage = file.mimetype.startsWith('image/');
+    const normalized = isImage
+      ? await this.normalizeUploadedImage(file)
+      : { buffer: file.buffer, mimeType: file.mimetype };
+    lease.assertActive();
+    if (normalized.buffer.length > 10 * 1024 * 1024) {
+      throw new BadRequestException('Processed document exceeds the 10 MB storage limit.');
+    }
+    if (!Object.values(SellerDocumentKind).includes(documentKind)) throw new BadRequestException('A valid documentKind is required.');
+    const businessType = app.profile?.businessType as SellerBusinessType | undefined;
+    // The profile is a partial draft until the applicant selects a supported business type.
+    // Validate the persisted value before calling policy helpers: those helpers intentionally
+    // throw generic domain errors for unknown enum values, which must never escape as HTTP 500.
+    if (!businessType || !Object.values(SellerBusinessType).includes(businessType)) {
+      throw new BadRequestException(
+        'Select and save a supported businessType in the seller application profile before uploading documents.',
+      );
+    }
+    if (!documentKindsForBusinessType(businessType).includes(documentKind)) {
+      throw new BadRequestException('documentKind is not applicable to the selected business type.');
+    }
+    const failedScanForKind = app.documentRefs.find((item: any) =>
+      item.documentKind === documentKind && item.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED,
+    );
+    const isImageUpload = normalized.mimeType.startsWith('image/');
+    const isPdfUpload = normalized.mimeType === 'application/pdf';
+    const contentHash = isImageUpload
+      ? createHash('sha256').update(normalized.buffer).digest('hex')
+      : null;
+    const duplicateImage = contentHash
+      ? app.documentRefs.find((item: any) => item.contentHash === contentHash && item.documentKind === documentKind)
+      : undefined;
+    const failedScanSameCategory = !!failedScanForKind && (
+      (isImageUpload && failedScanForKind.mimeType?.startsWith('image/')) ||
+      (isPdfUpload && failedScanForKind.mimeType === 'application/pdf')
+    );
+    const imageCount = app.documentRefs.filter((item: any) =>
+      item.mimeType?.startsWith('image/') && !(isImageUpload && item.id === failedScanForKind?.id),
+    ).length;
+    const pdfCount = app.documentRefs.filter((item: any) =>
+      item.mimeType === 'application/pdf' && !(isPdfUpload && item.id === failedScanForKind?.id),
+    ).length;
+
+    // Enforce quotas before sending bytes to the scanner. An identical image
+    // or a failed scan of the same file category may be replaced in-place.
+    if (isImageUpload && !duplicateImage && !failedScanSameCategory && imageCount >= 5) {
+      throw new ConflictException('A maximum of 5 images is allowed per seller application.');
+    }
+    if (isPdfUpload && !failedScanSameCategory && pdfCount >= 2) {
+      throw new ConflictException('A maximum of 2 PDF files is allowed per seller application.');
+    }
+
+    let scan: { clean: true; engine: string };
+    try {
+      lease.assertActive();
+      scan = await this.malwareScanner.scan(normalized.buffer);
+      lease.assertActive();
+    } catch (error) {
+      if (error instanceof BadRequestException) {
+        if (duplicateImage && failedScanForKind) {
+          app.documentRefs = app.documentRefs.filter((item: any) => item.id !== failedScanForKind.id);
+        }
+        const failedTarget = duplicateImage ?? failedScanForKind;
+        const hasFailureSlot = !!duplicateImage || failedScanSameCategory || (isImageUpload ? imageCount < 5 : pdfCount < 2);
+        if (!hasFailureSlot) {
+          throw new ConflictException(isImageUpload
+            ? 'A maximum of 5 images is allowed per seller application.'
+            : 'A maximum of 2 PDF files is allowed per seller application.');
+        }
+        const failedDocument = {
+          id: failedTarget?.id ?? randomUUID(),
+          storageKey: null,
+          originalName: file.originalname.replace(/[^\p{L}\p{N}._ -]/gu, '_').slice(0, 180),
+          mimeType: normalized.mimeType,
+          size: normalized.buffer.length,
+          uploadedAt: new Date(),
+          documentKind,
+          reviewStatus: SellerDocumentReviewStatus.SCAN_FAILED,
+          scanEngine: 'CLAMAV',
+          scannedAt: new Date(),
+          reviewReason: 'MALWARE_DETECTED',
+        };
+        if (failedTarget) {
+          if (failedTarget.storageKey) {
+            app.documentCleanupOutbox.push({ cleanupId: randomUUID(), storageKey: failedTarget.storageKey, status: 'PENDING', attempts: 0, nextAttemptAt: new Date(), createdAt: new Date() });
+          }
+          app.documentRefs = app.documentRefs.map((item: any) => item.id === failedTarget.id ? failedDocument as any : item);
+        } else app.documentRefs.push(failedDocument as any);
+        await this.audit(app, 'DOCUMENT_SCAN_FAILED', userId, { documentId: failedDocument.id, documentKind, reason: 'MALWARE_DETECTED' });
+        lease.assertActive();
+        await app.save();
+      }
+      throw error;
+    }
+
+    // A clean re-upload supersedes any failed scan metadata for this kind.
+    if (duplicateImage && failedScanForKind) {
+      app.documentRefs = app.documentRefs.filter((item: any) => item.id !== failedScanForKind.id);
+    }
+    // Identical normalized images replace the existing image instead of
+    // consuming another slot. A prior failed scan of this kind is replaceable.
+    const duplicate = duplicateImage ?? failedScanForKind;
+
+    lease.assertActive();
+    const stored = await this.documentStorage.put(normalized.buffer);
+    const document = {
+      id: duplicate?.id ?? randomUUID(),
+      storageKey: stored.storageKey,
+      originalName: file.originalname.replace(/[^\p{L}\p{N}._ -]/gu, '_').slice(0, 180),
+      mimeType: normalized.mimeType,
+      size: normalized.buffer.length,
+      uploadedAt: new Date(),
+      ...(contentHash ? { contentHash } : {}),
+      documentKind,
+      reviewStatus: SellerDocumentReviewStatus.PENDING_REVIEW,
+      scanEngine: scan.engine,
+      scannedAt: new Date(),
+    };
+    const previousStorageKey = duplicate?.storageKey;
+    if (duplicate) {
+      app.documentRefs = app.documentRefs.map((item: any) =>
+        item.id === duplicate.id ? document as any : item,
+      );
+    } else {
+      if (document.reviewStatus === SellerDocumentReviewStatus.PENDING_REVIEW) {
+        const aggregate = this.toDomain(app);
+        aggregate.addDocument(document);
+      }
+      app.documentRefs.push(document as any);
+    }
+    if (previousStorageKey && previousStorageKey !== stored.storageKey) {
+      app.documentCleanupOutbox.push({ cleanupId: randomUUID(), storageKey: previousStorageKey, status: 'PENDING', attempts: 0, nextAttemptAt: new Date(), createdAt: new Date() });
+    }
+    try {
+      await this.audit(app, duplicate ? 'DOCUMENT_REPLACED' : 'DOCUMENT_UPLOADED', userId, {
+        documentId: document.id,
+        mimeType: document.mimeType,
+        size: document.size,
+        ...(contentHash ? { contentHash } : {}),
+      });
+      lease.assertActive();
+      await app.save();
+    } catch (error) {
+      // The private blob is created before the Mongo document commit. Any
+      // audit or persistence failure must remove that unreferenced encrypted blob.
+      await this.documentStorage.delete(stored.storageKey);
+      throw error;
+    }
+    return {
+      id: document.id,
+      originalName: document.originalName,
+      mimeType: document.mimeType,
+      size: document.size,
+      uploadedAt: document.uploadedAt,
+      replacedDuplicate: Boolean(duplicate),
+      imageCount: app.documentRefs.filter((item: any) => item.mimeType?.startsWith('image/')).length,
+      imageLimit: 5,
+      scanStatus: 'CLEAN',
+      reviewStatus: document.reviewStatus,
+      documentKind: document.documentKind,
+    };
+  }
+
+  private async recordSensitiveAccess(
+    app: SellerApplicationDocument,
+    actorId: string,
+    operation: SellerDocumentAccessOperation,
+    documentId: string | null = null,
+    outcome: SellerDocumentAccessOutcome = SellerDocumentAccessOutcome.SUCCESS,
+  ): Promise<void> {
+    await this.accessAuditModel.create({
+      applicationId: app.id,
+      actorId,
+      operation,
+      documentId,
+      outcome,
+      occurredAt: new Date(),
+    });
+  }
+
+  private async readDocument(app: SellerApplicationDocument, documentId: string, actorId: string, operation: SellerDocumentAccessOperation.APPLICANT_DOCUMENT_DOWNLOAD | SellerDocumentAccessOperation.ADMIN_DOCUMENT_DOWNLOAD) {
+    try {
+      const document = app.documentRefs.find(item => item.id === documentId);
+      if (!document) throw new NotFoundException('Document not found.');
+      if (document.reviewStatus === SellerDocumentReviewStatus.PENDING_SCAN || document.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED) {
+        throw new ConflictException('Document is quarantined or has not completed malware scanning.');
+      }
+      if (!document.storageKey) throw new ConflictException('This document has no clean stored copy.');
+      const buffer = await this.documentStorage.get(document.storageKey);
+      await this.recordSensitiveAccess(app, actorId, operation, documentId, SellerDocumentAccessOutcome.SUCCESS);
+      return { buffer, originalName: document.originalName, mimeType: document.mimeType };
+    } catch (error) {
+      await this.recordSensitiveAccess(app, actorId, operation, documentId, error instanceof NotFoundException ? SellerDocumentAccessOutcome.NOT_FOUND : error instanceof ConflictException ? SellerDocumentAccessOutcome.DENIED : SellerDocumentAccessOutcome.FAILED);
+      throw error;
+    }
+  }
+
+  async getApplicantDocument(userId: string, applicationId: string, documentId: string) {
+    const app = await this.model.findById(applicationId);
+    if (!app || app.applicantUserId !== userId) {
+      if (app) await this.recordSensitiveAccess(app, userId, SellerDocumentAccessOperation.APPLICANT_DOCUMENT_DOWNLOAD, documentId, SellerDocumentAccessOutcome.DENIED);
+      throw new NotFoundException('Seller application not found.');
+    }
+    return this.readDocument(app, documentId, userId, SellerDocumentAccessOperation.APPLICANT_DOCUMENT_DOWNLOAD);
+  }
+
+  async getAdminDocument(actorId: string, applicationId: string, documentId: string) {
+    const app = await this.model.findById(applicationId);
+    if (!app) throw new NotFoundException('Seller application not found.');
+    let reviewer;
+    try {
+      reviewer = await this.assertReviewer(actorId);
+    } catch (error) {
+      await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_DOCUMENT_DOWNLOAD, documentId, SellerDocumentAccessOutcome.DENIED);
+      throw error;
+    }
+    if (app.status === SellerApplicationStatus.DRAFT && reviewer.getRole().getValue() !== UserRole.DEVELOPER) {
+      await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_DOCUMENT_DOWNLOAD, documentId, SellerDocumentAccessOutcome.DENIED);
+      throw new NotFoundException('Seller application not found.');
+    }
+    return this.readDocument(app, documentId, actorId, SellerDocumentAccessOperation.ADMIN_DOCUMENT_DOWNLOAD);
+  }
+
+  async getVerificationRequirements(userId: string, applicationId: string) {
+    const app = await this.getOwned(applicationId, userId);
+    let required: SellerDocumentKind[] = [];
+    if (app.profile?.businessType && Object.values(SellerBusinessType).includes(app.profile.businessType as SellerBusinessType)) {
+      required = requiredDocumentKindsForBusinessType(app.profile.businessType as SellerBusinessType);
+    }
+    let profileValid = false;
+    try { validateSellerApplicationProfile(app.profile); profileValid = true; } catch { profileValid = false; }
+    const documents = (app.documentRefs ?? []).map((doc: any) => ({
+      id: doc.id,
+      documentKind: doc.documentKind ?? null,
+      reviewStatus: doc.reviewStatus ?? SellerDocumentReviewStatus.PENDING_SCAN,
+      scannedAt: doc.scannedAt ?? null,
+      reviewReason: doc.reviewReason ?? null,
+    }));
+    const missingDocuments = required.filter(kind => !documents.some(doc =>
+      doc.documentKind === kind && [SellerDocumentReviewStatus.PENDING_REVIEW, SellerDocumentReviewStatus.APPROVED].includes(doc.reviewStatus),
+    ));
+    const scanProblemDocumentIds = documents.filter(doc => !doc.scannedAt || doc.reviewStatus === SellerDocumentReviewStatus.PENDING_SCAN || doc.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED).map(doc => doc.id);
+    const missingApprovedKinds = required.filter(kind => !documents.some(doc =>
+      doc.documentKind === kind && doc.reviewStatus === SellerDocumentReviewStatus.APPROVED,
+    ));
+    const unapprovedDocumentIds = documents.filter(doc => doc.reviewStatus !== SellerDocumentReviewStatus.APPROVED).map(doc => doc.id);
+    return {
+      businessType: app.profile?.businessType ?? null,
+      requiredDocuments: required,
+      missingDocuments,
+      unapprovedDocuments: unapprovedDocumentIds,
+      profileValid,
+      readyForSubmission: profileValid && required.length > 0 && missingDocuments.length === 0 && scanProblemDocumentIds.length === 0,
+      scanProblemDocumentIds,
+      readyForApplicationApproval: profileValid && required.length > 0 && missingApprovedKinds.length === 0 && unapprovedDocumentIds.length === 0 && scanProblemDocumentIds.length === 0,
+      unapprovedDocumentIds,
+      documents,
+    };
+  }
+
+  async reviewDocument(actorId: string, applicationId: string, documentId: string, decision: 'APPROVED' | 'REJECTED', reason?: string) {
+    await this.assertReviewer(actorId);
+    if (!['APPROVED', 'REJECTED'].includes(decision)) throw new BadRequestException('Invalid document review decision.');
+    const app = await this.model.findById(applicationId);
+    if (!app) throw new NotFoundException('Seller application not found.');
+    await this.assertReviewOwnership(actorId, app);
+    if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) throw new ConflictException('Documents can only be reviewed after the application is submitted.');
+    const document = app.documentRefs.find((item: any) => item.id === documentId) as any;
+    if (!document) throw new NotFoundException('Document not found.');
+    if (document.reviewStatus !== SellerDocumentReviewStatus.PENDING_REVIEW) throw new ConflictException('Document is not awaiting review.');
+    if (reason !== undefined && typeof reason !== 'string') throw new BadRequestException('Document review reason must be a string.');
+    const safeReason = reason?.trim() ? sanitizeDecisionReason(reason.trim()).slice(0, 1000) : null;
+    if (decision === 'REJECTED' && !safeReason) throw new BadRequestException('A rejection reason is required.');
+    document.reviewStatus = decision === 'APPROVED' ? SellerDocumentReviewStatus.APPROVED : SellerDocumentReviewStatus.REJECTED;
+    document.reviewReason = safeReason;
+    document.reviewedBy = actorId;
+    document.reviewedAt = new Date();
+    await this.audit(app, 'DOCUMENT_REVIEWED', actorId, { documentId, decision, reason: safeReason });
+    await app.save();
+    return { documentId, reviewStatus: document.reviewStatus };
+  }
+
+  async deleteApplicantDocument(userId: string, applicationId: string, documentId: string) {
+    const app = await this.getOwned(applicationId, userId);
+    if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
+    if (
+      ![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED].includes(app.status)
+    ) {
+      throw new ConflictException('Documents cannot be changed in the current application state.');
+    }
+    const document = app.documentRefs.find(item => item.id === documentId);
+    if (
+      !document
+    ) {
+      throw new NotFoundException('Document not found.');
+    }
+    if (document.storageKey) this.toDomain(app).removeDocument(documentId);
+    app.documentRefs = app.documentRefs.filter(item => item.id !== documentId);
+    if (document.storageKey) {
+      app.documentCleanupOutbox.push({ cleanupId: randomUUID(), storageKey: document.storageKey, status: 'PENDING', attempts: 0, nextAttemptAt: new Date(), createdAt: new Date() });
+    }
+    await this.audit(app, 'DOCUMENT_REMOVED', userId, { documentId });
+    await app.save();
+    return { deleted: true, documentId, cleanupPending: Boolean(document.storageKey) };
+  }
+
+  async requestContactOtp(userId: string, applicationId: string, requestedChannel?: 'EMAIL' | 'SMS') {
+    const user = await this.getApplicant(userId);
+    const app = await this.getOwned(applicationId, userId);
+    if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
+    if (
+      TERMINAL.includes(app.status) || app.status === SellerApplicationStatus.PENDING_REVIEW
+    ) {
+      throw new ConflictException('Application is not eligible for contact verification.');
+    }
+    const email = user.getEmail()?.getValue();
+    const phone = user.getPhonenumber()?.getValue();
+    const priority = (process.env.SELLER_CONTACT_PRIORITY ?? 'EMAIL').toUpperCase();
+    let channel: 'EMAIL' | 'SMS' | null = requestedChannel ?? null;
+    if (!channel) {
+      channel =
+        priority === 'SMS'
+          ? phone
+            ? 'SMS'
+            : email
+              ? 'EMAIL'
+              : null
+          : email
+            ? 'EMAIL'
+            : phone
+              ? 'SMS'
+              : null;
+    }
+    const selectedChannel = channel;
+    if (
+      !selectedChannel
+    ) {
+      throw new BadRequestException('No verified contact method is available.');
+    }
+    const target = selectedChannel === 'EMAIL' ? email : phone;
+    if (
+      typeof target !== 'string' || target.length === 0
+    ) {
+      throw new BadRequestException('No verified contact method is available for the selected channel.');
+    }
+    const rateLimitKey = 'seller-application:contact-otp:rate:' + userId;
+    let requestCount: number;
+    try {
+      requestCount = Number(await this.redis.eval(
+        "local count = redis.call('INCR', KEYS[1]); if count == 1 then redis.call('EXPIRE', KEYS[1], 60) end; return count",
+        1,
+        rateLimitKey,
+      ));
+    } catch {
+      throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
+    }
+    if (requestCount > 3) {
+      throw new HttpException(
+        'Too many seller application verification requests. Try again later.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    const requestId = randomUUID();
+    const code = randomInt(100000, 1000000).toString();
+    const key = 'seller-application:otp:' + requestId;
+    try {
+      const result = await this.redis
+      .multi()
+      .hset(
+        key,
+        'userId',
+        userId,
+        'applicationId',
+        applicationId,
+        'target',
+        target,
+        'channel',
+        selectedChannel,
+        'hash',
+        otpHash(applicationId, userId, target, code),
+        'attempts',
+        '0',
+      )
+      .expire(key, OTP_TTL)
+      .exec();
+      if (!result || result.some(([error]) => error !== null)) throw new Error('OTP challenge persistence failed.');
+
+    } catch {
+      await this.redis.del(key).catch(() => undefined);
+      throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
+    }
+    if (
+      ![
+        SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+        SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+      ].includes(app.status)
+    ) {
+      const aggregate = this.toDomain(app);
+      aggregate.requestContactVerification(selectedChannel);
+      app.status = aggregate.getStatus();
+      app.statusChangedAt = new Date();
+    }
+
+    // Persist the dispatch intent before the external side effect. If audit
+    // persistence fails, invalidate the Redis challenge and do not send an OTP.
+    try {
+      await this.audit(app, 'CONTACT_OTP_DISPATCH_ATTEMPTED', userId, { channel });
+    } catch (error) {
+      await this.redis.del(key).catch(() => undefined);
+      throw error;
+    }
+
+    try {
+      if (selectedChannel === 'EMAIL') {
+        await this.notifications.sendEmailStrict(
+          target,
+          'Seller application verification',
+          'Your verification code is: ' + code,
+        );
+      } else {
+        await this.notifications.sendSmsStrict(
+          target,
+          'Your seller application verification code is: ' + code,
+        );
+      }
+    } catch (error) {
+      await this.redis.del(key).catch(() => undefined);
+      throw error;
+    }
+    await app.save();
+    return { requestId, channel: selectedChannel, expiresInSeconds: OTP_TTL, message: 'Verification code sent.' };
+  }
+
+  private async consumeOtp(
+    userId: string,
+    applicationId: string,
+    requestId: string,
+    code: string,
+  ): Promise<{ channel: 'EMAIL' | 'SMS'; target: string }> {
+    const key = 'seller-application:otp:' + requestId;
+    let raw: Record<string, string>;
+    try {
+      raw = await this.redis.hgetall(key);
+    } catch {
+      throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
+    }
+    if (
+      raw.userId !== userId ||
+      raw.applicationId !== applicationId ||
+      !raw.hash ||
+      !raw.target ||
+      (raw.channel !== 'EMAIL' && raw.channel !== 'SMS')
+    ) {
+      throw new UnauthorizedException('Verification challenge is invalid or expired.');
+    }
+    const supplied = otpHash(applicationId, userId, raw.target, code);
+    let result: unknown;
+    try {
+      result = await this.redis.eval(`local h=redis.call('HGET',KEYS[1],'hash'); if not h then return -1 end
+      local a=tonumber(redis.call('HGET',KEYS[1],'attempts') or '0'); if a>=5 then redis.call('DEL',KEYS[1]); return 0 end
+      local x = ARGV[1]
+      local ok = 1
+      if string.len(h) ~= 64 or string.len(x) ~= 64 then
+        ok = 0
+      else
+        for i = 1, 64 do
+          if string.byte(h, i) ~= string.byte(x, i) then
+            ok = 0
+          end
+        end
+      end
+      if ok==1 then redis.call('DEL',KEYS[1]); return 1 end
+      a=redis.call('HINCRBY',KEYS[1],'attempts',1); if a>=5 then redis.call('DEL',KEYS[1]) end; return 0`, 1, key, supplied);
+    } catch {
+      throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
+    }
+    if (
+      Number(result) !== 1
+    ) {
+      throw new UnauthorizedException('Verification code is invalid, expired, or already used.');
+    }
+    return { channel: raw.channel, target: raw.target };
+  }
+
+  async submit(userId: string, applicationId: string, requestId: string, code: string) {
+    const lockKey = 'seller-application:mutation:' + applicationId;
+    const lockToken = randomUUID();
+    let acquired: string | null;
+    try {
+      acquired = await this.redis.set(lockKey, lockToken, 'EX', 120, 'NX');
+    } catch {
+      throw new ServiceUnavailableException('Application mutation service is temporarily unavailable.');
+    }
+    if (acquired !== 'OK') {
+      throw new ConflictException('Another application operation is in progress. Please retry shortly.');
+    }
+    try {
+      return await this.performSubmit(userId, applicationId, requestId, code);
+    } finally {
+      await this.redis.eval(
+        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+        1,
+        lockKey,
+        lockToken,
+      ).catch(() => undefined);
+    }
+  }
+
+  private async performSubmit(userId: string, applicationId: string, requestId: string, code: string) {
+    const app = await this.getOwned(applicationId, userId);
+    if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
+    if (
+      ![
+        SellerApplicationStatus.DRAFT,
+        SellerApplicationStatus.CHANGES_REQUESTED,
+        SellerApplicationStatus.CONTACT_VERIFICATION_PENDING,
+      ].includes(app.status)
+    ) {
+      throw new ConflictException('Application cannot be submitted in its current state.');
+    }
+    let requiredDocuments: SellerDocumentKind[];
+    try {
+      validateSellerApplicationProfile(app.profile);
+      requiredDocuments = requiredSellerDocuments(app.profile);
+    } catch (error) {
+      throw new BadRequestException(error instanceof Error ? error.message : 'Application profile is incomplete.');
+    }
+    const allowedDocumentKinds = new Set(documentKindsForBusinessType(app.profile.businessType as SellerBusinessType));
+    const incompatibleDocuments = (app.documentRefs ?? []).filter((doc: any) => !allowedDocumentKinds.has(doc.documentKind));
+    if (incompatibleDocuments.length) {
+      throw new BadRequestException({ message: 'Remove documents that do not match the selected business type.', documentIds: incompatibleDocuments.map((doc: any) => doc.id) });
+    }
+    const scanProblemDocuments = (app.documentRefs ?? []).filter((doc: any) =>
+      doc.reviewStatus === SellerDocumentReviewStatus.PENDING_SCAN || doc.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED || !doc.scannedAt,
+    );
+    if (scanProblemDocuments.length) {
+      throw new BadRequestException({ message: 'Every uploaded document must complete a clean malware scan before submission. Remove or replace quarantined documents.', documentIds: scanProblemDocuments.map((doc: any) => doc.id) });
+    }
+    const cleanDocuments = (app.documentRefs ?? []).filter((doc: any) =>
+      doc.scannedAt && [SellerDocumentReviewStatus.PENDING_REVIEW, SellerDocumentReviewStatus.APPROVED].includes(doc.reviewStatus),
+    );
+    const missingDocuments = requiredDocuments.filter(kind =>
+      !cleanDocuments.some((doc: any) => doc.documentKind === kind && doc.reviewStatus !== SellerDocumentReviewStatus.REJECTED),
+    );
+    if (missingDocuments.length) {
+      throw new BadRequestException({ message: 'Required documents are missing or have not passed malware scanning.', missingDocuments });
+    }
+    // Profile and required documents are validated before the one-time OTP is consumed.
+    const proof = await this.consumeOtp(userId, applicationId, requestId, code);
+    const aggregate = this.toDomain(app);
+    aggregate.verifyContact(proof.channel, proof.target);
+    aggregate.submitForReview();
+    app.businessType = app.profile.businessType as SellerBusinessType;
+    app.verifiedChannel = proof.channel;
+    app.verifiedContact = proof.target;
+    app.decisionActorId = null;
+    app.decisionActorType = null;
+    app.decisionReason = null;
+    app.decidedAt = null;
+    app.reviewOwnerId = null;
+    app.status = aggregate.getStatus();
+    app.statusChangedAt = new Date();
+    app.lastActivityAt = app.statusChangedAt;
+    app.submittedAt = aggregate.toPrimitives().submittedAt;
+    app.revision = aggregate.toPrimitives().revision;
+    await this.audit(app, 'SUBMITTED', userId, { revision: app.revision, channel: proof.channel });
+    await app.save();
+    return this.publicView(app);
+  }
+
+  async getMyApplication(userId: string, applicationId: string) {
+    const app = await this.getOwned(applicationId, userId);
+    return this.publicView(app);
+  }
+
+  async cancelMyApplication(userId: string, applicationId: string) {
+    await this.getApplicant(userId);
+    if (!isValidObjectId(applicationId)) {
+      throw new NotFoundException('Seller application not found.');
+    }
+
+    // Layer a user-scoped Redis limit over the route-level IP throttle. This
+    // remains effective when a client rotates IP addresses.
+    const rateLimitKey = 'seller-application:cancel-rate:' + userId;
+    const attempts = Number(await this.redis.eval(
+      "local current = redis.call('INCR', KEYS[1]); if current == 1 then redis.call('EXPIRE', KEYS[1], 600) end; return current",
+      1,
+      rateLimitKey,
+    ));
+    if (attempts > 5) {
+      throw new HttpException('Too many cancellation attempts. Please try again later.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+
+    // Serialize cancellation against uploads and seller activation. Both locks are
+    // owner-token released, so a failed request cannot release another request's lease.
+    const mutationLockKey = 'seller-application:mutation:' + applicationId;
+    const mutationLockToken = randomUUID();
+    const mutationLock = await this.redis.set(mutationLockKey, mutationLockToken, 'EX', 300, 'NX');
+    if (mutationLock !== 'OK') {
+      throw new ConflictException('Another application operation is in progress. Please retry shortly.');
+    }
+
+    const activationLockKey = 'seller-activation:lock:' + applicationId;
+    const activationLockToken = randomUUID();
+    let activationLockAcquired = false;
+    try {
+      const activationLock = await this.redis.set(activationLockKey, activationLockToken, 'EX', 120, 'NX');
+      if (activationLock !== 'OK') {
+        throw new ConflictException('Seller activation is currently being processed and cannot be cancelled yet.');
+      }
+      activationLockAcquired = true;
+
+      const now = new Date();
+      const app = await this.getOwned(applicationId, userId);
+      if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
+      const currentStatus = app.status;
+
+      if (currentStatus === SellerApplicationStatus.DRAFT) {
+        await this.audit(app, 'CANCELLED_BY_APPLICANT', userId, { previousStatus: currentStatus, draftDeletion: true });
+        // A draft has no retained business history. Detach it atomically and
+        // queue private-file deletion; the shared finalizer removes the record
+        // only after encrypted storage cleanup succeeds.
+        const cleanupItems = (app.documentRefs ?? [])
+          .filter((document: any) => typeof document.storageKey === 'string' && document.storageKey.length > 0)
+          .map((document: any) => ({
+            cleanupId: randomUUID(),
+            storageKey: document.storageKey,
+            status: 'PENDING',
+            attempts: 0,
+            nextAttemptAt: now,
+            createdAt: now,
+          }));
+        const hasPendingCleanup = cleanupItems.length > 0 || (app.documentCleanupOutbox ?? []).some((item: any) =>
+          ['PENDING', 'PROCESSING', 'FAILED'].includes(item.status),
+        );
+        const queued = await this.model.findOneAndUpdate(
+          {
+            _id: app._id,
+            applicantUserId: userId,
+            status: SellerApplicationStatus.DRAFT,
+            __v: app.__v,
+            retentionCleanupQueued: { $ne: true },
+          },
+          {
+            $set: {
+              profile: {},
+              businessType: null,
+              documentRefs: [],
+              audit: [],
+              verifiedChannel: null,
+              verifiedContact: null,
+              notificationOutbox: [],
+              retentionCleanupQueued: true,
+              lastActivityAt: now,
+              statusChangedAt: now,
+            },
+            $inc: { __v: 1 },
+            ...(cleanupItems.length ? { $push: { documentCleanupOutbox: { $each: cleanupItems } } } : {}),
+          },
+          { new: true },
+        );
+        if (!queued) throw new ConflictException('The draft changed while it was being deleted. Please retry.');
+        if (hasPendingCleanup) {
+          return { applicationId: app.id, status: 'DRAFT_DELETION_PENDING', deleted: false, documentCleanupPending: true };
+        }
+        await this.accessAuditModel.deleteMany({ applicationId: app.id });
+        const deleted = await this.model.deleteOne({
+          _id: app._id,
+          status: SellerApplicationStatus.DRAFT,
+          retentionCleanupQueued: true,
+          __v: queued.__v,
+        });
+        if (deleted.deletedCount !== 1) throw new ConflictException('Draft deletion is queued and will be completed by the cleanup worker.');
+        return { applicationId: app.id, status: 'DRAFT_DELETED', deleted: true, documentCleanupPending: false };
+      }
+
+      const cancellableStatuses = [
+        SellerApplicationStatus.CONTACT_VERIFICATION_PENDING,
+        SellerApplicationStatus.PENDING_REVIEW,
+        SellerApplicationStatus.IN_REVIEW,
+        SellerApplicationStatus.CHANGES_REQUESTED,
+        SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+        SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+        SellerApplicationStatus.DECLINED,
+        SellerApplicationStatus.EXPIRED,
+      ];
+      if (!cancellableStatuses.includes(currentStatus)) {
+        if (currentStatus === SellerApplicationStatus.REJECTED) {
+          throw new ConflictException('A rejected application cannot be cancelled or deleted by its applicant.');
+        }
+        throw new ConflictException('This application is already completed, cancelled, or cannot be cancelled in its current state.');
+      }
+
+      await this.audit(app, 'CANCELLED_BY_APPLICANT', userId, { previousStatus: currentStatus });
+      if ((app.notificationOutbox ?? []).some((event: any) => event.status === 'PROCESSING')) {
+        throw new ConflictException('A notification is currently being delivered. Retry cancellation shortly.');
+      }
+      const removedDocuments = [...(app.documentRefs ?? [])];
+      const cancelledNotificationCount = (app.notificationOutbox ?? []).filter((event: any) => event.status !== 'DELIVERED' && event.status !== 'CANCELLED').length;
+      const notificationHistory = (app.notificationOutbox ?? []).map((event: any) => {
+        const plain = typeof event.toObject === 'function' ? event.toObject() : { ...event };
+        return plain.status === 'DELIVERED' || plain.status === 'CANCELLED'
+          ? plain
+          : { ...plain, status: 'CANCELLED', lockedAt: null, lastError: 'CANCELLED_BY_APPLICANT' };
+      });
+      const hasPendingCleanup = (app.documentCleanupOutbox ?? []).some((item: any) =>
+        ['PENDING', 'PROCESSING', 'FAILED'].includes(item.status),
+      );
+      const cleanupItems = removedDocuments
+        .filter((document: any) => typeof document.storageKey === 'string' && document.storageKey.length > 0)
+        .map((document: any) => ({
+          cleanupId: randomUUID(),
+          storageKey: document.storageKey as string,
+          status: 'PENDING',
+          attempts: 0,
+          nextAttemptAt: now,
+          createdAt: now,
+        }));
+
+      // Compare-and-set version/status prevents a concurrent decision or retention
+      // cleanup from being overwritten. Preserve redacted operational history.
+      const cancelled = await this.model.findOneAndUpdate(
+        {
+          _id: app._id,
+          applicantUserId: userId,
+          status: currentStatus,
+          __v: app.__v,
+          retentionCleanupQueued: { $ne: true },
+        },
+        {
+          $set: {
+            status: SellerApplicationStatus.CANCELLED_BY_APPLICANT,
+            isCurrent: false,
+            cancelledAt: now,
+            profile: {},
+            businessType: null,
+            documentRefs: [],
+            verifiedChannel: null,
+            verifiedContact: null,
+            reviewOwnerId: null,
+            decisionActorId: null,
+            decisionActorType: null,
+            decisionReason: null,
+            decidedAt: null,
+            activationExpiresAt: null,
+            activationApprovedBy: null,
+            activatedAt: null,
+            notificationOutbox: notificationHistory,
+            lastActivityAt: now,
+            statusChangedAt: now,
+            sensitiveAccessAudit: [],
+          },
+          $inc: { __v: 1 },
+          $push: {
+            audit: { action: 'CANCELLED_BY_APPLICANT', actorId: userId, details: { previousStatus: currentStatus, status: SellerApplicationStatus.CANCELLED_BY_APPLICANT, cancelledNotificationCount, applicantProfileCleared: true, verifiedContactCleared: true, documentReferencesCleared: true }, at: now },
+            ...(cleanupItems.length ? { documentCleanupOutbox: { $each: cleanupItems } } : {}),
+          },
+        },
+        { new: true },
+      );
+
+      if (!cancelled) {
+        throw new ConflictException('The application state changed while cancellation was being recorded. Please refresh and retry.');
+      }
+
+      return {
+        applicationId,
+        status: cancelled.status,
+        cancelledAt: now,
+        documentCleanupPending: cleanupItems.length > 0 || hasPendingCleanup,
+      };
+    } finally {
+      if (activationLockAcquired) {
+        await this.redis.eval(
+          "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+          1,
+          activationLockKey,
+          activationLockToken,
+        );
+      }
+      await this.redis.eval(
+        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+        1,
+        mutationLockKey,
+        mutationLockToken,
+      );
+    }
+  }
+
+  async updateDraft(userId: string, applicationId: string, dto: SaveSellerApplicationDto) {
+    await this.getApplicant(userId);
+    const app = await this.getOwned(applicationId, userId);
+    if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
+    if (
+      ![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CHANGES_REQUESTED, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING].includes(app.status)
+    ) {
+      throw new ConflictException('Application cannot be edited in its current state.');
+    }
+    if (dto.profile) {
+      const partialProfile = this.validateDraftProfile(dto.profile);
+      const aggregate = this.toDomain(app);
+      aggregate.updateProfile(partialProfile as Record<string, unknown>);
+      app.profile = aggregate.getProfile() as Partial<SellerApplicationProfile>;
+    }
+    app.revision += 1;
+    await this.audit(app, 'DRAFT_UPDATED', userId, { revision: app.revision });
+    await app.save();
+    return this.publicView(app);
+  }
+
+  async myApplications(userId: string) {
+    await this.getApplicant(userId);
+    const apps = await this.model.find({ applicantUserId: userId }).sort({ createdAt: -1 }).limit(50);
+    return apps.map(app => this.publicView(app));
+  }
+
+  /**
+   * Builds a cross-collection applicant search filter. Search is deliberately
+   * limited to identity fields and never changes the response allowlist.
+   */
+  private async buildApplicantSearchFilter(search?: string): Promise<Record<string, unknown> | null> {
+    const term = typeof search === 'string' ? search.trim().slice(0, 100) : '';
+    if (!term) return null;
+
+    const escaped = term.split('').map((character) => '.*+?^${}()|[]\\'.includes(character) ? '\\' + character : character).join('');
+    const matcher = new RegExp(escaped, 'i');
+    const matchingUserIds = await this.userModel.distinct('_id', {
+      $or: [
+        { username: matcher },
+        { fullName: matcher },
+        { phoneNumber: matcher },
+        { email: matcher },
+      ],
+    });
+
+    const applicantIds = matchingUserIds.map((id) => id.toString());
+    const alternatives: Record<string, unknown>[] = [
+      { 'profile.nationalId': matcher },
+      { 'profile.representativeNationalId': matcher },
+      { 'profile.legalName': matcher },
+      { 'profile.storefrontName': matcher },
+      { 'profile.registrationNumber': matcher },
+    ];
+    if (applicantIds.length > 0) {
+      alternatives.push({ applicantUserId: { $in: applicantIds } });
+    }
+
+    return { $or: alternatives };
+  }
+
+  /**
+   * Minimal operational tracking view for support staff, bots and low-level admins.
+   * This endpoint intentionally never returns drafts or private application payloads.
+   */
+  async operationalTrackingList(actorId: string, status?: SellerApplicationStatus, page = 1, limit = 25, search?: string) {
+    const actor = await this.users.findById(UserId.createFromPlain(actorId));
+    if (!actor) {
+      throw new ForbiddenException('Insufficient permissions.');
+    }
+
+    const role = actor.getRole().getValue();
+    const isAllowedRole =
+      role === UserRole.SUPPORT ||
+      role === UserRole.BOT ||
+      (role === UserRole.ADMIN &&
+        [AdminLevel.TRAINEE, AdminLevel.STANDARD].includes(actor.getAdminLevel() as AdminLevel));
+
+    if (!isAllowedRole) {
+      throw new ForbiddenException('This operational tracking endpoint is not available for this account.');
+    }
+
+    const safeLimit = Math.min(Math.max(limit, 1), 100);
+    const safePage = Math.max(page, 1);
+    const query: Record<string, unknown> = {
+      status: status
+        ? status === SellerApplicationStatus.DRAFT
+          ? { $in: [] }
+          : status
+        : { $ne: SellerApplicationStatus.DRAFT },
+    };
+
+    const searchFilter = await this.buildApplicantSearchFilter(search);
+    if (searchFilter) Object.assign(query, searchFilter);
+
+    const [applications, total] = await Promise.all([
+      this.model
+        .find(query)
+        .select({ applicantUserId: 1, profile: 1, status: 1, submittedAt: 1, createdAt: 1 })
+        .sort({ submittedAt: -1, createdAt: -1 })
+        .skip((safePage - 1) * safeLimit)
+        .limit(safeLimit),
+      this.model.countDocuments(query),
+    ]);
+
+    const applicantIds = [...new Set(applications.map((application) => application.applicantUserId))];
+    const applicantRecords = await this.userModel
+      .find({ _id: { $in: applicantIds } })
+      .select({ _id: 1, fullName: 1, phoneNumber: 1 })
+      .lean();
+    const applicantsById = new Map(
+      applicantRecords.map((applicant) => [String(applicant._id), applicant]),
+    );
+
+    await Promise.all(applications.map(application => this.recordSensitiveAccess(application, actorId, SellerDocumentAccessOperation.OPERATIONAL_APPLICATION_LIST)));
+    const items = applications.map((application) => {
+      const applicant = applicantsById.get(application.applicantUserId);
+      const profile = application.profile ?? {};
+      const legalName = typeof profile.legalName === 'string' ? profile.legalName : null;
+      const nationalId = typeof profile.nationalId === 'string' ? profile.nationalId : typeof profile.representativeNationalId === 'string' ? profile.representativeNationalId : null;
+
+      return {
+        applicationId: application.id,
+        applicantName: legalName || applicant?.fullName || null,
+        nationalId,
+        phoneNumber: applicant?.phoneNumber ?? null,
+        status: application.status,
+        submittedAt: application.submittedAt ?? null,
+        createdAt: application.createdAt,
+      };
+    });
+
+    return {
+      items,
+      total,
+      page: safePage,
+      limit: safeLimit,
+      pages: Math.ceil(total / safeLimit),
+    };
+  }
+
+  async adminList(actorId: string, status?: SellerApplicationStatus, page = 1, limit = 25, search?: string) {
+    const reviewer = await this.assertReviewer(actorId);
+    const isDeveloper = reviewer.getRole().getValue() === UserRole.DEVELOPER;
+    const query: any = {};
+    if (status) query.status = status;
+    if (!isDeveloper) {
+      if (status === SellerApplicationStatus.DRAFT) {
+        return { items: [], total: 0, page, limit: Math.min(limit, 100), pages: 0 };
+      }
+      if (status) {
+        query.status = status;
+      } else {
+        query.status = { $ne: SellerApplicationStatus.DRAFT };
+      }
+    }
+    const searchFilter = await this.buildApplicantSearchFilter(search);
+    if (searchFilter) Object.assign(query, searchFilter);
+
+    const [items, total] = await Promise.all([
+      this.model.find(query).sort({ submittedAt: 1, createdAt: 1 }).skip((page - 1) * limit).limit(Math.min(limit, 100)),
+      this.model.countDocuments(query),
+    ]);
+    const safeLimit = Math.min(limit, 100);
+
+    await Promise.all(items.map(app => this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_APPLICATION_LIST)));
+    return {
+      items: items.map((app) => this.publicView(app)),
+      total,
+      page,
+      limit: safeLimit,
+      pages: Math.ceil(total / safeLimit),
+    };
+  }
+
+  private async assertReviewer(actorId: string) {
+    const actor = await this.users.findById(UserId.createFromPlain(actorId));
+    if (!actor) throw new ForbiddenException();
+    const activeAccount = await this.userModel.findById(actorId).select({ status: 1 }).lean();
+    if (!activeAccount || activeAccount.status !== UserStatus.ACTIVE) {
+      throw new ForbiddenException('Reviewer account must be ACTIVE.');
+    }
+    const role = actor.getRole().getValue();
+    const isDeveloper = role === UserRole.DEVELOPER;
+    const adminLevel = actor.getAdminLevel();
+    const isPrivilegedAdmin =
+      role === UserRole.ADMIN &&
+      [AdminLevel.HIGH_ACCESS, AdminLevel.OWNER].includes(adminLevel as AdminLevel);
+
+    if (!isDeveloper && !isPrivilegedAdmin) {
+      throw new ForbiddenException('Full seller application review access requires ADMIN HIGH_ACCESS/OWNER or DEVELOPER.');
+    }
+    return actor;
+  }
+
+  private async assertReviewOwnership(actorId: string, app: SellerApplicationDocument): Promise<void> {
+    if (app.status === SellerApplicationStatus.PENDING_REVIEW) {
+      throw new ConflictException('Assign or claim this application before reviewing documents or making a decision.');
+    }
+    if (app.status === SellerApplicationStatus.IN_REVIEW && !app.reviewOwnerId) {
+      throw new ConflictException('This application has no assigned reviewer. Assign or claim it again before continuing.');
+    }
+    if (app.status !== SellerApplicationStatus.IN_REVIEW || app.reviewOwnerId === actorId) return;
+    const actor = await this.assertReviewer(actorId);
+    if (actor.getRole().getValue() !== UserRole.DEVELOPER) {
+      throw new ForbiddenException('Only the assigned reviewer or a DEVELOPER may make decisions on this application.');
+    }
+  }
+
+  async adminDetail(actorId: string, applicationId: string) {
+    const app = await this.model.findById(applicationId);
+    if (!app) throw new NotFoundException('Seller application not found.');
+    const reviewer = await this.assertReviewer(actorId).catch(async (error: unknown) => {
+      await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_APPLICATION_DETAIL, null, SellerDocumentAccessOutcome.DENIED);
+      throw error;
+    });
+    if (app.status === SellerApplicationStatus.DRAFT && reviewer.getRole().getValue() !== UserRole.DEVELOPER) {
+      await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_APPLICATION_DETAIL, null, SellerDocumentAccessOutcome.DENIED);
+      throw new NotFoundException('Seller application not found.');
+    }
+    await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_APPLICATION_DETAIL);
+    const sensitiveAccessAudit = await this.accessAuditModel.find({ applicationId: app.id }).sort({ occurredAt: -1 }).limit(100).lean();
+    return { ...this.publicView(app), audit: (app.audit ?? []).map((event: any) => ({ ...(typeof event.toObject === 'function' ? event.toObject() : event), details: this.sanitizeAuditDetails(event.details ?? {}) })), sensitiveAccessAudit };
+  }
+
+  async assignReview(actorId: string, applicationId: string, reviewerId = actorId) {
+    await this.assertReviewer(actorId);
+    if (!isValidObjectId(reviewerId)) throw new BadRequestException('reviewerId must be a valid MongoDB id.');
+    const activeReviewer = await this.userModel.exists({ _id: reviewerId, status: UserStatus.ACTIVE });
+    if (!activeReviewer) throw new ForbiddenException('The assigned reviewer account must be ACTIVE.');
+    const targetReviewer = await this.assertReviewer(reviewerId);
+    const targetRole = targetReviewer.getRole().getValue();
+    if (![UserRole.ADMIN, UserRole.DEVELOPER].includes(targetRole)) {
+      throw new ForbiddenException('The assigned reviewer must be an authorized ADMIN or DEVELOPER.');
+    }
+
+    const app = await this.model.findById(applicationId);
+    if (!app) throw new NotFoundException('Seller application not found.');
+    if (![SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(app.status)) {
+      throw new ConflictException('Only applications waiting for review can be assigned.');
+    }
+    if (app.status === SellerApplicationStatus.IN_REVIEW && app.reviewOwnerId && app.reviewOwnerId !== actorId) {
+      // Reassignment is deliberately restricted to DEVELOPER to prevent a
+      // reviewer from silently taking work already owned by another reviewer.
+      const actor = await this.users.findById(UserId.createFromPlain(actorId));
+      if (actor?.getRole().getValue() !== UserRole.DEVELOPER) {
+        throw new ConflictException('This application is already assigned. Only a DEVELOPER may reassign it.');
+      }
+    }
+
+    const now = new Date();
+    const previousReviewerId = app.reviewOwnerId ?? null;
+    await this.audit(app, previousReviewerId && previousReviewerId !== reviewerId ? 'REVIEW_REASSIGNED' : 'REVIEW_ASSIGNED', actorId, { previousReviewerId, reviewerId });
+    const updated = await this.model.findOneAndUpdate(
+      {
+        _id: applicationId,
+        status: app.status,
+        __v: app.__v,
+        ...(app.status === SellerApplicationStatus.IN_REVIEW && previousReviewerId ? { reviewOwnerId: previousReviewerId } : {}),
+      },
+      {
+        $inc: { __v: 1 },
+        $set: {
+          status: SellerApplicationStatus.IN_REVIEW,
+          reviewOwnerId: reviewerId,
+          reviewAssignedAt: now,
+          reviewStartedAt: app.reviewStartedAt ?? now,
+          statusChangedAt: now,
+          lastActivityAt: now,
+        },
+        $push: {
+          audit: {
+            action: previousReviewerId && previousReviewerId !== reviewerId ? 'REVIEW_REASSIGNED' : 'REVIEW_ASSIGNED',
+            // actorId is the human/system actor who performed the assignment.
+            // reviewerId is the workload owner and is deliberately stored separately.
+            actorId,
+            details: { assignedBy: actorId, previousReviewerId, reviewerId, assignedReviewerId: reviewerId, status: SellerApplicationStatus.IN_REVIEW },
+            at: now,
+          },
+        },
+      },
+      { new: true },
+    );
+    if (!updated) throw new ConflictException('Application assignment changed concurrently. Refresh the queue and retry.');
+    return { ...this.publicView(updated), audit: (updated.audit ?? []).map((event: any) => ({ ...(typeof event.toObject === 'function' ? event.toObject() : event), details: this.sanitizeAuditDetails(event.details ?? {}) })) };
+  }
+
+  async eligibleReviewers(actorId: string) {
+    await this.assertReviewer(actorId);
+    const reviewers = await this.userModel.find({
+      status: UserStatus.ACTIVE,
+      $or: [
+        { role: UserRole.DEVELOPER },
+        { role: UserRole.ADMIN, adminLevel: { $in: [AdminLevel.HIGH_ACCESS, AdminLevel.OWNER] } },
+      ],
+    }).select({ fullName: 1, username: 1, role: 1, adminLevel: 1 }).sort({ fullName: 1 }).lean();
+    return reviewers.map((reviewer: any) => ({
+      reviewerId: String(reviewer._id),
+      fullName: reviewer.fullName,
+      username: reviewer.username ?? null,
+      role: reviewer.role,
+      adminLevel: reviewer.adminLevel ?? null,
+    }));
+  }
+
+  async reviewQueue(actorId: string, filters: {
+    status?: SellerApplicationStatus;
+    reviewerId?: string;
+    unassigned?: boolean;
+    overdue?: boolean;
+    businessType?: SellerBusinessType;
+    from?: string;
+    to?: string;
+    q?: string;
+    page?: number;
+    limit?: number;
+  } = {}) {
+    await this.assertReviewer(actorId);
+    const page = Math.max(1, Number(filters.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(filters.limit) || 25));
+    const allowedStatuses = [SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW];
+    if (filters.status && !allowedStatuses.includes(filters.status)) {
+      throw new BadRequestException('Review queue supports only PENDING_REVIEW and IN_REVIEW statuses.');
+    }
+    const query: Record<string, any> = { status: filters.status ?? { $in: allowedStatuses } };
+    if (filters.reviewerId) {
+      if (!isValidObjectId(filters.reviewerId)) throw new BadRequestException('reviewerId must be a valid MongoDB id.');
+      query.reviewOwnerId = filters.reviewerId;
+    } else if (filters.unassigned) {
+      query.$or = [{ reviewOwnerId: null }, { reviewOwnerId: { $exists: false } }];
+    }
+    if (filters.businessType) {
+      if (!Object.values(SellerBusinessType).includes(filters.businessType)) throw new BadRequestException('Invalid businessType filter.');
+      query.businessType = filters.businessType;
+    }
+    const from = filters.from ? new Date(filters.from) : null;
+    const to = filters.to ? new Date(filters.to) : null;
+    if ((from && Number.isNaN(from.getTime())) || (to && Number.isNaN(to.getTime())) || (from && to && from > to)) {
+      throw new BadRequestException('Invalid submitted date range.');
+    }
+    if (from || to) query.submittedAt = { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) };
+    if (filters.overdue) {
+      const now = Date.now();
+      query.$and = [
+        { $or: [
+          { status: SellerApplicationStatus.PENDING_REVIEW, lastActivityAt: { $lte: new Date(now - 24 * 60 * 60 * 1000) } },
+          { status: SellerApplicationStatus.IN_REVIEW, lastActivityAt: { $lte: new Date(now - 48 * 60 * 60 * 1000) } },
+        ] },
+      ];
+    }
+    const searchFilter = await this.buildApplicantSearchFilter(filters.q);
+    if (searchFilter) query.$and = [...(query.$and ?? []), searchFilter];
+    const [apps, total] = await Promise.all([
+      this.model.find(query).select({ applicantUserId: 1, status: 1, businessType: 1, profile: 1, submittedAt: 1, statusChangedAt: 1, lastActivityAt: 1, reviewOwnerId: 1, reviewAssignedAt: 1, reviewStartedAt: 1, createdAt: 1, updatedAt: 1 }).sort({ statusChangedAt: 1, submittedAt: 1 }).skip((page - 1) * limit).limit(limit).lean(),
+      this.model.countDocuments(query),
+    ]);
+    if (apps.length) {
+      await this.accessAuditModel.insertMany(apps.map((app: any) => ({ applicationId: String(app._id), actorId, operation: SellerDocumentAccessOperation.ADMIN_APPLICATION_LIST, outcome: SellerDocumentAccessOutcome.SUCCESS, occurredAt: new Date() })));
+    }
+    const now = Date.now();
+    return {
+      items: apps.map((app: any) => ({
+        applicationId: String(app._id),
+        status: app.status,
+        businessType: app.businessType ?? app.profile?.businessType ?? null,
+        applicantName: app.profile?.legalName ?? app.profile?.storefrontName ?? null,
+        submittedAt: app.submittedAt ?? null,
+        statusChangedAt: app.statusChangedAt ?? app.updatedAt ?? app.createdAt,
+        lastActivityAt: app.lastActivityAt ?? app.updatedAt ?? app.createdAt,
+        reviewerId: app.reviewOwnerId ?? null,
+        assignedAt: app.reviewAssignedAt ?? null,
+        stageAgeHours: Math.max(0, Math.round((now - new Date(app.statusChangedAt ?? app.updatedAt ?? app.createdAt).getTime()) / 360000) / 10),
+        inactiveHours: Math.max(0, Math.round((now - new Date(app.lastActivityAt ?? app.updatedAt ?? app.createdAt).getTime()) / 360000) / 10),
+        overdue: app.status === SellerApplicationStatus.PENDING_REVIEW
+          ? now - new Date(app.lastActivityAt ?? app.updatedAt ?? app.createdAt).getTime() >= 24 * 3600000
+          : now - new Date(app.lastActivityAt ?? app.updatedAt ?? app.createdAt).getTime() >= 48 * 3600000,
+      })),
+      total, page, limit, pages: Math.ceil(total / limit),
+    };
+  }
+
+  async reviewerPerformance(actorId: string, from?: string, to?: string) {
+    await this.assertReviewer(actorId);
+    const now = new Date();
+    const retentionCutoff = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const start = from ? new Date(from) : retentionCutoff;
+    const end = to ? new Date(to) : now;
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end || start < retentionCutoff || end > now) {
+      throw new BadRequestException('Reviewer performance reports are complete only for date ranges within the last 30 days.');
+    }
+    const rows = await this.model.aggregate([
+      { $match: { audit: { $elemMatch: { at: { $gte: start, $lte: end } } } } },
+      { $unwind: '$audit' },
+      { $match: { 'audit.at': { $gte: start, $lte: end }, 'audit.actorId': { $type: 'string' }, 'audit.action': { $in: ['REVIEW_ASSIGNED', 'REVIEW_REASSIGNED', 'REVIEW_STARTED', 'CHANGES_REQUESTED', 'APPROVED_ACTIVATION_PENDING', 'REJECTED', 'DOCUMENT_REVIEWED'] } } },
+      // Assignment workload belongs to the reviewer receiving the work;
+      // decisions and document reviews belong to the actor performing them.
+      // Legacy assignment events stored the target reviewer in actorId, so
+      // details.reviewerId is the compatible fallback for those records.
+      { $addFields: {
+        performanceReviewerId: {
+          $cond: [
+            { $in: ['$audit.action', ['REVIEW_ASSIGNED', 'REVIEW_REASSIGNED']] },
+            { $ifNull: ['$audit.details.assignedReviewerId', { $ifNull: ['$audit.details.reviewerId', '$audit.actorId'] }] },
+            '$audit.actorId',
+          ],
+        },
+      } },
+      { $group: {
+        _id: { applicationId: '$_id', reviewerId: '$performanceReviewerId' },
+        assignedAt: { $max: { $cond: [{ $in: ['$audit.action', ['REVIEW_ASSIGNED', 'REVIEW_REASSIGNED', 'REVIEW_STARTED']] }, '$audit.at', null] } },
+        decisionAt: { $max: { $cond: [{ $in: ['$audit.action', ['CHANGES_REQUESTED', 'APPROVED_ACTIVATION_PENDING', 'REJECTED']] }, '$audit.at', null] } },
+        assignedCount: { $sum: { $cond: [{ $in: ['$audit.action', ['REVIEW_ASSIGNED', 'REVIEW_REASSIGNED', 'REVIEW_STARTED']] }, 1, 0] } },
+        decisionCount: { $sum: { $cond: [{ $in: ['$audit.action', ['CHANGES_REQUESTED', 'APPROVED_ACTIVATION_PENDING', 'REJECTED']] }, 1, 0] } },
+        documentsReviewed: { $sum: { $cond: [{ $eq: ['$audit.action', 'DOCUMENT_REVIEWED'] }, 1, 0] } },
+        approved: { $sum: { $cond: [{ $eq: ['$audit.action', 'APPROVED_ACTIVATION_PENDING'] }, 1, 0] } },
+        rejected: { $sum: { $cond: [{ $eq: ['$audit.action', 'REJECTED'] }, 1, 0] } },
+        changesRequested: { $sum: { $cond: [{ $eq: ['$audit.action', 'CHANGES_REQUESTED'] }, 1, 0] } },
+      } },
+      { $group: {
+        _id: '$_id.actorId',
+        assigned: { $sum: '$assignedCount' },
+        reviewed: { $sum: '$decisionCount' },
+        documentsReviewed: { $sum: '$documentsReviewed' },
+        approved: { $sum: '$approved' },
+        rejected: { $sum: '$rejected' },
+        changesRequested: { $sum: '$changesRequested' },
+        totalReviewMs: { $sum: { $cond: [{ $and: [{ $ne: ['$assignedAt', null] }, { $ne: ['$decisionAt', null] }, { $gte: ['$decisionAt', '$assignedAt'] }] }, { $subtract: ['$decisionAt', '$assignedAt'] }, 0] } },
+        timedReviews: { $sum: { $cond: [{ $and: [{ $ne: ['$assignedAt', null] }, { $ne: ['$decisionAt', null] }, { $gte: ['$decisionAt', '$assignedAt'] }] }, 1, 0] } },
+      } },
+      { $sort: { reviewed: -1, assigned: -1, _id: 1 } },
+    ]);
+    const reviewerIds = rows.map((row: any) => row._id);
+    const reviewerUsers = await this.userModel.find({ _id: { $in: reviewerIds } }).select({ fullName: 1, username: 1, role: 1, adminLevel: 1 }).lean();
+    const reviewerById = new Map<string, any>(reviewerUsers.map((reviewer: any): [string, any] => [String(reviewer._id), reviewer]));
+    return {
+      from: start, to: end, coverageWindowDays: 30,
+      items: rows.map((row: any) => ({
+        reviewerId: row._id,
+        reviewer: reviewerById.has(row._id) ? { fullName: (reviewerById.get(row._id) as any).fullName, username: (reviewerById.get(row._id) as any).username ?? null, role: (reviewerById.get(row._id) as any).role, adminLevel: (reviewerById.get(row._id) as any).adminLevel ?? null } : null,
+        assigned: row.assigned,
+        reviewed: row.reviewed,
+        documentsReviewed: row.documentsReviewed,
+        approved: row.approved,
+        rejected: row.rejected,
+        changesRequested: row.changesRequested,
+        averageReviewHours: row.timedReviews ? Math.round((row.totalReviewMs / row.timedReviews / 3600000) * 100) / 100 : null,
+      })),
+    };
+  }
+
+  async reviewAlerts(actorId: string, pendingHours = 24, inReviewHours = 48, changesRequestedHours = 72, limit = 100) {
+    await this.assertReviewer(actorId);
+    const thresholds = [pendingHours, inReviewHours, changesRequestedHours];
+    if (thresholds.some(value => !Number.isFinite(value) || value < 1 || value > 720)) {
+      throw new BadRequestException('Alert thresholds must be between 1 and 720 hours.');
+    }
+    const now = Date.now();
+    const staleJobLockBefore = new Date(now - 2 * 60 * 1000);
+    const query = {
+      $or: [
+        { status: SellerApplicationStatus.PENDING_REVIEW, lastActivityAt: { $lte: new Date(now - pendingHours * 3600000) } },
+        { status: SellerApplicationStatus.IN_REVIEW, lastActivityAt: { $lte: new Date(now - inReviewHours * 3600000) } },
+        { status: SellerApplicationStatus.CHANGES_REQUESTED, lastActivityAt: { $lte: new Date(now - changesRequestedHours * 3600000) } },
+      ],
+    };
+    const safeLimit = Math.min(200, Math.max(1, Number(limit) || 100));
+    const [
+      apps, total,
+      failedNotificationApps, failedNotificationCounts,
+      failedCleanupApps, failedCleanupCounts,
+    ] = await Promise.all([
+      this.model.find(query).select({ status: 1, lastActivityAt: 1, statusChangedAt: 1, submittedAt: 1, reviewOwnerId: 1, businessType: 1, profile: 1, createdAt: 1, updatedAt: 1 }).sort({ lastActivityAt: 1, statusChangedAt: 1 }).limit(safeLimit).lean(),
+      this.model.countDocuments(query),
+      this.model.find({ notificationOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', lockedAt: { $lte: staleJobLockBefore } }] } } }).select({ notificationOutbox: 1 }).limit(50).lean(),
+      this.model.aggregate([{ $match: { notificationOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', lockedAt: { $lte: staleJobLockBefore } }] } } } }, { $unwind: '$notificationOutbox' }, { $match: { $or: [{ 'notificationOutbox.status': 'FAILED' }, { 'notificationOutbox.status': 'PROCESSING', 'notificationOutbox.lockedAt': { $lte: staleJobLockBefore } }] } }, { $count: 'count' }]),
+      this.model.find({ documentCleanupOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', lockedAt: { $lte: staleJobLockBefore } }] } } }).select({ documentCleanupOutbox: 1 }).limit(50).lean(),
+      this.model.aggregate([{ $match: { documentCleanupOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', lockedAt: { $lte: staleJobLockBefore } }] } } } }, { $unwind: '$documentCleanupOutbox' }, { $match: { $or: [{ 'documentCleanupOutbox.status': 'FAILED' }, { 'documentCleanupOutbox.status': 'PROCESSING', 'documentCleanupOutbox.lockedAt': { $lte: staleJobLockBefore } }] } }, { $count: 'count' }]),
+    ]);
+    if (apps.length) {
+      await this.accessAuditModel.insertMany(apps.map((app: any) => ({
+        applicationId: String(app._id),
+        actorId,
+        operation: SellerDocumentAccessOperation.ADMIN_APPLICATION_LIST,
+        outcome: SellerDocumentAccessOutcome.SUCCESS,
+        occurredAt: new Date(),
+      })));
+    }
+    const failedJobs = [
+      ...failedNotificationApps.flatMap((app: any) => (app.notificationOutbox ?? []).filter((job: any) => job.status === 'FAILED' || (job.status === 'PROCESSING' && job.lockedAt && job.lockedAt <= staleJobLockBefore)).map((job: any) => ({
+        applicationId: String(app._id), jobType: 'NOTIFICATION', eventType: job.type, status: job.status,
+        jobId: job.eventId, attempts: job.attempts, nextAttemptAt: job.nextAttemptAt, lockedAt: job.lockedAt ?? null,
+        lastError: job.lastError ? sanitizeDecisionReason(String(job.lastError)).slice(0, 500) : null,
+      }))),
+      ...failedCleanupApps.flatMap((app: any) => (app.documentCleanupOutbox ?? []).filter((job: any) => job.status === 'FAILED' || (job.status === 'PROCESSING' && job.lockedAt && job.lockedAt <= staleJobLockBefore)).map((job: any) => ({
+        applicationId: String(app._id), jobType: 'DOCUMENT_CLEANUP', status: job.status,
+        jobId: job.cleanupId, attempts: job.attempts, nextAttemptAt: job.nextAttemptAt, lockedAt: job.lockedAt ?? null,
+        lastError: job.lastError ? sanitizeDecisionReason(String(job.lastError)).slice(0, 500) : null,
+      }))),
+    ];
+    return {
+      thresholds: { pendingReviewHours: pendingHours, inReviewHours, changesRequestedHours },
+      deliveryFailures: {
+        notificationJobs: failedNotificationCounts[0]?.count ?? 0,
+        documentCleanupJobs: failedCleanupCounts[0]?.count ?? 0,
+        itemsTruncated: (failedNotificationCounts[0]?.count ?? 0) + (failedCleanupCounts[0]?.count ?? 0) > Math.min(100, failedJobs.length),
+        items: failedJobs.slice(0, 100),
+      },
+      total,
+      truncated: total > apps.length,
+      items: apps.map((app: any) => ({
+        applicationId: String(app._id),
+        status: app.status,
+        reviewerId: app.reviewOwnerId ?? null,
+        businessType: app.businessType ?? app.profile?.businessType ?? null,
+        statusChangedAt: app.statusChangedAt ?? app.submittedAt ?? app.createdAt,
+        inactiveHours: Math.max(0, Math.round((now - new Date(app.lastActivityAt ?? app.statusChangedAt ?? app.submittedAt ?? app.createdAt).getTime()) / 360000) / 10),
+        stageAgeHours: Math.max(0, Math.round((now - new Date(app.statusChangedAt ?? app.submittedAt ?? app.createdAt).getTime()) / 360000) / 10),
+      })),
+    };
+  }
+
+  async adminHistory(actorId: string, applicationId: string, limit = 200, offset = 0) {
+    const app = await this.model.findById(applicationId);
+    if (!app) throw new NotFoundException('Seller application not found.');
+    const reviewer = await this.assertReviewer(actorId);
+    if (app.status === SellerApplicationStatus.DRAFT && reviewer.getRole().getValue() !== UserRole.DEVELOPER) {
+      throw new NotFoundException('Seller application not found.');
+    }
+    await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_APPLICATION_DETAIL);
+    const safeLimit = Math.min(500, Math.max(1, Number(limit) || 200));
+    const safeOffset = Math.min(10_000, Math.max(0, Math.trunc(Number(offset) || 0)));
+    const [accessHistory, accessHistoryTotal, lifecycleAudit] = await Promise.all([
+      this.accessAuditModel.find({ applicationId: app.id }).sort({ occurredAt: -1 }).skip(safeOffset).limit(safeLimit).lean(),
+      this.accessAuditModel.countDocuments({ applicationId: app.id }),
+      this.lifecycleAudit.listByApplication(app.id, safeLimit, safeOffset),
+    ]);
+    const auditEvents = app.audit ?? [];
+    return {
+      applicationId: app.id,
+      totalEvents: auditEvents.length,
+      eventsTruncated: safeOffset + safeLimit < auditEvents.length,
+      nextOffset: safeOffset + safeLimit < auditEvents.length || safeOffset + safeLimit < accessHistoryTotal || safeOffset + safeLimit < lifecycleAudit.total ? safeOffset + safeLimit : null,
+      events: auditEvents.slice(Math.max(0, auditEvents.length - safeOffset - safeLimit), Math.max(0, auditEvents.length - safeOffset)).reverse().map((event: any) => ({
+        action: event.action,
+        actorId: event.actorId,
+        at: event.at,
+        details: this.sanitizeAuditDetails(event.details ?? {}),
+      })),
+      lifecycleAuditTotal: lifecycleAudit.total,
+      lifecycleAuditTruncated: safeOffset + lifecycleAudit.events.length < lifecycleAudit.total,
+      lifecycleAudit: lifecycleAudit.events,
+      sensitiveAccessTotal: accessHistoryTotal,
+      sensitiveAccessTruncated: safeOffset + accessHistory.length < accessHistoryTotal,
+      sensitiveAccess: accessHistory,
+      systemJobs: {
+        notifications: (app.notificationOutbox ?? []).map((event: any) => ({
+          eventId: event.eventId, type: event.type, status: event.status,
+          attempts: event.attempts, createdAt: event.createdAt,
+          deliveredChannel: event.deliveredChannel ?? null,
+          deliveredAt: event.deliveredAt ?? null, lastError: event.lastError ? sanitizeDecisionReason(String(event.lastError)).slice(0, 500) : null,
+        })),
+        documentCleanup: (app.documentCleanupOutbox ?? []).map((item: any) => ({
+          cleanupId: item.cleanupId, status: item.status, attempts: item.attempts,
+          createdAt: item.createdAt, deliveredAt: item.deliveredAt ?? null,
+          lastError: item.lastError ?? null,
+        })),
+      },
+    };
+  }
+
+
+  async requestChanges(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
+    const reviewer = await this.assertReviewer(actorId);
+    const app = await this.model.findById(applicationId);
+    if (!app) {
+      throw new NotFoundException('Seller application not found.');
+    }
+    await this.assertReviewOwnership(actorId, app);
+
+    const actorType =
+      reviewer.getRole().getValue() === UserRole.DEVELOPER
+        ? SellerApplicationActorType.DEVELOPER
+        : SellerApplicationActorType.ADMIN;
+    const reason = sanitizeDecisionReason(dto.reason?.trim() || 'Additional information required.');
+    const aggregate = this.toDomain(app);
+    aggregate.requestChanges(actorId, actorType, reason);
+    await this.audit(app, 'CHANGES_REQUESTED', actorId, { reason });
+
+    const now = new Date();
+    const updated = await this.model.findOneAndUpdate(
+      {
+        _id: applicationId,
+        status: {
+          $in: [SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW],
+        },
+        __v: app.__v,
+      },
+      {
+        $inc: { __v: 1 },
+        $set: {
+          status: SellerApplicationStatus.CHANGES_REQUESTED,
+          decisionActorId: actorId,
+          decisionActorType: actorType,
+          decisionReason: reason,
+          reviewOwnerId: null,
+          lastActivityAt: now,
+          statusChangedAt: now,
+          reviewCompletedAt: now,
+        },
+        $push: {
+          audit: {
+            action: 'CHANGES_REQUESTED',
+            actorId,
+            details: { reason, status: SellerApplicationStatus.CHANGES_REQUESTED },
+            at: now,
+          },
+        },
+      },
+      { new: true },
+    );
+
+    if (!updated) {
+      throw new ConflictException('Application state changed while the review decision was being recorded.');
+    }
+
+    return this.publicView(updated);
+  }
+
+  async approve(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
+    const reviewer = await this.assertReviewer(actorId);
+    const app = await this.model.findById(applicationId);
+    if (!app) {
+      throw new NotFoundException('Seller application not found.');
+    }
+    await this.assertReviewOwnership(actorId, app);
+
+    const activationExpiry = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000);
+    const actorType =
+      reviewer.getRole().getValue() === UserRole.DEVELOPER
+        ? SellerApplicationActorType.DEVELOPER
+        : SellerApplicationActorType.ADMIN;
+    const reason = dto.reason?.trim() ? sanitizeDecisionReason(dto.reason.trim()) : null;
+    let requiredKinds: SellerDocumentKind[];
+    try { requiredKinds = requiredSellerDocuments(app.profile); }
+    catch { throw new ConflictException('Application profile is no longer valid for approval.'); }
+    const notApproved = requiredKinds.filter(kind => !app.documentRefs.some((doc: any) => doc.documentKind === kind && doc.reviewStatus === SellerDocumentReviewStatus.APPROVED));
+    const unapprovedDocumentIds = app.documentRefs.filter((doc: any) => doc.reviewStatus !== SellerDocumentReviewStatus.APPROVED).map((doc: any) => doc.id);
+    if (notApproved.length || unapprovedDocumentIds.length) throw new ConflictException({ message: 'Every required document must be present and every uploaded document must be approved before application approval.', missingRequiredKinds: notApproved, unapprovedDocumentIds });
+    const aggregate = this.toDomain(app);
+    aggregate.approve(actorId, actorType, activationExpiry, reason);
+    await this.audit(app, 'APPROVED_ACTIVATION_PENDING', actorId, { expiresAt: activationExpiry, reason });
+
+    const now = new Date();
+    const updated = await this.model.findOneAndUpdate(
+      {
+        _id: applicationId,
+        status: {
+          $in: [SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW],
+        },
+        __v: app.__v,
+      },
+      {
+        $inc: { __v: 1 },
+        $set: {
+          status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+          activationApprovedBy: actorId,
+          activationExpiresAt: activationExpiry,
+          decisionActorId: actorId,
+          decisionActorType: actorType,
+          decisionReason: reason,
+          decidedAt: now,
+          lastActivityAt: now,
+          statusChangedAt: now,
+          reviewCompletedAt: now,
+        },
+        $push: {
+          audit: {
+            action: 'APPROVED_ACTIVATION_PENDING',
+            actorId,
+            details: { expiresAt: activationExpiry, reason, status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING },
+            at: now,
+          },
+          notificationOutbox: {
+            eventId: randomUUID(),
+            type: 'APPROVED',
+            status: 'PENDING',
+            attempts: 0,
+            nextAttemptAt: now,
+            createdAt: now,
+          },
+        },
+      },
+      { new: true },
+    );
+
+    if (!updated) {
+      throw new ConflictException('Application state changed while approval was being recorded.');
+    }
+
+    return this.publicView(updated);
+  }
+
+  async reject(actorId: string, applicationId: string, dto: SellerApplicationDecisionDto) {
+    const reviewer = await this.assertReviewer(actorId);
+    const app = await this.model.findById(applicationId);
+    if (!app) {
+      throw new NotFoundException('Seller application not found.');
+    }
+    await this.assertReviewOwnership(actorId, app);
+
+    const actorType =
+      reviewer.getRole().getValue() === UserRole.DEVELOPER
+        ? SellerApplicationActorType.DEVELOPER
+        : SellerApplicationActorType.ADMIN;
+    const reason = sanitizeDecisionReason(dto.reason?.trim() || 'Application rejected.');
+    const aggregate = this.toDomain(app);
+    aggregate.reject(actorId, actorType, reason);
+    await this.audit(app, 'REJECTED', actorId, { reason, applicantProfileCleared: true, documentReferencesCleared: true });
+
+    const removedDocuments = [...(app.documentRefs ?? [])];
+    const now = new Date();
+    const updated = await this.model.findOneAndUpdate(
+      {
+        _id: applicationId,
+        status: {
+          $in: [SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW, SellerApplicationStatus.CHANGES_REQUESTED],
+        },
+        __v: app.__v,
+      },
+      {
+        $inc: { __v: 1 },
+        $set: {
+          status: SellerApplicationStatus.REJECTED,
+          decisionActorId: actorId,
+          decisionActorType: actorType,
+          decisionReason: reason,
+          decidedAt: now,
+          lastActivityAt: now,
+          statusChangedAt: now,
+          reviewCompletedAt: now,
+          documentRefs: [],
+          profile: {},
+          verifiedChannel: null,
+          verifiedContact: null,
+          reviewOwnerId: null,
+        },
+        $push: {
+          audit: { action: 'REJECTED', actorId, details: { reason, status: SellerApplicationStatus.REJECTED, applicantProfileCleared: true, documentReferencesCleared: true }, at: now },
+          notificationOutbox: {
+            eventId: randomUUID(),
+            type: 'REJECTED',
+            status: 'PENDING',
+            attempts: 0,
+            nextAttemptAt: now,
+            createdAt: now,
+          },
+          documentCleanupOutbox: {
+            $each: removedDocuments.filter((document) => typeof document.storageKey === 'string' && document.storageKey.length > 0).map((document) => ({
+              cleanupId: document.id,
+              storageKey: document.storageKey as string,
+              status: 'PENDING',
+              attempts: 0,
+              nextAttemptAt: now,
+              createdAt: now,
+            })),
+          },
+        },
+      },
+      { new: true },
+    );
+
+    if (!updated) {
+      throw new ConflictException('Application state changed while rejection was being recorded.');
+    }
+
+    const documentCleanupPending = removedDocuments.some(document => typeof document.storageKey === 'string' && document.storageKey.length > 0);
+
+    return {
+      ...this.publicView(updated),
+      documentCleanupPending,
+    };
+  }
+
+  async releaseRejectedApplication(actorId: string, applicationId: string) {
+    await this.assertReviewer(actorId);
+    const app = await this.model.findById(applicationId);
+    if (!app) throw new NotFoundException('Seller application not found.');
+    if (app.status !== SellerApplicationStatus.REJECTED) {
+      throw new ConflictException('Only a rejected application can be released.');
+    }
+    await this.audit(app, 'REAPPLICATION_RELEASE_REQUESTED', actorId, { notificationQueued: true });
+    const now = new Date();
+    const eventId = randomUUID();
+    const updated = await this.model.findOneAndUpdate(
+      {
+        _id: app._id,
+        status: SellerApplicationStatus.REJECTED,
+        __v: app.__v,
+        retentionCleanupQueued: { $ne: true },
+      },
+      {
+        $inc: { __v: 1 },
+        $set: { retentionCleanupQueued: true },
+        $push: {
+          notificationOutbox: {
+            eventId,
+            type: 'REAPPLY_ALLOWED',
+            messageReason: 'Your previous rejection reason: ' + sanitizeDecisionReason(
+              app.decisionReason || 'Please review the previous application requirements before applying again.',
+            ),
+            status: 'PENDING',
+            attempts: 0,
+            nextAttemptAt: now,
+            createdAt: now,
+          },
+          audit: {
+            action: 'REAPPLICATION_RELEASE_REQUESTED',
+            actorId,
+            details: { notificationQueued: true, status: SellerApplicationStatus.REJECTED },
+            at: now,
+          },
+        },
+      },
+      { new: true },
+    );
+    if (!updated) {
+      const exists = await this.model.exists({ _id: applicationId });
+      if (!exists) throw new NotFoundException('Seller application not found.');
+      throw new ConflictException('Only a rejected application can be released, and release can be requested only once.');
+    }
+    return {
+      applicationId,
+      status: 'REAPPLICATION_RELEASE_PENDING',
+      message: 'The applicant will be notified. The application record will be deleted after successful message delivery and private-document cleanup.',
+    };
+  }
+
+
+  async activationStatus(userId: string) {
+    let app = await this.model
+      .findOne({
+        applicantUserId: userId,
+        status: {
+          $in: [
+            SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+            SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+            SellerApplicationStatus.COMPLETED,
+          ],
+        },
+      })
+      .sort({ decidedAt: -1 });
+
+    if (!app) {
+      return { status: 'NOT_AVAILABLE' };
+    }
+
+    if (app.status === SellerApplicationStatus.ACTIVATION_IN_PROGRESS) {
+      const currentUser = await this.users.findById(UserId.createFromPlain(userId));
+
+      if (currentUser?.getRole().getValue() === UserRole.SELLER) {
+        await this.audit(app, 'ACTIVATION_RECOVERED', userId, { recoveredFromPersistedSellerRole: true });
+        const recoveredAt = new Date();
+        const result = await this.model.updateOne(
+          {
+            _id: app.id,
+            status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+          },
+          {
+            $set: {
+              status: SellerApplicationStatus.COMPLETED,
+              statusChangedAt: recoveredAt,
+              activatedAt: recoveredAt,
+            },
+            $push: {
+              audit: {
+                action: 'ACTIVATION_RECOVERED',
+                actorId: userId,
+                details: { recoveredFromPersistedSellerRole: true, status: SellerApplicationStatus.COMPLETED },
+                at: recoveredAt,
+              },
+            },
+            $inc: { __v: 1 },
+          },
+        );
+
+        app = await this.model.findById(app.id);
+        if (!app) return { status: 'NOT_AVAILABLE' };
+        if (result.modifiedCount > 0 || app.status === SellerApplicationStatus.COMPLETED) {
+          return { status: app.status, activatedAt: app.activatedAt };
+        }
+      } else {
+        // Do not recover while another API replica still owns the activation lock.
+        const lockExists = await this.redis.exists('seller-activation:lock:' + app.id);
+        if (lockExists === 0) {
+          const now = new Date();
+          if (!app.activationExpiresAt || app.activationExpiresAt.getTime() <= now.getTime()) {
+            await this.audit(app, 'ACTIVATION_EXPIRED', userId, { recoveredStaleActivation: true });
+            await this.model.updateOne(
+              {
+                _id: app.id,
+                status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+                $or: [
+                  { activationExpiresAt: null },
+                  { activationExpiresAt: { $exists: false } },
+                  { activationExpiresAt: { $lte: now } },
+                ],
+              },
+              {
+                $set: { status: SellerApplicationStatus.EXPIRED, statusChangedAt: now },
+                $push: {
+                  audit: {
+                    action: 'ACTIVATION_EXPIRED',
+                    actorId: userId,
+                    details: { recoveredStaleActivation: true, status: SellerApplicationStatus.EXPIRED },
+                    at: now,
+                  },
+                },
+                $inc: { __v: 1 },
+              },
+            );
+          } else {
+            await this.audit(app, 'ACTIVATION_RECOVERABLE_RETRY', userId, { reason: 'No active processing lock and account is not yet a seller.' });
+            await this.model.updateOne(
+              {
+                _id: app.id,
+                status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+              },
+              {
+                $set: { status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING, statusChangedAt: now },
+                $push: {
+                  audit: {
+                    action: 'ACTIVATION_RECOVERABLE_RETRY',
+                    actorId: userId,
+                    details: { reason: 'No active processing lock and account is not yet a seller.', status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING },
+                    at: now,
+                  },
+                },
+                $inc: { __v: 1 },
+              },
+            );
+          }
+
+          app = await this.model.findById(app.id);
+          if (!app) return { status: 'NOT_AVAILABLE' };
+        }
+      }
+    }
+
+    if (
+      app.status === SellerApplicationStatus.APPROVED_ACTIVATION_PENDING &&
+      (!app.activationExpiresAt || app.activationExpiresAt.getTime() <= Date.now())
+    ) {
+      const now = new Date();
+      await this.audit(app, 'ACTIVATION_EXPIRED', userId, { activationWindowExpired: true });
+      await this.model.updateOne(
+        {
+          _id: app.id,
+          status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+          $or: [
+            { activationExpiresAt: null },
+            { activationExpiresAt: { $exists: false } },
+            { activationExpiresAt: { $lte: now } },
+          ],
+        },
+        {
+          $set: { status: SellerApplicationStatus.EXPIRED, statusChangedAt: now },
+          $push: {
+            audit: {
+              action: 'ACTIVATION_EXPIRED',
+              actorId: userId,
+              details: { status: SellerApplicationStatus.EXPIRED },
+              at: now,
+            },
+          },
+          $inc: { __v: 1 },
+        },
+      );
+      app = await this.model.findById(app.id);
+      if (!app) return { status: 'NOT_AVAILABLE' };
+      if (app.status === SellerApplicationStatus.EXPIRED) {
+        return { status: app.status, canReapply: false };
+      }
+    }
+
+    return {
+      status: app.status,
+      expiresAt: app.activationExpiresAt,
+      approvedAt: app.decidedAt,
+    };
+  }
+
+  async requestActivationOtp(userId: string, requestedChannel?: 'EMAIL' | 'SMS') {
+    await this.getApplicant(userId);
+    const app = await this.model.findOne({
+      applicantUserId: userId,
+      status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+    }).sort({ decidedAt: -1 });
+
+    if (!app) {
+      throw new NotFoundException('Approved seller activation not found.');
+    }
+
+    if (!app.activationExpiresAt || app.activationExpiresAt.getTime() <= Date.now()) {
+      if (app.activationExpiresAt) {
+        const aggregate = this.toDomain(app);
+        aggregate.expire();
+        app.status = aggregate.getStatus();
+        app.statusChangedAt = new Date();
+        await this.audit(app, 'ACTIVATION_EXPIRED', userId);
+        await app.save();
+      }
+      throw new ConflictException('Seller activation is expired or unavailable.');
+    }
+
+    return this.requestContactOtp(userId, app.id, requestedChannel);
+  }
+
+  async completeActivation(userId: string, dto: CompleteSellerActivationDto) {
+    const app = await this.model.findOne({
+      applicantUserId: userId,
+      status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+    });
+    if (
+      !app
+    ) {
+      throw new NotFoundException('Approved seller activation not found.');
+    }
+    if (
+      !app.activationExpiresAt
+    ) {
+      throw new ConflictException('Seller activation expiry is missing; administrator reconciliation is required.');
+    }
+    if (app.activationExpiresAt.getTime() <= Date.now()) {
+      const expiredAggregate = this.toDomain(app); expiredAggregate.expire();
+      app.status = expiredAggregate.getStatus();
+      app.statusChangedAt = new Date();
+      await this.audit(app, 'ACTIVATION_EXPIRED', userId);
+      await app.save();
+      throw new ConflictException('Seller activation has expired. The existing application record must be removed before a new application can be created.');
+    }
+    if (
+      dto.acceptedTerms !== true
+    ) {
+      throw new BadRequestException('Seller terms must be accepted.');
+    }
+    // Validate all user-controlled credentials before touching the one-time challenge.
+    await this.userService.validateSellerActivationCredentials(userId, dto.username, dto.password);
+
+    const lockKey = 'seller-activation:lock:' + app.id;
+    const lockToken = randomUUID();
+    const lock = await this.redis.set(lockKey, lockToken, 'EX', 600, 'NX');
+    if (
+      lock !== 'OK'
+    ) {
+      throw new ConflictException('Activation is already being processed.');
+    }
+    try {
+      const current = await this.model.findOne({ _id: app.id, status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING });
+      if (
+        !current
+      ) {
+        throw new ConflictException('Activation was already consumed.');
+      }
+      // Consume OTP only after validation, lock acquisition and state re-check.
+      const proof = await this.consumeOtp(userId, app.id, dto.requestId, dto.code);
+      const operationId = randomUUID();
+      const activationAggregate = this.toDomain(current); activationAggregate.startActivation();
+      current.status = activationAggregate.getStatus();
+      current.statusChangedAt = new Date();
+      await this.audit(current, 'ACTIVATION_STARTED', userId, { operationId, channel: proof.channel });
+      await current.save();
+      const promoted = await this.userService.promoteUser(
+        current.activationApprovedBy!,
+        userId,
+        {
+          newRole: UserRole.SELLER,
+          username: dto.username,
+          password: dto.password,
+        },
+      );
+      const token = await this.jwt.signAsync({
+        sub: userId,
+        role: UserRole.SELLER,
+        jti: randomUUID(),
+        ver: await this.redis.get('auth:token-version:' + userId).then(v => Number(v || 0)),
+      });
+      const completedAggregate = this.toDomain(current); completedAggregate.completeActivation();
+      current.status = completedAggregate.getStatus();
+      current.statusChangedAt = new Date();
+      current.activatedAt = completedAggregate.toPrimitives().activatedAt;
+      await this.audit(current, 'ACTIVATION_COMPLETED', userId, { operationId });
+      await current.save();
+      return { accessToken: token, user: promoted, application: this.publicView(current) };
+    } catch (error) {
+      const currentUser = await this.users.findById(UserId.createFromPlain(userId));
+      if (currentUser?.getRole().getValue() !== UserRole.SELLER) {
+        // Persist recovery evidence before rolling the saga back. If the audit
+        // sink is unavailable, leave the in-progress state for the reconciler.
+        await this.lifecycleAudit.record({
+          operation: 'seller_application.lifecycle.activation_retryable_failure',
+          applicationId: app.id,
+          actorId: userId,
+          method: 'INTERNAL',
+          route: 'lifecycle/activation-retryable-failure',
+          outcome: 'ATTEMPTED',
+          statusCode: 102,
+          durationMs: 0,
+          correlationId: randomUUID(),
+        });
+        await this.model.updateOne(
+          {
+            _id: app.id,
+            status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+          },
+          {
+            $set: {
+              status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+              statusChangedAt: new Date(),
+            },
+          },
+        );
+      }
+      throw error;
+    } finally {
+      // Only the owner of this lease may release it; never delete a newer worker's lock.
+      await this.redis.eval(
+        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+        1,
+        lockKey,
+        lockToken,
+      );
+    }
+  }
+
+  async declineActivation(userId: string) {
+    const app = await this.model.findOne({
+      applicantUserId: userId,
+      status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+    });
+    if (
+      !app
+    ) {
+      throw new NotFoundException('Seller activation not found.');
+    }
+    const aggregate = this.toDomain(app); aggregate.declineActivation();
+    app.status = aggregate.getStatus();
+    app.statusChangedAt = new Date();
+    await this.audit(app, 'ACTIVATION_DECLINED', userId);
+    await app.save();
+    return { status: app.status };
+  }
+
+  /**
+   * Expire approved activation windows in a bounded background batch.
+   * Listing applications remains a read-only operation.
+   */
+  @Cron('0 * * * * *')
+  async expirePendingSellerActivations(): Promise<void> {
+    const now = new Date();
+    const expiredApplications = await this.model.find({
+      status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+      $or: [
+        { activationExpiresAt: null },
+        { activationExpiresAt: { $exists: false } },
+        { activationExpiresAt: { $lte: now } },
+      ],
+    }).limit(100);
+
+    for (const application of expiredApplications) {
+      await this.audit(application, 'ACTIVATION_EXPIRED', 'system', { source: 'activation_expiry_cron' });
+      await this.model.updateOne(
+        {
+          _id: application._id,
+          status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+          $or: [
+            { activationExpiresAt: null },
+            { activationExpiresAt: { $exists: false } },
+            { activationExpiresAt: { $lte: now } },
+          ],
+        },
+        {
+          $set: { status: SellerApplicationStatus.EXPIRED, statusChangedAt: now },
+          $push: {
+            audit: {
+              action: 'ACTIVATION_EXPIRED',
+              actorId: 'system',
+              details: { status: SellerApplicationStatus.EXPIRED },
+              at: now,
+            },
+          },
+          $inc: { __v: 1 },
+        },
+      );
+    }
+  }
+
+  /**
+   * Retention policy: all non-completed applications expire 30 days after
+   * their last meaningful activity. DRAFTs are silently removed; every other
+   * status receives an expiry notice before PII/files are detached.
+   */
+  @Cron('0 */5 * * * *')
+  async expireInactiveSellerApplications(): Promise<void> {
+    const now = new Date();
+    const cutoff = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const candidates = await this.model.find({
+      status: { $ne: SellerApplicationStatus.COMPLETED },
+      retentionCleanupQueued: { $ne: true },
+      $or: [
+        { lastActivityAt: { $lte: cutoff } },
+        { lastActivityAt: { $exists: false }, updatedAt: { $lte: cutoff } },
+        { lastActivityAt: { $exists: false }, updatedAt: { $exists: false }, createdAt: { $lte: cutoff } },
+      ],
+    }).limit(100);
+
+    for (const app of candidates) {
+      const currentStatus = app.status;
+      if (currentStatus === SellerApplicationStatus.COMPLETED) continue;
+      const isDraft = currentStatus === SellerApplicationStatus.DRAFT;
+      const nowForRecord = new Date();
+      const cleanupItems = (app.documentRefs ?? [])
+        .filter((document: any) => typeof document.storageKey === 'string' && document.storageKey.length > 0)
+        .map((document: any) => ({ cleanupId: randomUUID(), storageKey: document.storageKey, status: 'PENDING', attempts: 0, nextAttemptAt: nowForRecord, createdAt: nowForRecord }));
+
+      if (isDraft) {
+        await this.audit(app, 'DRAFT_RETENTION_QUEUED', 'system', { reason: '30 days without meaningful activity' });
+        await this.model.updateOne(
+          { _id: app._id, status: SellerApplicationStatus.DRAFT, retentionCleanupQueued: { $ne: true }, $or: [
+            { lastActivityAt: { $lte: cutoff } },
+            { lastActivityAt: { $exists: false }, updatedAt: { $lte: cutoff } },
+            { lastActivityAt: { $exists: false }, updatedAt: { $exists: false }, createdAt: { $lte: cutoff } },
+          ] },
+          {
+            $set: { profile: {}, documentRefs: [], verifiedChannel: null, verifiedContact: null, audit: [], retentionCleanupQueued: true },
+            $inc: { __v: 1 },
+            ...(cleanupItems.length ? { $push: { documentCleanupOutbox: { $each: cleanupItems } } } : {}),
+          },
+        );
+        // Even when no files exist, the shared finalizer removes the draft
+        // and its sensitive-access audit rows together.
+        continue;
+      }
+
+      const alreadyQueued = (app.notificationOutbox ?? []).some((event: any) => event.type === 'EXPIRED');
+      if (alreadyQueued) continue;
+      await this.audit(app, 'APPLICATION_RETENTION_EXPIRED', 'system', { previousStatus: currentStatus, reason: '30 days without meaningful activity' });
+      await this.model.updateOne(
+        { _id: app._id, status: currentStatus, retentionCleanupQueued: { $ne: true }, $or: [
+            { lastActivityAt: { $lte: cutoff } },
+            { lastActivityAt: { $exists: false }, updatedAt: { $lte: cutoff } },
+            { lastActivityAt: { $exists: false }, updatedAt: { $exists: false }, createdAt: { $lte: cutoff } },
+          ], notificationOutbox: { $not: { $elemMatch: { type: 'EXPIRED' } } } },
+        {
+          $set: { status: SellerApplicationStatus.EXPIRED, statusChangedAt: nowForRecord, retentionCleanupQueued: true },
+          $inc: { __v: 1 },
+          $push: {
+            audit: { action: 'APPLICATION_RETENTION_EXPIRED', actorId: 'system', details: { previousStatus: currentStatus, status: SellerApplicationStatus.EXPIRED, reason: '30 days without meaningful activity' }, at: nowForRecord },
+            notificationOutbox: {
+              eventId: randomUUID(),
+              type: 'EXPIRED',
+              messageReason: currentStatus === SellerApplicationStatus.REJECTED
+                ? 'The application was rejected because: ' + sanitizeDecisionReason(app.decisionReason || 'the submitted information did not meet the requirements') + '. The 30-day retention period has now elapsed.'
+                : 'The application was not updated or acted upon for 30 days.',
+              status: 'PENDING',
+              attempts: 0,
+              nextAttemptAt: nowForRecord,
+              createdAt: nowForRecord,
+            },
+          },
+        },
+      );
+    }
+  }
+
+  /**
+   * Reconcile activation sagas abandoned by a process crash. A long lease and
+   * an age check prevent a healthy in-flight request from being reset.
+   */
+  @Cron('0 * * * * *')
+  async reconcileStaleActivations(): Promise<void> {
+    const now = new Date();
+    const staleBefore = new Date(now.getTime() - 12 * 60 * 1000);
+    const candidates = await this.model.find({
+      status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+      updatedAt: { $lte: staleBefore },
+    }).limit(50);
+
+    for (const application of candidates) {
+      const lockExists = await this.redis.exists(
+        'seller-activation:lock:' + application.id,
+      );
+      if (lockExists > 0) continue;
+
+      const applicant = await this.users.findById(
+        UserId.createFromPlain(application.applicantUserId),
+      );
+      if (!applicant) continue;
+      const isSeller = applicant.getRole().getValue() === UserRole.SELLER;
+      const isExpired =
+        !application.activationExpiresAt ||
+        application.activationExpiresAt.getTime() <= now.getTime();
+      const nextStatus = isSeller
+        ? SellerApplicationStatus.COMPLETED
+        : isExpired
+          ? SellerApplicationStatus.EXPIRED
+          : SellerApplicationStatus.APPROVED_ACTIVATION_PENDING;
+      const recoveryAction = isSeller
+        ? 'ACTIVATION_RECOVERED'
+        : isExpired
+          ? 'ACTIVATION_EXPIRED'
+          : 'ACTIVATION_RECOVERABLE_RETRY';
+      await this.audit(application, recoveryAction, 'system', { recoveredStaleActivation: true, nextStatus });
+
+      await this.model.updateOne(
+        {
+          _id: application._id,
+          status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+          updatedAt: { $lte: staleBefore },
+        },
+        {
+          $set: {
+            status: nextStatus,
+            statusChangedAt: now,
+            ...(isSeller ? { activatedAt: now } : {}),
+          },
+          $inc: { __v: 1 },
+          $push: {
+            audit: {
+              action: isSeller
+                ? 'ACTIVATION_RECOVERED'
+                : isExpired
+                  ? 'ACTIVATION_EXPIRED'
+                  : 'ACTIVATION_RECOVERABLE_RETRY',
+              actorId: 'system',
+              details: { recoveredStaleActivation: true },
+              at: now,
+            },
+          },
+        },
+      );
+
+      // On retry the applicant must request a fresh OTP; any old challenge is
+      // bound to its requestId and will expire naturally within five minutes.
+    }
+  }
+
+  /**
+   * Re-scan legacy documents created before mandatory malware scanning was
+   * introduced. PENDING_SCAN documents stay quarantined until ClamAV returns
+   * a definitive clean result; scanner outages leave them pending for retry.
+   */
+  @Cron('0 * * * * *')
+  async rescanLegacyPendingDocuments(): Promise<void> {
+    const candidates = await this.model.find({
+      documentRefs: { $elemMatch: { reviewStatus: SellerDocumentReviewStatus.PENDING_SCAN, storageKey: { $type: 'string' } } },
+    }).limit(25);
+
+    for (const app of candidates) {
+      let changed = false;
+      for (const document of app.documentRefs as any[]) {
+        if (document.reviewStatus !== SellerDocumentReviewStatus.PENDING_SCAN || !document.storageKey) continue;
+        const lockKey = 'seller-document-rescan:' + app.id + ':' + document.id;
+        const lockToken = randomUUID();
+        const acquired = await this.redis.set(lockKey, lockToken, 'EX', 120, 'NX');
+        if (acquired !== 'OK') continue;
+        try {
+          let reason: string | null = null;
+          try {
+            const bytes = await this.documentStorage.get(document.storageKey);
+            const scan = await this.malwareScanner.scan(bytes);
+            document.reviewStatus = SellerDocumentReviewStatus.PENDING_REVIEW;
+            document.scanEngine = scan.engine;
+            document.scannedAt = new Date();
+            document.reviewReason = null;
+          } catch (error) {
+            if (error instanceof BadRequestException) {
+              reason = 'MALWARE_DETECTED';
+            } else if (error instanceof ServiceUnavailableException) {
+              // Scanner outage/timeout is not a clean verdict; keep quarantine.
+              continue;
+            } else {
+              reason = 'PRIVATE_STORAGE_READ_FAILED';
+            }
+            const storageKey = document.storageKey;
+            document.reviewStatus = SellerDocumentReviewStatus.SCAN_FAILED;
+            document.storageKey = null;
+            document.scanEngine = reason === 'MALWARE_DETECTED' ? 'CLAMAV' : null;
+            document.scannedAt = new Date();
+            document.reviewReason = reason;
+            app.documentCleanupOutbox.push({
+              cleanupId: randomUUID(),
+              storageKey,
+              status: 'PENDING',
+              attempts: 0,
+              nextAttemptAt: new Date(),
+              createdAt: new Date(),
+            });
+          }
+          await this.audit(app, reason ? 'LEGACY_DOCUMENT_SCAN_FAILED' : 'LEGACY_DOCUMENT_RESCAN_CLEAN', 'system', {
+            documentId: document.id,
+            reason,
+          });
+          changed = true;
+        } finally {
+          await this.redis.eval(
+            "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+            1,
+            lockKey,
+            lockToken,
+          );
+        }
+      }
+      if (changed) {
+        try {
+          await app.save();
+        } catch (error) {
+          // A concurrent outbox update increments __v; the next scheduled
+          // scan safely retries these still-quarantined documents.
+          if ((error as any)?.name !== 'VersionError') throw error;
+        }
+      }
+    }
+  }
+
+  /**
+   * Delete encrypted files detached by cancellation, rejection or retention.
+   * Storage deletion is idempotent, and failed attempts remain durable for retry.
+   */
+  @Cron('*/30 * * * * *')
+  async dispatchDocumentCleanupOutbox(): Promise<void> {
+    for (let processed = 0; processed < 50; processed += 1) {
+      const now = new Date();
+      const staleLockBefore = new Date(now.getTime() - 2 * 60 * 1000);
+      const application = await this.model.findOne({
+        documentCleanupOutbox: {
+          $elemMatch: {
+            $or: [
+              { status: { $in: ['PENDING', 'FAILED'] }, nextAttemptAt: { $lte: now } },
+              { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
+            ],
+          },
+        },
+      }).sort({ createdAt: 1 });
+
+      if (!application) return;
+
+      const candidate = (application.documentCleanupOutbox ?? []).find((item) =>
+        ((item.status === 'PENDING' || item.status === 'FAILED') && item.nextAttemptAt <= now) ||
+        (item.status === 'PROCESSING' && !!item.lockedAt && item.lockedAt <= staleLockBefore),
+      );
+      if (!candidate) continue;
+
+      const claimed = await this.model.findOneAndUpdate(
+        {
+          _id: application._id,
+          documentCleanupOutbox: {
+            $elemMatch: {
+              cleanupId: candidate.cleanupId,
+              $or: [
+                { status: { $in: ['PENDING', 'FAILED'] }, nextAttemptAt: { $lte: now } },
+                { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
+              ],
+            },
+          },
+        },
+        {
+          $set: {
+            'documentCleanupOutbox.$.status': 'PROCESSING',
+            'documentCleanupOutbox.$.lockedAt': now,
+          },
+          $inc: { __v: 1 },
+        },
+        { new: true },
+      );
+      if (!claimed) continue;
+
+      const item = (claimed.documentCleanupOutbox ?? []).find(
+        (entry) => entry.cleanupId === candidate.cleanupId,
+      ) as SellerApplicationDocumentCleanupItem | undefined;
+      if (!item) continue;
+
+      try {
+        await this.documentStorage.delete(item.storageKey);
+        await this.model.updateOne(
+          { _id: claimed._id, 'documentCleanupOutbox.cleanupId': item.cleanupId },
+          {
+            $set: {
+              'documentCleanupOutbox.$.status': 'DELIVERED',
+              'documentCleanupOutbox.$.deliveredAt': new Date(),
+              'documentCleanupOutbox.$.lockedAt': null,
+              'documentCleanupOutbox.$.lastError': null,
+            },
+            $inc: { __v: 1 },
+          },
+        );
+      } catch {
+        const attempts = item.attempts + 1;
+        const markedFailed = attempts >= 8;
+        const retryDelayMs = Math.min(60 * 60 * 1000, 30 * 1000 * (2 ** Math.min(attempts, 7)));
+        await this.model.updateOne(
+          { _id: claimed._id, 'documentCleanupOutbox.cleanupId': item.cleanupId },
+          {
+            $set: {
+              'documentCleanupOutbox.$.status': markedFailed ? 'FAILED' : 'PENDING',
+              'documentCleanupOutbox.$.attempts': attempts,
+              'documentCleanupOutbox.$.nextAttemptAt': new Date(Date.now() + retryDelayMs),
+              'documentCleanupOutbox.$.lockedAt': null,
+              'documentCleanupOutbox.$.lastError': 'DOCUMENT_DELETE_FAILED',
+            },
+            $inc: { __v: 1 },
+          },
+        );
+      }
+    }
+
+    // Delete expired application rows only after every private-file cleanup
+    // has succeeded; remove their access-audit rows in the same worker cycle.
+    const readyForRetentionDeletion = await this.model.find({
+      retentionCleanupQueued: true,
+      documentCleanupOutbox: { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } },
+      $or: [
+        { status: SellerApplicationStatus.DRAFT },
+        { status: { $ne: SellerApplicationStatus.COMPLETED }, notificationOutbox: { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },
+        { status: SellerApplicationStatus.REJECTED, notificationOutbox: { $elemMatch: { type: 'REAPPLY_ALLOWED', status: 'DELIVERED' } } },
+      ],
+    }).select({ _id: 1 }).limit(100).lean();
+    for (const candidate of readyForRetentionDeletion as any[]) {
+      // Remove access records first: if this fails, the application remains
+      // queued and this finalizer retries on the next scheduled pass.
+      await this.lifecycleAudit.record({
+        operation: 'seller_application.lifecycle.application_retention_deleted',
+        applicationId: String(candidate._id),
+        actorId: 'system',
+        method: 'INTERNAL',
+        route: 'lifecycle/application-retention-deleted',
+        outcome: 'ATTEMPTED',
+        statusCode: 102,
+        durationMs: 0,
+        correlationId: randomUUID(),
+      });
+      await this.accessAuditModel.deleteMany({ applicationId: String(candidate._id) });
+      const deleted = await this.model.deleteOne({
+        _id: candidate._id,
+        retentionCleanupQueued: true,
+        documentCleanupOutbox: { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } },
+        $or: [
+          { status: SellerApplicationStatus.DRAFT },
+          { status: { $ne: SellerApplicationStatus.COMPLETED }, notificationOutbox: { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },
+          { status: SellerApplicationStatus.REJECTED, notificationOutbox: { $elemMatch: { type: 'REAPPLY_ALLOWED', status: 'DELIVERED' } } },
+        ],
+      });
+      if (!deleted.deletedCount) {
+        // The record may have been removed by another replica; no audit rows
+        // remain because the idempotent delete above already ran.
+        continue;
+      }
+    }
+  }
+
+  /**
+   * Durable notification delivery. The outbox entry is written in the same
+   * MongoDB update as the business decision, then claimed atomically by one
+   * API replica. Failed deliveries are retried with capped exponential backoff.
+   */
+  @Cron('*/30 * * * * *')
+  async dispatchNotificationOutbox(): Promise<void> {
+    for (let processed = 0; processed < 20; processed += 1) {
+      const now = new Date();
+      const staleLockBefore = new Date(now.getTime() - 2 * 60 * 1000);
+      const application = await this.model.findOne({
+        notificationOutbox: {
+          $elemMatch: {
+            $or: [
+              { status: { $in: ['PENDING', 'FAILED'] }, nextAttemptAt: { $lte: now } },
+              { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
+            ],
+          },
+        },
+      }).sort({ createdAt: 1 });
+
+      if (!application) return;
+
+      const candidate = (application.notificationOutbox ?? []).find((item) =>
+        ((item.status === 'PENDING' || item.status === 'FAILED') && item.nextAttemptAt <= now) ||
+        (item.status === 'PROCESSING' && !!item.lockedAt && item.lockedAt <= staleLockBefore),
+      );
+      if (!candidate) continue;
+
+      const claimFilter = {
+        _id: application._id,
+        notificationOutbox: {
+          $elemMatch: {
+            eventId: candidate.eventId,
+            $or: [
+              { status: { $in: ['PENDING', 'FAILED'] }, nextAttemptAt: { $lte: now } },
+              { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
+            ],
+          },
+        },
+      };
+      const claimed = await this.model.findOneAndUpdate(
+        claimFilter,
+        {
+          $set: {
+            'notificationOutbox.$.status': 'PROCESSING',
+            'notificationOutbox.$.lockedAt': now,
+          },
+          $inc: { __v: 1 },
+        },
+        { new: true },
+      );
+      if (!claimed) continue;
+
+      const event = (claimed.notificationOutbox ?? []).find(
+        (item) => item.eventId === candidate.eventId,
+      ) as SellerApplicationNotificationOutboxItem | undefined;
+      if (!event) continue;
+
+      try {
+        const applicant = await this.users.findById(
+          UserId.createFromPlain(claimed.applicantUserId),
+        );
+        const email = applicant?.getEmail()?.getValue();
+        const phone = applicant?.getPhonenumber()?.getValue();
+
+        const expiryMessage = 'Your seller application record has expired after 30 days without meaningful activity. Reason: ' + (event.messageReason || 'The application was inactive for 30 days. You may submit a new application if you still wish to become a seller.');
+        const reapplyMessage = 'You may submit a new seller application now. ' +
+          (event.messageReason || 'Please review the previous rejection reason and address it in your new application.');
+        const message = event.type === 'APPROVED'
+          ? 'Your seller application is approved. Sign in to your account and complete seller activation within 15 days.'
+          : event.type === 'REAPPLY_ALLOWED'
+            ? reapplyMessage
+            : event.type === 'EXPIRED'
+              ? expiryMessage
+              : 'Your seller application was rejected. Sign in to view the decision.';
+        const subject = event.type === 'REAPPLY_ALLOWED'
+          ? 'You may apply again as a seller'
+          : event.type === 'EXPIRED'
+            ? 'Seller application expired'
+            : event.type === 'APPROVED'
+              ? 'Seller activation approved'
+              : 'Seller application update';
+        // Prefer email. After repeated definitive/ambiguous delivery failures,
+        // fall back to SMS when available; at-least-once delivery may duplicate
+        // across channels if the email provider accepted but timed out.
+        let deliveredChannel: 'EMAIL' | 'SMS';
+        if (email && (event.attempts < 3 || !phone)) {
+          deliveredChannel = 'EMAIL';
+          await this.notifications.sendEmailStrict(email, subject, message);
+        } else if (phone) {
+          deliveredChannel = 'SMS';
+          await this.notifications.sendSmsStrict(phone, message);
+        } else if (email) {
+          deliveredChannel = 'EMAIL';
+          await this.notifications.sendEmailStrict(email, subject, message);
+        } else {
+          throw new Error('No applicant contact channel is available.');
+        }
+
+        if (event.type === 'EXPIRED') {
+          // Mark delivery and detach personal data/enqueue file deletion in one
+          // Mongo update. A failed write leaves the event retryable, so the
+          // finalizer can never delete a record before its cleanup jobs exist.
+          const deliveredAt = new Date();
+          const cleanupItems = (claimed.documentRefs ?? [])
+            .filter((document: any) => typeof document.storageKey === 'string' && document.storageKey.length > 0)
+            .map((document: any) => ({ cleanupId: randomUUID(), storageKey: document.storageKey, status: 'PENDING', attempts: 0, nextAttemptAt: deliveredAt, createdAt: deliveredAt }));
+          const finalized = await this.model.updateOne(
+            {
+              _id: claimed._id,
+              status: { $ne: SellerApplicationStatus.COMPLETED },
+              retentionCleanupQueued: true,
+              notificationOutbox: { $elemMatch: { eventId: event.eventId, status: 'PROCESSING' } },
+            },
+            {
+              $set: {
+                'notificationOutbox.$.status': 'DELIVERED',
+                'notificationOutbox.$.deliveredAt': deliveredAt,
+                'notificationOutbox.$.deliveredChannel': deliveredChannel,
+                'notificationOutbox.$.lockedAt': null,
+                'notificationOutbox.$.lastError': null,
+                profile: {},
+                businessType: null,
+                documentRefs: [],
+                verifiedChannel: null,
+                verifiedContact: null,
+                reviewOwnerId: null,
+                decisionActorId: null,
+                decisionActorType: null,
+                decisionReason: null,
+                decidedAt: null,
+                activationExpiresAt: null,
+                activationApprovedBy: null,
+                activatedAt: null,
+                retentionCleanupQueued: true,
+              },
+              ...(cleanupItems.length ? { $push: { documentCleanupOutbox: { $each: cleanupItems } } } : {}),
+              $inc: { __v: 1 },
+            },
+          );
+          if (!finalized.matchedCount) throw new Error('Expired application changed before secure cleanup was queued.');
+        } else {
+          const delivered = await this.model.updateOne(
+            { _id: claimed._id, notificationOutbox: { $elemMatch: { eventId: event.eventId, status: 'PROCESSING' } } },
+            {
+              $set: {
+                'notificationOutbox.$.status': 'DELIVERED',
+                'notificationOutbox.$.deliveredAt': new Date(),
+                'notificationOutbox.$.deliveredChannel': deliveredChannel,
+                'notificationOutbox.$.lockedAt': null,
+                'notificationOutbox.$.lastError': null,
+              },
+              $inc: { __v: 1 },
+            },
+          );
+          if (!delivered.matchedCount) throw new Error('Notification outbox event changed before delivery could be recorded.');
+        }
+        // REAPPLY_ALLOWED is finalized by the same retention worker only after
+        // every encrypted-file cleanup job has reached DELIVERED.
+      } catch {
+        const attempts = event.attempts + 1;
+        const permanentlyFailed = attempts >= 8;
+        const retryDelayMs = Math.min(60 * 60 * 1000, 30 * 1000 * (2 ** Math.min(attempts, 7)));
+        await this.model.updateOne(
+          { _id: claimed._id, notificationOutbox: { $elemMatch: { eventId: event.eventId, status: 'PROCESSING' } } },
+          {
+            $set: {
+              'notificationOutbox.$.status': permanentlyFailed ? 'FAILED' : 'PENDING',
+              'notificationOutbox.$.attempts': attempts,
+              'notificationOutbox.$.nextAttemptAt': new Date(Date.now() + retryDelayMs),
+              'notificationOutbox.$.lockedAt': null,
+              'notificationOutbox.$.lastError': 'DELIVERY_FAILED',
+            },
+            $inc: { __v: 1 },
+          },
+        );
+      }
+    }
+  }
+
+}

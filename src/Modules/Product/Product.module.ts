@@ -6,6 +6,7 @@ import { ProductService } from './Application/Services/Product.service.js';
 import { ProductSchema, ProductSchemaFactory } from './Infrastructure/Schemas/Product.schema.js';
 import { ProductRepositoryImpl } from './Infrastructure/Repositories/Product.repository.impl.js';
 import { AuthSharedModule } from '../../Shared/AuthShared.module.js';
+import { RedisModule } from '../../Shared/Redis/Redis.module.js';
 import { CategoryModule } from './Category.module.js';
 import { LocalStorageService } from '../../Shared/Storage/LocalStorage.service.js';
 
@@ -15,6 +16,7 @@ import { LocalStorageService } from '../../Shared/Storage/LocalStorage.service.j
             { name: ProductSchema.name, schema: ProductSchemaFactory },
         ]),
         AuthSharedModule,
+        RedisModule,
         CategoryModule
     ],
     controllers: [ProductController],

@@ -121,3 +121,8 @@ eslint.config.mjs
 main.go
 public/
 api.code-workspace
+private/
+# Encrypted private seller documents must never enter source control
+private-data/
+private/
+seller-documents/

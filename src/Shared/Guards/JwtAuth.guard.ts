@@ -1,4 +1,4 @@
-import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
+import { CanActivate, ExecutionContext, Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { TokenRevocationService } from '../Security/TokenRevocation.service.js';
 
@@ -26,7 +26,8 @@ class JwtAuthGuard implements CanActivate {
             }
             request.user = payload;
             return true;
-        } catch {
+        } catch (error) {
+            if (error instanceof ServiceUnavailableException) throw error;
             throw new UnauthorizedException('token is invalid, revoked or has expired');
         }
     }

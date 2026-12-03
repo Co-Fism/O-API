@@ -22,8 +22,8 @@ export class InfrastructureStatusController {
 
     @Get()
     @Throttle({
-        short: { limit: 10, ttl: 60_000 },
-        medium: { limit: 20, ttl: 60 * 60_000 }
+        short: { limit: 3, ttl: 60_000 },
+        medium: { limit: 10, ttl: 60 * 60_000 }
     })
     @ApiOperation({ summary: 'Get current infrastructure and API service status' })
     getStatus() {

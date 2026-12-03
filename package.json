@@ -16,7 +16,14 @@
     "test:monitoring-lock": "tsx --test tests/monitoring-lock.integration.test.mjs",
     "test:monitoring-redis": "tsx --test tests/monitoring-redis.integration.test.mjs",
     "test:monitoring-reliability": "tsx --test tests/monitoring-reliability.integration.test.mjs",
-    "test:api-load": "node --test tests/api-load-test.test.mjs"
+    "test:api-load": "node --test tests/api-load-test.test.mjs",
+    "test:capacity-control": "tsx --test tests/redis-capacity-limiter.test.mjs tests/seller-document-upload-admission.test.mjs",
+    "test:enterprise-product": "tsx --test tests/enterprise-product-master-product.test.mjs",
+    "test:seller-application-e2e": "tsx --test tests/seller-application-e2e.integration.test.mjs",
+    "test:seller-application": "tsx --test tests/seller-application-domain.test.mjs tests/seller-application-verification.test.mjs tests/seller-document-malware-scanner.test.mjs tests/seller-application-operations.test.mjs tests/seller-application-security.test.mjs tests/seller-application-mongo.integration.test.mjs tests/seller-application-otp.integration.test.mjs tests/seller-application-activation-recovery.integration.test.mjs tests/seller-application-lifecycle-audit.test.mjs tests/redis-capacity-limiter.test.mjs tests/seller-document-upload-admission.test.mjs",
+    "migrate:user-optional-indexes": "node scripts/migrate-user-optional-unique-indexes.mjs",
+    "migrate:seller-application-unique-applicant": "node scripts/migrate-seller-application-unique-applicant.mjs",
+    "test:monitoring-intelligence": "tsx --test tests/monitoring-intelligence.test.mjs"
   },
   "dependencies": {
     "@mirad-work/sms-core": "^0.5.1",

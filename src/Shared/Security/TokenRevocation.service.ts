@@ -30,10 +30,16 @@ export class TokenRevocationService {
 
     async isRevoked(payload: RevocableJwtPayload & { ver?: number }): Promise<boolean> {
         if (!payload.sub || !payload.jti || typeof payload.ver !== 'number') return true;
-        const [tokenRevoked, currentVersion] = await this.redis.mget(
-            `auth:revoked:jti:${payload.jti}`,
-            `auth:token-version:${payload.sub}`,
-        );
+        let tokenRevoked: string | null | undefined;
+        let currentVersion: string | null | undefined;
+        try {
+            [tokenRevoked, currentVersion] = await this.redis.mget(
+                `auth:revoked:jti:${payload.jti}`,
+                `auth:token-version:${payload.sub}`,
+            );
+        } catch {
+            throw new ServiceUnavailableException('Session validation is temporarily unavailable.');
+        }
         if (tokenRevoked) return true;
         return payload.ver !== Number(currentVersion || 0);
     }

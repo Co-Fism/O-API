@@ -19,6 +19,7 @@ const envSchema = z.object({
     SENTRY_DSN: z.string().optional(),
     SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).optional(),
     MONGODB_SLOW_QUERY_THRESHOLD_MS: z.coerce.number().int().positive().default(100),
+    MONGODB_SERVER_SELECTION_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(5000),
     INFRA_MONITOR_INTERVAL_MS: z.coerce.number().int().min(5000).default(30000),
     INFRA_DISK_DEGRADED_PERCENT: z.coerce.number().min(1).max(99).default(85),
     INFRA_DISK_OUTAGE_PERCENT: z.coerce.number().min(2).max(100).default(95),
@@ -32,6 +33,23 @@ const envSchema = z.object({
     INFRA_EVIDENCE_HMAC_SECRET: z.string().min(32).optional(),
     REDIS_HOST: z.string().default('localhost'),
     REDIS_PORT: z.coerce.number().default(6379),
+    MI_AI_ENABLED: booleanFromEnv.default(false),
+    MI_AI_BASE_URL: z.string().url().optional(),
+    MI_AI_API_KEY: z.string().min(1).optional(),
+    MI_AI_MODEL: z.string().min(1).optional(),
+    MI_AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(8000),
+    MI_AI_CIRCUIT_COOLDOWN_MS: z.coerce.number().int().min(10000).max(600000).default(60000),
+    PRIVATE_SELLER_DOCUMENT_KEY: z.string().regex(/^[a-fA-F0-9]{64}$/, 'PRIVATE_SELLER_DOCUMENT_KEY must be 64 hexadecimal characters'),
+    SELLER_APPLICATION_AUDIT_HMAC_KEY: z.string().min(32).optional(),
+    PRIVATE_SELLER_DOCUMENT_DIR: z.string().min(1).optional(),
+    CLAMAV_HOST: z.string().min(1),
+    CLAMAV_PORT: z.coerce.number().int().min(1).max(65535).default(3310),
+    // Global Redis-backed limits are shared by every API replica.
+    HTTP_UPLOAD_MAX_CONCURRENT: z.coerce.number().int().min(1).max(64).default(4),
+    HTTP_UPLOAD_MAX_DURATION_MS: z.coerce.number().int().min(10000).max(300000).default(120000),
+    SELLER_IMAGE_MAX_CONCURRENT: z.coerce.number().int().min(1).max(32).default(2),
+    CLAMAV_MAX_CONCURRENT_SCANS: z.coerce.number().int().min(1).max(64).default(2),
+    CLAMAV_SCAN_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(12000),
 
     NOTIFICATION_PROVIDER: z.enum(['mock', 'smtp', 'brevo-smtp']).default('mock'),
     SMTP_HOST: z.string().optional(),
@@ -46,6 +64,17 @@ const envSchema = z.object({
     SMTP_GREETING_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
     SMTP_SOCKET_TIMEOUT_MS: z.coerce.number().int().positive().default(20000),
 }).superRefine((config, ctx) => {
+    if (config.MI_AI_ENABLED && (!config.MI_AI_BASE_URL || !config.MI_AI_API_KEY || !config.MI_AI_MODEL)) {
+        ctx.addIssue({ code: 'custom', path: ['MI_AI_ENABLED'], message: 'MI_AI_BASE_URL, MI_AI_API_KEY and MI_AI_MODEL are required when MI_AI_ENABLED=true.' });
+    }
+    if (config.MI_AI_ENABLED && config.NODE_ENV === 'production' && config.MI_AI_BASE_URL) {
+        let aiUrl: URL | undefined;
+        try { aiUrl = new URL(config.MI_AI_BASE_URL); } catch { /* URL schema reports invalid values. */ }
+        if (aiUrl && aiUrl.protocol !== 'https:') {
+            ctx.addIssue({ code: 'custom', path: ['MI_AI_BASE_URL'], message: 'MI_AI_BASE_URL must use HTTPS in production.' });
+        }
+    }
+
     if (config.NODE_ENV === 'production' && config.THROTTLE_DISABLE_FOR_LOADTEST) {
         ctx.addIssue({
             code: 'custom',
@@ -66,6 +95,14 @@ const envSchema = z.object({
                 message: `${outageKey} must be greater than ${degradedKey}.`,
             });
         }
+    }
+
+    if (config.NODE_ENV === 'production' && !config.SELLER_APPLICATION_AUDIT_HMAC_KEY) {
+        ctx.addIssue({
+            code: 'custom',
+            path: ['SELLER_APPLICATION_AUDIT_HMAC_KEY'],
+            message: 'Production requires a dedicated Seller Application audit HMAC key of at least 32 characters.',
+        });
     }
 
     if (config.NODE_ENV === 'production' && !['smtp', 'brevo-smtp'].includes(config.NOTIFICATION_PROVIDER)) {

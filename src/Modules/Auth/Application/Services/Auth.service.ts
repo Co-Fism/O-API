@@ -112,7 +112,7 @@ export class AuthService {
             await this.userRepository.save(user);
 
             const userIdValue = user.getId().toString();
-            const payload = { sub: userIdValue, role: user.getRole().getValue(), jti: randomUUID(), ver: await this.tokenRevocation.getCurrentVersion(userIdValue) };
+            const payload = { sub: userIdValue, role: user.getRole().getValue(), adminLevel: user.getAdminLevel(), jti: randomUUID(), ver: await this.tokenRevocation.getCurrentVersion(userIdValue) };
             const accessToken = await this.jwtService.signAsync(payload);
             this.securityLogger.tokensCreated({ type: 'access', reason: 'otp_registration' });
 
@@ -151,7 +151,7 @@ export class AuthService {
         }
 
         const userIdValue = user.getId().toString();
-        const payload = { sub: userIdValue, role: userRole, jti: randomUUID(), ver: await this.tokenRevocation.getCurrentVersion(userIdValue) };
+        const payload = { sub: userIdValue, role: userRole, adminLevel: user.getAdminLevel(), jti: randomUUID(), ver: await this.tokenRevocation.getCurrentVersion(userIdValue) };
         const accessToken = await this.jwtService.signAsync(payload);
         this.securityLogger.tokensCreated({ type: 'access', reason: 'otp_login' });
 

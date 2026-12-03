@@ -1,0 +1,1186 @@
+import 'reflect-metadata';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createServer as createTcpServer, createConnection as createTcpConnection } from 'node:net';
+import { mkdtemp, readdir, rm, stat, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import mongoose from 'mongoose';
+import Redis from 'ioredis';
+import sharp from 'sharp';
+import { HttpAdapterHost, ModulesContainer, NestFactory } from '@nestjs/core';
+import { ValidationPipe } from '@nestjs/common';
+import { getModelToken } from '@nestjs/mongoose';
+
+const mongoUri = process.env.SELLER_APPLICATION_TEST_MONGO_URI;
+const redisUrl = process.env.REDIS_URL;
+const enabled = Boolean(mongoUri && redisUrl);
+const testDatabase = enabled ? new URL(mongoUri).pathname.replace(/^\/+/, '') : '';
+const jwtSecret = 'seller-application-e2e-jwt-secret-2026-32-characters';
+const otpSecret = 'seller-application-e2e-otp-secret-2026-32-characters';
+const auditSecret = 'seller-application-e2e-audit-secret-2026-32-characters';
+const privateKey = randomBytes(32).toString('hex');
+
+let app;
+let baseUrl;
+let userModel;
+let mongoConnection;
+let applicationModel;
+let auditModel;
+let lifecycleAuditService;
+let redis;
+let clamavServer;
+let clamavMode = 'clean';
+let smtpServer;
+let smtpMode = 'accept';
+const smtpAcceptedMessages = [];
+let mongoProxyServer;
+let mongoProxyAvailable = true;
+const mongoProxySockets = new Set();
+let redisProxyServer;
+let redisProxyAvailable = true;
+const redisProxySockets = new Set();
+let privateRoot;
+let fixtureIds = [];
+let applicantToken;
+let otherApplicantToken;
+let sellerToken;
+let applicantId;
+let otherApplicantId;
+let sellerId;
+let adminId;
+let adminToken;
+let standardAdminToken;
+let RedisCapacityLimiterClass;
+let UploadAdmissionGuardClass;
+let globalUploadAdmissionGuard;
+let globalCapacityLimiter;
+let capturedOtpCodes = [];
+let notificationProvider;
+let wrappedSendEmail;
+let contactOtpRequestId;
+let contactOtpCode;
+let identityFrontId;
+let identityBackId;
+let applicationId;
+let testStartedAt;
+
+function signToken(sub, role, ttlSeconds = 3600) {
+  const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const header = encode({ alg: 'HS256', typ: 'JWT' });
+  const payload = encode({ sub, role, ver: 0, jti: randomUUID(), iat: now, exp: now + ttlSeconds });
+  const unsigned = header + '.' + payload;
+  const signature = createHmac('sha256', jwtSecret).update(unsigned).digest('base64url');
+  return unsigned + '.' + signature;
+}
+
+function otpHash(application, user, target, code) {
+  return createHmac('sha256', otpSecret)
+    .update(['seller_activation', application, user, target, code].join(':'))
+    .digest('hex');
+}
+
+async function startMongoProxy(targetUri) {
+  const target = new URL(targetUri);
+  if (!['mongodb:', 'mongodb+srv:'].includes(target.protocol) || target.protocol === 'mongodb+srv:') {
+    throw new Error('E2E Mongo proxy requires a standard mongodb:// URI.');
+  }
+  const targetHost = target.hostname;
+  const targetPort = Number(target.port || 27017);
+
+  mongoProxyServer = createTcpServer(client => {
+    mongoProxySockets.add(client);
+    client.once('close', () => mongoProxySockets.delete(client));
+    if (!mongoProxyAvailable) {
+      client.destroy();
+      return;
+    }
+
+    const upstream = createTcpConnection({ host: targetHost, port: targetPort });
+    mongoProxySockets.add(upstream);
+    upstream.once('close', () => mongoProxySockets.delete(upstream));
+    const closePair = () => {
+      client.destroy();
+      upstream.destroy();
+    };
+    client.once('error', closePair);
+    upstream.once('error', closePair);
+    client.once('close', () => upstream.destroy());
+    upstream.once('close', () => client.destroy());
+    client.pipe(upstream);
+    upstream.pipe(client);
+  });
+
+  await new Promise((resolve, reject) => {
+    mongoProxyServer.once('error', reject);
+    mongoProxyServer.listen(0, '127.0.0.1', resolve);
+  });
+  const address = mongoProxyServer.address();
+  if (!address || typeof address === 'string') throw new Error('Mongo proxy failed to bind.');
+  const proxyUri = new URL(targetUri);
+  proxyUri.hostname = '127.0.0.1';
+  proxyUri.port = String(address.port);
+  return proxyUri.toString();
+}
+
+function setMongoProxyAvailable(available) {
+  mongoProxyAvailable = available;
+  if (!available) {
+    for (const socket of mongoProxySockets) socket.destroy();
+  }
+}
+
+async function startRedisProxy(targetUrl) {
+  const target = new URL(targetUrl);
+  if (!['redis:', 'rediss:'].includes(target.protocol) || target.protocol === 'rediss:') {
+    throw new Error('E2E Redis proxy currently requires a standard redis:// URI.');
+  }
+  const targetHost = target.hostname;
+  const targetPort = Number(target.port || 6379);
+
+  redisProxyServer = createTcpServer(client => {
+    redisProxySockets.add(client);
+    client.once('close', () => redisProxySockets.delete(client));
+    if (!redisProxyAvailable) {
+      client.destroy();
+      return;
+    }
+
+    const upstream = createTcpConnection({ host: targetHost, port: targetPort });
+    redisProxySockets.add(upstream);
+    upstream.once('close', () => redisProxySockets.delete(upstream));
+    const closePair = () => {
+      client.destroy();
+      upstream.destroy();
+    };
+    client.once('error', closePair);
+    upstream.once('error', closePair);
+    client.once('close', () => upstream.destroy());
+    upstream.once('close', () => client.destroy());
+    client.pipe(upstream);
+    upstream.pipe(client);
+  });
+
+  await new Promise((resolve, reject) => {
+    redisProxyServer.once('error', reject);
+    redisProxyServer.listen(0, '127.0.0.1', resolve);
+  });
+  const address = redisProxyServer.address();
+  if (!address || typeof address === 'string') throw new Error('Redis proxy failed to bind.');
+  const proxyUrl = new URL(targetUrl);
+  proxyUrl.hostname = '127.0.0.1';
+  proxyUrl.port = String(address.port);
+  return proxyUrl.toString();
+}
+
+function setRedisProxyAvailable(available) {
+  redisProxyAvailable = available;
+  if (!available) {
+    for (const socket of redisProxySockets) socket.destroy();
+  }
+}
+
+async function closeTcpServer(server, sockets = []) {
+  if (!server?.listening) return;
+  for (const socket of sockets) socket.destroy();
+  server.closeAllConnections?.();
+  await new Promise((resolve, reject) => {
+    server.close(error => error ? reject(error) : resolve());
+  });
+}
+
+async function withTimeout(operation, timeoutMs, label) {
+  let timer;
+  try {
+    return await Promise.race([
+      Promise.resolve().then(operation),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(label + ' timed out after ' + timeoutMs + 'ms')), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function waitForMongoRecovery(timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError;
+  while (Date.now() < deadline) {
+    try {
+      await mongoConnection.db.admin().ping();
+      return;
+    } catch (error) {
+      lastError = error;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  }
+  throw lastError ?? new Error('MongoDB did not recover through the E2E proxy.');
+}
+
+async function startSmtpStub() {
+  smtpServer = createTcpServer(socket => {
+    let buffer = '';
+    let dataMode = false;
+    let authStep = '';
+    let message = '';
+    socket.write('220 e2e-smtp.local ESMTP ready\r\n');
+    socket.on('error', () => undefined);
+
+    socket.on('data', chunk => {
+      buffer += chunk.toString('utf8');
+      while (true) {
+        if (dataMode) {
+          const terminator = buffer.indexOf('\r\n.\r\n');
+          if (terminator < 0) {
+            if (buffer.length > 4) {
+              message += buffer.slice(0, -4);
+              buffer = buffer.slice(-4);
+            }
+            return;
+          }
+          message += buffer.slice(0, terminator);
+          buffer = buffer.slice(terminator + 5);
+          dataMode = false;
+          if (smtpMode === 'reject') {
+            socket.write('451 4.3.0 injected temporary SMTP outage\r\n');
+          } else {
+            smtpAcceptedMessages.push(message);
+            socket.write('250 2.0.0 message accepted\r\n');
+          }
+          message = '';
+          continue;
+        }
+
+        const lineEnd = buffer.indexOf('\r\n');
+        if (lineEnd < 0) return;
+        const line = buffer.slice(0, lineEnd);
+        buffer = buffer.slice(lineEnd + 2);
+
+        if (line.startsWith('EHLO') || line.startsWith('HELO')) {
+          socket.write('250-e2e-smtp.local\r\n250-AUTH PLAIN LOGIN\r\n250 SIZE 10485760\r\n');
+        } else if (line.startsWith('AUTH PLAIN')) {
+          socket.write('235 2.7.0 authenticated\r\n');
+        } else if (line === 'AUTH LOGIN') {
+          authStep = 'username';
+          socket.write('334 VXNlcm5hbWU6\r\n');
+        } else if (authStep === 'username') {
+          authStep = 'password';
+          socket.write('334 UGFzc3dvcmQ6\r\n');
+        } else if (authStep === 'password') {
+          authStep = '';
+          socket.write('235 2.7.0 authenticated\r\n');
+        } else if (line.startsWith('MAIL FROM:') || line.startsWith('RCPT TO:')) {
+          socket.write('250 2.1.0 accepted\r\n');
+        } else if (line === 'DATA') {
+          dataMode = true;
+          socket.write('354 End data with <CR><LF>.<CR><LF>\r\n');
+        } else if (line === 'RSET' || line === 'NOOP') {
+          socket.write('250 2.0.0 ok\r\n');
+        } else if (line === 'QUIT') {
+          socket.write('221 2.0.0 bye\r\n');
+          socket.end();
+        } else {
+          socket.write('250 2.0.0 ok\r\n');
+        }
+      }
+    });
+  });
+
+  await new Promise((resolve, reject) => {
+    smtpServer.once('error', reject);
+    smtpServer.listen(0, '127.0.0.1', resolve);
+  });
+  const address = smtpServer.address();
+  if (!address || typeof address === 'string') throw new Error('SMTP stub failed to bind.');
+  return address.port;
+}
+
+async function startClamAvStub() {
+  clamavServer = createTcpServer(socket => {
+    let buffered = Buffer.alloc(0);
+    let commandRead = false;
+    let completed = false;
+    socket.on('data', chunk => {
+      if (completed) return;
+      buffered = Buffer.concat([buffered, chunk]);
+      if (clamavMode === 'drop') {
+        completed = true;
+        socket.destroy();
+        return;
+      }
+      if (!commandRead) {
+        if (buffered.length < 10) return;
+        if (buffered.subarray(0, 10).toString('binary') !== 'zINSTREAM\0') {
+          completed = true;
+          socket.destroy();
+          return;
+        }
+        buffered = buffered.subarray(10);
+        commandRead = true;
+      }
+      while (buffered.length >= 4) {
+        const size = buffered.readUInt32BE(0);
+        if (size === 0) {
+          completed = true;
+          const response = clamavMode === 'infected'
+            ? 'stream: Eicar-Test-Signature FOUND\0'
+            : 'stream: OK\0';
+          socket.end(Buffer.from(response, 'binary'));
+          return;
+        }
+        if (buffered.length < size + 4) return;
+        buffered = buffered.subarray(size + 4);
+      }
+    });
+  });
+  await new Promise((resolve, reject) => {
+    clamavServer.once('error', reject);
+    clamavServer.listen(0, '127.0.0.1', resolve);
+  });
+  return clamavServer.address().port;
+}
+
+async function createUser(role, label, adminLevel) {
+  const id = new mongoose.Types.ObjectId();
+  const user = await userModel.create({
+    _id: id,
+    fullName: 'Test ' + label,
+    email: id.toString() + '@example.test',
+    role,
+    status: 'ACTIVE',
+    ...(role === 'ADMIN' ? { adminLevel: adminLevel ?? 'OWNER' } : {}),
+    ...(role === 'SELLER' ? { sellerLevel: 'NEW' } : {}),
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  fixtureIds.push(id.toString());
+  return id.toString();
+}
+
+async function expectStatus(response, expected) {
+  if (response.status !== expected) {
+    const body = await response.text().catch(() => '');
+    assert.equal(response.status, expected, body);
+  }
+}
+
+async function request(route, options = {}) {
+  return fetch(baseUrl + route, {
+    ...options,
+    signal: options.signal ?? AbortSignal.timeout(15_000),
+    headers: {
+      ...(options.token ? { Authorization: 'Bearer ' + options.token } : {}),
+      ...(options.headers ?? {}),
+    },
+  });
+}
+
+async function uploadPdf(token, application, kind, filename = 'identity.pdf') {
+  const form = new FormData();
+  form.set('documentKind', kind);
+  form.set('file', new Blob([Buffer.from('%PDF-1.7\nE2E seller application document\n%%EOF')], {
+    type: 'application/pdf',
+  }), filename);
+  return request('/users/me/seller-applications/' + application + '/documents', {
+    method: 'POST',
+    token,
+    body: form,
+  });
+}
+
+async function uploadImage(token, application, kind, filename, imageBuffer) {
+  const form = new FormData();
+  form.set('documentKind', kind);
+  form.set('file', new Blob([imageBuffer], { type: 'image/jpeg' }), filename);
+  return request('/users/me/seller-applications/' + application + '/documents', {
+    method: 'POST',
+    token,
+    body: form,
+  });
+}
+
+async function setup() {
+  if (!enabled) return;
+  assert.match(testDatabase, /(^|_)test($|_)/i, 'E2E suite refuses to run outside a clearly named test database');
+  testStartedAt = new Date();
+
+  process.env.NODE_ENV = 'test';
+  process.env.MONGO_URI = await startMongoProxy(mongoUri);
+  process.env.JWT_SECRET = jwtSecret;
+  process.env.OTP_HASH_SECRET = otpSecret;
+  process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY = auditSecret;
+  process.env.PRIVATE_SELLER_DOCUMENT_KEY = privateKey;
+  privateRoot = await mkdtemp(path.join(tmpdir(), 'seller-application-e2e-'));
+  process.env.PRIVATE_SELLER_DOCUMENT_DIR = privateRoot;
+  const smtpPort = await startSmtpStub();
+  process.env.NOTIFICATION_PROVIDER = 'smtp';
+  process.env.SMTP_HOST = '127.0.0.1';
+  process.env.SMTP_PORT = String(smtpPort);
+  process.env.SMTP_SECURE = 'false';
+  process.env.SMTP_REQUIRE_TLS = 'false';
+  process.env.SMTP_USER = 'e2e-user';
+  process.env.SMTP_PASS = 'e2e-password';
+  process.env.SMTP_FROM_EMAIL = 'no-reply@example.test';
+  process.env.SMTP_FROM_NAME = 'Seller Application E2E';
+  process.env.THROTTLE_DISABLE_FOR_LOADTEST = 'true';
+  const redisAddress = new URL(redisUrl);
+  process.env.REDIS_HOST = redisAddress.hostname;
+  process.env.REDIS_PORT = redisAddress.port || '6379';
+  process.env.REDIS_URL = redisUrl;
+  process.env.SENTRY_DSN = '';
+  process.env.INFRA_METRICS_TO_SENTRY = 'false';
+  console.error('[SELLER_E2E] environment ready');
+  const clamavPort = await startClamAvStub();
+  console.error('[SELLER_E2E] ClamAV stub ready');
+  process.env.CLAMAV_HOST = '127.0.0.1';
+  process.env.CLAMAV_PORT = String(clamavPort);
+
+  const [{ AppModule }, { RedisModule }, { UserModule }, { ProductModule }, { ReviewModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }] = await Promise.all([
+    import('../dist/app.module.js'),
+    import('../dist/Shared/Redis/Redis.module.js'),
+    import('../dist/Modules/User/User.module.js'),
+    import('../dist/Modules/Product/Product.module.js'),
+    import('../dist/Modules/Reviews/Review.module.js'),
+    import('../dist/Modules/User/Infrastructure/Schemas/User.schema.js'),
+    import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplication.schema.js'),
+    import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplicationLifecycleAudit.schema.js'),
+    import('../dist/Modules/Notification/Application/Services/Notification.service.js'),
+    import('../dist/Modules/User/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleAudit.service.js'),
+    import('../dist/Shared/Redis/RedisCapacityLimiter.service.js'),
+    import('../dist/Shared/Guards/UploadAdmission.guard.js'),
+    import('../dist/Shared/Filters/SentryException.filter.js'),
+    import('../dist/Shared/Filters/DomainException.filter.js'),
+    import('../dist/Shared/Monitoring/StructuredLog.service.js'),
+  ]);
+  RedisCapacityLimiterClass = RedisCapacityLimiter;
+  UploadAdmissionGuardClass = UploadAdmissionGuard;
+
+  console.error('[SELLER_E2E] full application module graph imported');
+  try {
+    app = await NestFactory.create(AppModule, { logger: ['error', 'warn'] });
+  } catch (error) {
+    console.error('[SELLER_E2E] NestFactory.create failed', error);
+    throw error;
+  }
+  console.error('[SELLER_E2E] Nest container created');
+  // Use the same exception filters as the production bootstrap.
+  const structuredLogs = app.get(StructuredLogService);
+  app.useGlobalFilters(
+    new SentryExceptionFilter(app.get(HttpAdapterHost), structuredLogs),
+    new DomainExceptionFilter(structuredLogs),
+  );
+  // Mirror the production bootstrap's request validation and public static root.
+  app.useGlobalPipes(new ValidationPipe({
+    whitelist: true,
+    forbidNonWhitelisted: true,
+    transform: true,
+  }));
+  app.useStaticAssets(path.join(process.cwd(), 'public'), { prefix: '/' });
+  try {
+    await app.init();
+  } catch (error) {
+    console.error('[SELLER_E2E] app.init failed', error);
+    throw error;
+  }
+  console.error('[SELLER_E2E] Nest application initialized');
+  // Inspect Nest's actual module graph. ModuleRef.get({ strict: false }) searches
+  // application-wide and does not prove which imported module owns a provider.
+  const modulesContainer = app.get(ModulesContainer);
+  const moduleInstances = [...modulesContainer.values()];
+  const redisModuleInstances = moduleInstances.filter(moduleRef => moduleRef.metatype === RedisModule);
+  assert.equal(redisModuleInstances.length, 1,
+    'the application must contain exactly one RedisModule instance');
+  const redisModuleInstance = redisModuleInstances[0];
+  assert.ok(redisModuleInstance, 'the shared RedisModule must be present in the application graph');
+
+  const guardProvider = redisModuleInstance.providers.get(UploadAdmissionGuardClass);
+  const limiterProvider = redisModuleInstance.providers.get(RedisCapacityLimiterClass);
+  assert.ok(guardProvider?.instance, 'RedisModule must own the upload admission guard provider');
+  assert.ok(limiterProvider?.instance, 'RedisModule must own the Redis capacity limiter provider');
+  globalUploadAdmissionGuard = guardProvider.instance;
+  globalCapacityLimiter = limiterProvider.instance;
+
+  // Every upload-owning module must directly import that exact shared module
+  // instance; checking a non-strict lookup would only find some app-wide token.
+  for (const moduleType of [UserModule, ProductModule, ReviewModule]) {
+    const moduleInstance = moduleInstances.find(moduleRef => moduleRef.metatype === moduleType);
+    assert.ok(moduleInstance, `${moduleType.name} must exist in the application module graph`);
+    assert.ok(moduleInstance.imports.has(redisModuleInstance),
+      `${moduleType.name} must import the single shared RedisModule instance`);
+  }
+  await app.listen(0, '127.0.0.1');
+  console.error('[SELLER_E2E] HTTP listener ready');
+  const address = app.getHttpServer().address();
+  baseUrl = 'http://127.0.0.1:' + address.port;
+
+  userModel = app.get(getModelToken(UserSchema.name));
+  applicationModel = app.get(getModelToken(SellerApplicationSchema.name));
+  auditModel = app.get(getModelToken(SellerApplicationLifecycleAuditSchema.name));
+  lifecycleAuditService = app.get(SellerApplicationLifecycleAuditService);
+  redis = app.get('REDIS_CLIENT');
+  const { getConnectionToken } = await import('@nestjs/mongoose');
+  mongoConnection = app.get(getConnectionToken());
+  await redis.ping();
+  await mongoConnection.db.admin().ping();
+
+  console.error('[SELLER_E2E] dependencies connected');
+  applicantId = await createUser('USER', 'Applicant');
+  otherApplicantId = await createUser('USER', 'OtherApplicant');
+  sellerId = await createUser('SELLER', 'Seller');
+  adminId = await createUser('ADMIN', 'Reviewer', 'OWNER');
+  const standardAdminId = await createUser('ADMIN', 'StandardAdmin', 'STANDARD');
+  const notificationService = app.get(NotificationService, { strict: false });
+  notificationProvider = notificationService.provider;
+  const originalSendEmail = notificationProvider.sendEmail.bind(notificationProvider);
+  wrappedSendEmail = async (to, subject, body) => {
+    const match = typeof body === 'string' ? body.match(/code is: (\d{6})/i) : null;
+    if (match) capturedOtpCodes.push(match[1]);
+    return originalSendEmail(to, subject, body);
+  };
+  notificationProvider.sendEmail = wrappedSendEmail;
+  applicantToken = signToken(applicantId, 'USER');
+  otherApplicantToken = signToken(otherApplicantId, 'USER');
+  sellerToken = signToken(sellerId, 'SELLER');
+  adminToken = signToken(adminId, 'ADMIN');
+  standardAdminToken = signToken(standardAdminId, 'ADMIN');
+}
+
+// Bound the shared bootstrap itself: per-test timeouts alone cannot release
+// later tests when they all await one unresolved setup promise.
+const setupPromise = withTimeout(() => setup(), 90_000, 'Seller Application E2E setup');
+
+async function cleanup() {
+  const failures = [];
+  const attempt = async (label, operation) => {
+    try {
+      await withTimeout(operation, 10_000, 'cleanup ' + label);
+    } catch (error) {
+      failures.push(new Error(`E2E cleanup failed at ${label}: ${error instanceof Error ? error.message : String(error)}`, { cause: error }));
+    }
+  };
+
+  // Remove test data while dependencies are still available. Cleanup failures
+  // are reported, but never prevent the remaining resources from being closed.
+  if (redis && fixtureIds.length) {
+    await attempt('Redis fixture keys', () => redis.del(...fixtureIds.flatMap(id => [
+      'auth:token-version:' + id,
+      'seller-application:contact-otp:rate:' + id,
+    ])));
+  }
+  if (applicationModel && fixtureIds.length) {
+    let appIds = [];
+    await attempt('application fixture lookup', async () => {
+      const apps = await applicationModel.find({ applicantUserId: { $in: fixtureIds } }).select({ _id: 1 }).lean();
+      appIds = apps.map(item => String(item._id));
+    });
+    await attempt('application fixture deletion', () => applicationModel.deleteMany({ applicantUserId: { $in: fixtureIds } }));
+    if (auditModel) {
+      await attempt('audit fixture deletion', () => auditModel.deleteMany({
+        $or: [
+          ...(appIds.length ? [{ applicationId: { $in: appIds } }] : []),
+          { actorId: { $in: fixtureIds } },
+        ],
+      }));
+    }
+  }
+  if (userModel && fixtureIds.length) {
+    await attempt('user fixture deletion', () => userModel.deleteMany({ _id: { $in: fixtureIds } }));
+  }
+
+  // RedisModule creates two raw ioredis clients; neither is owned by Nest's
+  // shutdown lifecycle. Disconnect both explicitly so reconnect timers/sockets
+  // cannot keep the Node test process alive.
+  const capacityRedis = globalCapacityLimiter?.redis;
+  if (redis) await attempt('authentication Redis client disconnect', () => redis.disconnect());
+  if (capacityRedis && capacityRedis !== redis) {
+    await attempt('upload capacity Redis client disconnect', () => capacityRedis.disconnect());
+  }
+  if (app) await attempt('Nest application close', () => app.close());
+  if (clamavServer) await attempt('ClamAV stub close', () => closeTcpServer(clamavServer));
+  if (smtpServer) await attempt('SMTP stub close', () => closeTcpServer(smtpServer));
+  setMongoProxyAvailable(false);
+  if (mongoProxyServer) await attempt('Mongo proxy close', () => closeTcpServer(mongoProxyServer, mongoProxySockets));
+  setRedisProxyAvailable(false);
+  if (redisProxyServer) await attempt('Redis proxy close', () => closeTcpServer(redisProxyServer, redisProxySockets));
+  if (privateRoot) await attempt('private test storage removal', () => rm(privateRoot, { recursive: true, force: true }));
+
+  if (failures.length) throw new AggregateError(failures, 'Seller Application E2E teardown was incomplete.');
+}
+
+test('E2E success: authenticated applicant creates and reads a private seller application draft', { skip: !enabled, timeout: 60000 }, async () => {
+  await setupPromise;
+  const create = await request('/users/me/seller-applications', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      profile: {
+        businessType: 'INDIVIDUAL',
+        legalName: 'E2E Applicant Legal Name',
+        storefrontName: 'E2E Store',
+        province: 'Tehran',
+        nationalId: '0123456789',
+      },
+    }),
+  });
+  await expectStatus(create, 201);
+  const created = await create.json();
+  applicationId = created._id ?? created.id;
+  assert.ok(applicationId);
+
+  const read = await request('/users/me/seller-applications/' + applicationId, { token: applicantToken });
+  assert.equal(read.status, 200);
+  const body = await read.json();
+  assert.equal(body.status, 'DRAFT');
+  assert.equal(body.audit, undefined, 'embedded internal audit must not be exposed in the public response');
+  assert.equal(body.documentRefs?.some(item => 'storageKey' in item), false, 'private storage keys must never be exposed');
+
+  const list = await request('/users/me/seller-applications', { token: applicantToken });
+  assert.equal(list.status, 200);
+  const items = await list.json();
+  assert.ok(items.some(item => String(item._id ?? item.id) === applicationId));
+});
+
+test('E2E negative matrix: authentication, role, ownership, route authorization and hostile inputs', { skip: !enabled, timeout: 60000 }, async () => {
+  await setupPromise;
+  assert.ok(applicationId, 'success scenario must create the application first');
+
+  const unauthenticatedCases = [
+    ['GET', '/users/me/seller-applications'],
+    ['POST', '/users/me/seller-applications'],
+    ['POST', '/users/me/seller-applications/' + applicationId + '/documents'],
+    ['GET', '/users/admin/seller-applications/queue'],
+    ['GET', '/users/operations/seller-applications'],
+  ];
+  for (const [method, route] of unauthenticatedCases) {
+    const response = await request(route, { method });
+    assert.equal(response.status, 401, 'unauthenticated route must reject: ' + method + ' ' + route);
+  }
+
+  const malformedJwt = await request('/users/me/seller-applications', {
+    headers: { Authorization: 'Bearer not.a.valid.jwt' },
+  });
+  assert.equal(malformedJwt.status, 401, 'malformed JWT must be rejected');
+  const expiredJwt = await request('/users/me/seller-applications', {
+    token: signToken(applicantId, 'USER', -1),
+  });
+  assert.equal(expiredJwt.status, 401, 'expired JWT must be rejected');
+
+  const lowAccessAdmin = await request('/users/admin/seller-applications/queue', {
+    token: standardAdminToken,
+  });
+  assert.equal(lowAccessAdmin.status, 403, 'STANDARD admin must not gain high-access reviewer privileges');
+
+  const sellerForbiddenCases = [
+    ['PATCH', '/users/me/seller-applications/' + applicationId],
+    ['DELETE', '/users/me/seller-applications/' + applicationId],
+    ['POST', '/users/me/seller-applications/' + applicationId + '/contact-otp'],
+    ['POST', '/users/me/seller-applications/' + applicationId + '/submit'],
+    ['POST', '/users/me/seller-activation/request-otp'],
+    ['POST', '/users/me/seller-activation/complete'],
+    ['POST', '/users/me/seller-activation/decline'],
+    ['POST', '/users/me/seller-applications/' + applicationId + '/documents'],
+  ];
+  for (const [method, route] of sellerForbiddenCases) {
+    const response = await request(route, { method, token: sellerToken });
+    assert.equal(response.status, 403, 'SELLER role must not use applicant route: ' + method + ' ' + route);
+  }
+
+  const adminOnlyCases = [
+    ['GET', '/users/admin/seller-applications'],
+    ['GET', '/users/admin/seller-applications/queue'],
+    ['GET', '/users/admin/seller-applications/reviewers'],
+    ['GET', '/users/admin/seller-applications/reviewer-performance'],
+    ['GET', '/users/admin/seller-applications/alerts'],
+    ['GET', '/users/admin/seller-applications/' + applicationId],
+    ['GET', '/users/admin/seller-applications/' + applicationId + '/history'],
+    ['POST', '/users/admin/seller-applications/' + applicationId + '/review'],
+    ['POST', '/users/admin/seller-applications/' + applicationId + '/assign'],
+    ['POST', '/users/admin/seller-applications/' + applicationId + '/request-changes'],
+    ['POST', '/users/admin/seller-applications/' + applicationId + '/approve'],
+    ['POST', '/users/admin/seller-applications/' + applicationId + '/reject'],
+    ['DELETE', '/users/admin/seller-applications/' + applicationId],
+    ['POST', '/users/admin/seller-applications/' + applicationId + '/documents/' + randomUUID() + '/review'],
+    ['GET', '/users/admin/seller-applications/' + applicationId + '/documents/' + randomUUID()],
+    ['GET', '/users/operations/seller-applications'],
+  ];
+  for (const [method, route] of adminOnlyCases) {
+    const response = await request(route, { method, token: applicantToken });
+    assert.equal(response.status, 403, 'applicant must not use administrative route: ' + method + ' ' + route);
+  }
+
+  const wrongOwnerCases = [
+    ['GET', '/users/me/seller-applications/' + applicationId],
+    ['GET', '/users/me/seller-applications/' + applicationId + '/verification'],
+    ['POST', '/users/me/seller-applications/' + applicationId + '/contact-otp'],
+    ['POST', '/users/me/seller-applications/' + applicationId + '/submit'],
+  ];
+  for (const [method, route] of wrongOwnerCases) {
+    const body = route.endsWith('/contact-otp')
+      ? JSON.stringify({ channel: 'EMAIL' })
+      : route.endsWith('/submit')
+        ? JSON.stringify({ requestId: randomUUID(), code: '000000' })
+        : undefined;
+    const response = await request(route, {
+      method,
+      token: otherApplicantToken,
+      ...(body ? { headers: { 'Content-Type': 'application/json' }, body } : {}),
+    });
+    assert.equal(response.status, 404, 'cross-applicant access must be hidden as not found: ' + method + ' ' + route);
+  }
+  const crossOwnerUpload = await uploadPdf(otherApplicantToken, applicationId, 'IDENTITY_FRONT', 'cross-owner.pdf');
+  assert.equal(crossOwnerUpload.status, 404, 'a valid multipart body must reach ownership enforcement before storage/scanning');
+
+  const malformedId = await request('/users/me/seller-applications/not-an-object-id', { token: applicantToken });
+  assert.equal(malformedId.status, 404);
+
+  const invalidDto = await request('/users/me/seller-applications', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profile: 'not-an-object' }),
+  });
+  assert.equal(invalidDto.status, 400);
+
+  const spoofedPdfForm = new FormData();
+  spoofedPdfForm.set('documentKind', 'IDENTITY_FRONT');
+  spoofedPdfForm.set('file', new Blob(['this is not a PDF'], { type: 'application/pdf' }), 'spoofed.pdf');
+  const spoofedPdf = await request('/users/me/seller-applications/' + applicationId + '/documents', {
+    method: 'POST',
+    token: applicantToken,
+    body: spoofedPdfForm,
+  });
+  assert.equal(spoofedPdf.status, 400, 'a forged PDF MIME type must not bypass magic-byte validation');
+
+  const invalidMimeForm = new FormData();
+  invalidMimeForm.set('documentKind', 'IDENTITY_FRONT');
+  invalidMimeForm.set('file', new Blob(['not a PDF'], { type: 'text/plain' }), 'payload.txt');
+  const invalidMime = await request('/users/me/seller-applications/' + applicationId + '/documents', {
+    method: 'POST',
+    token: applicantToken,
+    body: invalidMimeForm,
+  });
+  assert.equal(invalidMime.status, 400, 'unsupported MIME must be rejected before document persistence');
+
+  const missingFileForm = new FormData();
+  missingFileForm.set('documentKind', 'IDENTITY_FRONT');
+  const missingFile = await request('/users/me/seller-applications/' + applicationId + '/documents', {
+    method: 'POST',
+    token: applicantToken,
+    body: missingFileForm,
+  });
+  assert.equal(missingFile.status, 400, 'multipart request without a file must be rejected');
+
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const rejectedHttpEvents = await auditModel.find({
+    applicationId,
+    outcome: 'REJECTED',
+    operation: /^seller_application\.http\./,
+  }).lean();
+  assert.ok(
+    rejectedHttpEvents.some(event => event.route.includes('seller-applications/:applicationId')),
+    'rejected HTTP authorization attempts must be captured with a normalized route in the dedicated audit collection',
+  );
+
+  const stillDraft = await applicationModel.findById(applicationId).lean();
+  assert.equal(stillDraft.status, 'DRAFT', 'negative route probes must not mutate application state');
+  assert.equal(stillDraft.documentRefs.length, 0, 'rejected multipart probes must not persist document references');
+});
+
+test('E2E audit outage: lifecycle mutation fails closed and leaves Mongo state unchanged', { skip: !enabled, timeout: 60000 }, async () => {
+  await setupPromise;
+  assert.ok(applicationId);
+  const before = await applicationModel.findById(applicationId).lean();
+  const originalRecord = lifecycleAuditService.record.bind(lifecycleAuditService);
+  lifecycleAuditService.record = async event => {
+    if (event.operation.startsWith('seller_application.lifecycle.')) {
+      throw Object.assign(new Error('injected dedicated audit sink outage'), {
+        name: 'MongoServerSelectionError',
+      });
+    }
+    return originalRecord(event);
+  };
+  try {
+    const response = await request('/users/me/seller-applications/' + applicationId, {
+      method: 'PATCH',
+      token: applicantToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile: { storefrontName: 'Must Not Persist During Audit Outage' } }),
+    });
+    assert.equal(response.status, 503, 'business mutation must fail closed when lifecycle evidence cannot be persisted');
+  } finally {
+    lifecycleAuditService.record = originalRecord;
+  }
+  const after = await applicationModel.findById(applicationId).lean();
+  assert.equal(after.revision, before.revision, 'audit outage must prevent application revision from committing');
+  assert.notEqual(after.profile.storefrontName, 'Must Not Persist During Audit Outage');
+});
+
+test('E2E rate limit: a burst is rejected with HTTP 429 rather than converted to HTTP 500', { skip: !enabled, timeout: 30000 }, async () => {
+  await setupPromise;
+  process.env.THROTTLE_DISABLE_FOR_LOADTEST = 'false';
+  try {
+    const responses = await Promise.all(Array.from({ length: 11 }, () =>
+      request('/users/me/seller-applications', { token: applicantToken }),
+    ));
+    const statuses = responses.map(response => response.status);
+    assert.equal(statuses.filter(status => status === 200).length, 10);
+    assert.equal(statuses.filter(status => status === 429).length, 1);
+    assert.equal(statuses.some(status => status >= 500), false, 'throttling must not become an internal server error');
+  } finally {
+    process.env.THROTTLE_DISABLE_FOR_LOADTEST = 'true';
+  }
+});
+
+test('E2E uncertain behavior: concurrent first-draft submissions preserve one current record without server errors', { skip: !enabled, timeout: 60000 }, async () => {
+  await setupPromise;
+  const concurrentUserId = await createUser('USER', 'ConcurrentApplicant');
+  const token = signToken(concurrentUserId, 'USER');
+  const requests = await Promise.all(Array.from({ length: 3 }, () => request('/users/me/seller-applications', {
+    method: 'POST',
+    token,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profile: { legalName: 'Concurrent Store', storefrontName: 'Concurrent Store', province: 'Tehran', businessType: 'INDIVIDUAL', nationalId: '0123456789' } }),
+  })));
+  const statuses = requests.map(response => response.status);
+  assert.equal(statuses.some(status => status >= 500), false, 'concurrent first-write race must not leak as an HTTP 5xx');
+  assert.ok(statuses.every(status => status === 201 || status === 409 || status === 429), 'unexpected concurrent response: ' + statuses.join(','));
+  const currentCount = await applicationModel.countDocuments({ applicantUserId: concurrentUserId, isCurrent: true });
+  assert.equal(currentCount, 1);
+});
+
+test('E2E upload admission provider scope: all upload controllers share the global RedisModule admission providers', { skip: !enabled, timeout: 30000 }, async () => {
+  await setupPromise;
+  const appResolvedGuard = app.get(UploadAdmissionGuardClass);
+  const appResolvedLimiter = app.get(RedisCapacityLimiterClass);
+  const guardProviderOwners = [...app.get(ModulesContainer).values()]
+    .filter(moduleRef => moduleRef.providers.has(UploadAdmissionGuardClass))
+    .map(moduleRef => moduleRef.metatype?.name ?? '<anonymous module>');
+  const limiterProviderOwners = [...app.get(ModulesContainer).values()]
+    .filter(moduleRef => moduleRef.providers.has(RedisCapacityLimiterClass))
+    .map(moduleRef => moduleRef.metatype?.name ?? '<anonymous module>');
+  assert.deepEqual(guardProviderOwners, ['RedisModule'],
+    'UploadAdmissionGuard must be registered only once, in RedisModule; actual owners: ' + guardProviderOwners.join(', '));
+  assert.deepEqual(limiterProviderOwners, ['RedisModule'],
+    'RedisCapacityLimiter must be registered only once, in RedisModule; actual owners: ' + limiterProviderOwners.join(', '));
+  assert.equal(globalUploadAdmissionGuard.capacity, globalCapacityLimiter, 'global upload guard must inject the global capacity limiter');
+  // Nest may materialize a guard enhancer wrapper separately from app.get(),
+  // but every resolved guard must still consume the one shared capacity provider.
+  assert.equal(appResolvedGuard.capacity, globalCapacityLimiter,
+    'app.get(UploadAdmissionGuard) must use the RedisModule capacity provider; provider owners: ' + guardProviderOwners.join(', '));
+  assert.equal(appResolvedLimiter, globalCapacityLimiter,
+    'app.get(RedisCapacityLimiter) must resolve RedisModule provider instance; provider owners: ' + limiterProviderOwners.join(', '));
+});
+
+test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notification adapter and audit collection', { skip: !enabled, timeout: 60000 }, async () => {
+  await setupPromise;
+  assert.ok(applicationId);
+  assert.equal((await redis.ping()), 'PONG');
+  assert.equal((await mongoConnection.db.admin().ping()).ok, 1);
+
+  // Cut the real TCP path used by the application's MongoDB driver.
+  // This exercises server selection, in-flight socket loss, HTTP mapping and reconnection.
+  const beforeMongoFailure = await applicationModel.findById(applicationId).lean();
+  setMongoProxyAvailable(false);
+  try {
+    const mongoFailure = await request('/users/me/seller-applications/' + applicationId, {
+      method: 'PATCH',
+      token: applicantToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile: { storefrontName: 'Must Not Persist During Mongo Failure' } }),
+    });
+    assert.equal(mongoFailure.status, 503, 'MongoDB network outage must surface as Service Unavailable');
+  } finally {
+    setMongoProxyAvailable(true);
+  }
+  await waitForMongoRecovery();
+  const afterMongoFailure = await applicationModel.findById(applicationId).lean();
+  assert.equal(afterMongoFailure.revision, beforeMongoFailure.revision, 'MongoDB network failure must not partially commit the draft');
+  assert.notEqual(afterMongoFailure.profile.storefrontName, 'Must Not Persist During Mongo Failure');
+
+  // Route only the upload-admission client through a dedicated TCP proxy.
+  // Dropping that proxy's sockets simulates a real network outage without
+  // disconnecting the shared authentication Redis client.
+  // Mutate the one global instance injected into every upload controller.
+  const capacityLimiter = globalCapacityLimiter;
+  assert.equal(globalUploadAdmissionGuard.capacity, capacityLimiter, 'upload guard must use the global capacity limiter');
+  const originalCapacityRedis = capacityLimiter.redis;
+  const redisProxyPort = await startRedisProxy(redisUrl);
+  const isolatedCapacityRedis = new Redis(redisProxyPort, '127.0.0.1', {
+    lazyConnect: true,
+    maxRetriesPerRequest: 1,
+    enableOfflineQueue: false,
+    autoResendUnfulfilledCommands: false,
+    connectTimeout: 5000,
+    commandTimeout: 3000,
+    // Keep the client in the disconnected window long enough for the HTTP
+    // assertion; production uses a short bounded retry interval.
+    retryStrategy: () => 5000,
+  });
+  isolatedCapacityRedis.on('error', () => undefined);
+  try {
+    // With offline queuing disabled, issuing PING before the TCP handshake
+    // completes is an immediate client-side error, not a Redis health result.
+    await isolatedCapacityRedis.connect();
+    assert.equal(await isolatedCapacityRedis.ping(), 'PONG', 'isolated upload-admission Redis path must be healthy before fault injection');
+    capacityLimiter.redis = isolatedCapacityRedis;
+    const disconnected = new Promise(resolve => isolatedCapacityRedis.once('reconnecting', resolve));
+    setRedisProxyAvailable(false);
+    await Promise.race([
+      disconnected,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('isolated capacity Redis did not observe the injected TCP outage')), 5000)),
+    ]);
+    assert.notEqual(isolatedCapacityRedis.status, 'ready', 'outage request must start only after the Redis client has observed disconnection');
+    const documentsBeforeOutage = await applicationModel.findById(applicationId).select('documents').lean();
+    const filesBeforeOutage = await readdir(privateRoot);
+    const redisOutageUpload = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT', 'redis-outage.pdf');
+    assert.equal(redisOutageUpload.status, 503, 'upload admission Redis network outage must reject before Multer buffers the file');
+    const documentsAfterOutage = await applicationModel.findById(applicationId).select('documents').lean();
+    const filesAfterOutage = await readdir(privateRoot);
+    assert.deepEqual(documentsAfterOutage?.documents ?? [], documentsBeforeOutage?.documents ?? [], 'a rejected admission must not reach document persistence');
+    assert.deepEqual(filesAfterOutage.sort(), filesBeforeOutage.sort(), 'a rejected admission must not create private-storage files');
+  } finally {
+    capacityLimiter.redis = originalCapacityRedis;
+    setRedisProxyAvailable(true);
+    isolatedCapacityRedis.disconnect();
+    await closeTcpServer(redisProxyServer);
+    redisProxyServer = undefined;
+  }
+  assert.equal(await redis.ping(), 'PONG', 'authentication Redis must remain available during the isolated upload-admission outage');
+
+  clamavMode = 'clean';
+  const cleanUpload = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT');
+  await expectStatus(cleanUpload, 201);
+  const uploaded = await cleanUpload.json();
+  identityFrontId = uploaded.document?.id ?? uploaded.id ?? uploaded.documentId;
+  assert.ok(identityFrontId, 'upload response must return a document identifier');
+
+  const storedFiles = await readdir(privateRoot);
+  assert.ok(storedFiles.some(name => name.endsWith('.enc')), 'document must be stored encrypted outside public assets');
+  const encryptedFile = storedFiles.find(name => name.endsWith('.enc'));
+  assert.ok(encryptedFile);
+  const [privateRootStat, encryptedFileStat] = await Promise.all([
+    stat(privateRoot),
+    stat(path.join(privateRoot, encryptedFile)),
+  ]);
+  assert.equal(privateRootStat.mode & 0o777, 0o700, 'private storage directory must have owner-only permissions');
+  assert.equal(encryptedFileStat.mode & 0o777, 0o600, 'encrypted document must have owner-only permissions');
+  const publicProbe = await request('/' + encodeURIComponent(storedFiles[0]));
+  assert.equal(publicProbe.status, 404, 'private encrypted blobs must not be exposed through the public static root');
+
+  const encryptedPath = path.join(privateRoot, encryptedFile);
+  const originalCiphertext = await readFile(encryptedPath);
+  const tamperedCiphertext = Buffer.from(originalCiphertext);
+  tamperedCiphertext[tamperedCiphertext.length - 1] ^= 0x01;
+  await writeFile(encryptedPath, tamperedCiphertext);
+  try {
+    const tamperedDownload = await request('/users/me/seller-applications/' + applicationId + '/documents/' + identityFrontId, { token: applicantToken });
+    assert.equal(tamperedDownload.status, 500, 'AES-GCM authentication failure must prevent corrupted document delivery');
+  } finally {
+    await writeFile(encryptedPath, originalCiphertext);
+  }
+
+  const download = await request('/users/me/seller-applications/' + applicationId + '/documents/' + identityFrontId, { token: applicantToken });
+  assert.equal(download.status, 200);
+  assert.equal(download.headers.get('cache-control'), 'private, no-store');
+  assert.equal((await download.arrayBuffer()).byteLength > 0, true);
+
+  const crossOwnerDownload = await request('/users/me/seller-applications/' + applicationId + '/documents/' + identityFrontId, { token: otherApplicantToken });
+  assert.equal(crossOwnerDownload.status, 404, 'another applicant must not download a private document');
+  const crossOwnerDelete = await request('/users/me/seller-applications/' + applicationId + '/documents/' + identityFrontId, {
+    method: 'DELETE',
+    token: otherApplicantToken,
+  });
+  assert.equal(crossOwnerDelete.status, 404, 'another applicant must not delete a private document');
+
+
+  clamavMode = 'infected';
+  const infectedUpload = await uploadPdf(applicantToken, applicationId, 'IDENTITY_BACK', 'infected.pdf');
+  assert.equal(infectedUpload.status, 400, 'ClamAV malware verdict must reject the document');
+
+  clamavMode = 'drop';
+  const interruptedScan = await uploadPdf(applicantToken, applicationId, 'IDENTITY_BACK', 'interrupted.pdf');
+  assert.equal(interruptedScan.status, 503, 'scanner connection loss must fail closed');
+
+  clamavMode = 'clean';
+  const otpKeysBeforeFailure = (await redis.keys('seller-application:otp:*')).sort();
+  smtpMode = 'reject';
+  try {
+    const failedNotification = await request('/users/me/seller-applications/' + applicationId + '/contact-otp', {
+      method: 'POST',
+      token: applicantToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channel: 'EMAIL' }),
+    });
+    assert.equal(failedNotification.status, 503, 'real SMTP adapter failure must be surfaced as dependency unavailability, not reported as sent');
+  } finally {
+    smtpMode = 'accept';
+  }
+  const otpKeysAfterFailure = (await redis.keys('seller-application:otp:*')).sort();
+  assert.deepEqual(otpKeysAfterFailure, otpKeysBeforeFailure, 'failed notification must invalidate its Redis OTP challenge');
+
+  const otpRequest = await request('/users/me/seller-applications/' + applicationId + '/contact-otp', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ channel: 'EMAIL' }),
+  });
+  assert.equal(otpRequest.status, 201, 'notification adapter and Redis OTP challenge should be reachable');
+  const otpResult = await otpRequest.json();
+  contactOtpRequestId = otpResult.requestId;
+  contactOtpCode = capturedOtpCodes.at(-1);
+  assert.match(contactOtpCode ?? '', /^\d{6}$/, 'test SMTP adapter must capture the generated OTP');
+  assert.ok(smtpAcceptedMessages.some(message => message.includes(contactOtpCode)), 'successful OTP must be accepted by the SMTP server');
+  const challenge = await redis.hgetall('seller-application:otp:' + otpResult.requestId);
+  assert.equal(challenge.userId, applicantId);
+  assert.equal(challenge.applicationId, applicationId);
+  assert.ok(challenge.hash);
+
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const auditCount = await auditModel.countDocuments({ applicationId });
+  assert.ok(auditCount >= 5, 'HTTP and lifecycle audit events should be written to the dedicated collection');
+});
+
+test('E2E complete lifecycle: document review, approval, activation OTP and SELLER promotion', { skip: !enabled, timeout: 60000 }, async () => {
+  await setupPromise;
+  assert.ok(applicationId && contactOtpRequestId && contactOtpCode);
+
+  // Replace the failed PDF scan with a clean PDF of the same document kind.
+  clamavMode = 'clean';
+  const cleanBack = await uploadPdf(applicantToken, applicationId, 'IDENTITY_BACK', 'identity-back.pdf');
+  await expectStatus(cleanBack, 201);
+  const backResult = await cleanBack.json();
+  identityBackId = backResult.id;
+  assert.ok(identityBackId);
+
+  // Exercise the real Sharp normalization and content-hash duplicate replacement path.
+  const jpeg = await sharp({
+    create: { width: 96, height: 96, channels: 3, background: { r: 80, g: 120, b: 160 } },
+  }).jpeg({ quality: 90 }).toBuffer();
+  const firstImageUpload = await uploadImage(
+    applicantToken, applicationId, 'IDENTITY_FRONT', 'identity-front.jpg', jpeg,
+  );
+  await expectStatus(firstImageUpload, 201);
+  const firstImage = await firstImageUpload.json();
+  assert.equal(firstImage.imageCount, 1);
+
+  const duplicateImageUpload = await uploadImage(
+    applicantToken, applicationId, 'IDENTITY_FRONT', 'renamed-duplicate.jpg', jpeg,
+  );
+  await expectStatus(duplicateImageUpload, 201);
+  const duplicateImage = await duplicateImageUpload.json();
+  assert.equal(duplicateImage.replacedDuplicate, true, 'same normalized image content must replace rather than duplicate');
+  assert.equal(duplicateImage.id, firstImage.id, 'duplicate replacement must preserve the document identity');
+  assert.equal(duplicateImage.imageCount, 1, 'duplicate image must not consume another image slot');
+  const identityImageId = duplicateImage.id;
+  assert.ok(identityImageId);
+
+  const applicantImageDownload = await request(
+    '/users/me/seller-applications/' + applicationId + '/documents/' + identityImageId,
+    { token: applicantToken },
+  );
+  assert.equal(applicantImageDownload.status, 200);
+  assert.match(applicantImageDownload.headers.get('content-type') ?? '', /image\/jpeg/i);
+  assert.equal(applicantImageDownload.headers.get('x-content-type-options'), 'nosniff');
+  assert.match(applicantImageDownload.headers.get('cache-control') ?? '', /no-store/i);
+
+  const submit = await request('/users/me/seller-applications/' + applicationId + '/submit', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestId: contactOtpRequestId, code: contactOtpCode }),
+  });
+  await expectStatus(submit, 201);
+  assert.equal((await submit.json()).status, 'PENDING_REVIEW');
+
+  const assign = await request('/users/admin/seller-applications/' + applicationId + '/review', {
+    method: 'POST',
+    token: adminToken,
+  });
+  await expectStatus(assign, 201);
+
+  const adminDownload = await request('/users/admin/seller-applications/' + applicationId + '/documents/' + identityFrontId, { token: adminToken });
+  assert.equal(adminDownload.status, 200, 'assigned privileged reviewer must be able to access a submitted private document');
+
+  for (const documentId of [identityFrontId, identityImageId, identityBackId]) {
+    const review = await request('/users/admin/seller-applications/' + applicationId + '/documents/' + documentId + '/review', {
+      method: 'POST',
+      token: adminToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'APPROVED' }),
+    });
+    await expectStatus(review, 201);
+    assert.equal((await review.json()).reviewStatus, 'APPROVED');
+  }
+
+  const approve = await request('/users/admin/seller-applications/' + applicationId + '/approve', {
+    method: 'POST',
+    token: adminToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason: 'E2E approval' }),
+  });
+  await expectStatus(approve, 201);
+  assert.equal((await approve.json()).status, 'APPROVED_ACTIVATION_PENDING');
+
+  const activationOtp = await request('/users/me/seller-activation/request-otp', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ channel: 'EMAIL' }),
+  });
+  await expectStatus(activationOtp, 201);
+  const activationChallenge = await activationOtp.json();
+  const activationCode = capturedOtpCodes.at(-1);
+  assert.match(activationCode ?? '', /^\d{6}$/);
+
+  const complete = await request('/users/me/seller-activation/complete', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      requestId: activationChallenge.requestId,
+      code: activationCode,
+      username: 'e2e_seller_' + applicantId.slice(-6),
+      password: 'Seller#Strong2026Password!',
+      acceptedTerms: true,
+    }),
+  });
+  await expectStatus(complete, 201);
+  const completed = await complete.json();
+  assert.ok(completed.accessToken);
+  assert.equal(completed.application.status, 'COMPLETED');
+  assert.equal(completed.user.role, 'SELLER');
+
+  const storedUser = await userModel.findById(applicantId).lean();
+  assert.equal(storedUser.role, 'SELLER');
+  assert.ok(storedUser.password);
+
+  const historyResponse = await request('/users/admin/seller-applications/' + applicationId + '/history', {
+    token: adminToken,
+  });
+  await expectStatus(historyResponse, 200);
+  const history = await historyResponse.json();
+  assert.ok(history.lifecycleAuditTotal >= 1);
+  assert.ok(history.lifecycleAudit.some(event =>
+    event.operation.startsWith('seller_application.lifecycle.') && event.integrityValid === true,
+  ), 'authorized admin history must expose verified lifecycle audit events');
+  assert.equal('integrityHmac' in history.lifecycleAudit[0], false, 'audit HMAC must not be exposed through the API');
+
+  const oldToken = await request('/users/me/seller-activation', { token: applicantToken });
+  assert.equal(oldToken.status, 401, 'promotion must revoke the applicant token family');
+
+  const newTokenStatus = await request('/users/me/seller-activation', { token: completed.accessToken });
+  assert.equal(newTokenStatus.status, 200);
+  assert.equal((await newTokenStatus.json()).status, 'COMPLETED');
+});
+
+
+test('E2E teardown closes app, Redis, ClamAV and private test storage', { skip: !enabled, timeout: 30_000 }, async () => {
+  await setupPromise.catch(error => {
+    console.error('[SELLER_E2E] setup did not complete successfully:', error);
+  });
+  await cleanup();
+});

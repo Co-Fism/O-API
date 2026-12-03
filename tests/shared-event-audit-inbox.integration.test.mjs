@@ -277,7 +277,7 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
       retention: { mode: 'PERMANENT' },
     });
     assert.equal(registry.resolve('orders-ledger-consumer').retention.mode, 'PERMANENT');
-    assert.equal(registry.resolve('legacy-unregistered-consumer').retention.mode, 'PERMANENT');
+    assert.throws(() => registry.resolve('legacy-unregistered-consumer'), /INBOX_CONSUMER_POLICY_NOT_REGISTERED/);
     assert.equal(InboxConsumerPolicySchema.safeParse({
       ...policy(),
       retention: { mode: 'TTL', ttlSeconds: 119, maxRedeliveryWindowSeconds: 60 },

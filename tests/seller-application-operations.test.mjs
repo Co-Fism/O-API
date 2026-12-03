@@ -364,3 +364,92 @@ test('activation decline fails closed when another replica owns the activation l
   );
   assert.equal(databaseTouched, false, 'Redis lock contention must not bypass activation serialization');
 });
+
+
+test('applicant cancellation writes its lifecycle event in the same Mongo compare-and-set', async () => {
+  const service = serviceWithoutDependencies();
+  const application = {
+    _id: '64b000000000000000000021',
+    id: '64b000000000000000000021',
+    applicantUserId: 'applicant-cancel',
+    status: 'PENDING_REVIEW',
+    __v: 4,
+    retentionCleanupQueued: false,
+    documentRefs: [],
+    notificationOutbox: [],
+    documentCleanupOutbox: [],
+    sensitiveAccessAudit: [],
+  };
+  let mutation;
+  service.getApplicant = async () => ({});
+  service.getOwned = async () => application;
+  service.capacity = {
+    acquire: async () => ({ assertActive: () => undefined, release: async () => undefined }),
+  };
+  service.redis = {
+    eval: async () => 1,
+    set: async () => 'OK',
+  };
+  service.model = {
+    findOneAndUpdate: async (_filter, update) => { mutation = update; return { status: 'CANCELLED_BY_APPLICANT' }; },
+  };
+  service.audit = async () => undefined;
+  const result = await service.cancelMyApplication('applicant-cancel', application.id);
+
+  assert.equal(result.status, 'CANCELLED_BY_APPLICANT');
+  const event = mutation.$push.domainEventOutbox;
+  assert.equal(event.eventName, 'SellerApplicationLifecycleEvent');
+  assert.equal(event.payload.action, 'CANCELLED_BY_APPLICANT');
+  assert.equal(event.payload.actorId, 'applicant-cancel');
+  assert.equal(event.payload.previousStatus, 'PENDING_REVIEW');
+  assert.equal(event.payload.status, 'CANCELLED_BY_APPLICANT');
+  assert.match(event.eventId, /^[0-9a-f-]{36}$/i);
+  assert.equal(event.status, 'PENDING');
+});
+
+test('lifecycle event payload is minimal and contains no applicant or document PII', () => {
+  const service = serviceWithoutDependencies();
+  const event = service.createLifecycleDomainEventOutboxItem(
+    '64b000000000000000000031',
+    'APPLICATION_RETENTION_EXPIRED',
+    'system',
+    'PENDING_REVIEW',
+    'EXPIRED',
+    new Date('2026-12-03T00:00:00.000Z'),
+  );
+
+  assert.equal(event.eventName, 'SellerApplicationLifecycleEvent');
+  assert.deepEqual(Object.keys(event.payload).sort(), [
+    'action', 'actorId', 'applicationId', 'occurredAt', 'previousStatus', 'status',
+  ]);
+  assert.equal(event.payload.action, 'APPLICATION_RETENTION_EXPIRED');
+  assert.equal(event.status, 'PENDING');
+  assert.equal(event.attempts, 0);
+});
+
+test('domain event dispatcher accepts lifecycle events and acknowledges only after publish', async () => {
+  const service = serviceWithoutDependencies();
+  const event = {
+    eventId: 'lifecycle-event-1',
+    eventName: 'SellerApplicationLifecycleEvent',
+    payload: { applicationId: 'app-lifecycle', action: 'CANCELLED_BY_APPLICANT' },
+    status: 'PENDING',
+    attempts: 0,
+    nextAttemptAt: new Date(),
+  };
+  const app = { _id: 'app-lifecycle', domainEventOutbox: [event] };
+  let emittedName;
+  service.eventEmitter.emitAsync = async (name) => { emittedName = name; };
+  service.model = {
+    findOne: () => ({ sort: async () => event.status === 'PENDING' ? app : null }),
+    findOneAndUpdate: async () => { event.status = 'PROCESSING'; return app; },
+    updateOne: async (_filter, update) => {
+      event.status = update.$set['domainEventOutbox.$.status'];
+      return { matchedCount: 1 };
+    },
+  };
+
+  await service.dispatchDomainEventOutbox();
+  assert.equal(emittedName, 'SellerApplicationLifecycleEvent');
+  assert.equal(event.status, 'PUBLISHED');
+});

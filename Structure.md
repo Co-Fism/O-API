@@ -1,7 +1,7 @@
 <h1 align="center">O-API</h1>
 <h2 align="center">Documentation snapshot: main / proposed v0.30.0 milestone</h2>
 
-> The repository package version remains `v0.26.17`; `v0.30.0` is proposed and has not been released. The directory tree below is a high-level architectural snapshot, not an exhaustive generated file listing.
+> **TESTING / EXPERIMENTAL ONLY — NOT RECOMMENDED FOR REAL-WORLD OR PRODUCTION USE.** The repository package version remains `v0.26.17`; `v0.30.0` is proposed and has not been released. The directory tree below is a high-level architectural snapshot, not an exhaustive generated file listing.
 
 
 <pre>

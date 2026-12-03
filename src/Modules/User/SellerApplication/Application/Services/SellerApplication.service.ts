@@ -493,10 +493,9 @@ export class SellerApplicationService {
       lease.assertActive();
     } catch (error) {
       if (error instanceof BadRequestException) {
-        if (duplicateImage && failedScanForKind) {
-          app.documentRefs = app.documentRefs.filter((item: any) => item.id !== failedScanForKind.id);
-        }
-        const failedTarget = previewDocumentForKind ?? duplicateImage ?? failedScanForKind;
+        // A failed replacement must never destroy an existing clean preview.
+        // Keep that file intact and record the rejected attempt separately.
+        const failedTarget = previewDocumentForKind ? failedScanForKind : (duplicateImage ?? failedScanForKind);
         const hasFailureSlot = !!duplicateImage || !!previewDocumentForKind || failedScanSameCategory || (isImageUpload ? imageCount < 5 : pdfCount < 2);
         if (!hasFailureSlot) {
           throw new ConflictException(isImageUpload
@@ -530,7 +529,7 @@ export class SellerApplicationService {
     }
 
     // A clean re-upload supersedes any failed scan metadata for this kind.
-    if (duplicateImage && failedScanForKind) {
+    if ((duplicateImage || previewDocumentForKind) && failedScanForKind) {
       app.documentRefs = app.documentRefs.filter((item: any) => item.id !== failedScanForKind.id);
     }
     // Identical normalized images replace the existing image instead of

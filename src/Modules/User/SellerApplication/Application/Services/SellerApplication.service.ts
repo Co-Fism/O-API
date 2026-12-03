@@ -3283,7 +3283,12 @@ export class SellerApplicationService {
             'domainEventOutbox.$.claimKind': null,
             'domainEventOutbox.$.lastError': null,
           },
-          $push: { 'domainEventOutbox.$.attemptHistory': { $each: [history], $slice: -50 } },
+          $set: {
+            'domainEventOutbox.$.attemptHistory': [
+              ...(event.attemptHistory ?? []),
+              history,
+            ].slice(-50),
+          },
           $inc: { __v: 1 },
         },
       );
@@ -3303,7 +3308,12 @@ export class SellerApplicationService {
             'domainEventOutbox.$.claimKind': null,
             'domainEventOutbox.$.lastError': errorCode,
           },
-          $push: { 'domainEventOutbox.$.attemptHistory': { $each: [history], $slice: -50 } },
+          $set: {
+            'domainEventOutbox.$.attemptHistory': [
+              ...(event.attemptHistory ?? []),
+              history,
+            ].slice(-50),
+          },
           $inc: { __v: 1 },
         },
       );
@@ -3413,9 +3423,17 @@ export class SellerApplicationService {
               'domainEventOutbox.$.claimKind': null,
               'domainEventOutbox.$.lastError': null,
             },
-            $push: { 'domainEventOutbox.$.attemptHistory': { $each: [{
-              attempt: (Number(event.attempts) || 0) + 1, kind: 'AUTOMATIC', outcome: 'PUBLISHED', at: new Date(),
-            }], $slice: -50 } },
+            $set: {
+              'domainEventOutbox.$.attemptHistory': [
+                ...(event.attemptHistory ?? []),
+                {
+                  attempt: (Number(event.attempts) || 0) + 1,
+                  kind: 'AUTOMATIC',
+                  outcome: 'PUBLISHED',
+                  at: new Date(),
+                },
+              ].slice(-50),
+            },
             $inc: { __v: 1 },
           },
         );
@@ -3438,12 +3456,19 @@ export class SellerApplicationService {
                 ? 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION'
                 : 'PUBLISH_FAILED',
           },
-          $push: { 'domainEventOutbox.$.attemptHistory': { $each: [{
-            attempt: attempts, kind: 'AUTOMATIC', outcome: 'FAILED',
-            errorCode: error instanceof Error && ['UNSUPPORTED_DOMAIN_EVENT', 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION'].includes(error.message)
-              ? error.message : 'PUBLISH_FAILED',
-            at: new Date(),
-          }], $slice: -50 } },
+          $set: {
+            'domainEventOutbox.$.attemptHistory': [
+              ...(event.attemptHistory ?? []),
+              {
+                attempt: attempts,
+                kind: 'AUTOMATIC',
+                outcome: 'FAILED',
+                errorCode: error instanceof Error && ['UNSUPPORTED_DOMAIN_EVENT', 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION'].includes(error.message)
+                  ? error.message : 'PUBLISH_FAILED',
+                at: new Date(),
+              },
+            ].slice(-50),
+          },
           $inc: { __v: 1 },
         },
         );

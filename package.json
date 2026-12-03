@@ -25,7 +25,8 @@
     "migrate:seller-application-unique-applicant": "node scripts/migrate-seller-application-unique-applicant.mjs",
     "migrate:shared-event-outbox": "node scripts/migrate-shared-event-outbox.mjs",
     "test:monitoring-intelligence": "tsx --test tests/monitoring-intelligence.test.mjs",
-    "test:shared-event-audit": "tsx --test tests/shared-event-audit-contracts.test.mjs tests/shared-event-audit-outbox.integration.test.mjs tests/shared-event-audit-dispatcher.test.mjs"
+    "test:shared-event-audit": "tsx --test tests/shared-event-audit-contracts.test.mjs tests/shared-event-audit-outbox.integration.test.mjs tests/shared-event-audit-dispatcher.test.mjs",
+    "migrate:shared-event-inbox": "node scripts/migrate-shared-event-inbox.mjs"
   },
   "dependencies": {
     "@mirad-work/sms-core": "^0.5.1",

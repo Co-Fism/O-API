@@ -234,7 +234,7 @@ test('failed domain event publication remains durable and retryable', async () =
   const app = { _id: 'app-2', domainEventOutbox: [event] };
   service.eventEmitter.emitAsync = async () => { throw new Error('listener unavailable'); };
   service.model = {
-    findOne: () => ({ sort: async () => app.domainEventOutbox.some(item => item.status === 'PENDING' || item.status === 'FAILED') && item.nextAttemptAt <= new Date() ? app : null }),
+    findOne: () => ({ sort: async () => app.domainEventOutbox.some(item => (item.status === 'PENDING' || item.status === 'FAILED') && item.nextAttemptAt <= new Date()) ? app : null }),
     findOneAndUpdate: async () => { event.status = 'PROCESSING'; return app; },
     updateOne: async (_filter, update) => {
       event.status = update.$set['domainEventOutbox.$.status'];

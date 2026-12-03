@@ -148,7 +148,7 @@ export function mergeSellerApplicationDraftProfile(
   };
   const nextType = merged.businessType as SellerBusinessType | undefined;
 
-  if (nextType && previousType !== nextType) {
+  if (nextType) {
     const allowedTypeFields: Record<SellerBusinessType, ReadonlySet<string>> = {
       [SellerBusinessType.INDIVIDUAL]: new Set(['nationalId']),
       [SellerBusinessType.SOLE_PROPRIETOR]: new Set(['nationalId', 'licenseNumber']),

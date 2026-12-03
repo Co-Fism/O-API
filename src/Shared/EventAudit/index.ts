@@ -82,6 +82,7 @@ export {
 export {
   MongoDomainEventInboxStore,
   InboxAdmissionLimitError,
+  InboxStorageCapacityError,
 } from './Persistence/MongoDomainEventInboxStore.js';
 
 export type {

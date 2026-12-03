@@ -5,6 +5,7 @@ import { UserService } from './Application/Services/User.service.js';
 import { UserSchema, UserSchemaFactory } from './Infrastructure/Schemas/User.schema.js';
 import { UserRepositoryImpl } from './Infrastructure/Repositories/User.repsitory.impl.js';
 import { AuthSharedModule } from '../../Shared/AuthShared.module.js';
+import { RedisModule } from '../../Shared/Redis/Redis.module.js';
 import { NotificationModule } from '../Notification/Notification.module.js';
 import { SellerApplicationController } from './SellerApplication/Application/Controllers/SellerApplication.controller.js';
 import { SellerApplicationDocumentsController } from './SellerApplication/Application/Controllers/SellerApplicationDocuments.controller.js';
@@ -27,6 +28,7 @@ import { SellerApplicationLifecycleAuditMiddleware } from './SellerApplication/I
       { name: SellerApplicationLifecycleAuditSchema.name, schema: SellerApplicationLifecycleAuditSchemaFactory },
     ]),
     AuthSharedModule,
+    RedisModule,
     NotificationModule,
   ],
   controllers: [UserController, SellerApplicationController, SellerApplicationDocumentsController],

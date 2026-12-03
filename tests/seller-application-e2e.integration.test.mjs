@@ -1191,15 +1191,6 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   assert.equal(previewBody.applicationStatus, 'CHANGES_REQUESTED');
   assert.equal(previewBody.reviewerAssignmentCleared, true, 'returning a document while IN_REVIEW must release the reviewer');
 
-  const deleteSubmitted = await request('/users/me/seller-applications/' + applicationId + '/documents/' + identityBackId, {
-    method: 'DELETE',
-    token: applicantToken,
-  });
-  await expectStatus(deleteSubmitted, 200);
-  const deletedSubmittedBody = await deleteSubmitted.json();
-  assert.equal(deletedSubmittedBody.deleted, true);
-  assert.equal(deletedSubmittedBody.applicationStatus, 'CHANGES_REQUESTED');
-
   clamavMode = 'infected';
   const infectedPreviewReplacement = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT', 'infected-preview-replacement.pdf');
   assert.equal(infectedPreviewReplacement.status, 400, 'malware-positive replacement must be rejected');
@@ -1252,6 +1243,40 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   await expectStatus(resubmit, 201);
   assert.equal((await resubmit.json()).status, 'PENDING_REVIEW');
 
+  const assignBeforeDelete = await request('/users/admin/seller-applications/' + applicationId + '/review', {
+    method: 'POST',
+    token: adminToken,
+  });
+  await expectStatus(assignBeforeDelete, 201);
+  const deleteSubmitted = await request('/users/me/seller-applications/' + applicationId + '/documents/' + identityImageId, {
+    method: 'DELETE',
+    token: applicantToken,
+  });
+  await expectStatus(deleteSubmitted, 200);
+  const deletedSubmittedBody = await deleteSubmitted.json();
+  assert.equal(deletedSubmittedBody.deleted, true);
+  assert.equal(deletedSubmittedBody.applicationStatus, 'CHANGES_REQUESTED');
+  assert.equal(deletedSubmittedBody.reviewerAssignmentCleared, true, 'deleting a submitted document during review must release the reviewer');
+
+  const postDeleteOtp = await request('/users/me/seller-applications/' + applicationId + '/contact-otp', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ channel: 'EMAIL' }),
+  });
+  await expectStatus(postDeleteOtp, 201);
+  const postDeleteChallenge = await postDeleteOtp.json();
+  const postDeleteCode = capturedOtpCodes.at(-1);
+  assert.match(postDeleteCode ?? '', /^\\d{6}$/);
+  const finalResubmit = await request('/users/me/seller-applications/' + applicationId + '/submit', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestId: postDeleteChallenge.requestId, code: postDeleteCode }),
+  });
+  await expectStatus(finalResubmit, 201);
+  assert.equal((await finalResubmit.json()).status, 'PENDING_REVIEW');
+
   const assign = await request('/users/admin/seller-applications/' + applicationId + '/review', {
     method: 'POST',
     token: adminToken,
@@ -1261,7 +1286,7 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   const adminDownload = await request('/users/admin/seller-applications/' + applicationId + '/documents/' + identityFrontId, { token: adminToken });
   assert.equal(adminDownload.status, 200, 'assigned privileged reviewer must be able to access a submitted private document');
 
-  for (const documentId of [identityFrontId, identityImageId, identityBackId]) {
+  for (const documentId of [identityFrontId, identityBackId]) {
     const review = await request('/users/admin/seller-applications/' + applicationId + '/documents/' + documentId + '/review', {
       method: 'POST',
       token: adminToken,

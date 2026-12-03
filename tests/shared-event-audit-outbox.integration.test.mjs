@@ -22,6 +22,7 @@ test('shared Mongo outbox proves transaction atomicity, competing claims, fencin
   const db = mongoose.connection.db;
   const aggregate = db.collection('shared_outbox_atomicity_fixture');
   const outbox = db.collection('shared_domain_event_outbox');
+  const attempts = db.collection('shared_domain_event_delivery_attempts');
   const tenantId = 'tenant-test-' + randomUUID();
   const registry = new DomainEventSchemaRegistry();
 
@@ -38,6 +39,7 @@ test('shared Mongo outbox proves transaction atomicity, competing claims, fencin
     await store.ensureIndexes();
     await aggregate.deleteMany({ tenantId });
     await outbox.deleteMany({ tenantId });
+    await attempts.deleteMany({ eventId: { $in: [] } });
 
     const login = registry.parse(createDomainEventEnvelope({
       module: 'Identity', eventName: 'User.LoginRecorded', schemaVersion: 1,
@@ -81,8 +83,15 @@ test('shared Mongo outbox proves transaction atomicity, competing claims, fencin
     assert.equal(recovered?.event.eventId, login.eventId, 'expired lease must be reclaimable');
     assert.notEqual(recovered.leaseToken, firstClaim.leaseToken);
     assert.ok(recovered.leaseGeneration > firstClaim.leaseGeneration);
+    assert.notEqual(recovered.attemptId, firstClaim.attemptId, 'each recovery claim must receive a fresh attempt identity');
+    assert.equal(await attempts.countDocuments({ eventId: login.eventId, outcome: 'ABANDONED' }), 1,
+      'expired in-flight attempt must be durably marked ABANDONED before recovery');
+    assert.equal(await attempts.countDocuments({ eventId: login.eventId, outcome: 'STARTED' }), 1,
+      'the recovered delivery attempt must be durably recorded');
     assert.equal(await store.acknowledge(firstClaim), false, 'stale worker must not acknowledge a newer lease');
     assert.equal(await store.acknowledge(recovered), true, 'current lease owner may acknowledge');
+    assert.equal(await attempts.countDocuments({ eventId: login.eventId, outcome: 'SUCCEEDED' }), 1,
+      'outbox acknowledgement and successful attempt completion must commit together');
 
     const retryEvent = registry.parse(createDomainEventEnvelope({
       module: 'Identity', eventName: 'User.LoginRecorded', schemaVersion: 1,
@@ -151,9 +160,12 @@ test('shared Mongo outbox proves transaction atomicity, competing claims, fencin
       'PERMANENT events must never be removed by retention cleanup');
     assert.equal(await outbox.countDocuments({ tenantId, eventId: held.eventId }), 1,
       'legal hold must block deletion even after TTL expiry and successful publication');
+    assert.equal(await attempts.countDocuments({ eventId: login.eventId }), 0,
+      'purging an expired event must atomically purge its delivery-attempt metadata');
   } finally {
     await aggregate.deleteMany({ tenantId }).catch(() => undefined);
     await outbox.deleteMany({ tenantId }).catch(() => undefined);
+    await attempts.deleteMany({ eventId: { $in: [login?.eventId, retryEvent?.eventId, order?.eventId, held?.eventId].filter(Boolean) } }).catch(() => undefined);
     await mongoose.disconnect();
   }
 });

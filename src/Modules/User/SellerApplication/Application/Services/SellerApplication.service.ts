@@ -761,7 +761,7 @@ export class SellerApplicationService {
         try { requiredKinds = requiredDocumentKindsForBusinessType(app.profile.businessType as SellerBusinessType); } catch { throw new ConflictException('Application business type is not valid for document mapping.'); }
         if (!requiredKinds.includes(acceptedAsKind)) throw new BadRequestException('OTHER documents can only be mapped to a required kind for the selected business type.');
         const alreadySatisfied = app.documentRefs.some((item: any) => item.id !== documentId && ![SellerDocumentReviewStatus.REJECTED, SellerDocumentReviewStatus.SCAN_FAILED, SellerDocumentReviewStatus.PREVIEW].includes(item.reviewStatus) && (item.documentKind === acceptedAsKind || (item.documentKind === SellerDocumentKind.OTHER && item.mappedDocumentKind === acceptedAsKind)));
-        if (alreadySatisfied) throw new ConflictException('Another approved document already satisfies this required document kind.');
+        if (alreadySatisfied) throw new ConflictException('Another non-rejected document is already assigned to this required document kind.');
       } else if (document.documentKind === SellerDocumentKind.OTHER && decision === 'APPROVED') { document.mappedDocumentKind = null; }
       if (document.documentKind !== SellerDocumentKind.OTHER && acceptedAsKind !== undefined) throw new BadRequestException('Only OTHER documents may be mapped to a required document kind.');
       document.mappedDocumentKind = acceptedAsKind ?? (decision === 'REJECTED' ? null : document.mappedDocumentKind ?? null);
@@ -1769,7 +1769,7 @@ export class SellerApplicationService {
         rejected: { $sum: { $cond: [{ $eq: ['$audit.action', 'REJECTED'] }, 1, 0] } },
         changesRequested: { $sum: { $cond: [{ $eq: ['$audit.action', 'CHANGES_REQUESTED'] }, 1, 0] } },
       } },
-      { $match: { performanceReviewerId: { $type: 'string', $ne: '' } } },
+      { $match: { '_id.reviewerId': { $type: 'string', $ne: '' } } },
       { $group: {
         _id: '$_id.reviewerId',
         assigned: { $sum: '$assignedCount' },
@@ -2391,21 +2391,19 @@ export class SellerApplicationService {
     }
 
     if (!app.activationExpiresAt || app.activationExpiresAt.getTime() <= Date.now()) {
-      if (app.activationExpiresAt) {
-        await this.withApplicationMutationLease(app.id, async lease => {
-          const latest = await this.model.findOne({ _id: app.id, applicantUserId: userId, status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING });
-          if (latest?.activationExpiresAt && latest.activationExpiresAt.getTime() <= Date.now()) {
-            const aggregate = this.toDomain(latest);
-            aggregate.expire();
-            this.queueDomainEvents(latest, aggregate);
-            latest.status = aggregate.getStatus();
-            latest.statusChangedAt = new Date();
-            await this.audit(latest, 'ACTIVATION_EXPIRED', userId);
-            lease.assertActive();
-            await latest.save();
-          }
-        });
-      }
+      await this.withApplicationMutationLease(app.id, async lease => {
+        const latest = await this.model.findOne({ _id: app.id, applicantUserId: userId, status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING });
+        if (latest && (!latest.activationExpiresAt || latest.activationExpiresAt.getTime() <= Date.now())) {
+          const aggregate = this.toDomain(latest);
+          aggregate.expire();
+          this.queueDomainEvents(latest, aggregate);
+          latest.status = aggregate.getStatus();
+          latest.statusChangedAt = new Date();
+          await this.audit(latest, 'ACTIVATION_EXPIRED', userId);
+          lease.assertActive();
+          await latest.save();
+        }
+      });
       throw new ConflictException('Seller activation is expired or unavailable.');
     }
 
@@ -2956,6 +2954,7 @@ export class SellerApplicationService {
         _id: candidate._id,
         retentionCleanupQueued: true,
         documentCleanupOutbox: { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } },
+        domainEventOutbox: { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } },
         $or: [
           { status: SellerApplicationStatus.DRAFT },
           { status: { $ne: SellerApplicationStatus.COMPLETED }, notificationOutbox: { $elemMatch: { type: 'EXPIRED', status: 'DELIVERED' } } },
@@ -2970,11 +2969,6 @@ export class SellerApplicationService {
     }
   }
 
-  /**
-   * Durable notification delivery. The outbox entry is written in the same
-   * MongoDB update as the business decision, then claimed atomically by one
-   * API replica. Failed deliveries are retried with capped exponential backoff.
-   */
   /**
    * Durable at-least-once domain-event publication. Event IDs are stable
    * idempotency keys: a crash after emission but before acknowledgement may
@@ -3045,6 +3039,11 @@ export class SellerApplicationService {
     }
   }
 
+  /**
+   * Durable notification delivery. The outbox entry is written in the same
+   * MongoDB update as the business decision, then claimed atomically by one
+   * API replica. Failed deliveries are retried with capped exponential backoff.
+   */
   @Cron('*/30 * * * * *')
   async dispatchNotificationOutbox(): Promise<void> {
     for (let processed = 0; processed < 20; processed += 1) {

@@ -122,6 +122,8 @@ export class MongoDomainEventDispatcher {
   private async publishClaim(claim: OutboxClaim): Promise<DispatchOutcome> {
     const controller = new AbortController();
     let timeout: ReturnType<typeof setTimeout> | undefined;
+    let publishFailed = false;
+    let publishError: unknown;
     try {
       const timedOut = new Promise<never>((_, reject) => {
         timeout = setTimeout(() => {
@@ -133,29 +135,38 @@ export class MongoDomainEventDispatcher {
         this.publisher.publish(toEnvelope(claim.event), { attemptId: claim.attemptId, signal: controller.signal }),
         timedOut,
       ]);
-      const acknowledged = await this.outbox.acknowledge(claim);
-      return acknowledged
-        ? { status: 'PUBLISHED', eventId: claim.event.eventId, attemptId: claim.attemptId }
-        : { status: 'LEASE_LOST', eventId: claim.event.eventId, attemptId: claim.attemptId };
     } catch (error) {
-      const normalized = error instanceof NonRetryablePublishError || error instanceof RetryablePublishError
-        ? error.errorCode
-        : 'PUBLISHER_UNCLASSIFIED_FAILURE';
-      if (error instanceof NonRetryablePublishError || claim.event.attemptCount >= this.retryPolicy.maxAttempts) {
-        const failed = await this.outbox.markFailed(claim, normalized === 'PUBLISH_TIMEOUT' ? 'PUBLISH_TIMEOUT' : normalized);
-        return failed
-          ? { status: 'FAILED', eventId: claim.event.eventId, attemptId: claim.attemptId, errorCode: normalized }
-          : { status: 'LEASE_LOST', eventId: claim.event.eventId, attemptId: claim.attemptId };
-      }
-      const delay = calculateRetryDelayMs(claim.event.attemptCount, this.retryPolicy, this.random);
-      const availableAt = new Date(Date.now() + delay);
-      const rescheduled = await this.outbox.reschedule(claim, { availableAt, errorCode: normalized });
-      return rescheduled
-        ? { status: 'RETRY_SCHEDULED', eventId: claim.event.eventId, attemptId: claim.attemptId, availableAt }
-        : { status: 'LEASE_LOST', eventId: claim.event.eventId, attemptId: claim.attemptId };
+      publishFailed = true;
+      publishError = error;
     } finally {
       if (timeout) clearTimeout(timeout);
       controller.abort();
     }
+
+    // Persistence failures are deliberately outside the publisher catch path:
+    // an accepted message with a failed DB acknowledgement must be redelivered,
+    // not misclassified as a transport failure or hidden by a second DB write.
+    if (!publishFailed) {
+      const acknowledged = await this.outbox.acknowledge(claim);
+      return acknowledged
+        ? { status: 'PUBLISHED', eventId: claim.event.eventId, attemptId: claim.attemptId }
+        : { status: 'LEASE_LOST', eventId: claim.event.eventId, attemptId: claim.attemptId };
+    }
+
+    const normalized = publishError instanceof NonRetryablePublishError || publishError instanceof RetryablePublishError
+      ? publishError.errorCode
+      : 'PUBLISHER_UNCLASSIFIED_FAILURE';
+    if (publishError instanceof NonRetryablePublishError || claim.event.attemptCount >= this.retryPolicy.maxAttempts) {
+      const failed = await this.outbox.markFailed(claim, normalized);
+      return failed
+        ? { status: 'FAILED', eventId: claim.event.eventId, attemptId: claim.attemptId, errorCode: normalized }
+        : { status: 'LEASE_LOST', eventId: claim.event.eventId, attemptId: claim.attemptId };
+    }
+    const delay = calculateRetryDelayMs(claim.event.attemptCount, this.retryPolicy, this.random);
+    const availableAt = new Date(Date.now() + delay);
+    const rescheduled = await this.outbox.reschedule(claim, { availableAt, errorCode: normalized });
+    return rescheduled
+      ? { status: 'RETRY_SCHEDULED', eventId: claim.event.eventId, attemptId: claim.attemptId, availableAt }
+      : { status: 'LEASE_LOST', eventId: claim.event.eventId, attemptId: claim.attemptId };
   }
 }

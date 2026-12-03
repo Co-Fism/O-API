@@ -9,6 +9,7 @@ export {
 export {
   createOperationAttempt,
   finishOperationAttempt,
+  finishOperationAttempt,
   OperationAttemptSchema,
   type CreateOperationAttemptInput,
   type OperationAttempt,
@@ -20,6 +21,12 @@ export {
   type CreateAuditRecordInput,
   type AuditRecord,
 } from './Contracts/AuditRecord.js';
+
+export {
+  JsonValueSchema,
+  deepFreezeJson,
+  type JsonValue,
+} from './Contracts/JsonValue.js';
 
 export {
   DomainEventSchemaRegistry,

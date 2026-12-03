@@ -75,10 +75,15 @@ export class MongoDomainEventInboxService implements OnModuleInit {
 
       return 'PROCESSED';
     } catch (error) {
-      const mongoError = error as { code?: number; cause?: { code?: number } };
-      if (mongoError.code === 11000 || mongoError.cause?.code === 11000) {
-        return 'DUPLICATE';
-      }
+      const candidates = [error, (error as { cause?: unknown })?.cause]
+        .filter((candidate): candidate is { code?: number; keyPattern?: Record<string, number>; message?: string } =>
+          Boolean(candidate && typeof candidate === 'object'));
+      const isInboxUniqueConflict = candidates.some(candidate =>
+        candidate.code === 11000 && (
+          (candidate.keyPattern?.consumerName === 1 && candidate.keyPattern?.eventId === 1) ||
+          candidate.message?.includes('uniq_domain_event_inbox_consumer_event') === true
+        ));
+      if (isInboxUniqueConflict) return 'DUPLICATE';
       throw error;
     }
   }

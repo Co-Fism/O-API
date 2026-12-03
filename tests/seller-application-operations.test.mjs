@@ -249,3 +249,118 @@ test('failed domain event publication remains durable and retryable', async () =
   assert.ok(event.nextAttemptAt > now);
 });
 
+
+
+test('activation decline shares the activation lease and commits with an atomic Mongo compare-and-set', async () => {
+  const service = serviceWithoutDependencies();
+  const expiresAt = new Date(Date.now() + 60_000);
+  const application = {
+    _id: '64b000000000000000000011',
+    id: '64b000000000000000000011',
+    applicantUserId: 'applicant-1',
+    status: 'APPROVED_ACTIVATION_PENDING',
+    activationExpiresAt: expiresAt,
+    retentionCleanupQueued: false,
+    __v: 9,
+    audit: [],
+    lastActivityAt: new Date(),
+  };
+  const event = { eventId: 'event-declined', eventName: 'SellerApplicationActivationEvent', status: 'PENDING' };
+  let filter;
+  let update;
+  let lockArgs;
+  let releaseArgs;
+  service.redis = {
+    set: async (...args) => { lockArgs = args; return 'OK'; },
+    eval: async (...args) => { releaseArgs = args; return 1; },
+  };
+  service.model = {
+    findOne: async () => application,
+    findOneAndUpdate: async (query, mutation) => {
+      filter = query;
+      update = mutation;
+      return { status: 'DECLINED' };
+    },
+  };
+  service.toDomain = () => ({ declineActivation: () => undefined, clearEvents: () => undefined });
+  service.createDomainEventOutboxItems = () => [event];
+  service.audit = async (app, action, actorId) => {
+    app.audit.push({ action, actorId, details: { status: app.status }, at: new Date() });
+    app.lastActivityAt = new Date();
+  };
+
+  const result = await service.declineActivation('applicant-1');
+
+  assert.deepEqual(result, { status: 'DECLINED' });
+  assert.deepEqual(lockArgs.slice(0, 4), ['seller-activation:lock:' + application.id, lockArgs[1], 'EX', 600]);
+  assert.equal(lockArgs[4], 'NX');
+  assert.equal(filter._id, application._id);
+  assert.equal(filter.applicantUserId, 'applicant-1');
+  assert.equal(filter.status, 'APPROVED_ACTIVATION_PENDING');
+  assert.equal(filter.__v, 9, 'the compare-and-set must reject stale document versions');
+  assert.ok(filter.activationExpiresAt.$gt instanceof Date);
+  assert.equal(update.$set.status, 'DECLINED');
+  assert.equal(update.$inc.__v, 1);
+  assert.deepEqual(update.$push.domainEventOutbox.$each, [event]);
+  assert.equal(update.$push.audit.action, 'ACTIVATION_DECLINED');
+  assert.equal(releaseArgs[1], 1);
+  assert.equal(releaseArgs[2], lockArgs[0]);
+  assert.equal(releaseArgs[3], lockArgs[1]);
+});
+
+test('activation decline returns conflict when its atomic compare-and-set loses a race', async () => {
+  const service = serviceWithoutDependencies();
+  const application = {
+    _id: '64b000000000000000000012',
+    id: '64b000000000000000000012',
+    applicantUserId: 'applicant-2',
+    status: 'APPROVED_ACTIVATION_PENDING',
+    activationExpiresAt: new Date(Date.now() + 60_000),
+    retentionCleanupQueued: false,
+    __v: 3,
+    audit: [],
+    lastActivityAt: new Date(),
+  };
+  let released = false;
+  service.redis = {
+    set: async () => 'OK',
+    eval: async () => { released = true; return 1; },
+  };
+  service.model = {
+    findOne: async () => application,
+    findOneAndUpdate: async () => null,
+  };
+  service.toDomain = () => ({ declineActivation: () => undefined, clearEvents: () => undefined });
+  service.createDomainEventOutboxItems = () => [];
+  service.audit = async (app, action, actorId) => {
+    app.audit.push({ action, actorId, at: new Date() });
+  };
+
+  await assert.rejects(
+    () => service.declineActivation('applicant-2'),
+    error => error instanceof ConflictException,
+  );
+  assert.equal(released, true, 'the activation lease must be released even when the CAS loses');
+});
+
+test('activation decline fails closed when another replica owns the activation lease', async () => {
+  const service = serviceWithoutDependencies();
+  const application = {
+    _id: '64b000000000000000000013',
+    id: '64b000000000000000000013',
+    applicantUserId: 'applicant-3',
+    status: 'APPROVED_ACTIVATION_PENDING',
+  };
+  let databaseTouched = false;
+  service.redis = { set: async () => null };
+  service.model = {
+    findOne: async () => application,
+    findOneAndUpdate: async () => { databaseTouched = true; return null; },
+  };
+
+  await assert.rejects(
+    () => service.declineActivation('applicant-3'),
+    error => error instanceof ConflictException,
+  );
+  assert.equal(databaseTouched, false, 'Redis lock contention must not bypass activation serialization');
+});

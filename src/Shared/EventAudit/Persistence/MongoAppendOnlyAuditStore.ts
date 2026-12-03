@@ -26,7 +26,9 @@ function signedBytes(input: {
 
 export function createAuditStreamId(record: Pick<AuditRecord, 'module' | 'tenantId'>): string {
   const scope = record.tenantId ? 'tenant/' + encodeURIComponent(record.tenantId) : 'global';
-  return scope + '/module/' + encodeURIComponent(record.module);
+  const streamId = scope + '/module/' + encodeURIComponent(record.module);
+  if (streamId.length > 191) throw new TypeError('AUDIT_STREAM_ID_TOO_LONG');
+  return streamId;
 }
 
 function hashRecord(record: AuditRecord): string {
@@ -104,7 +106,7 @@ export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
   async verifyStream(streamId: string, options: { afterSequence?: number; limit?: number } = {}): Promise<AuditStreamVerification> {
     const afterSequence = options.afterSequence ?? 0;
     const limit = options.limit ?? 1000;
-    if (!/^[A-Za-z0-9][A-Za-z0-9:._/-]{0,190}$/.test(streamId) ||
+    if (!/^[A-Za-z0-9][A-Za-z0-9%:._/-]{0,190}$/.test(streamId) ||
         !Number.isSafeInteger(afterSequence) || afterSequence < 0 ||
         !Number.isSafeInteger(limit) || limit < 1 || limit > 10_000) {
       throw new TypeError('AUDIT_VERIFICATION_RANGE_INVALID');

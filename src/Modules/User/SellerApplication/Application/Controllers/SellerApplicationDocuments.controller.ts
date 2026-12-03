@@ -218,7 +218,7 @@ export class SellerApplicationDocumentsController {
   @ApiOperation({
     summary: 'حذف مدرک بارگذاری‌شده',
     description:
-      'فقط در وضعیت‌های DRAFT، CONTACT_VERIFICATION_PENDING و CHANGES_REQUESTED؛ مدرک پیش‌نمایش یا مدرک قابل ویرایش در CHANGES_REQUESTED حذف می‌شود و پاک‌سازی فایل رمزگذاری‌شده از طریق outbox پایدار و قابل retry انجام می‌شود.',
+      'فقط در وضعیت‌های DRAFT، CONTACT_VERIFICATION_PENDING و CHANGES_REQUESTED؛ در وضعیت‌های DRAFT، CONTACT_VERIFICATION_PENDING و CHANGES_REQUESTED مدرک حذف می‌شود. حذف مدرک ارسال‌شده در PENDING_REVIEW یا IN_REVIEW درخواست را به CHANGES_REQUESTED منتقل و تخصیص بازبین را آزاد می‌کند؛ پاک‌سازی فایل رمزگذاری‌شده از طریق outbox پایدار و قابل retry انجام می‌شود.',
   })
   @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
   @ApiParam({ name: 'documentId', description: 'شناسه سند' })

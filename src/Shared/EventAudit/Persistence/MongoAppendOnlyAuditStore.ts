@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import type { Connection, ClientSession } from 'mongoose';
@@ -57,7 +57,7 @@ export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
     const recordHash = hashRecord(record);
     const auditId = record.auditId;
     const appendedAt = new Date();
-    const key = this.signer.sign(Buffer.alloc(0)); // validates active key before touching transactional state
+    const keyId = this.signer.activeKeyId(); // resolve once so rotation cannot split one append across keys
     const head = await this.heads.findOneAndUpdate(
       { streamId },
       [{ $set: {
@@ -71,9 +71,9 @@ export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
       throw new Error('SHARED_AUDIT_STREAM_HEAD_INVALID');
     }
     const signatureInput = {
-      streamId, sequence: head.sequence, previousHash: head.previousHash, recordHash, keyId: key.keyId,
+      streamId, sequence: head.sequence, previousHash: head.previousHash, recordHash, keyId,
     };
-    const signature = this.signer.sign(signedBytes(signatureInput));
+    const signature = this.signer.signWithKey(keyId, signedBytes(signatureInput));
     const stored: StoredAuditRecord = {
       auditId, streamId, sequence: head.sequence, record,
       previousHash: head.previousHash, recordHash,
@@ -122,6 +122,13 @@ export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
       }
       previousHash = item.recordHash;
       expectedSequence++;
+    }
+    if (docs.length < limit) {
+      const head = await this.heads.findOne({ streamId }) as unknown as { sequence: number; recordHash: string } | null;
+      const lastSequence = expectedSequence - 1;
+      if ((head?.sequence ?? 0) !== lastSequence || (head?.recordHash ?? ZERO_HASH) !== previousHash) {
+        return { streamId, checked: docs.length, valid: false, firstInvalidSequence: lastSequence + 1, reason: 'SEQUENCE_GAP' };
+      }
     }
     return { streamId, checked: docs.length, valid: true, firstInvalidSequence: null, reason: 'OK' };
   }

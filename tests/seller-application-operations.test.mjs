@@ -1115,3 +1115,39 @@ test('domain event dispatcher survives MongoDB outage by leaving the durable eve
   assert.equal(event.status, 'PUBLISHED');
 });
 
+
+
+test('failed manual replay records only a normalized error code and remains terminal FAILED', async () => {
+  const service = serviceWithoutDependencies();
+  const event = {
+    eventId: 'failed-replay-event-1234', eventName: 'SellerApplicationCreatedEvent',
+    schemaVersion: 1, payload: { applicationId: 'app-failed-replay' },
+    status: 'FAILED', attempts: 12, replayCount: 0, attemptHistory: [],
+  };
+  const app = { _id: '64b000000000000000000104', domainEventOutbox: [event] };
+  service.assertReviewer = async () => ({});
+  service.eventEmitter.emitAsync = async () => { throw new Error('SMTP auth token secret@example.test'); };
+  service.model = {
+    findOneAndUpdate: async (_filter, update) => {
+      if (event.status !== 'FAILED') return null;
+      event.status = update.$set['domainEventOutbox.$.status'];
+      event.lockToken = update.$set['domainEventOutbox.$.lockToken'];
+      event.attempts += 1;
+      event.replayCount += 1;
+      return app;
+    },
+    updateOne: async (_filter, update) => {
+      event.status = update.$set['domainEventOutbox.$.status'];
+      event.lastError = update.$set['domainEventOutbox.$.lastError'];
+      event.attemptHistory.push(...update.$push['domainEventOutbox.$.attemptHistory'].$each);
+      return { matchedCount: 1 };
+    },
+  };
+  await assert.rejects(() => service.replayDomainEvent('operator-1', app._id, event.eventId), /replay failed/i);
+  assert.equal(event.status, 'FAILED');
+  assert.equal(event.lastError, 'PUBLISH_FAILED');
+  assert.equal(event.attemptHistory.at(-1).errorCode, 'PUBLISH_FAILED');
+  assert.equal(JSON.stringify(event.attemptHistory).includes('secret@example.test'), false);
+  assert.equal(JSON.stringify(event.attemptHistory).includes('SMTP auth token'), false);
+});
+

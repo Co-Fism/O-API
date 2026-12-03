@@ -57,6 +57,8 @@ let RedisCapacityLimiterClass;
 let UploadAdmissionGuardClass;
 let globalUploadAdmissionGuard;
 let globalCapacityLimiter;
+let DomainEventInboxModuleClass;
+let MongoDomainEventInboxServiceClass;
 let capturedOtpCodes = [];
 let notificationProvider;
 let wrappedSendEmail;
@@ -480,6 +482,8 @@ async function setup() {
   ]);
   RedisCapacityLimiterClass = RedisCapacityLimiter;
   UploadAdmissionGuardClass = UploadAdmissionGuard;
+  DomainEventInboxModuleClass = DomainEventInboxModule;
+  MongoDomainEventInboxServiceClass = MongoDomainEventInboxService;
 
   console.error('[SELLER_E2E] full application module graph imported');
   try {
@@ -1799,7 +1803,7 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
 
 test('E2E durable consumer inbox deduplicates eventId atomically with MongoDB side effects', { skip: !enabled, timeout: 60000 }, async () => {
   await setupPromise;
-  const inbox = app.select(DomainEventInboxModule).get(MongoDomainEventInboxService);
+  const inbox = app.select(DomainEventInboxModuleClass).get(MongoDomainEventInboxServiceClass);
   const effects = mongoConnection.collection('domain_event_inbox_test_effects');
   const consumerName = 'seller-application-inbox-e2e';
   const event = {

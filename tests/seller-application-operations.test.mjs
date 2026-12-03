@@ -7,6 +7,9 @@ import { SellerApplicationService } from '../src/Modules/User/SellerApplication/
 function serviceWithoutDependencies() {
   const service = Object.create(SellerApplicationService.prototype);
   service.lifecycleAudit = { record: async () => undefined };
+  service.capacity = {
+    acquire: async () => ({ assertActive: () => undefined, release: async () => undefined }),
+  };
   return service;
 }
 

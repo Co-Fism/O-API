@@ -77,7 +77,7 @@ export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
         updatedAt: '$$NOW',
       } }],
       { upsert: true, returnDocument: 'after', session },
-    ) as unknown as { sequence: number; previousHash: string } | null;
+    ) as unknown as { sequence: number; previousHash: string; updatedAt: Date } | null;
     if (!head || !Number.isSafeInteger(head.sequence) || head.sequence < 1 || !/^[a-f0-9]{64}$/.test(head.previousHash) || !(head.updatedAt instanceof Date)) {
       throw new Error('SHARED_AUDIT_STREAM_HEAD_INVALID');
     }

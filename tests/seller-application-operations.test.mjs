@@ -937,7 +937,7 @@ test('retention deletion query blocks every unpublished or terminal-failed domai
     deleteOne: async (filter) => { deleteFilter = filter; return { deletedCount: 0 }; },
   };
   await service.dispatchDocumentCleanupOutbox();
-  const expected = { $not: { $elemMatch: { status: { $in: ['PENDING', 'PROCESSING', 'FAILED'] } } } };
+  const expected = { $not: { $elemMatch: { status: { $ne: 'PUBLISHED' } } } };
   assert.deepEqual(retentionQuery.domainEventOutbox, expected);
   // The final delete repeats the same predicate to close the read/delete race.
   // Exercise its shape by supplying one otherwise eligible candidate in a follow-up below.

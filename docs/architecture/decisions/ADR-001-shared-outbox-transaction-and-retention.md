@@ -70,7 +70,7 @@ The policy is not a substitute for authenticating the producer and deriving tena
 
 ### Inbox retention
 
-PERMANENT receipts are compact idempotency tombstones and are not automatically deleted. TTL is allowed only when its duration exceeds the consumer's maximum automatic redelivery and manual replay window by at least 60 seconds. Only expired PROCESSED TTL receipts may be removed by a bounded explicit purge. PROCESSING receipts and PERMANENT receipts are never purged. Admission counters are short-lived operational data and may use a TTL index.
+PERMANENT receipts are compact idempotency tombstones and are not automatically deleted. TTL is allowed only when its duration exceeds the consumer's maximum automatic redelivery and manual replay window by at least 60 seconds. TTL consumers must supply occurredAt, and the Inbox rejects events older than the configured replay window (or more than 60 seconds in the future) using MongoDB server time. Only expired PROCESSED TTL receipts may be removed by a bounded explicit purge. PROCESSING receipts and PERMANENT receipts are never purged. Admission counters are short-lived operational data and may use a TTL index.
 
 There is no mathematically safe way to both forget an idempotency key and guarantee that an arbitrarily old replay can never reapply an effect. Therefore financial/irreversible consumers must use PERMANENT receipts or an independently permanent business uniqueness constraint. TTL is appropriate only for consumers whose replay horizon is explicitly bounded.
 

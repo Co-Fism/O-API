@@ -12,6 +12,7 @@ The script creates and verifies:
 
 - `shared_domain_event_inbox`: unique `(consumerName,eventId)` receipt index and bounded retention lookup index.
 - `shared_domain_event_inbox_admission`: unique per-consumer/per-scope/per-window quota index and TTL cleanup for short-lived admission buckets.
+- `shared_domain_event_inbox_capacity`: unique per-consumer/per-scope lifetime receipt counters.
 
 The migration does not copy, delete, rewrite or infer fingerprints for legacy records. It reports the count of records in `domain_event_inbox`. Those historical records lack a canonical payload fingerprint, so silently importing them would falsely claim full identity verification. Keep each existing consumer on the legacy service until its receipt history is reconciled and its cutover is explicitly approved.
 
@@ -24,4 +25,4 @@ Before cutover:
 
 Never let one logical consumer process the same event through both legacy and shared Inbox collections. PERMANENT receipts are required for financial or irreversible effects unless an independent permanent business uniqueness constraint provides the same replay protection. TTL receipts are safe only when their retention exceeds the maximum automatic redelivery/manual replay window by at least 60 seconds.
 
-Admission quotas are transactionally charged with the receipt and local effect. A rejected event leaves no receipt and no consumed quota. The consumer-wide limit prevents tenant-ID rotation from bypassing the total storage budget; tenant limits prevent one authenticated tenant from monopolizing the consumer's budget.
+Admission quotas and lifetime capacity counters are transactionally charged with the receipt and local effect. A rejected event leaves no receipt and no consumed quota/capacity. The consumer-wide limit prevents tenant-ID rotation from bypassing the total storage budget; tenant limits prevent one authenticated tenant from monopolizing the consumer's budget. PERMANENT receipts consume lifetime capacity permanently. Eligible TTL purge decrements counters atomically; if capacity is exhausted, new unique events are rejected rather than deleting idempotency evidence.

@@ -264,6 +264,18 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
           retentionMode: policy.retention.mode,
         };
         await this.receipts.insertOne(receipt, { session });
+        if (policy.retention.mode === 'TTL') {
+          if (!event.occurredAt) throw new TypeError('INBOX_TTL_REQUIRES_OCCURRED_AT');
+          const clock = await this.receipts.aggregate([
+            { $match: { consumerName, eventId: event.eventId } },
+            { $project: { serverNow: '$NOW' } },
+          ], { session }).next() as { serverNow?: Date } | null;
+          if (!clock?.serverNow) throw new Error('SHARED_INBOX_SERVER_CLOCK_UNAVAILABLE');
+          const eventAgeMs = clock.serverNow.getTime() - Date.parse(event.occurredAt);
+          if (eventAgeMs > policy.retention.maxRedeliveryWindowSeconds * 1000 || eventAgeMs < -60_000) {
+            throw new TypeError('INBOX_EVENT_OUTSIDE_REDELIVERY_WINDOW');
+          }
+        }
         await this.receipts.updateOne(
           { consumerName, eventId: event.eventId, fingerprint: identity.fingerprint, status: 'PROCESSING' },
           [{

@@ -136,7 +136,7 @@ export class MongoDomainEventOutboxStore implements OutboxPersistencePort {
       await session.withTransaction(async () => {
         const exhaustedLease = options.now
           ? { leaseUntil: { $lte: options.now } }
-          : { $expr: { $lte: ['$leaseUntil', '$NOW'] } };
+          : { $expr: { $lte: ['$leaseUntil', '$$NOW'] } };
         const exhaustedFilter: Record<string, unknown> = {
           $or: [
             { status: 'PENDING', attemptCount: { $gte: maxAttempts } },

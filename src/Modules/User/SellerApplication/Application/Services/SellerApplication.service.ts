@@ -191,7 +191,7 @@ export class SellerApplicationService {
     const meaningfulActions = new Set([
       'DRAFT_CREATED', 'DRAFT_SAVED', 'DRAFT_UPDATED',
       'DOCUMENT_SCAN_FAILED', 'DOCUMENT_REPLACED', 'DOCUMENT_UPLOADED',
-      'DOCUMENT_REVIEWED', 'DOCUMENT_REMOVED', 'SUBMITTED',
+      'DOCUMENT_REVIEWED', 'DOCUMENT_REMOVED', 'APPLICANT_DOCUMENT_RETURNED_TO_PREVIEW', 'SUBMITTED',
       'REVIEW_ASSIGNED', 'REVIEW_REASSIGNED', 'CHANGES_REQUESTED',
       'APPROVED_ACTIVATION_PENDING', 'REJECTED', 'CANCELLED_BY_APPLICANT',
       'ACTIVATION_STARTED', 'ACTIVATION_COMPLETED', 'ACTIVATION_DECLINED',
@@ -1069,14 +1069,10 @@ export class SellerApplicationService {
       throw new HttpException('Too many cancellation attempts. Please try again later.', HttpStatus.TOO_MANY_REQUESTS);
     }
 
-    // Serialize cancellation against uploads and seller activation. Both locks are
-    // owner-token released, so a failed request cannot release another request's lease.
-    const mutationLockKey = 'seller-application:mutation:' + applicationId;
-    const mutationLockToken = randomUUID();
-    const mutationLock = await this.redis.set(mutationLockKey, mutationLockToken, 'EX', 300, 'NX');
-    if (mutationLock !== 'OK') {
-      throw new ConflictException('Another application operation is in progress. Please retry shortly.');
-    }
+    // Cancellation shares the same cross-replica mutation lease as upload,
+    // delete, profile edits, preview restoration and submission.
+    const mutationLease = await this.capacity.acquire('seller-application-mutation:' + applicationId, 1, 300_000);
+    if (!mutationLease) throw new ConflictException('Another application operation is in progress. Please retry shortly.');
 
     const activationLockKey = 'seller-activation:lock:' + applicationId;
     const activationLockToken = randomUUID();
@@ -1256,12 +1252,7 @@ export class SellerApplicationService {
           activationLockToken,
         );
       }
-      await this.redis.eval(
-        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
-        1,
-        mutationLockKey,
-        mutationLockToken,
-      );
+      await mutationLease.release();
     }
   }
 

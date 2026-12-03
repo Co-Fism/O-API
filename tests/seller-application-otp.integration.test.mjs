@@ -83,7 +83,7 @@ test('Seller Application OTP is bound to owner/application, single-use and brute
     await t.test('parallel replay of one valid challenge succeeds exactly once', async () => {
       const challenge = await createChallenge(redis, { userId, applicationId, target: 'owner@example.test', code });
       const results = await Promise.allSettled([
-        service.consumeOtp(userId, applicationId, challenge.requestId, code),
+        service.consumeOtp(userId, applicationId, challenge.requestId, code, 'CONTACT_VERIFICATION'),
         service.consumeOtp(userId, applicationId, challenge.requestId, code),
       ]);
       assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);

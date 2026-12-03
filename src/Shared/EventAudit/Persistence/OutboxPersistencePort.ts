@@ -22,6 +22,7 @@ export interface StoredOutboxEvent {
   leaseGeneration: number;
   leaseToken: string | null;
   leaseUntil: Date | null;
+  currentAttemptId?: string | null;
   publishedAt: Date | null;
   lastErrorCode: string | null;
   retention: EventRetentionSnapshot;
@@ -31,12 +32,20 @@ export interface OutboxClaim {
   event: StoredOutboxEvent;
   leaseToken: string;
   leaseGeneration: number;
+  attemptId: string;
+}
+
+export interface OutboxClaimOptions {
+  leaseMs: number;
+  tenantId?: string;
+  /** Test-only clock override. Production claims use MongoDB server time. */
+  now?: Date;
 }
 
 export interface OutboxPersistencePort {
   /** Must be called inside the same MongoDB transaction as the business mutation. */
   append(event: DomainEventEnvelope, retention: EventRetentionSnapshot, session: ClientSession): Promise<void>;
-  claimNext(options: { now?: Date; leaseMs: number; tenantId?: string }): Promise<OutboxClaim | null>;
+  claimNext(options: OutboxClaimOptions): Promise<OutboxClaim | null>;
   acknowledge(claim: OutboxClaim, publishedAt?: Date): Promise<boolean>;
   reschedule(claim: OutboxClaim, options: { availableAt: Date; errorCode: string }): Promise<boolean>;
   markFailed(claim: OutboxClaim, errorCode: string): Promise<boolean>;

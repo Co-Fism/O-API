@@ -1982,7 +1982,13 @@ export class SellerApplicationService {
       ...failedDomainEventApps.flatMap((app: any) => (app.domainEventOutbox ?? []).filter((job: any) => job.status === 'FAILED' || (job.status === 'PROCESSING' && job.lockedAt && job.lockedAt <= staleJobLockBefore)).map((job: any) => ({
         applicationId: String(app._id), jobType: 'DOMAIN_EVENT', eventType: job.eventName, status: job.status,
         jobId: job.eventId, attempts: job.attempts, nextAttemptAt: job.nextAttemptAt, lockedAt: job.lockedAt ?? null,
-        lastError: job.lastError ? sanitizeDecisionReason(String(job.lastError)).slice(0, 500) : null,
+        replayCount: job.replayCount ?? 0, lastReplayAt: job.lastReplayAt ?? null,
+        lastError: ['PUBLISH_FAILED', 'UNSUPPORTED_DOMAIN_EVENT', 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION'].includes(String(job.lastError))
+          ? job.lastError : (job.lastError ? 'PUBLISH_FAILED' : null),
+        attemptHistory: (job.attemptHistory ?? []).slice(-20).map((entry: any) => ({
+          attempt: entry.attempt, kind: entry.kind, outcome: entry.outcome,
+          errorCode: entry.errorCode ?? null, at: entry.at,
+        })),
       }))),
     ];
     return {
@@ -2048,7 +2054,18 @@ export class SellerApplicationService {
           deliveredChannel: event.deliveredChannel ?? null,
           deliveredAt: event.deliveredAt ?? null, lastError: event.lastError ? sanitizeDecisionReason(String(event.lastError)).slice(0, 500) : null,
         })),
-        domainEvents: (app.domainEventOutbox ?? []).map((event: any) => ({ eventId: event.eventId, eventName: event.eventName, status: event.status, attempts: event.attempts, createdAt: event.createdAt, publishedAt: event.publishedAt ?? null, lastError: event.lastError ?? null })),
+        domainEvents: (app.domainEventOutbox ?? []).map((event: any) => ({
+          eventId: event.eventId, eventName: event.eventName, status: event.status,
+          attempts: event.attempts, replayCount: event.replayCount ?? 0,
+          lastReplayAt: event.lastReplayAt ?? null, createdAt: event.createdAt,
+          publishedAt: event.publishedAt ?? null,
+          lastError: ['PUBLISH_FAILED', 'UNSUPPORTED_DOMAIN_EVENT', 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION'].includes(String(event.lastError))
+            ? event.lastError : (event.lastError ? 'PUBLISH_FAILED' : null),
+          attemptHistory: (event.attemptHistory ?? []).slice(-50).map((entry: any) => ({
+            attempt: entry.attempt, kind: entry.kind, outcome: entry.outcome,
+            errorCode: entry.errorCode ?? null, at: entry.at,
+          })),
+        })),
         documentCleanup: (app.documentCleanupOutbox ?? []).map((item: any) => ({
           cleanupId: item.cleanupId, status: item.status, attempts: item.attempts,
           createdAt: item.createdAt, deliveredAt: item.deliveredAt ?? null,

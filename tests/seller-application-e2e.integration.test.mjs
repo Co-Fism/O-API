@@ -639,6 +639,12 @@ test('E2E success: authenticated applicant creates and reads a private seller ap
   assert.equal(body.audit, undefined, 'embedded internal audit must not be exposed in the public response');
   assert.equal(body.documentRefs?.some(item => 'storageKey' in item), false, 'private storage keys must never be exposed');
 
+  // Keep a document that is valid for the original business type to verify that
+  // changing type makes it explicitly removable instead of silently submit-able.
+  const staleBusinessLicense = await uploadPdf(applicantToken, applicationId, 'BUSINESS_LICENSE', 'old-business-license.pdf');
+  await expectStatus(staleBusinessLicense, 201);
+  const staleBusinessLicenseId = (await staleBusinessLicense.json()).id;
+
   // A preview-stage business type change must clear stale fields from the old type.
   const typeSwitch = await request('/users/me/seller-applications/' + applicationId, {
     method: 'PATCH',
@@ -651,6 +657,17 @@ test('E2E success: authenticated applicant creates and reads a private seller ap
   assert.equal(switched.profile.businessType, 'INDIVIDUAL');
   assert.equal('licenseNumber' in switched.profile, false, 'fields incompatible with the new business type must be removed');
   assert.equal(switched.profile.storefrontName, 'E2E Store', 'common profile fields must be preserved');
+
+  const verificationAfterTypeSwitch = await request('/users/me/seller-applications/' + applicationId + '/verification', { token: applicantToken });
+  await expectStatus(verificationAfterTypeSwitch, 200);
+  const verificationBody = await verificationAfterTypeSwitch.json();
+  assert.ok(verificationBody.incompatibleDocumentIds.includes(staleBusinessLicenseId),
+    'documents incompatible with the new business type must be exposed for removal');
+  assert.equal(verificationBody.readyForSubmission, false);
+  const removeStaleBusinessLicense = await request('/users/me/seller-applications/' + applicationId + '/documents/' + staleBusinessLicenseId, {
+    method: 'DELETE', token: applicantToken,
+  });
+  await expectStatus(removeStaleBusinessLicense, 200);
 
   const list = await request('/users/me/seller-applications', { token: applicantToken });
   assert.equal(list.status, 200);

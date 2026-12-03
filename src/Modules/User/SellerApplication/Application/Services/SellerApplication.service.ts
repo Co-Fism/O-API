@@ -261,7 +261,7 @@ export class SellerApplicationService {
       });
     }
 
-    if (app.isNew) this.queueDomainEvents(app, SellerApplication.create(app.id, userId));
+    if (app.isNew) this.queueDomainEvents(app, SellerApplication.create(app.id, userId), userId);
 
     let businessTypeChange: { from: string; to: string } | undefined;
     if (dto.profile) {
@@ -368,8 +368,8 @@ export class SellerApplicationService {
     return entries;
   }
 
-  private queueDomainEvents(app: SellerApplicationDocument, aggregate: SellerApplication): void {
-    const entries = this.createDomainEventOutboxItems(aggregate, app.status, 'system');
+  private queueDomainEvents(app: SellerApplicationDocument, aggregate: SellerApplication, actorId = 'system'): void {
+    const entries = this.createDomainEventOutboxItems(aggregate, app.status, actorId);
     if (entries.length) app.domainEventOutbox.push(...entries as any[]);
     aggregate.clearEvents();
   }
@@ -2537,7 +2537,7 @@ export class SellerApplicationService {
         if (latest && (!latest.activationExpiresAt || latest.activationExpiresAt.getTime() <= Date.now())) {
           const aggregate = this.toDomain(latest);
           aggregate.expire();
-          this.queueDomainEvents(latest, aggregate);
+          this.queueDomainEvents(latest, aggregate, userId);
           latest.status = aggregate.getStatus();
           latest.statusChangedAt = new Date();
           await this.audit(latest, 'ACTIVATION_EXPIRED', userId);
@@ -2572,7 +2572,7 @@ export class SellerApplicationService {
         if (latest?.activationExpiresAt && latest.activationExpiresAt.getTime() <= Date.now()) {
           const expiredAggregate = this.toDomain(latest);
           expiredAggregate.expire();
-          this.queueDomainEvents(latest, expiredAggregate);
+          this.queueDomainEvents(latest, expiredAggregate, userId);
           latest.status = expiredAggregate.getStatus();
           latest.statusChangedAt = new Date();
           await this.audit(latest, 'ACTIVATION_EXPIRED', userId);
@@ -2609,7 +2609,7 @@ export class SellerApplicationService {
       const proof = await this.consumeOtp(userId, app.id, dto.requestId, dto.code, 'SELLER_ACTIVATION');
       const operationId = randomUUID();
       const activationAggregate = this.toDomain(current); activationAggregate.startActivation();
-      this.queueDomainEvents(current, activationAggregate);
+      this.queueDomainEvents(current, activationAggregate, userId);
       current.status = activationAggregate.getStatus();
       current.statusChangedAt = new Date();
       await this.audit(current, 'ACTIVATION_STARTED', userId, { operationId, channel: proof.channel });
@@ -2630,7 +2630,7 @@ export class SellerApplicationService {
         ver: await this.redis.get('auth:token-version:' + userId).then(v => Number(v || 0)),
       });
       const completedAggregate = this.toDomain(current); completedAggregate.completeActivation();
-      this.queueDomainEvents(current, completedAggregate);
+      this.queueDomainEvents(current, completedAggregate, userId);
       current.status = completedAggregate.getStatus();
       current.statusChangedAt = new Date();
       current.activatedAt = completedAggregate.toPrimitives().activatedAt;

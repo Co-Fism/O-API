@@ -15,7 +15,7 @@ export const JsonValueSchema: z.ZodType<JsonValue> = z.lazy(() => z.union([
   z.boolean(),
   z.null(),
   z.array(JsonValueSchema).max(100),
-  z.record(z.string().max(128), JsonValueSchema),
+  z.record(z.string().max(128), JsonValueSchema).refine(value => Object.keys(value).length <= 100),
 ]));
 
 export function deepFreezeJson<T extends JsonValue>(value: T): T {

@@ -336,7 +336,7 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
     const safeDeleteFilter = {
       status: 'PROCESSED',
       retentionMode: 'TTL',
-      $expr: { $lte: ['$expiresAt', '$NOW'] },
+      $expr: { $lte: ['$expiresAt', '$$NOW'] },
       ...(options.consumerName ? { consumerName: options.consumerName } : {}),
     };
     const candidates = await this.receipts.find(filter)

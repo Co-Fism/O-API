@@ -148,11 +148,22 @@ An attempt is never mutated into another attempt. Recovery appends a new attempt
 - [ ] Add worker health/metrics and deployment wiring; the dispatcher is currently an explicit service, not automatically started by Nest.
 - **Gate:** no unbounded memory growth, retry storm or hidden event loss; transport acceptance crash window is proven with the real publisher adapter.
 
-### Phase 3 — Inbox consolidation
-- Extract the existing Mongo inbox behind the shared contract without breaking its public token.
-- Enforce unique consumer/event identity and transactional local effects.
-- Add identity-conflict and duplicate-race tests.
-- **Gate:** existing Seller Application consumer behavior remains compatible; duplicate deliveries cannot duplicate local effects.
+### Phase 3 — Shared Inbox and legacy compatibility bridge
+- [x] Add a shared Inbox persistence port and MongoDB adapter with unique `(consumerName,eventId)` receipts.
+- [x] Store only a SHA-256 fingerprint of the canonical immutable event envelope; never persist the full payload in the receipt.
+- [x] Detect eventId reuse with changed payload, tenant, operation, correlation or schema metadata as an identity conflict.
+- [x] Commit receipt creation, bounded admission counters and MongoDB-local business effects in one transaction.
+- [x] Enforce consumer-wide and tenant-scoped per-window admission limits; rejected events leave no receipt or charged quota.
+- [x] Require explicit tenant identity for consumers whose policy enables tenant enforcement.
+- [x] Bound the canonical envelope size before opening a transaction.
+- [x] Add versioned per-consumer retention policy; TTL must exceed the maximum redelivery/manual-replay window by at least 60 seconds.
+- [x] Keep PERMANENT receipts compact and durable; TTL receipts are purged only when PROCESSED and expired. Admission buckets alone use a MongoDB TTL index.
+- [x] Add non-destructive collection/index migration; report legacy receipt count without copying or deleting unverifiable historical receipts.
+- [x] Preserve the existing `MongoDomainEventInboxService` and `domain_event_inbox` collection as a compatibility surface; do not silently switch consumers or lose old dedupe history.
+- [x] Add replica-set integration coverage for duplicate races, rollback, changed-payload attacks, tenant spoofing, quotas, oversized envelopes and guarded purge.
+- [ ] Reconcile legacy receipt history and explicitly migrate each consumer before switching it to the shared Inbox.
+- [ ] Add per-consumer production policies and operational quota/retention metrics before enabling real consumers.
+- **Gate:** old and shared paths must never process the same logical consumer concurrently; duplicate deliveries cannot duplicate local effects; quota rejection must not create receipts or consume persistent quota.
 
 ### Phase 4 — Audit Engine
 - Introduce append-only storage port and durable adapter.
@@ -226,4 +237,4 @@ The policy must be selected by the event owner at schema registration, not infer
 
 ## 10. Current implementation boundary
 
-Phase 0 contracts, Phase 1 persistence, and the initial Phase 2 dispatcher/retry engine are present on this branch. The Mongo adapter requires the business mutation and outbox append to share one active MongoDB transaction/session. Claim + attempt creation and delivery completion + Outbox state transition are also transactional. Existing Seller Application embedded outbox remains unchanged and is not dual-published or migrated. The dispatcher is not yet automatically wired into application lifecycle, and a production transport adapter, end-to-end broker crash-window proof, Mongo outage/reconnection tests, operational metrics and deployment runbook remain outstanding. A green CI run is necessary but does not alone establish production readiness.
+Phase 0 contracts, Phase 1 persistence, and the initial Phase 2 dispatcher/retry engine are present on this branch. The Mongo adapter requires the business mutation and outbox append to share one active MongoDB transaction/session. Claim + attempt creation and delivery completion + Outbox state transition are also transactional. Existing Seller Application embedded outbox remains unchanged and is not dual-published or migrated. The dispatcher is not yet automatically wired into application lifecycle, and a production transport adapter, end-to-end broker crash-window proof, Mongo outage/reconnection tests, operational metrics and deployment runbook remain outstanding. The shared Inbox adapter and policy controls now exist, but legacy receipt reconciliation and per-consumer cutover are still gated; the existing Inbox collection remains active. A green CI run is necessary but does not alone establish production readiness.

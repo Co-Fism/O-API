@@ -3282,8 +3282,6 @@ export class SellerApplicationService {
             'domainEventOutbox.$.lockToken': null,
             'domainEventOutbox.$.claimKind': null,
             'domainEventOutbox.$.lastError': null,
-          },
-          $set: {
             'domainEventOutbox.$.attemptHistory': [
               ...(event.attemptHistory ?? []),
               history,
@@ -3307,8 +3305,6 @@ export class SellerApplicationService {
             'domainEventOutbox.$.lockToken': null,
             'domainEventOutbox.$.claimKind': null,
             'domainEventOutbox.$.lastError': errorCode,
-          },
-          $set: {
             'domainEventOutbox.$.attemptHistory': [
               ...(event.attemptHistory ?? []),
               history,
@@ -3422,8 +3418,6 @@ export class SellerApplicationService {
               'domainEventOutbox.$.lockToken': null,
               'domainEventOutbox.$.claimKind': null,
               'domainEventOutbox.$.lastError': null,
-            },
-            $set: {
               'domainEventOutbox.$.attemptHistory': [
                 ...(event.attemptHistory ?? []),
                 {
@@ -3455,8 +3449,6 @@ export class SellerApplicationService {
               : error instanceof Error && error.message === 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION'
                 ? 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION'
                 : 'PUBLISH_FAILED',
-          },
-          $set: {
             'domainEventOutbox.$.attemptHistory': [
               ...(event.attemptHistory ?? []),
               {

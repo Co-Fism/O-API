@@ -44,6 +44,15 @@ export const AuditRecordSchema = z.object({
     }
   };
   inspect(record.details, ['details']);
+  if (record.evidenceType === 'PRE_COMMIT_INTENT' && record.outcome !== 'ATTEMPTED') {
+    context.addIssue({ code: 'custom', path: ['outcome'], message: 'PRE_COMMIT_INTENT must have ATTEMPTED outcome.' });
+  }
+  if (record.evidenceType === 'COMMITTED' && record.outcome !== 'SUCCEEDED') {
+    context.addIssue({ code: 'custom', path: ['outcome'], message: 'COMMITTED evidence must have SUCCEEDED outcome.' });
+  }
+  if (record.evidenceType === 'HTTP_OUTCOME' && !['SUCCEEDED', 'REJECTED', 'FAILED'].includes(record.outcome)) {
+    context.addIssue({ code: 'custom', path: ['outcome'], message: 'HTTP_OUTCOME must describe a terminal request outcome.' });
+  }
 });
 
 export type AuditRecord = Readonly<z.infer<typeof AuditRecordSchema>>;
@@ -56,7 +65,7 @@ export type CreateAuditRecordInput = Omit<z.input<typeof AuditRecordSchema>, 'au
 /**
  * Creates a validated audit fact. This is a contract/factory only; durable
  * append-only storage, canonical signing and access policy are implemented
- * by the Audit Engine in a later phase. Module-specific allowlists are still
+ * by the shared Audit Engine. Module-specific detail allowlists are still
  * required: a generic audit contract cannot infer the meaning of arbitrary text.
  */
 export function createAuditRecord(input: CreateAuditRecordInput): AuditRecord {

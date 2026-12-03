@@ -1249,6 +1249,16 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   const resubmissionCode = capturedOtpCodes.at(-1);
   assert.match(resubmissionCode ?? '', /^\d{6}$/);
 
+  const rateLimitedContactOtp = await request('/users/me/seller-applications/' + applicationId + '/contact-otp', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ channel: 'EMAIL' }),
+  });
+  assert.equal(rateLimitedContactOtp.status, 429, 'the fourth contact verification dispatch in the window must be rate-limited');
+  assert.equal(await redis.exists('seller-application:otp:' + resubmissionChallenge.requestId), 1,
+    'rate-limited dispatch must not invalidate or replace the existing OTP challenge');
+
   const blockedPreviewSubmit = await request('/users/me/seller-applications/' + applicationId + '/submit', {
     method: 'POST',
     token: applicantToken,

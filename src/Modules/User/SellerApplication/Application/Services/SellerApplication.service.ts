@@ -3094,6 +3094,7 @@ export class SellerApplicationService {
     for (let processed = 0; processed < 50; processed += 1) {
       const now = new Date();
       const staleLockBefore = new Date(now.getTime() - 2 * 60 * 1000);
+      const staleManualReplayBefore = new Date(now.getTime() - 10 * 60 * 1000);
       const application = await this.model.findOne({
         documentCleanupOutbox: {
           $elemMatch: {
@@ -3241,6 +3242,7 @@ export class SellerApplicationService {
         'domainEventOutbox.$.status': 'PROCESSING',
         'domainEventOutbox.$.lockedAt': now,
         'domainEventOutbox.$.lockToken': lockToken,
+        'domainEventOutbox.$.claimKind': 'MANUAL_REPLAY',
         'domainEventOutbox.$.lastReplayAt': now,
         'domainEventOutbox.$.lastReplayBy': actorId,
       }, $inc: {
@@ -3278,6 +3280,7 @@ export class SellerApplicationService {
             'domainEventOutbox.$.publishedAt': new Date(),
             'domainEventOutbox.$.lockedAt': null,
             'domainEventOutbox.$.lockToken': null,
+            'domainEventOutbox.$.claimKind': null,
             'domainEventOutbox.$.lastError': null,
           },
           $push: { 'domainEventOutbox.$.attemptHistory': { $each: [history], $slice: -50 } },
@@ -3297,6 +3300,7 @@ export class SellerApplicationService {
             'domainEventOutbox.$.status': 'FAILED',
             'domainEventOutbox.$.lockedAt': null,
             'domainEventOutbox.$.lockToken': null,
+            'domainEventOutbox.$.claimKind': null,
             'domainEventOutbox.$.lastError': errorCode,
           },
           $push: { 'domainEventOutbox.$.attemptHistory': { $each: [history], $slice: -50 } },
@@ -3328,7 +3332,8 @@ export class SellerApplicationService {
           // FAILED is terminal after the retry budget is exhausted. It must
           // never silently re-enter the automatic delivery queue.
           { status: 'PENDING', nextAttemptAt: { $lte: now } },
-          { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
+          { status: 'PROCESSING', claimKind: { $ne: 'MANUAL_REPLAY' }, lockedAt: { $lte: staleLockBefore } },
+          { status: 'PROCESSING', claimKind: 'MANUAL_REPLAY', lockedAt: { $lte: staleManualReplayBefore } },
           { status: 'PROCESSING', lockedAt: null },
           { status: 'PROCESSING', lockedAt: { $exists: false } },
         ] } },
@@ -3336,7 +3341,7 @@ export class SellerApplicationService {
       if (!application) return;
       const candidate = (application.domainEventOutbox ?? []).find((item: any) =>
         (item.status === 'PENDING' && item.nextAttemptAt <= now) ||
-        (item.status === 'PROCESSING' && (!item.lockedAt || item.lockedAt <= staleLockBefore)),
+        (item.status === 'PROCESSING' && (!item.lockedAt || (item.claimKind === 'MANUAL_REPLAY' ? item.lockedAt <= staleManualReplayBefore : item.lockedAt <= staleLockBefore))),
       ) as SellerApplicationDomainEventOutboxItem | undefined;
       if (!candidate) continue;
       // Every claim gets a fresh fencing token. If a worker stalls beyond its
@@ -3348,7 +3353,8 @@ export class SellerApplicationService {
           eventId: candidate.eventId,
           $or: [
             { status: 'PENDING', nextAttemptAt: { $lte: now } },
-            { status: 'PROCESSING', lockedAt: { $lte: staleLockBefore } },
+            { status: 'PROCESSING', claimKind: { $ne: 'MANUAL_REPLAY' }, lockedAt: { $lte: staleLockBefore } },
+            { status: 'PROCESSING', claimKind: 'MANUAL_REPLAY', lockedAt: { $lte: staleManualReplayBefore } },
             { status: 'PROCESSING', lockedAt: null },
             { status: 'PROCESSING', lockedAt: { $exists: false } },
           ],
@@ -3357,6 +3363,7 @@ export class SellerApplicationService {
           'domainEventOutbox.$.status': 'PROCESSING',
           'domainEventOutbox.$.lockedAt': now,
           'domainEventOutbox.$.lockToken': lockToken,
+          'domainEventOutbox.$.claimKind': 'AUTOMATIC',
         }, $inc: { __v: 1 } },
         { new: true },
       );
@@ -3378,6 +3385,7 @@ export class SellerApplicationService {
               'domainEventOutbox.$.publishedAt': new Date(),
               'domainEventOutbox.$.lockedAt': null,
               'domainEventOutbox.$.lockToken': null,
+              'domainEventOutbox.$.claimKind': null,
               'domainEventOutbox.$.lastError': null,
             },
             $push: { 'domainEventOutbox.$.attemptHistory': { $each: [{

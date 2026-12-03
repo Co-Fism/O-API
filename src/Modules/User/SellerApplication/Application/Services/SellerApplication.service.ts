@@ -255,15 +255,15 @@ export class SellerApplicationService {
     }
 
     if (dto.profile) {
-      const partialProfile = this.validateDraftProfile(dto.profile);
+      const incomingProfile = dto.profile as Record<string, unknown>;
       const previousType = app.profile?.businessType;
-      const nextType = partialProfile.businessType;
+      const nextType = incomingProfile?.businessType;
       if (previousType && nextType && previousType !== nextType &&
           ![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING].includes(app.status)) {
         throw new ConflictException('Business type can only be changed while the application is in preview.');
       }
       const mergedProfile = this.validateDraftProfile(
-        mergeSellerApplicationDraftProfile((app.profile ?? {}) as Record<string, unknown>, partialProfile),
+        mergeSellerApplicationDraftProfile((app.profile ?? {}) as Record<string, unknown>, dto.profile),
       );
       const aggregate = this.toDomain(app);
       aggregate.updateProfile(mergedProfile as Record<string, unknown>);
@@ -1265,15 +1265,15 @@ export class SellerApplicationService {
         throw new ConflictException('Application cannot be edited in its current state.');
       }
       if (dto.profile) {
-        const partialProfile = this.validateDraftProfile(dto.profile);
+        const incomingProfile = dto.profile as Record<string, unknown>;
         const previousType = app.profile?.businessType;
-        const nextType = partialProfile.businessType;
+        const nextType = incomingProfile?.businessType;
         if (previousType && nextType && previousType !== nextType &&
             ![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING].includes(app.status)) {
           throw new ConflictException('Business type can only be changed while the application is in preview.');
         }
         const mergedProfile = this.validateDraftProfile(
-          mergeSellerApplicationDraftProfile((app.profile ?? {}) as Record<string, unknown>, partialProfile),
+          mergeSellerApplicationDraftProfile((app.profile ?? {}) as Record<string, unknown>, dto.profile),
         );
         const aggregate = this.toDomain(app);
         aggregate.updateProfile(mergedProfile as Record<string, unknown>);

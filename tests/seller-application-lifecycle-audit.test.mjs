@@ -206,6 +206,42 @@ test('business lifecycle audit distinguishes signed pre-commit intent from atomi
   assert.equal(application.persistedAudit[0].correlationId, records[0].correlationId);
 });
 
+test('persisted business audit details redact sensitive fields recursively before application save', async () => {
+  const service = Object.create(SellerApplicationService.prototype);
+  service.lifecycleAudit = { record: async () => undefined };
+  const application = {
+    id: '64b000000000000000000001',
+    status: 'DRAFT',
+    audit: [],
+    save: async () => { application.persistedAudit = structuredClone(application.audit); },
+  };
+  await service.audit(application, 'DOCUMENT_UPLOADED', 'user-1', {
+    documentId: '11111111-1111-4111-8111-111111111111',
+    contentHash: 'sha256-sensitive-content-hash',
+    storageKey: 'private/storage/key',
+    originalName: 'passport.pdf',
+    email: 'private@example.test',
+    nested: { otp: '123456', phone: '+10000000000', safeCount: 7 },
+    safeReason: 'A routine review reason',
+  });
+  await application.save();
+
+  const details = application.persistedAudit[0].details;
+  assert.equal(details.documentId, '11111111-1111-4111-8111-111111111111');
+  assert.equal(details.status, 'DRAFT');
+  assert.equal(details.nested.safeCount, 7);
+  assert.equal(details.safeReason, 'A routine review reason');
+  for (const key of ['contentHash', 'storageKey', 'originalName', 'email']) {
+    assert.equal(Object.hasOwn(details, key), false, key + ' must not be persisted in audit details');
+  }
+  for (const key of ['otp', 'phone']) {
+    assert.equal(Object.hasOwn(details.nested, key), false, key + ' must not be persisted in nested audit details');
+  }
+  assert.equal(JSON.stringify(application.persistedAudit).includes('sha256-sensitive-content-hash'), false);
+  assert.equal(JSON.stringify(application.persistedAudit).includes('private/storage/key'), false);
+  assert.equal(JSON.stringify(application.persistedAudit).includes('private@example.test'), false);
+});
+
 test('pre-commit audit sink failures prevent the caller from persisting the application mutation', async () => {
   const service = Object.create(SellerApplicationService.prototype);
   service.lifecycleAudit = { record: async () => { throw new TypeError('audit sink unavailable'); } };

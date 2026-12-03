@@ -1640,6 +1640,25 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
     assert.equal(afterReplay.domainEventOutbox[0].replayCount, 1);
     assert.equal(afterReplay.domainEventOutbox[0].attemptHistory.at(-1).kind, 'MANUAL_REPLAY');
 
+    assert.equal(afterReplay.domainEventOutbox[0].attemptHistory.at(-1).actorId, adminId);
+
+    // Competing real MongoDB replay requests must have exactly one winner.
+    const failedRace = await createOutboxRecord({ status: 'FAILED' });
+    await applicationModel.updateOne(
+      { _id: failedRace.record._id, 'domainEventOutbox.eventId': failedRace.eventId },
+      { $set: { 'domainEventOutbox.$.attempts': 12, 'domainEventOutbox.$.lastError': 'PUBLISH_FAILED' } },
+    );
+    const replayRace = await Promise.allSettled([
+      sellerApplicationService.replayDomainEvent(adminId, String(failedRace.record._id), failedRace.eventId),
+      sellerApplicationService.replayDomainEvent(adminId, String(failedRace.record._id), failedRace.eventId),
+    ]);
+    assert.equal(replayRace.filter(result => result.status === 'fulfilled').length, 1);
+    assert.equal(replayRace.filter(result => result.status === 'rejected').length, 1);
+    const afterReplayRace = await applicationModel.findById(failedRace.record._id).lean();
+    assert.equal(afterReplayRace.domainEventOutbox[0].replayCount, 1);
+    assert.equal(afterReplayRace.domainEventOutbox[0].status, 'PUBLISHED');
+    assert.equal(afterReplayRace.domainEventOutbox[0].eventId, failedRace.eventId);
+
     // The Domain Event dispatcher is Mongo-owned and must remain operable
     // during a Redis outage without taking a Redis lock.
     const redisRecovery = await createOutboxRecord();

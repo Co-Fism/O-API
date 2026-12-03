@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import Redis from 'ioredis';
-import { writeFileSync } from 'node:fs';
+import { unlinkSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { MongoDomainEventOutboxStore } from '../dist/Shared/EventAudit/Persistence/MongoDomainEventOutboxStore.js';
 import { MongoDomainEventDispatcher } from '../dist/Shared/EventAudit/Dispatcher/MongoDomainEventDispatcher.js';
@@ -38,6 +38,13 @@ const concurrency = integerSetting('DOMAIN_EVENT_DISPATCHER_CONCURRENCY', 4, 1, 
 const maxEventsPerBatch = integerSetting('DOMAIN_EVENT_DISPATCHER_BATCH_SIZE', 100, 1, 1000);
 const workerId = (process.env.HOSTNAME || hostname()) + ':' + process.pid;
 const healthFile = process.env.SHARED_EVENT_DISPATCHER_HEALTH_FILE || '/tmp/shared-event-dispatcher.heartbeat';
+
+// Never let a previous container run's heartbeat make a restarted worker look healthy.
+try {
+  unlinkSync(healthFile);
+} catch (error) {
+  if (error?.code !== 'ENOENT') throw error;
+}
 
 const connection = await mongoose.createConnection(mongoUri, {
   serverSelectionTimeoutMS: integerSetting('MONGODB_SERVER_SELECTION_TIMEOUT_MS', 5000, 1000, 60_000),

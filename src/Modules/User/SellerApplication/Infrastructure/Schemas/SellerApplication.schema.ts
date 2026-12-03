@@ -61,6 +61,7 @@ export interface SellerApplicationDomainEventOutboxItem {
   lockedAt?: Date | null;
   /** Fences stale workers: only the current lease owner may acknowledge or retry. */
   lockToken?: string | null;
+  claimKind?: 'AUTOMATIC' | 'MANUAL_REPLAY' | null;
   publishedAt?: Date | null;
   lastError?: string | null;
   replayCount?: number;

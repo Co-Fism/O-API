@@ -106,6 +106,7 @@ test('shared audit is transaction-bound, append-only, hash chained, tamper evide
     const signatureTamper = await storeV2.verifyStream(streamId);
     assert.equal(signatureTamper.valid, false);
     assert.equal(signatureTamper.reason, 'SIGNATURE_INVALID');
+    await records.updateOne({ streamId, sequence: 4 }, { $set: { signature: originalRecord.signature } });
 
     await records.deleteOne({ streamId, sequence: 10 });
     const truncated = await storeV2.verifyStream(streamId);

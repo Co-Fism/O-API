@@ -119,6 +119,7 @@ An attempt is never mutated into another attempt. Recovery appends a new attempt
 - [x] Separate event, operation and attempt identities.
 - [x] Add runtime payload schema registry.
 - [x] Add typed audit evidence contract.
+- [x] Restrict event and audit payload values to bounded JSON data; reject sensitive audit detail keys and deeply freeze parsed payloads.
 - [ ] Add ADRs for transaction boundary, storage port and key management.
 - **Gate:** contract tests and TypeScript build pass; no existing consumer behavior changes.
 

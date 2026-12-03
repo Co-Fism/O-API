@@ -143,7 +143,7 @@ test('shared Mongo outbox proves transaction atomicity, competing claims, fencin
     assert.equal(await store.acknowledge(heldClaim), true);
 
     const purged = await store.purgeExpiredPublished({ tenantId, now: new Date(), limit: 20 });
-    assert.equal(purged, 2, 'only expired, published, unheld TTL events should be purged');
+    assert.equal(purged, 1, 'only the expired, published TTL event without legal hold should be purged');
     assert.equal(await outbox.countDocuments({ tenantId, eventId: login.eventId }), 0);
     assert.equal(await outbox.countDocuments({ tenantId, eventId: retryEvent.eventId, status: 'FAILED' }), 1,
       'FAILED events must be retained for investigation and controlled replay');

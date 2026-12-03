@@ -122,15 +122,49 @@ export class MongoDomainEventOutboxStore implements OutboxPersistencePort {
    * explicitly supplied, avoiding cross-worker clock-skew lease decisions.
    */
   async claimNext(options: { now?: Date; leaseMs: number; tenantId?: string }): Promise<OutboxClaim | null> {
+    const maxAttempts = options.maxAttempts ?? 12;
     if ((options.now && !Number.isFinite(options.now.getTime())) ||
-        !Number.isSafeInteger(options.leaseMs) || options.leaseMs < 1000 || options.leaseMs > 15 * 60_000) {
-      throw new TypeError('A valid claim time and leaseMs between 1000 and 900000 are required.');
+        !Number.isSafeInteger(options.leaseMs) || options.leaseMs < 1000 || options.leaseMs > 15 * 60_000 ||
+        !Number.isSafeInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 100) {
+      throw new TypeError('A valid claim time, leaseMs and maxAttempts are required.');
     }
     const attemptId = randomUUID();
     const session = await this.connection.startSession();
     let result: OutboxClaim | null = null;
     try {
       await session.withTransaction(async () => {
+        const exhaustedLease = options.now
+          ? { leaseUntil: { $lte: options.now } }
+          : { $expr: { $lte: ['$leaseUntil', '$NOW'] } };
+        const exhaustedFilter: Record<string, unknown> = {
+          $or: [
+            { status: 'PENDING', attemptCount: { $gte: maxAttempts } },
+            { status: 'PROCESSING', attemptCount: { $gte: maxAttempts }, ...exhaustedLease },
+          ],
+        };
+        if (options.tenantId) exhaustedFilter.tenantId = options.tenantId;
+        const exhausted = await this.collection.find(exhaustedFilter as never)
+          .project({ eventId: 1, currentAttemptId: 1 })
+          .limit(100)
+          .toArray();
+        for (const item of exhausted) {
+          const failed = await this.collection.updateOne(
+            { ...exhaustedFilter, eventId: item.eventId } as never,
+            { $set: { status: 'FAILED', leaseToken: null, leaseUntil: null, currentAttemptId: null, lastErrorCode: 'RETRY_BUDGET_EXHAUSTED' } } as never,
+            { session },
+          );
+          if (failed.matchedCount === 1 && item.currentAttemptId) {
+            const abandoned = await this.attempts.updateOne(
+              { attemptId: item.currentAttemptId, outcome: 'STARTED' } as never,
+              { $set: { outcome: 'ABANDONED', completedAt: options.now ?? new Date(), errorCode: null } } as never,
+              { session },
+            );
+            if (abandoned.matchedCount !== 1) {
+              throw new Error('SHARED_OUTBOX_EXHAUSTED_ATTEMPT_STATE_MISMATCH');
+            }
+          }
+        }
+
         const duePending = options.now
           ? { availableAt: { $lte: options.now } }
           : { $expr: { $lte: ['$availableAt', '$$NOW'] } };
@@ -139,8 +173,8 @@ export class MongoDomainEventOutboxStore implements OutboxPersistencePort {
           : { $expr: { $lte: ['$leaseUntil', '$$NOW'] } };
         const filter: Record<string, unknown> = {
           $or: [
-            { status: 'PENDING', ...duePending },
-            { status: 'PROCESSING', ...expiredLease },
+            { status: 'PENDING', attemptCount: { $lt: maxAttempts }, ...duePending },
+            { status: 'PROCESSING', attemptCount: { $lt: maxAttempts }, ...expiredLease },
           ],
         };
         if (options.tenantId) filter.tenantId = options.tenantId;
@@ -169,7 +203,7 @@ export class MongoDomainEventOutboxStore implements OutboxPersistencePort {
         if (previous.currentAttemptId) {
           const abandoned = await this.attempts.updateOne(
             { attemptId: previous.currentAttemptId, outcome: 'STARTED' } as never,
-            { $set: { outcome: 'ABANDONED', completedAt: startedAt, errorCode: 'LEASE_EXPIRED' } } as never,
+            { $set: { outcome: 'ABANDONED', completedAt: startedAt, errorCode: null } } as never,
             { session },
           );
           if (abandoned.matchedCount !== 1) {
@@ -306,15 +340,25 @@ export class MongoDomainEventOutboxStore implements OutboxPersistencePort {
     const candidates = await this.collection.find(filter as never).project({ eventId: 1 }).limit(limit).toArray();
     let deleted = 0;
     for (const candidate of candidates) {
-      const result = await this.collection.deleteOne({
-        ...filter,
-        eventId: candidate.eventId,
-        status: 'PUBLISHED',
-        'retention.mode': 'TTL',
-        'retention.legalHold': false,
-        'retention.expiresAt': { $lte: now },
-      } as never);
-      deleted += result.deletedCount;
+      const session = await this.connection.startSession();
+      try {
+        await session.withTransaction(async () => {
+          const result = await this.collection.deleteOne({
+            ...filter,
+            eventId: candidate.eventId,
+            status: 'PUBLISHED',
+            'retention.mode': 'TTL',
+            'retention.legalHold': false,
+            'retention.expiresAt': { $lte: now },
+          } as never, { session });
+          if (result.deletedCount === 1) {
+            await this.attempts.deleteMany({ eventId: candidate.eventId } as never, { session });
+            deleted++;
+          }
+        });
+      } finally {
+        await session.endSession();
+      }
     }
     return deleted;
   }

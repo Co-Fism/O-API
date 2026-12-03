@@ -1846,6 +1846,24 @@ test('E2E durable consumer inbox deduplicates eventId atomically with MongoDB si
     assert.equal(retried, 'PROCESSED');
     assert.equal(await effects.countDocuments({ _id: retryEffectId }), 1);
 
+    // Concurrent duplicate deliveries must contend on the unique
+    // (consumerName,eventId) key and commit one local effect only.
+    const raceEvent = { ...event, eventId: randomUUID() };
+    eventIds.push(raceEvent.eventId);
+    const raceEffectId = 'race:' + raceEvent.eventId;
+    effectIds.push(raceEffectId);
+    const raceResults = await Promise.all([
+      inbox.consume(consumerName, raceEvent, async session => {
+        await effects.insertOne({ _id: raceEffectId, eventId: raceEvent.eventId }, { session });
+      }),
+      inbox.consume(consumerName, raceEvent, async session => {
+        await effects.insertOne({ _id: raceEffectId, eventId: raceEvent.eventId }, { session });
+      }),
+    ]);
+    assert.deepEqual([...raceResults].sort(), ['DUPLICATE', 'PROCESSED']);
+    assert.equal(await effects.countDocuments({ _id: raceEffectId }), 1,
+      'concurrent redelivery must persist exactly one local effect');
+
     // The same event may be handled by distinct logical consumers, while each
     // consumer still receives a single durable application of that event.
     const secondConsumer = await inbox.consume(consumerName + ':independent', event, async session => {

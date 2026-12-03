@@ -127,13 +127,25 @@ export function mergeSellerApplicationDraftProfile(
     throw new Error('A supported businessType is required.');
   }
   const { businessType: _businessType, ...incomingFields } = raw;
+  const previousType = current.businessType as SellerBusinessType | undefined;
+  if (previousType && incomingType !== undefined && previousType !== incomingType) {
+    const allowedIncomingFields: Record<SellerBusinessType, ReadonlySet<string>> = {
+      [SellerBusinessType.INDIVIDUAL]: new Set(['nationalId']),
+      [SellerBusinessType.SOLE_PROPRIETOR]: new Set(['nationalId', 'licenseNumber']),
+      [SellerBusinessType.REGISTERED_COMPANY]: new Set(['nationalId', 'registrationNumber', 'representativeName', 'representativeNationalId']),
+      [SellerBusinessType.OTHER_LEGAL_ENTITY]: new Set(['nationalId', 'registrationNumber', 'representativeName', 'representativeNationalId']),
+    };
+    const allowed = allowedIncomingFields[incomingType as SellerBusinessType];
+    for (const field of ['nationalId', 'registrationNumber', 'representativeName', 'representativeNationalId', 'licenseNumber']) {
+      if (!allowed.has(field)) delete incomingFields[field];
+    }
+  }
   const partial = validateSellerApplicationDraft(incomingFields);
   const merged: Record<string, unknown> = {
     ...current,
     ...partial,
     ...(incomingType !== undefined ? { businessType: incomingType } : {}),
   };
-  const previousType = current.businessType as SellerBusinessType | undefined;
   const nextType = merged.businessType as SellerBusinessType | undefined;
 
   if (previousType && nextType && previousType !== nextType) {

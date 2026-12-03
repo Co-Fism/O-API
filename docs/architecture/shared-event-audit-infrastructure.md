@@ -240,3 +240,31 @@ The policy must be selected by the event owner at schema registration, not infer
 ## 10. Current implementation boundary
 
 Phase 0 contracts, Phase 1 persistence, and the initial Phase 2 dispatcher/retry engine are present on this branch. The Mongo adapter requires the business mutation and outbox append to share one active MongoDB transaction/session. Claim + attempt creation and delivery completion + Outbox state transition are also transactional. Existing Seller Application embedded outbox remains unchanged and is not dual-published or migrated. The dispatcher is not yet automatically wired into application lifecycle, and a production transport adapter, end-to-end broker crash-window proof, Mongo outage/reconnection tests, operational metrics and deployment runbook remain outstanding. The shared Inbox adapter and policy controls now exist, but legacy receipt reconciliation and per-consumer cutover are still gated; the existing Inbox collection remains active. A green CI run is necessary but does not alone establish production readiness.
+
+## 11. Phase 4 — Shared append-only Audit Engine
+
+The shared Audit Engine now provides:
+- An append-only persistence port; append requires the caller's active MongoDB transaction/session so PRE_COMMIT_INTENT or COMMITTED evidence can share the business mutation boundary.
+- A MongoDB implementation with per-tenant/per-module stream identity, monotonically increasing sequence, SHA-256 record hash, previous-record hash, and HMAC-SHA256 signature.
+- Atomic stream-head advancement and record insertion in the same transaction. Concurrent writers serialize through MongoDB transaction write conflicts; unique stream/sequence and auditId indexes are final integrity guards.
+- Stable auditId idempotency: same ID and identical canonical content returns the original row; reusing an ID for different content is an explicit identity conflict.
+- A key-provider contract with explicit key IDs. Each row stores its signing key ID; historical verification resolves the exact old key. Rotation changes only the active signing key and does not rewrite historical evidence.
+- Constant-time signature comparison, canonical sorted-key serialization, bounded verification pages, explicit complete status, sequence-gap detection, tail-deletion detection against the stream head, record-hash verification and signature verification.
+- Non-destructive collection/index migration. No existing Seller Application audit data is copied, rewritten or deleted.
+
+### Key custody and database trust boundary
+- Production must inject a KMS/secret-manager-backed AuditKeyProvider; the shared engine never reads JWT_SECRET, Seller Application's legacy environment key, or an implicit fallback.
+- Retain historical verification keys for at least the approved retention/legal-hold lifetime of every record signed by that key. Losing an old key makes those records unverifiable; rotating does not mean deleting old keys.
+- The API database principal should have insert and narrowly scoped find access on shared_audit_records, plus minimum required stream-head update permission. It must not have update/remove permission on shared_audit_records. Migration/index creation should use a separate deployment principal.
+- MongoDB collection immutability and Mongoose immutable flags are not a security boundary against database administrators. HMAC detects unauthorized edits while the key remains secret; a privileged attacker who can delete both records and stream heads can truncate history. For administrator-level tamper resistance, periodically anchor stream-head hashes outside the database (KMS-backed immutable storage/WORM or independently controlled checkpoint service). This external anchoring is a production gate, not claimed as implemented here.
+- The engine exposes no public audit-history endpoint. Read authorization, tenant/actor scoping, export approval and operational control-plane APIs remain separate gates; raw audit rows and signatures must not be exposed to ordinary API responses.
+
+### Evidence semantics and failure policy
+- PRE_COMMIT_INTENT proves only that the application attempted an operation; it is not proof that the mutation committed.
+- COMMITTED evidence must be appended in the same transaction as the business mutation. If the audit append fails, the transaction must abort for mutation classes whose policy requires durable evidence.
+- HTTP_OUTCOME is supplemental post-response evidence and cannot be atomically coupled to the completed HTTP response; its loss must be surfaced by a bounded operational signal and must never be misrepresented as a committed business fact.
+- The shared store is a primitive, not a blanket policy: each mutation class must explicitly declare fail-closed versus best-effort behavior before integration.
+
+### Phase 4 validation gate
+- Replica-set integration tests cover transaction rollback, concurrent appends, gap-free sequence allocation, stable auditId idempotency, cross-version key rotation, record tampering, signature tampering, bounded verification semantics and tail truncation detection.
+- Existing Seller Application audit remains on its current collection and key until a separately reviewed migration proves event mapping, historical verification, key custody, operational parity and rollback.

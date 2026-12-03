@@ -805,7 +805,7 @@ function domainEventOutboxHarness(event, options = {}) {
         const stale = new Date(now.getTime() - 2 * 60 * 1000);
         const eligible = app.domainEventOutbox.some(item =>
           (item.status === 'PENDING' && item.nextAttemptAt <= now) ||
-          (item.status === 'PROCESSING' && item.lockedAt && item.lockedAt <= stale)
+          (item.status === 'PROCESSING' && (!item.lockedAt || item.lockedAt <= stale))
         );
         return eligible ? app : null;
       },
@@ -815,7 +815,7 @@ function domainEventOutboxHarness(event, options = {}) {
       const now = new Date();
       const stale = new Date(now.getTime() - 2 * 60 * 1000);
       const canClaim = (item.status === 'PENDING' && item.nextAttemptAt <= now) ||
-        (item.status === 'PROCESSING' && item.lockedAt && item.lockedAt <= stale);
+        (item.status === 'PROCESSING' && (!item.lockedAt || item.lockedAt <= stale));
       if (!canClaim) return null;
       item.status = update.$set['domainEventOutbox.$.status'];
       item.lockedAt = update.$set['domainEventOutbox.$.lockedAt'];
@@ -970,4 +970,18 @@ test('a committed status mutation and its lifecycle outbox event share one Mongo
   assert.equal(committedUpdate.$set.status, 'DECLINED');
   assert.equal(committedUpdate.$push.domainEventOutbox.$each[0].eventId, 'atomic-event');
   assert.equal(committedUpdate.$inc.__v, 1);
+});
+
+
+test('legacy PROCESSING outbox entries without lockedAt are recoverable after deployment', async () => {
+  const event = {
+    eventId: 'legacy-processing-event', eventName: 'SellerApplicationCreatedEvent',
+    payload: { applicationId: 'legacy-processing-app' }, status: 'PROCESSING',
+    attempts: 0, nextAttemptAt: new Date(), lockedAt: null, createdAt: new Date(),
+  };
+  const harness = domainEventOutboxHarness(event);
+  await harness.service.dispatchDomainEventOutbox();
+  assert.equal(harness.published.length, 1);
+  assert.equal(event.status, 'PUBLISHED');
+  assert.equal(event.lockToken, null);
 });

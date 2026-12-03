@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import {
   InboxAdmissionLimitError,
+  InboxStorageCapacityError,
   InboxConsumerPolicyRegistry,
   InboxConsumerPolicySchema,
   MongoDomainEventInboxStore,
@@ -21,6 +22,8 @@ function policy(overrides = {}) {
     admissionWindowSeconds: 60,
     maxEventsPerWindow: 100,
     maxEventsPerTenantWindow: 20,
+    maxStoredReceipts: 100,
+    maxStoredReceiptsPerTenant: 20,
     ...overrides,
   };
 }
@@ -53,6 +56,7 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
   const store = new MongoDomainEventInboxStore(mongoose.connection);
   const receipts = database.collection('shared_domain_event_inbox');
   const admission = database.collection('shared_domain_event_inbox_admission');
+  const capacity = database.collection('shared_domain_event_inbox_capacity');
   const effects = database.collection('shared_domain_event_inbox_test_effects');
   const consumers = [
     'inbox-idempotency-' + randomUUID(),
@@ -60,6 +64,7 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
     'inbox-size-' + randomUUID(),
     'inbox-retention-' + randomUUID(),
     'inbox-concurrency-' + randomUUID(),
+    'inbox-capacity-' + randomUUID(),
   ];
   const effectIds = [];
   let processingEventId;
@@ -155,6 +160,28 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
     assert.equal(await receipts.countDocuments({ consumerName: consumers[1], eventId: globalOverflow.eventId }), 0,
       'consumer-wide quota must bound event storage even when tenant IDs rotate');
 
+    const capacityPolicy = policy({
+      policyId: 'inbox-lifetime-capacity',
+      maxStoredReceipts: 2,
+      maxStoredReceiptsPerTenant: 1,
+    });
+    const capacityOne = event({ tenantId: 'capacity-tenant-one' });
+    const capacityTwo = event({ tenantId: 'capacity-tenant-one' });
+    const capacityThree = event({ tenantId: 'capacity-tenant-two' });
+    const capacityFour = event({ tenantId: 'capacity-tenant-three' });
+    assert.equal(await store.consume(consumers[5], capacityOne, capacityPolicy, async () => undefined), 'PROCESSED');
+    await assert.rejects(
+      () => store.consume(consumers[5], capacityTwo, capacityPolicy, async () => undefined),
+      error => error instanceof InboxStorageCapacityError && error.scope === 'TENANT',
+    );
+    assert.equal(await store.consume(consumers[5], capacityThree, capacityPolicy, async () => undefined), 'PROCESSED');
+    await assert.rejects(
+      () => store.consume(consumers[5], capacityFour, capacityPolicy, async () => undefined),
+      error => error instanceof InboxStorageCapacityError && error.scope === 'CONSUMER',
+    );
+    assert.equal(await receipts.countDocuments({ consumerName: consumers[5] }), 2,
+      'lifetime capacity must cap unique receipt growth, not just per-window rate');
+
     const oversized = event({ payload: { data: 'x'.repeat(2048) } });
     await assert.rejects(
       () => store.consume(consumers[2], oversized, policy({ maxEnvelopeBytes: 512 }), async () => undefined),
@@ -230,6 +257,7 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
   } finally {
     await receipts.deleteMany({ consumerName: { $in: consumers } }).catch(() => undefined);
     await admission.deleteMany({ consumerName: { $in: consumers } }).catch(() => undefined);
+    await capacity.deleteMany({ consumerName: { $in: consumers } }).catch(() => undefined);
     await effects.deleteMany({ _id: { $in: effectIds } }).catch(() => undefined);
     await mongoose.disconnect();
   }

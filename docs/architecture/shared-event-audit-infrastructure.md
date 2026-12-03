@@ -154,10 +154,12 @@ An attempt is never mutated into another attempt. Recovery appends a new attempt
 - [x] Detect eventId reuse with changed payload, tenant, operation, correlation or schema metadata as an identity conflict.
 - [x] Commit receipt creation, bounded admission counters and MongoDB-local business effects in one transaction.
 - [x] Enforce consumer-wide and tenant-scoped per-window admission limits; rejected events leave no receipt or charged quota.
+- [x] Enforce hard lifetime receipt capacity per consumer and per tenant; permanent receipts cannot grow beyond the configured cap. Capacity is released only when an eligible TTL receipt is transactionally purged.
+- [x] Calculate admission windows, receipt timestamps and expiry using MongoDB server time; purge rechecks expiry against server time to prevent worker clock skew from deleting early.
 - [x] Require explicit tenant identity for consumers whose policy enables tenant enforcement.
 - [x] Bound the canonical envelope size before opening a transaction.
 - [x] Add versioned per-consumer retention policy; TTL must exceed the maximum redelivery/manual-replay window by at least 60 seconds.
-- [x] Keep PERMANENT receipts compact and durable; TTL receipts are purged only when PROCESSED and expired. Admission buckets alone use a MongoDB TTL index.
+- [x] Keep PERMANENT receipts compact and durable; TTL receipts are purged only when PROCESSED and expired. Admission buckets alone use a MongoDB TTL index. Separate compact capacity counters enforce both per-window ingestion rate and maximum lifetime receipt count; a capacity rejection backpressures the consumer instead of deleting deduplication evidence.
 - [x] Add non-destructive collection/index migration; report legacy receipt count without copying or deleting unverifiable historical receipts.
 - [x] Preserve the existing `MongoDomainEventInboxService` and `domain_event_inbox` collection as a compatibility surface; do not silently switch consumers or lose old dedupe history.
 - [x] Add replica-set integration coverage for duplicate races, rollback, changed-payload attacks, tenant spoofing, quotas, oversized envelopes and guarded purge.

@@ -487,3 +487,42 @@ test('non-draft retention expiry stores the lifecycle event atomically with EXPI
   assert.equal(event.payload.status, 'EXPIRED');
   assert.equal(event.status, 'PENDING');
 });
+
+
+test('draft cancellation preserves an outbox tombstone instead of deleting an unpublished event', async () => {
+  const service = serviceWithoutDependencies();
+  const application = {
+    _id: '64b000000000000000000051',
+    id: '64b000000000000000000051',
+    applicantUserId: 'draft-owner',
+    status: 'DRAFT',
+    __v: 2,
+    retentionCleanupQueued: false,
+    documentRefs: [],
+    documentCleanupOutbox: [],
+  };
+  let mutation;
+  let deleted = false;
+  service.getApplicant = async () => ({});
+  service.getOwned = async () => application;
+  service.capacity = {
+    acquire: async () => ({ assertActive: () => undefined, release: async () => undefined }),
+  };
+  service.redis = { eval: async () => 1, set: async () => 'OK' };
+  service.model = {
+    findOneAndUpdate: async (_filter, update) => { mutation = update; return { __v: 3 }; },
+    deleteOne: async () => { deleted = true; return { deletedCount: 1 }; },
+  };
+  service.audit = async () => undefined;
+
+  const result = await service.cancelMyApplication('draft-owner', application.id);
+
+  assert.equal(result.status, 'DRAFT_DELETION_PENDING');
+  assert.equal(result.deleted, false);
+  assert.equal(result.domainEventPending, true);
+  assert.equal(deleted, false, 'the request path must not delete the durable event before publication');
+  const event = mutation.$push.domainEventOutbox;
+  assert.equal(event.eventName, 'SellerApplicationLifecycleEvent');
+  assert.equal(event.payload.action, 'CANCELLED_BY_APPLICANT');
+  assert.equal(event.payload.status, 'DRAFT_DELETION_QUEUED');
+});

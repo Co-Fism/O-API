@@ -988,7 +988,7 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
       new Promise((_, reject) => setTimeout(() => reject(new Error('isolated capacity Redis did not observe the injected TCP outage')), 5000)),
     ]);
     assert.notEqual(isolatedCapacityRedis.status, 'ready', 'outage request must start only after the Redis client has observed disconnection');
-    const documentsBeforeOutage = await applicationModel.findById(applicationId).select('documents').lean();
+    const documentsBeforeOutage = await applicationModel.findById(applicationId).select('documentRefs').lean();
     const filesBeforeOutage = await readdir(privateRoot);
     const profileBeforeMutationOutage = await applicationModel.findById(applicationId).select('profile revision').lean();
     const redisOutageProfileEdit = await request('/users/me/seller-applications/' + applicationId, {
@@ -1008,9 +1008,9 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
     const profileAfterMutationOutage = await applicationModel.findById(applicationId).select('profile revision').lean();
     assert.equal(profileAfterMutationOutage.revision, profileBeforeMutationOutage.revision);
     assert.equal(profileAfterMutationOutage.profile.storefrontName, profileBeforeMutationOutage.profile.storefrontName);
-    const documentsAfterOutage = await applicationModel.findById(applicationId).select('documents').lean();
+    const documentsAfterOutage = await applicationModel.findById(applicationId).select('documentRefs').lean();
     const filesAfterOutage = await readdir(privateRoot);
-    assert.deepEqual(documentsAfterOutage?.documents ?? [], documentsBeforeOutage?.documents ?? [], 'a rejected admission must not reach document persistence');
+    assert.deepEqual(documentsAfterOutage?.documentRefs ?? [], documentsBeforeOutage?.documentRefs ?? [], 'a rejected admission must not reach document persistence');
     assert.deepEqual(filesAfterOutage.sort(), filesBeforeOutage.sort(), 'a rejected admission must not create private-storage files');
   } finally {
     capacityLimiter.redis = originalCapacityRedis;

@@ -66,9 +66,9 @@ jobs:
             mongo:7 bash -lc '
               set -e
               mkdir -p /data/db/rs0 /data/db/rs1 /data/db/rs2
-              mongod --replSet rs0 --port 27017 --bind_ip_all --dbpath /data/db/rs0 --fork --logpath /tmp/mongod-27017.log --pidfilepath /tmp/mongod-27017.pid
-              mongod --replSet rs0 --port 27018 --bind_ip_all --dbpath /data/db/rs1 --fork --logpath /tmp/mongod-27018.log --pidfilepath /tmp/mongod-27018.pid
-              mongod --replSet rs0 --port 27019 --bind_ip_all --dbpath /data/db/rs2 --fork --logpath /tmp/mongod-27019.log --pidfilepath /tmp/mongod-27019.pid
+              mongod --replSet rs0 --port 27017 --bind_ip_all --dbpath /data/db/rs0 --fork --wiredTigerCacheSizeGB 0.25 --logpath /tmp/mongod-27017.log --pidfilepath /tmp/mongod-27017.pid
+              mongod --replSet rs0 --port 27018 --bind_ip_all --dbpath /data/db/rs1 --fork --wiredTigerCacheSizeGB 0.25 --logpath /tmp/mongod-27018.log --pidfilepath /tmp/mongod-27018.pid
+              mongod --replSet rs0 --port 27019 --bind_ip_all --dbpath /data/db/rs2 --fork --wiredTigerCacheSizeGB 0.25 --logpath /tmp/mongod-27019.log --pidfilepath /tmp/mongod-27019.pid
               tail -f /dev/null
             '
           for port in 27017 27018 27019; do

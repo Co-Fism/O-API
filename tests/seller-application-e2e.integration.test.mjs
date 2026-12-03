@@ -9,7 +9,7 @@ import path from 'node:path';
 import mongoose from 'mongoose';
 import Redis from 'ioredis';
 import sharp from 'sharp';
-import { HttpAdapterHost, NestFactory } from '@nestjs/core';
+import { HttpAdapterHost, ModulesContainer, NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 
@@ -486,17 +486,30 @@ async function setup() {
     throw error;
   }
   console.error('[SELLER_E2E] Nest application initialized');
-  // Resolve the single application-wide admission providers exported by RedisModule.
-  const redisModuleRef = app.select(RedisModule);
-  globalUploadAdmissionGuard = redisModuleRef.get(UploadAdmissionGuardClass, { strict: true });
-  globalCapacityLimiter = redisModuleRef.get(RedisCapacityLimiterClass, { strict: true });
-  // Resolve from each module context to prove no endpoint has a private copy.
+  // Inspect Nest's actual module graph. ModuleRef.get({ strict: false }) searches
+  // application-wide and does not prove which imported module owns a provider.
+  const modulesContainer = app.get(ModulesContainer);
+  const moduleInstances = [...modulesContainer.values()];
+  const redisModuleInstances = moduleInstances.filter(moduleRef => moduleRef.metatype === RedisModule);
+  assert.equal(redisModuleInstances.length, 1,
+    'the application must contain exactly one RedisModule instance');
+  const redisModuleInstance = redisModuleInstances[0];
+  assert.ok(redisModuleInstance, 'the shared RedisModule must be present in the application graph');
+
+  const guardProvider = redisModuleInstance.providers.get(UploadAdmissionGuardClass);
+  const limiterProvider = redisModuleInstance.providers.get(RedisCapacityLimiterClass);
+  assert.ok(guardProvider?.instance, 'RedisModule must own the upload admission guard provider');
+  assert.ok(limiterProvider?.instance, 'RedisModule must own the Redis capacity limiter provider');
+  globalUploadAdmissionGuard = guardProvider.instance;
+  globalCapacityLimiter = limiterProvider.instance;
+
+  // Every upload-owning module must directly import that exact shared module
+  // instance; checking a non-strict lookup would only find some app-wide token.
   for (const moduleType of [UserModule, ProductModule, ReviewModule]) {
-    const moduleRef = app.select(moduleType);
-    assert.equal(moduleRef.get(UploadAdmissionGuardClass, { strict: false }), globalUploadAdmissionGuard,
-      `${moduleType.name} must resolve the shared upload admission guard`);
-    assert.equal(moduleRef.get(RedisCapacityLimiterClass, { strict: false }), globalCapacityLimiter,
-      `${moduleType.name} must resolve the shared Redis capacity limiter`);
+    const moduleInstance = moduleInstances.find(moduleRef => moduleRef.metatype === moduleType);
+    assert.ok(moduleInstance, `${moduleType.name} must exist in the application module graph`);
+    assert.ok(moduleInstance.imports.has(redisModuleInstance),
+      `${moduleType.name} must import the single shared RedisModule instance`);
   }
   await app.listen(0, '127.0.0.1');
   console.error('[SELLER_E2E] HTTP listener ready');

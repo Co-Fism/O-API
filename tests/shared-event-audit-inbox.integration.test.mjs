@@ -61,13 +61,14 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
     'inbox-retention-' + randomUUID(),
     'inbox-concurrency-' + randomUUID(),
   ];
-  const eventIds = [];
+  const effectIds = [];
+  let processingEventId;
 
   try {
     await store.ensureIndexes();
 
     const firstEvent = event();
-    eventIds.push(firstEvent.eventId);
+    effectIds.push(firstEvent.eventId);
     let applied = 0;
     const first = await store.consume(consumers[0], firstEvent, policy(), async session => {
       applied++;
@@ -100,8 +101,8 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
     assert.match(compactReceipt?.fingerprint ?? '', /^[0-9a-f]{64}$/);
 
     const rollbackEvent = event();
-    eventIds.push(rollbackEvent.eventId);
     const rollbackEffect = 'rollback:' + rollbackEvent.eventId;
+    effectIds.push(rollbackEffect);
     await assert.rejects(() => store.consume(consumers[0], rollbackEvent, policy(), async session => {
       await effects.insertOne({ _id: rollbackEffect }, { session });
       throw new Error('INBOX_INJECTED_HANDLER_FAILURE');
@@ -115,8 +116,8 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
     }), 'PROCESSED', 'failed processing must be safely retryable');
 
     const concurrentEvent = event();
-    eventIds.push(concurrentEvent.eventId);
     const concurrentEffect = 'concurrent:' + concurrentEvent.eventId;
+    effectIds.push(concurrentEffect);
     const concurrentResults = await Promise.all(Array.from({ length: 12 }, () =>
       store.consume(consumers[4], concurrentEvent, policy(), async session => {
         await effects.insertOne({ _id: concurrentEffect }, { session });
@@ -133,11 +134,9 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
       maxEventsPerTenantWindow: 1,
     });
     const tenantOneEvent = event({ tenantId: 'tenant-one' });
-    eventIds.push(tenantOneEvent.eventId);
     assert.equal(await store.consume(consumers[1], tenantOneEvent, quotaPolicy, async () => undefined), 'PROCESSED');
 
     const tenantOneOverflow = event({ tenantId: 'tenant-one' });
-    eventIds.push(tenantOneOverflow.eventId);
     await assert.rejects(
       () => store.consume(consumers[1], tenantOneOverflow, quotaPolicy, async () => undefined),
       error => error instanceof InboxAdmissionLimitError && error.scope === 'TENANT',
@@ -146,11 +145,9 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
       'rejected quota events must not create receipts');
 
     const tenantTwoEvent = event({ tenantId: 'tenant-two' });
-    eventIds.push(tenantTwoEvent.eventId);
     assert.equal(await store.consume(consumers[1], tenantTwoEvent, quotaPolicy, async () => undefined), 'PROCESSED');
 
     const globalOverflow = event({ tenantId: 'tenant-three' });
-    eventIds.push(globalOverflow.eventId);
     await assert.rejects(
       () => store.consume(consumers[1], globalOverflow, quotaPolicy, async () => undefined),
       error => error instanceof InboxAdmissionLimitError && error.scope === 'CONSUMER',
@@ -159,7 +156,6 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
       'consumer-wide quota must bound event storage even when tenant IDs rotate');
 
     const oversized = event({ payload: { data: 'x'.repeat(2048) } });
-    eventIds.push(oversized.eventId);
     await assert.rejects(
       () => store.consume(consumers[2], oversized, policy({ maxEnvelopeBytes: 512 }), async () => undefined),
       /INBOX_ENVELOPE_TOO_LARGE/,
@@ -171,10 +167,8 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
       retention: { mode: 'TTL', ttlSeconds: 120, maxRedeliveryWindowSeconds: 60 },
     });
     const ttlEvent = event();
-    eventIds.push(ttlEvent.eventId);
     assert.equal(await store.consume(consumers[3], ttlEvent, ttlPolicy, async () => undefined), 'PROCESSED');
     const permanentEvent = event();
-    eventIds.push(permanentEvent.eventId);
     assert.equal(await store.consume(consumers[3], permanentEvent, policy(), async () => undefined), 'PROCESSED');
 
     await receipts.updateOne(
@@ -185,9 +179,10 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
       { consumerName: consumers[3], eventId: permanentEvent.eventId },
       { $set: { expiresAt: new Date(Date.now() - 1000) } },
     );
+    processingEventId = randomUUID();
     await receipts.insertOne({
       consumerName: consumers[3],
-      eventId: randomUUID(),
+      eventId: processingEventId,
       eventName: 'Order.Created',
       schemaVersion: 1,
       tenantId: 'tenant-inbox-test',
@@ -210,7 +205,6 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
 
     const requiredTenantConsumer = 'inbox-tenant-required-' + randomUUID();
     const tenantRequiredEvent = event({ tenantId: undefined });
-    eventIds.push(tenantRequiredEvent.eventId);
     await assert.rejects(
       () => store.consume(requiredTenantConsumer, tenantRequiredEvent, policy({ requireTenantId: true }), async () => undefined),
       /INBOX_TENANT_ID_REQUIRED/,
@@ -226,7 +220,7 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
     assert.equal(registry.resolve('legacy-unregistered-consumer').retention.mode, 'PERMANENT');
     assert.equal(InboxConsumerPolicySchema.safeParse({
       ...policy(),
-      retention: { mode: 'TTL', ttlSeconds: 30, maxRedeliveryWindowSeconds: 60 },
+      retention: { mode: 'TTL', ttlSeconds: 119, maxRedeliveryWindowSeconds: 60 },
     }).success, false, 'TTL must exceed the replay/redelivery horizon');
     assert.equal(InboxConsumerPolicySchema.safeParse({
       ...policy(),
@@ -236,7 +230,7 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
   } finally {
     await receipts.deleteMany({ consumerName: { $in: consumers } }).catch(() => undefined);
     await admission.deleteMany({ consumerName: { $in: consumers } }).catch(() => undefined);
-    await effects.deleteMany({ _id: { $in: [firstEvent?.eventId, rollbackEffect, concurrentEffect].filter(Boolean) } }).catch(() => undefined);
+    await effects.deleteMany({ _id: { $in: effectIds } }).catch(() => undefined);
     await mongoose.disconnect();
   }
 });

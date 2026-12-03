@@ -1798,7 +1798,7 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
 
 test('E2E durable consumer inbox deduplicates eventId atomically with MongoDB side effects', { skip: !enabled, timeout: 60000 }, async () => {
   await setupPromise;
-  const inbox = app.get(MongoDomainEventInboxService);
+  const inbox = app.get(MongoDomainEventInboxService, { strict: false });
   const effects = mongoConnection.collection('domain_event_inbox_test_effects');
   const consumerName = 'seller-application-inbox-e2e';
   const event = {

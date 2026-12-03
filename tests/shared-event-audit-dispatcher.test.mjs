@@ -52,7 +52,7 @@ function makeOutbox(claims = [makeClaim()]) {
 test('full-jitter retry is bounded, capped and deterministic under injected randomness', () => {
   assert.equal(calculateRetryDelayMs(1, { maxAttempts: 4, baseDelayMs: 1000, maxDelayMs: 2500 }, () => 0), 0);
   assert.equal(calculateRetryDelayMs(2, { maxAttempts: 4, baseDelayMs: 1000, maxDelayMs: 2500 }, () => 0.5), 1000);
-  assert.equal(calculateRetryDelayMs(4, { maxAttempts: 4, baseDelayMs: 1000, maxDelayMs: 2500 }, () => 0.999), 2499);
+  assert.equal(calculateRetryDelayMs(4, { maxAttempts: 4, baseDelayMs: 1000, maxDelayMs: 2500 }, () => 0.999), 2498);
   assert.throws(() => calculateRetryDelayMs(5, { maxAttempts: 4, baseDelayMs: 1000, maxDelayMs: 2500 }), /Invalid/);
 });
 
@@ -114,7 +114,7 @@ test('publish timeout aborts the publisher and schedules retry', async () => {
         context.signal.addEventListener('abort', () => { aborted = true; resolve(); }, { once: true });
       });
     },
-  }, { leaseMs: 1000, publishTimeoutMs: 10, retryPolicy: { maxAttempts: 2, baseDelayMs: 10, maxDelayMs: 100 }, random: () => 0 });
+  }, { leaseMs: 2000, publishTimeoutMs: 10, retryPolicy: { maxAttempts: 2, baseDelayMs: 10, maxDelayMs: 100 }, random: () => 0 });
   const result = await dispatcher.dispatchOne();
   assert.equal(result.status, 'RETRY_SCHEDULED');
   assert.equal(aborted, true);

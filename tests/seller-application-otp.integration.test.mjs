@@ -16,15 +16,15 @@ function serviceWithRedis(redis) {
   return service;
 }
 
-function otpHash(applicationId, userId, target, code) {
+function otpHash(purpose, applicationId, userId, target, code) {
   const secret = process.env.OTP_HASH_SECRET ?? process.env.JWT_SECRET;
   assert.ok(secret, 'OTP_HASH_SECRET or JWT_SECRET must be set for OTP integration tests');
   return createHmac('sha256', secret)
-    .update(['seller_activation', applicationId, userId, target, code].join(':'))
+    .update([purpose, applicationId, userId, target, code].join(':'))
     .digest('hex');
 }
 
-async function createChallenge(redis, { userId, applicationId, target, code, ttl = 30 }) {
+async function createChallenge(redis, { userId, applicationId, target, code, purpose = 'CONTACT_VERIFICATION', ttl = 30 }) {
   const requestId = randomUUID();
   const key = 'seller-application:otp:' + requestId;
   await redis.hset(key, {
@@ -32,7 +32,8 @@ async function createChallenge(redis, { userId, applicationId, target, code, ttl
     applicationId,
     target,
     channel: 'EMAIL',
-    hash: otpHash(applicationId, userId, target, code),
+    purpose,
+    hash: otpHash(purpose, applicationId, userId, target, code),
     attempts: '0',
   });
   await redis.expire(key, ttl);
@@ -56,15 +57,27 @@ test('Seller Application OTP is bound to owner/application, single-use and brute
     await t.test('challenge cannot be used by another user or another application', async () => {
       const challenge = await createChallenge(redis, { userId, applicationId, target: 'owner@example.test', code });
       await assert.rejects(
-        () => service.consumeOtp(otherUserId, applicationId, challenge.requestId, code),
+        () => service.consumeOtp(otherUserId, applicationId, challenge.requestId, code, 'CONTACT_VERIFICATION'),
         UnauthorizedException,
       );
       await assert.rejects(
-        () => service.consumeOtp(userId, '64b000000000000000000032', challenge.requestId, code),
+        () => service.consumeOtp(userId, '64b000000000000000000032', challenge.requestId, code, 'CONTACT_VERIFICATION'),
         UnauthorizedException,
       );
-      const proof = await service.consumeOtp(userId, applicationId, challenge.requestId, code);
+      const proof = await service.consumeOtp(userId, applicationId, challenge.requestId, code, 'CONTACT_VERIFICATION');
       assert.deepEqual(proof, { channel: 'EMAIL', target: 'owner@example.test' });
+    });
+
+    await t.test('contact and activation challenges cannot be exchanged across purposes', async () => {
+      const activationChallenge = await createChallenge(redis, {
+        userId, applicationId, target: 'owner@example.test', code, purpose: 'SELLER_ACTIVATION',
+      });
+      await assert.rejects(
+        () => service.consumeOtp(userId, applicationId, activationChallenge.requestId, code, 'CONTACT_VERIFICATION'),
+        UnauthorizedException,
+      );
+      const activationProof = await service.consumeOtp(userId, applicationId, activationChallenge.requestId, code, 'SELLER_ACTIVATION');
+      assert.deepEqual(activationProof, { channel: 'EMAIL', target: 'owner@example.test' });
     });
 
     await t.test('parallel replay of one valid challenge succeeds exactly once', async () => {
@@ -82,7 +95,7 @@ test('Seller Application OTP is bound to owner/application, single-use and brute
       const challenge = await createChallenge(redis, { userId, applicationId, target: 'owner@example.test', code });
       for (let attempt = 0; attempt < 5; attempt += 1) {
         await assert.rejects(
-          () => service.consumeOtp(userId, applicationId, challenge.requestId, '000000'),
+          () => service.consumeOtp(userId, applicationId, challenge.requestId, '000000', 'CONTACT_VERIFICATION'),
           UnauthorizedException,
         );
       }

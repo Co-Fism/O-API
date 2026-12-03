@@ -913,13 +913,22 @@ test('domain event retries use capped exponential backoff and stop permanently a
   const firstDelay = event.nextAttemptAt.getTime() - Date.now();
   assert.ok(firstDelay >= 29_000 && firstDelay <= 31_000, 'first retry is approximately 30 seconds');
 
+  event.nextAttemptAt = new Date(Date.now() - 1000);
+  await harness.service.dispatchDomainEventOutbox();
+  assert.equal(event.status, 'PENDING');
+  assert.equal(event.attempts, 2);
+  const secondDelay = event.nextAttemptAt.getTime() - Date.now();
+  assert.ok(secondDelay >= 59_000 && secondDelay <= 61_000, 'second retry doubles to approximately 60 seconds');
+
   event.attempts = 11;
   event.nextAttemptAt = new Date(Date.now() - 1000);
   await harness.service.dispatchDomainEventOutbox();
   assert.equal(event.status, 'FAILED');
   assert.equal(event.attempts, 12);
   assert.equal(event.lastError, 'PUBLISH_FAILED');
-  assert.ok(event.nextAttemptAt.getTime() - Date.now() <= 60 * 60 * 1000);
+  const cappedDelay = event.nextAttemptAt.getTime() - Date.now();
+  assert.ok(cappedDelay >= 59 * 60 * 1000 && cappedDelay <= 60 * 60 * 1000,
+    'the retry delay is capped at one hour on the final attempt');
   const attemptsAfterFailure = event.attempts;
   await harness.service.dispatchDomainEventOutbox();
   assert.equal(event.status, 'FAILED');

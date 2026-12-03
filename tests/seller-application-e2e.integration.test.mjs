@@ -1501,6 +1501,7 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
   const runDispatcher = originalDispatch.bind(sellerApplicationService);
   const originalUpdateOne = applicationModel.updateOne;
   const originalServiceModelUpdateOne = sellerApplicationService.model.updateOne;
+  const originalServiceModelFindOne = sellerApplicationService.model.findOne;
   const originalFindOne = applicationModel.findOne;
   // Prevent the scheduled cron callback from racing the explicit worker calls in this test.
   sellerApplicationService.dispatchDomainEventOutbox = async () => undefined;
@@ -1545,6 +1546,9 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
   // Mongo query, positional update and atomic compare-and-set behavior.
   applicationModel.findOne = function (filter, ...args) {
     return originalFindOne.call(this, { ...filter, _id: { $in: createdIds } }, ...args);
+  };
+  sellerApplicationService.model.findOne = function (filter, ...args) {
+    return originalServiceModelFindOne.call(this, { ...filter, _id: { $in: createdIds } }, ...args);
   };
 
   try {
@@ -1607,6 +1611,7 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
     applicationModel.updateOne = originalUpdateOne;
     sellerApplicationService.model.updateOne = originalServiceModelUpdateOne;
     applicationModel.findOne = originalFindOne;
+    sellerApplicationService.model.findOne = originalServiceModelFindOne;
     sellerApplicationService.eventEmitter.emitAsync = originalEmitAsync;
     sellerApplicationService.dispatchDomainEventOutbox = originalDispatch;
     pausedCronJobs.forEach(job => job.start());

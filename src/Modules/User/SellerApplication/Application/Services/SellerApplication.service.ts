@@ -875,129 +875,89 @@ export class SellerApplicationService {
     });
   }
 
-  async requestContactOtp(userId: string, applicationId: string, requestedChannel?: 'EMAIL' | 'SMS') {
+  async requestContactOtp(
+    userId: string,
+    applicationId: string,
+    requestedChannel?: 'EMAIL' | 'SMS',
+    purpose: 'CONTACT_VERIFICATION' | 'SELLER_ACTIVATION' = 'CONTACT_VERIFICATION',
+  ) {
     await this.getApplicant(userId);
     await this.getOwned(applicationId, userId);
     return this.withApplicationMutationLease(applicationId, async lease => {
       const user = await this.getApplicant(userId);
       const app = await this.getOwned(applicationId, userId);
       if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
-      if (![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED, SellerApplicationStatus.APPROVED_ACTIVATION_PENDING, SellerApplicationStatus.ACTIVATION_IN_PROGRESS].includes(app.status)) {
-        throw new ConflictException('Application is not eligible for contact verification.');
+      const eligibleStatuses = purpose === 'SELLER_ACTIVATION'
+        ? [SellerApplicationStatus.APPROVED_ACTIVATION_PENDING]
+        : [SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING, SellerApplicationStatus.CHANGES_REQUESTED];
+      if (!eligibleStatuses.includes(app.status)) throw new ConflictException('Application is not eligible for this OTP purpose in its current state.');
+      if (purpose === 'SELLER_ACTIVATION' && (!app.activationExpiresAt || app.activationExpiresAt.getTime() <= Date.now())) {
+        throw new ConflictException('Seller activation is expired or unavailable.');
       }
       lease.assertActive();
       const email = user.getEmail()?.getValue();
       const phone = user.getPhonenumber()?.getValue();
       const priority = (process.env.SELLER_CONTACT_PRIORITY ?? 'EMAIL').toUpperCase();
       let channel: 'EMAIL' | 'SMS' | null = requestedChannel ?? null;
-      if (!channel) {
-        channel =
-          priority === 'SMS'
-            ? phone
-              ? 'SMS'
-              : email
-                ? 'EMAIL'
-                : null
-            : email
-              ? 'EMAIL'
-              : phone
-                ? 'SMS'
-                : null;
-      }
+      if (!channel) channel = priority === 'SMS' ? (phone ? 'SMS' : email ? 'EMAIL' : null) : (email ? 'EMAIL' : phone ? 'SMS' : null);
       const selectedChannel = channel;
-      if (
-        !selectedChannel
-      ) {
-        throw new BadRequestException('No verified contact method is available.');
-      }
+      if (!selectedChannel) throw new BadRequestException('No verified contact method is available.');
       const target = selectedChannel === 'EMAIL' ? email : phone;
-      if (
-        typeof target !== 'string' || target.length === 0
-      ) {
-        throw new BadRequestException('No verified contact method is available for the selected channel.');
-      }
-      const rateLimitKey = 'seller-application:contact-otp:rate:' + userId;
+      if (typeof target !== 'string' || target.length === 0) throw new BadRequestException('No verified contact method is available for the selected channel.');
+
+      const rateLimitKey = 'seller-application:' + purpose.toLowerCase() + ':otp:rate:' + userId;
       let requestCount: number;
       try {
         requestCount = Number(await this.redis.eval(
           "local count = redis.call('INCR', KEYS[1]); if count == 1 then redis.call('EXPIRE', KEYS[1], 60) end; return count",
-          1,
-          rateLimitKey,
+          1, rateLimitKey,
         ));
       } catch {
         throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
       }
-      if (requestCount > 3) {
-        throw new HttpException(
-          'Too many seller application verification requests. Try again later.',
-          HttpStatus.TOO_MANY_REQUESTS,
-        );
-      }
+      if (requestCount > 3) throw new HttpException('Too many seller application verification requests. Try again later.', HttpStatus.TOO_MANY_REQUESTS);
 
       const requestId = randomUUID();
       const code = randomInt(100000, 1000000).toString();
       const key = 'seller-application:otp:' + requestId;
       try {
-        const result = await this.redis
-        .multi()
-        .hset(
-          key,
-          'userId',
-          userId,
-          'applicationId',
-          applicationId,
-          'target',
-          target,
-          'channel',
-          selectedChannel,
-          'hash',
-          otpHash(applicationId, userId, target, code),
-          'attempts',
-          '0',
-        )
-        .expire(key, OTP_TTL)
-        .exec();
+        const result = await this.redis.multi()
+          .hset(key,
+            'userId', userId,
+            'applicationId', applicationId,
+            'purpose', purpose,
+            'target', target,
+            'channel', selectedChannel,
+            'hash', otpHash(purpose, applicationId, userId, target, code),
+            'attempts', '0',
+          )
+          .expire(key, OTP_TTL)
+          .exec();
         if (!result || result.some(([error]) => error !== null)) throw new Error('OTP challenge persistence failed.');
-
       } catch {
         await this.redis.del(key).catch(() => undefined);
         throw new ServiceUnavailableException('Verification service is temporarily unavailable.');
       }
-      if (
-        ![
-          SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
-          SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
-        ].includes(app.status)
-      ) {
+
+      if (purpose === 'CONTACT_VERIFICATION') {
         const aggregate = this.toDomain(app);
         aggregate.requestContactVerification(selectedChannel);
         app.status = aggregate.getStatus();
         app.statusChangedAt = new Date();
       }
-
-      // Persist the dispatch intent before the external side effect. If audit
-      // persistence fails, invalidate the Redis challenge and do not send an OTP.
       try {
         lease.assertActive();
-        await this.audit(app, 'CONTACT_OTP_DISPATCH_ATTEMPTED', userId, { channel });
+        await this.audit(app, 'CONTACT_OTP_DISPATCH_ATTEMPTED', userId, { channel: selectedChannel, purpose });
       } catch (error) {
         await this.redis.del(key).catch(() => undefined);
         throw error;
       }
-
       try {
         lease.assertActive();
         if (selectedChannel === 'EMAIL') {
-          await this.notifications.sendEmailStrict(
-            target,
-            'Seller application verification',
-            'Your verification code is: ' + code,
-          );
+          await this.notifications.sendEmailStrict(target, purpose === 'SELLER_ACTIVATION' ? 'Seller activation verification' : 'Seller application verification', 'Your verification code is: ' + code);
         } else {
-          await this.notifications.sendSmsStrict(
-            target,
-            'Your seller application verification code is: ' + code,
-          );
+          await this.notifications.sendSmsStrict(target, 'Your verification code is: ' + code);
         }
       } catch (error) {
         await this.redis.del(key).catch(() => undefined);
@@ -1019,6 +979,7 @@ export class SellerApplicationService {
     applicationId: string,
     requestId: string,
     code: string,
+    expectedPurpose: 'CONTACT_VERIFICATION' | 'SELLER_ACTIVATION',
   ): Promise<{ channel: 'EMAIL' | 'SMS'; target: string }> {
     const key = 'seller-application:otp:' + requestId;
     let raw: Record<string, string>;
@@ -1030,13 +991,14 @@ export class SellerApplicationService {
     if (
       raw.userId !== userId ||
       raw.applicationId !== applicationId ||
+      raw.purpose !== expectedPurpose ||
       !raw.hash ||
       !raw.target ||
       (raw.channel !== 'EMAIL' && raw.channel !== 'SMS')
     ) {
       throw new UnauthorizedException('Verification challenge is invalid or expired.');
     }
-    const supplied = otpHash(applicationId, userId, raw.target, code);
+    const supplied = otpHash(expectedPurpose, applicationId, userId, raw.target, code);
     let result: unknown;
     try {
       result = await this.redis.eval(`local h=redis.call('HGET',KEYS[1],'hash'); if not h then return -1 end
@@ -1119,7 +1081,7 @@ export class SellerApplicationService {
     }
     // Profile and required documents are validated before the one-time OTP is consumed.
     lease.assertActive();
-    const proof = await this.consumeOtp(userId, applicationId, requestId, code);
+    const proof = await this.consumeOtp(userId, applicationId, requestId, code, 'CONTACT_VERIFICATION');
     lease.assertActive();
     const aggregate = this.toDomain(app);
     aggregate.verifyContact(proof.channel, proof.target);
@@ -2406,7 +2368,7 @@ export class SellerApplicationService {
       throw new ConflictException('Seller activation is expired or unavailable.');
     }
 
-    return this.requestContactOtp(userId, app.id, requestedChannel);
+    return this.requestContactOtp(userId, app.id, requestedChannel, 'SELLER_ACTIVATION');
   }
 
   async completeActivation(userId: string, dto: CompleteSellerActivationDto) {
@@ -2456,7 +2418,7 @@ export class SellerApplicationService {
         throw new ConflictException('Activation was already consumed.');
       }
       // Consume OTP only after validation, lock acquisition and state re-check.
-      const proof = await this.consumeOtp(userId, app.id, dto.requestId, dto.code);
+      const proof = await this.consumeOtp(userId, app.id, dto.requestId, dto.code, 'SELLER_ACTIVATION');
       const operationId = randomUUID();
       const activationAggregate = this.toDomain(current); activationAggregate.startActivation();
       current.status = activationAggregate.getStatus();

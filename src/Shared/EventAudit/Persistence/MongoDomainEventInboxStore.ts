@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { ClientSession, Connection } from 'mongoose';
 import { JsonValueSchema } from '../Contracts/JsonValue.js';
-import type { InboxConsumerPolicy } from '../Contracts/InboxConsumerPolicy.js';
+import { InboxConsumerPolicySchema, type InboxConsumerPolicy } from '../Contracts/InboxConsumerPolicy.js';
 import type {
   InboxConsumeResult,
   InboxEventEnvelope,
@@ -18,7 +18,7 @@ type StoredReceipt = {
   schemaVersion: number;
   tenantId: string | null;
   fingerprint: string;
-  status: 'PROCESSED';
+  status: 'PROCESSING' | 'PROCESSED';
   receivedAt: Date;
   processedAt: Date;
   policyId: string;
@@ -165,6 +165,7 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
     applyLocalEffects: (session: ClientSession) => Promise<void>,
   ): Promise<InboxConsumeResult> {
     validateConsumerAndEvent(consumerName, event);
+    policy = InboxConsumerPolicySchema.parse(policy);
     const identity = eventFingerprint(event);
     if (Buffer.byteLength(identity.canonical, 'utf8') > policy.maxEnvelopeBytes) {
       throw new TypeError('INBOX_ENVELOPE_TOO_LARGE');
@@ -188,7 +189,7 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
           schemaVersion: event.schemaVersion,
           tenantId,
           fingerprint: identity.fingerprint,
-          status: 'PROCESSED',
+          status: 'PROCESSING',
           receivedAt: now,
           processedAt: now,
           policyId: policy.policyId,
@@ -212,8 +213,8 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
         await applyLocalEffects(session);
 
         const acknowledged = await this.receipts.updateOne(
-          { consumerName, eventId: event.eventId, fingerprint: identity.fingerprint, status: 'PROCESSED' },
-          { $set: { processedAt: new Date() } },
+          { consumerName, eventId: event.eventId, fingerprint: identity.fingerprint, status: 'PROCESSING' },
+          { $set: { status: 'PROCESSED', processedAt: new Date() } },
           { session },
         );
         if (acknowledged.matchedCount !== 1) {

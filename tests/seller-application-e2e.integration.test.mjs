@@ -1825,6 +1825,10 @@ test('E2E durable consumer inbox deduplicates eventId atomically with MongoDB si
       await effects.insertOne({ _id: effectId, eventId: event.eventId, appliedAt: new Date() }, { session });
     });
     assert.equal(duplicate, 'DUPLICATE');
+    await assert.rejects(() => inbox.consume(consumerName, {
+      ...event, eventName: 'DifferentEventUsingSameId',
+    }, async () => undefined), /DOMAIN_EVENT_IDENTITY_CONFLICT/,
+    'reusing eventId for a different event envelope must be rejected');
     assert.equal(applied, 1, 'a redelivered event must not re-run the consumer callback');
     assert.equal(await effects.countDocuments({ _id: effectId }), 1);
     await assert.rejects(() => inbox.consume(consumerName + ':unrelated-duplicate', event, async session => {

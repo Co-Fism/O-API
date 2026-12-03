@@ -3407,6 +3407,7 @@ export class SellerApplicationService {
             'domainEventOutbox.$.nextAttemptAt': new Date(Date.now() + retryDelayMs),
             'domainEventOutbox.$.lockedAt': null,
             'domainEventOutbox.$.lockToken': null,
+            'domainEventOutbox.$.claimKind': null,
             'domainEventOutbox.$.lastError': error instanceof Error && error.message === 'UNSUPPORTED_DOMAIN_EVENT'
               ? 'UNSUPPORTED_DOMAIN_EVENT'
               : error instanceof Error && error.message === 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION'

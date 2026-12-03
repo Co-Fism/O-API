@@ -1267,23 +1267,40 @@ export class SellerApplicationService {
 
   async updateDraft(userId: string, applicationId: string, dto: SaveSellerApplicationDto) {
     await this.getApplicant(userId);
-    const app = await this.getOwned(applicationId, userId);
-    if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
-    if (
-      ![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CHANGES_REQUESTED, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING].includes(app.status)
-    ) {
-      throw new ConflictException('Application cannot be edited in its current state.');
-    }
-    if (dto.profile) {
-      const partialProfile = this.validateDraftProfile(dto.profile);
-      const aggregate = this.toDomain(app);
-      aggregate.updateProfile(partialProfile as Record<string, unknown>);
-      app.profile = aggregate.getProfile() as Partial<SellerApplicationProfile>;
-    }
-    app.revision += 1;
-    await this.audit(app, 'DRAFT_UPDATED', userId, { revision: app.revision });
-    await app.save();
-    return this.publicView(app);
+    return this.withApplicationMutationLease(applicationId, async lease => {
+      const app = await this.getOwned(applicationId, userId);
+      if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
+      if (![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CHANGES_REQUESTED, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING].includes(app.status)) {
+        throw new ConflictException('Application cannot be edited in its current state.');
+      }
+      if (dto.profile) {
+        const partialProfile = this.validateDraftProfile(dto.profile);
+        const previousType = app.profile?.businessType;
+        const nextType = partialProfile.businessType;
+        if (previousType && nextType && previousType !== nextType &&
+            ![SellerApplicationStatus.DRAFT, SellerApplicationStatus.CONTACT_VERIFICATION_PENDING].includes(app.status)) {
+          throw new ConflictException('Business type can only be changed while the application is in preview.');
+        }
+        const mergedProfile = this.validateDraftProfile(
+          mergeSellerApplicationDraftProfile((app.profile ?? {}) as Record<string, unknown>, partialProfile),
+        );
+        const aggregate = this.toDomain(app);
+        aggregate.updateProfile(mergedProfile as Record<string, unknown>);
+        app.profile = aggregate.getProfile() as Partial<SellerApplicationProfile>;
+      }
+      app.revision += 1;
+      await this.audit(app, 'DRAFT_UPDATED', userId, { revision: app.revision });
+      lease.assertActive();
+      try {
+        await app.save();
+      } catch (error) {
+        if (error instanceof Error && error.name === 'VersionError') {
+          throw new ConflictException('Application was updated by another operation. Reload and retry.');
+        }
+        throw error;
+      }
+      return this.publicView(app);
+    });
   }
 
   async myApplications(userId: string) {

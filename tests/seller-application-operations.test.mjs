@@ -175,6 +175,52 @@ test('reviewer performance pipeline attributes assignment workload to the assign
     'invalid/empty reviewer identities must not collapse into a null bucket');
 });
 
+
+test('every aggregate status transition adds a versioned lifecycle event with explicit before/after states', () => {
+  const service = serviceWithoutDependencies();
+  const transitions = [
+    ['DRAFT', 'PENDING_REVIEW', 'SUBMITTED'],
+    ['IN_REVIEW', 'CHANGES_REQUESTED', 'CHANGES_REQUESTED'],
+    ['PENDING_REVIEW', 'APPROVED_ACTIVATION_PENDING', 'APPROVED_ACTIVATION_PENDING'],
+    ['CHANGES_REQUESTED', 'REJECTED', 'REJECTED'],
+    ['APPROVED_ACTIVATION_PENDING', 'ACTIVATION_IN_PROGRESS', 'ACTIVATION_STARTED'],
+    ['ACTIVATION_IN_PROGRESS', 'COMPLETED', 'ACTIVATION_COMPLETED'],
+    ['APPROVED_ACTIVATION_PENDING', 'DECLINED', 'ACTIVATION_DECLINED'],
+    ['ACTIVATION_IN_PROGRESS', 'EXPIRED', 'ACTIVATION_EXPIRED'],
+    ['ACTIVATION_IN_PROGRESS', 'APPROVED_ACTIVATION_PENDING', 'ACTIVATION_RECOVERABLE_RETRY'],
+  ];
+
+  for (const [previousStatus, nextStatus, action] of transitions) {
+    const entries = service.createDomainEventOutboxItems({
+      getDomainEvents: () => [],
+      getStatus: () => nextStatus,
+      toPrimitives: () => ({ id: '64b000000000000000000081' }),
+    }, previousStatus, 'actor-1');
+
+    assert.equal(entries.length, 1, `missing lifecycle event for ${previousStatus} -> ${nextStatus}`);
+    const event = entries[0];
+    assert.equal(event.eventName, 'SellerApplicationLifecycleEvent');
+    assert.equal(event.schemaVersion, 1);
+    assert.equal(event.payload.action, action);
+    assert.equal(event.payload.previousStatus, previousStatus);
+    assert.equal(event.payload.status, nextStatus);
+    assert.equal(event.payload.actorId, 'actor-1');
+    assert.equal(event.status, 'PENDING');
+    assert.match(event.eventId, /^[0-9a-f-]{36}$/i);
+  }
+});
+
+test('an aggregate operation without a status transition does not emit a duplicate lifecycle event', () => {
+  const service = serviceWithoutDependencies();
+  const entries = service.createDomainEventOutboxItems({
+    getDomainEvents: () => [],
+    getStatus: () => 'IN_REVIEW',
+    toPrimitives: () => ({ id: '64b000000000000000000082' }),
+  }, 'IN_REVIEW', 'actor-1');
+
+  assert.deepEqual(entries, []);
+});
+
 test('domain events are durably queued with stable IDs before publication', () => {
   const service = serviceWithoutDependencies();
   const app = { domainEventOutbox: [] };

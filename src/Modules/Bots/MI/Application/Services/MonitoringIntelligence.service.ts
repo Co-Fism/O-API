@@ -95,8 +95,8 @@ export class MonitoringIntelligenceService {
         return {
             range, generatedAt: new Date().toISOString(), recordsAnalyzed: records.length,
             endpoints: this.group(
-                records.filter((record) => typeof record.route === 'string' || typeof record.path === 'string'),
-                (record) => safeGroupKey(record.route ?? record.path),
+                records.filter((record) => typeof record.route === 'string'),
+                (record) => safeGroupKey(record.route),
             ),
             categories: byCategory, errors: { count: errors.length, top: this.group(errors, (r) => String(r.event ?? r.category ?? 'unknown')) },
             slowOperations: { count: slow.length, latency: this.latencySummary(slow), top: this.group(slow, (r) => String(r.command ?? r.operation ?? r.event ?? 'unknown')) },

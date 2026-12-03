@@ -1761,8 +1761,9 @@ export class SellerApplicationService {
         rejected: { $sum: { $cond: [{ $eq: ['$audit.action', 'REJECTED'] }, 1, 0] } },
         changesRequested: { $sum: { $cond: [{ $eq: ['$audit.action', 'CHANGES_REQUESTED'] }, 1, 0] } },
       } },
+      { $match: { performanceReviewerId: { $type: 'string', $ne: '' } } },
       { $group: {
-        _id: '$_id.actorId',
+        _id: '$_id.reviewerId',
         assigned: { $sum: '$assignedCount' },
         reviewed: { $sum: '$decisionCount' },
         documentsReviewed: { $sum: '$documentsReviewed' },

@@ -12,7 +12,7 @@ import sharp from 'sharp';
 import { HttpAdapterHost, ModulesContainer, NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
-import { MongoDomainEventInboxService } from '../src/Shared/Events/MongoDomainEventInbox.service.ts';
+import { MongoDomainEventInboxService } from '../src/Shared/Events/MongoDomainEventInbox.service.js';
 
 const mongoUri = process.env.SELLER_APPLICATION_TEST_MONGO_URI;
 const redisUrl = process.env.REDIS_URL;

@@ -12,6 +12,7 @@ import sharp from 'sharp';
 import { HttpAdapterHost, ModulesContainer, NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
+import { MongoDomainEventInboxService } from '../src/Shared/Events/MongoDomainEventInbox.service.ts';
 
 const mongoUri = process.env.SELLER_APPLICATION_TEST_MONGO_URI;
 const redisUrl = process.env.REDIS_URL;
@@ -1788,6 +1789,69 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
     sellerApplicationService.dispatchDomainEventOutbox = originalDispatch;
     pausedCronJobs.forEach(job => job.start());
     await applicationModel.deleteMany({ _id: { $in: createdIds } });
+  }
+});
+
+test('E2E durable consumer inbox deduplicates eventId atomically with MongoDB side effects', { skip: !enabled, timeout: 60000 }, async () => {
+  await setupPromise;
+  const inbox = app.get(MongoDomainEventInboxService);
+  const effects = mongoConnection.collection('domain_event_inbox_test_effects');
+  const consumerName = 'seller-application-inbox-e2e';
+  const event = {
+    eventId: randomUUID(),
+    eventName: 'SellerApplicationLifecycleEvent',
+    schemaVersion: 1,
+    correlationId: randomUUID(),
+  };
+  const effectId = 'success:' + event.eventId;
+
+  try {
+    let applied = 0;
+    const first = await inbox.consume(consumerName, event, async session => {
+      applied += 1;
+      await effects.insertOne({ _id: effectId, eventId: event.eventId, appliedAt: new Date() }, { session });
+    });
+    assert.equal(first, 'PROCESSED');
+    assert.equal(applied, 1);
+
+    const duplicate = await inbox.consume(consumerName, event, async session => {
+      applied += 1;
+      await effects.insertOne({ _id: effectId, eventId: event.eventId, appliedAt: new Date() }, { session });
+    });
+    assert.equal(duplicate, 'DUPLICATE');
+    assert.equal(applied, 1, 'a redelivered event must not re-run the consumer callback');
+    assert.equal(await effects.countDocuments({ _id: effectId }), 1);
+
+    // A failure after a local write must roll back both the write and inbox
+    // receipt, allowing a later delivery to apply the effect exactly once.
+    const retryEvent = { ...event, eventId: randomUUID() };
+    const retryEffectId = 'retry:' + retryEvent.eventId;
+    await assert.rejects(() => inbox.consume(consumerName, retryEvent, async session => {
+      await effects.insertOne({ _id: retryEffectId, eventId: retryEvent.eventId }, { session });
+      throw new Error('injected consumer failure');
+    }), /injected consumer failure/);
+    assert.equal(await effects.countDocuments({ _id: retryEffectId }), 0,
+      'failed consumer transaction must roll back its local side effect');
+    const retried = await inbox.consume(consumerName, retryEvent, async session => {
+      await effects.insertOne({ _id: retryEffectId, eventId: retryEvent.eventId }, { session });
+    });
+    assert.equal(retried, 'PROCESSED');
+    assert.equal(await effects.countDocuments({ _id: retryEffectId }), 1);
+
+    // The same event may be handled by distinct logical consumers, while each
+    // consumer still receives a single durable application of that event.
+    const secondConsumer = await inbox.consume(consumerName + ':independent', event, async session => {
+      await effects.insertOne({ _id: 'independent:' + event.eventId, eventId: event.eventId }, { session });
+    });
+    assert.equal(secondConsumer, 'PROCESSED');
+    assert.equal(await effects.countDocuments({ _id: 'independent:' + event.eventId }), 1);
+  } finally {
+    await effects.deleteMany({ eventId: { $in: [event.eventId] } });
+    await effects.deleteMany({ _id: { $in: [effectId, 'retry:' + event.eventId, 'independent:' + event.eventId] } });
+    await mongoConnection.collection('domain_event_inbox').deleteMany({
+      consumerName: { $in: [consumerName, consumerName + ':independent'] },
+      eventId: { $in: [event.eventId] },
+    });
   }
 });
 

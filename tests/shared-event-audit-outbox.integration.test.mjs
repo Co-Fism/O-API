@@ -80,7 +80,7 @@ test('shared Mongo outbox proves transaction atomicity, competing claims, fencin
     assert.equal(loginClaims.length, 1, 'competing workers must atomically claim a given event only once');
     const firstClaim = loginClaims[0];
     assert.notEqual(firstClaim.attemptId, firstClaim.leaseToken, 'attempt identity and lease fencing token must be distinct');
-    // Simulate transport acceptance followed by process death before Outbox acknowledgement.
+    // Exercise the Outbox lease/identity side of an acceptance gap; the real Redis broker and OS-process death boundary is proven in shared-event-audit-redis-stream.integration.test.mjs.
     const acceptedEventIds = [firstClaim.event.eventId];
     await new Promise(resolve => setTimeout(resolve, 1100));
     const recovered = await store.claimNext({ tenantId, leaseMs: 5000 });

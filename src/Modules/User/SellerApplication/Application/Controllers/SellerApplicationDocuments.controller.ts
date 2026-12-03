@@ -145,14 +145,14 @@ export class SellerApplicationDocumentsController {
 
   @Post('admin/seller-applications/:applicationId/documents/:documentId/review')
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
-  @ApiOperation({ summary: 'بررسی مستقل یک مدرک', description: 'هر مدرک جداگانه تأیید یا رد می‌شود؛ برای رد، reason الزامی است. این تصمیم به‌تنهایی وضعیت کل درخواست را تغییر نمی‌دهد.' })
+  @ApiOperation({ summary: 'بررسی مستقل یک مدرک', description: 'هر مدرک جداگانه تأیید یا رد می‌شود؛ برای رد، reason الزامی است. برای مدرک OTHER، بازبین می‌تواند در زمان تأیید acceptedAsKind را به یکی از مدارک الزامی نوع کسب‌وکار نگاشت کند؛ این نگاشت فقط پس از تأیید بازبین معتبر است.' })
   reviewDocument(
     @GetUser('sub') actorId: string,
     @Param('applicationId') applicationId: string,
     @Param('documentId') documentId: string,
-    @Body() body: { decision: 'APPROVED' | 'REJECTED'; reason?: string },
+    @Body() body: { decision: 'APPROVED' | 'REJECTED'; reason?: string; acceptedAsKind?: SellerDocumentKind },
   ) {
-    return this.service.reviewDocument(actorId, applicationId, documentId, body?.decision, body?.reason);
+    return this.service.reviewDocument(actorId, applicationId, documentId, body?.decision, body?.reason, body?.acceptedAsKind);
   }
 
   @Get('me/seller-applications/:applicationId/documents/:documentId')

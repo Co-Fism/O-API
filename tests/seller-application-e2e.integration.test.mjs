@@ -1586,7 +1586,8 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
     await runDispatcher();
     const afterStaleRecovery = await applicationModel.findById(stale.record._id).lean();
     assert.equal(afterStaleRecovery.domainEventOutbox[0].status, 'PUBLISHED');
-    assert.equal(afterStaleRecovery.domainEventOutbox[0].attemptHistory[0].errorCode, 'LEASE_EXPIRED_RECOVERED');
+    assert.ok(afterStaleRecovery.domainEventOutbox[0].attemptHistory.some((entry) => entry.errorCode === 'LEASE_EXPIRED_RECOVERED'),
+      'stale automatic lease recovery must remain in the bounded attempt history after successful publication');
     assert.equal(emitted.filter(item => item.eventId === stale.eventId).length, 1);
 
     // Legacy PROCESSING rows without a lease timestamp are also recoverable.

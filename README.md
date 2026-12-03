@@ -114,7 +114,7 @@ The following work has been integrated into the project. These are implementatio
 
 ### Versioning recommendation
 
-The next consolidated release is proposed as **2.0.0** because this is a substantial architectural and capability expansion with potentially significant integration and operational implications. This is a recommendation only; no 2.0.0 release or tag is implied by this README. Keep the project marked experimental until production-readiness work, independent security review, deployment validation, and operational testing are complete.
+The next consolidated release is proposed as **v0.30.0**. The project has not yet made a stable production release, so retaining major version zero correctly communicates pre-1.0 status under Semantic Versioning. Moving from v0.26.17 to v0.30.0 gives this substantial feature and architecture milestone a clear, memorable version while keeping it explicitly pre-stable. This is a recommendation only; no v0.30.0 release or tag is implied by this README. Keep the project marked experimental until production-readiness work, independent security review, deployment validation, and operational testing are complete.
 
 ---
 

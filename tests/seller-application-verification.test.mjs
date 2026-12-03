@@ -88,6 +88,7 @@ test('changing business type in a draft removes stale fields that are invalid fo
   const merged = mergeSellerApplicationDraftProfile(current, {
     businessType: SellerBusinessType.INDIVIDUAL,
     legalName: 'نام حقوقی جدید',
+    licenseNumber: 'LICENSE-1',
   });
   assert.equal(merged.businessType, SellerBusinessType.INDIVIDUAL);
   assert.equal(merged.legalName, 'نام حقوقی جدید');

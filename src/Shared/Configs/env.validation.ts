@@ -8,9 +8,14 @@ const booleanFromEnv = z.preprocess(
 const envSchema = z.object({
     NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
     PORT: z.coerce.number().default(3000),
-    MONGO_URI: z.string().startsWith('mongodb', { message: 'MONGO_URI must be a valid MongoDB connection string' }),
-    JWT_SECRET: z.string().min(32, { message: 'JWT_SECRET must be at least 32 characters long for security' }),
+    MONGO_URI: z.string().startsWith('mongodb', {
+        message: 'MONGO_URI must be a valid MongoDB connection string',
+    }),
+    JWT_SECRET: z.string().min(32, {
+        message: 'JWT_SECRET must be at least 32 characters long for security',
+    }),
     JWT_EXPIRES_IN: z.string().default('1d'),
+    THROTTLE_DISABLE_FOR_LOADTEST: booleanFromEnv.default(false),
     SENTRY_DSN: z.string().optional(),
     SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).optional(),
     MONGODB_SLOW_QUERY_THRESHOLD_MS: z.coerce.number().int().positive().default(100),
@@ -33,6 +38,7 @@ const envSchema = z.object({
     MI_AI_MODEL: z.string().min(1).optional(),
     MI_AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(8000),
     MI_AI_CIRCUIT_COOLDOWN_MS: z.coerce.number().int().min(10000).max(600000).default(60000),
+
     NOTIFICATION_PROVIDER: z.enum(['mock', 'smtp', 'brevo-smtp']).default('mock'),
     SMTP_HOST: z.string().optional(),
     SMTP_PORT: z.coerce.number().int().positive().default(587),
@@ -46,31 +52,76 @@ const envSchema = z.object({
     SMTP_GREETING_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
     SMTP_SOCKET_TIMEOUT_MS: z.coerce.number().int().positive().default(20000),
 }).superRefine((config, ctx) => {
+    if (config.MI_AI_ENABLED && (!config.MI_AI_BASE_URL || !config.MI_AI_API_KEY || !config.MI_AI_MODEL)) {
+        ctx.addIssue({ code: 'custom', path: ['MI_AI_ENABLED'], message: 'MI_AI_BASE_URL, MI_AI_API_KEY and MI_AI_MODEL are required when MI_AI_ENABLED=true.' });
+    }
+    if (config.MI_AI_ENABLED && config.NODE_ENV === 'production' && config.MI_AI_BASE_URL) {
+        let aiUrl: URL | undefined;
+        try { aiUrl = new URL(config.MI_AI_BASE_URL); } catch { /* URL schema reports invalid values. */ }
+        if (aiUrl && aiUrl.protocol !== 'https:') {
+            ctx.addIssue({ code: 'custom', path: ['MI_AI_BASE_URL'], message: 'MI_AI_BASE_URL must use HTTPS in production.' });
+        }
+    }
+
+    if (config.NODE_ENV === 'production' && config.THROTTLE_DISABLE_FOR_LOADTEST) {
+        ctx.addIssue({
+            code: 'custom',
+            path: ['THROTTLE_DISABLE_FOR_LOADTEST'],
+            message: 'THROTTLE_DISABLE_FOR_LOADTEST cannot be enabled in production.',
+        });
+    }
+
     for (const [degradedKey, outageKey] of [
         ['INFRA_DISK_DEGRADED_PERCENT', 'INFRA_DISK_OUTAGE_PERCENT'],
         ['INFRA_MEMORY_DEGRADED_PERCENT', 'INFRA_MEMORY_OUTAGE_PERCENT'],
         ['INFRA_CPU_DEGRADED_PERCENT', 'INFRA_CPU_OUTAGE_PERCENT'],
     ] as const) {
         if (config[outageKey] <= config[degradedKey]) {
-            ctx.addIssue({ code: 'custom', path: [outageKey], message: `${outageKey} must be greater than ${degradedKey}.` });
+            ctx.addIssue({
+                code: 'custom',
+                path: [outageKey],
+                message: `${outageKey} must be greater than ${degradedKey}.`,
+            });
         }
     }
-    if (config.MI_AI_ENABLED && (!config.MI_AI_BASE_URL || !config.MI_AI_API_KEY || !config.MI_AI_MODEL)) {
-        ctx.addIssue({ code: 'custom', path: ['MI_AI_ENABLED'], message: 'MI_AI_BASE_URL, MI_AI_API_KEY and MI_AI_MODEL are required when MI_AI_ENABLED=true.' });
-    }
+
     if (config.NODE_ENV === 'production' && !['smtp', 'brevo-smtp'].includes(config.NOTIFICATION_PROVIDER)) {
-        ctx.addIssue({ code: 'custom', path: ['NOTIFICATION_PROVIDER'], message: 'Production requires a real SMTP notification provider; configure smtp.' });
+        ctx.addIssue({
+            code: 'custom',
+            path: ['NOTIFICATION_PROVIDER'],
+            message: 'Production requires a real SMTP notification provider; configure smtp.',
+        });
     }
+
     if (config.NOTIFICATION_PROVIDER === 'smtp' || config.NOTIFICATION_PROVIDER === 'brevo-smtp') {
         for (const key of ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM_EMAIL'] as const) {
-            if (!config[key]) ctx.addIssue({ code: 'custom', path: [key], message: `${key} is required when NOTIFICATION_PROVIDER=smtp.` });
+            if (!config[key]) {
+                ctx.addIssue({
+                    code: 'custom',
+                    path: [key],
+                    message: `${key} is required when NOTIFICATION_PROVIDER=smtp.`,
+                });
+            }
         }
-        if (config.SMTP_SECURE && config.SMTP_PORT !== 465) ctx.addIssue({ code: 'custom', path: ['SMTP_PORT'], message: 'Use SMTP port 465 when SMTP_SECURE=true.' });
-        if (!config.SMTP_SECURE && config.SMTP_PORT === 465) ctx.addIssue({ code: 'custom', path: ['SMTP_SECURE'], message: 'SMTP port 465 requires SMTP_SECURE=true.' });
+        if (config.SMTP_SECURE && config.SMTP_PORT !== 465) {
+            ctx.addIssue({
+                code: 'custom',
+                path: ['SMTP_PORT'],
+                message: 'Use SMTP port 465 when SMTP_SECURE=true.',
+            });
+        }
+        if (!config.SMTP_SECURE && config.SMTP_PORT === 465) {
+            ctx.addIssue({
+                code: 'custom',
+                path: ['SMTP_SECURE'],
+                message: 'SMTP port 465 requires SMTP_SECURE=true.',
+            });
+        }
     }
 });
 
 type EnvConfig = z.infer<typeof envSchema>;
+
 function validateEnv(config: Record<string, unknown>) {
     const parsed = envSchema.safeParse(config);
     if (!parsed.success) {

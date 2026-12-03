@@ -1317,6 +1317,9 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   await expectStatus(approve, 201);
   assert.equal((await approve.json()).status, 'APPROVED_ACTIVATION_PENDING');
 
+  // Contact-verification dispatch limits were exercised earlier in this test. Reset only
+  // the test user's short-lived counter so activation OTP is tested as a separate flow.
+  await redis.del('seller-application:contact-otp:rate:' + applicantId);
   const activationOtp = await request('/users/me/seller-activation/request-otp', {
     method: 'POST',
     token: applicantToken,

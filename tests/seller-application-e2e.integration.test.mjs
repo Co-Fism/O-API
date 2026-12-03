@@ -126,6 +126,7 @@ async function startMongoProxy(targetUri) {
   proxyUri.port = String(address.port);
   // Keep the test driver pinned to the fault-injection proxy instead of
   // following the replica-set member address advertised by MongoDB.
+  proxyUri.searchParams.delete('replicaSet');
   proxyUri.searchParams.set('directConnection', 'true');
   return proxyUri.toString();
 }

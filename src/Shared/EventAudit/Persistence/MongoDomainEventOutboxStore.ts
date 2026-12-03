@@ -129,6 +129,7 @@ export class MongoDomainEventOutboxStore implements OutboxPersistencePort {
       throw new TypeError('A valid claim time, leaseMs and maxAttempts are required.');
     }
     const attemptId = randomUUID();
+    const leaseToken = randomUUID();
     const session = await this.connection.startSession();
     let result: OutboxClaim | null = null;
     try {
@@ -184,7 +185,7 @@ export class MongoDomainEventOutboxStore implements OutboxPersistencePort {
           [{
             $set: {
               status: 'PROCESSING',
-              leaseToken: attemptId,
+              leaseToken,
               leaseUntil: { $dateAdd: { startDate: leaseStart, unit: 'millisecond', amount: options.leaseMs } },
               leaseGeneration: { $add: [{ $ifNull: ['$leaseGeneration', 0] }, 1] },
               attemptCount: { $add: [{ $ifNull: ['$attemptCount', 0] }, 1] },
@@ -229,7 +230,7 @@ export class MongoDomainEventOutboxStore implements OutboxPersistencePort {
         if (!claimed) throw new Error('SHARED_OUTBOX_CLAIM_READBACK_FAILED');
         result = {
           event: claimed,
-          leaseToken: attemptId,
+          leaseToken,
           leaseGeneration: claimed.leaseGeneration,
           attemptId,
         };

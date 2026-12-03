@@ -6,6 +6,7 @@ import {
   createAuditRecord,
   createDomainEventEnvelope,
   createOperationAttempt,
+  finishOperationAttempt,
   DomainEventSchemaRegistry,
   OperationAttemptSchema,
   UnsupportedDomainEventVersionError,
@@ -31,6 +32,7 @@ test('domain event factory creates stable identities and a timezone-aware envelo
   assert.equal(event.schemaVersion, 1);
   assert.ok(Number.isFinite(Date.parse(event.occurredAt)));
   assert.ok(Object.isFrozen(event));
+  assert.ok(Object.isFrozen(event.payload));
 });
 
 test('domain event factory rejects malformed identity, versions and payload shape', () => {
@@ -39,6 +41,13 @@ test('domain event factory rejects malformed identity, versions and payload shap
     eventName: 'SellerApplication.Submitted',
     schemaVersion: 0,
     payload: {},
+  }));
+
+  assert.throws(() => createDomainEventEnvelope({
+    module: 'SellerApplication',
+    eventName: 'SellerApplication.Submitted',
+    schemaVersion: 1,
+    payload: { invalid: Number.NaN },
   }));
 
   assert.throws(() => createDomainEventEnvelope({
@@ -95,6 +104,11 @@ test('operation attempt separates per-attempt identity from stable event identit
   assert.equal(first.eventId, replay.eventId);
   assert.equal(replay.attemptNumber, 2);
   assert.equal(replay.kind, 'MANUAL_REPLAY');
+  const completed = finishOperationAttempt(replay, 'FAILED', { errorCode: 'PUBLISH_TIMEOUT' });
+  assert.equal(completed.outcome, 'FAILED');
+  assert.equal(completed.errorCode, 'PUBLISH_TIMEOUT');
+  assert.throws(() => finishOperationAttempt(completed, 'SUCCEEDED'));
+  assert.throws(() => finishOperationAttempt(first, 'FAILED'));
   assert.equal(OperationAttemptSchema.safeParse({
     ...first,
     outcome: 'FAILED',
@@ -118,4 +132,13 @@ test('audit record requires explicit evidence classification and normalized outc
     ...record,
     evidenceType: 'SUCCESS',
   }).success, false);
+  assert.throws(() => createAuditRecord({
+    operationId: '11111111-1111-4111-8111-111111111111',
+    correlationId: 'request-correlation-1',
+    module: 'SellerApplication',
+    action: 'seller_application.submitted',
+    evidenceType: 'COMMITTED',
+    outcome: 'SUCCEEDED',
+    details: { nested: { phoneNumber: '+12025550123' } },
+  }));
 });

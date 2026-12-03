@@ -182,7 +182,8 @@ export class SellerApplicationService {
     // This signed row is pre-commit intent, not proof of a committed mutation.
     // The embedded audit and outbox records are persisted with the state change.
     const correlationId = currentSellerApplicationCorrelationId() ?? randomUUID();
-    app.audit.push({ action, actorId, correlationId, evidenceType: 'COMMITTED_WITH_APPLICATION', details: { ...details, status: app.status }, at });
+    const sanitizedDetails = this.sanitizeAuditDetails({ ...details, status: app.status }) as Record<string, unknown>;
+    app.audit.push({ action, actorId, correlationId, evidenceType: 'COMMITTED_WITH_APPLICATION', details: sanitizedDetails, at });
     const documentId = typeof details.documentId === 'string' && /^[0-9a-f-]{36}$/i.test(details.documentId) ? details.documentId : null;
     await this.lifecycleAudit.record({
       operation: 'seller_application.lifecycle.' + action.toLowerCase().replace(/[^a-z0-9_.-]/g, '_'),

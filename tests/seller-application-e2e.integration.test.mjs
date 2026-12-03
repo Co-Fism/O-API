@@ -1496,6 +1496,7 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
   const originalDispatch = sellerApplicationService.dispatchDomainEventOutbox;
   const runDispatcher = originalDispatch.bind(sellerApplicationService);
   const originalUpdateOne = applicationModel.updateOne;
+  const originalServiceModelUpdateOne = sellerApplicationService.model.updateOne;
   const originalFindOne = applicationModel.findOne;
   // Prevent the scheduled cron callback from racing the explicit worker calls in this test.
   sellerApplicationService.dispatchDomainEventOutbox = async () => undefined;
@@ -1570,17 +1571,17 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
     // PUBLISHED write can be committed. Both acknowledgement and recovery writes
     // fail in this invocation, so the durable row remains PROCESSING.
     const crash = await createOutboxRecord();
-    applicationModel.updateOne = function (filter, update, ...args) {
-      if (filter?.domainEventOutbox?.$elemMatch?.eventId === crash.eventId) {
+    sellerApplicationService.model.updateOne = function (filter, update, ...args) {
+      if (update?.$set?.['domainEventOutbox.$.status']) {
         throw new Error('simulated process death at acknowledgement boundary');
       }
-      return originalUpdateOne.call(this, filter, update, ...args);
+      return originalServiceModelUpdateOne.call(this, filter, update, ...args);
     };
     await assert.rejects(
       () => runDispatcher(),
       /simulated process death at acknowledgement boundary/,
     );
-    applicationModel.updateOne = originalUpdateOne;
+    sellerApplicationService.model.updateOne = originalServiceModelUpdateOne;
 
     const afterCrash = await applicationModel.findById(crash.record._id).lean();
     assert.equal(afterCrash.domainEventOutbox[0].status, 'PROCESSING');
@@ -1600,6 +1601,7 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
       'redelivery must preserve the same eventId for consumer inbox idempotency');
   } finally {
     applicationModel.updateOne = originalUpdateOne;
+    sellerApplicationService.model.updateOne = originalServiceModelUpdateOne;
     applicationModel.findOne = originalFindOne;
     sellerApplicationService.eventEmitter.emitAsync = originalEmitAsync;
     sellerApplicationService.dispatchDomainEventOutbox = originalDispatch;

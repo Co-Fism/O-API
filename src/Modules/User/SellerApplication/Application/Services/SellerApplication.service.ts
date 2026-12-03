@@ -1121,6 +1121,7 @@ export class SellerApplicationService {
       const app = await this.getOwned(applicationId, userId);
       if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
       const currentStatus = app.status;
+      mutationLease.assertActive();
 
       if (currentStatus === SellerApplicationStatus.DRAFT) {
         await this.audit(app, 'CANCELLED_BY_APPLICANT', userId, { previousStatus: currentStatus, draftDeletion: true });
@@ -1140,6 +1141,7 @@ export class SellerApplicationService {
         const hasPendingCleanup = cleanupItems.length > 0 || (app.documentCleanupOutbox ?? []).some((item: any) =>
           ['PENDING', 'PROCESSING', 'FAILED'].includes(item.status),
         );
+        mutationLease.assertActive();
         const queued = await this.model.findOneAndUpdate(
           {
             _id: app._id,
@@ -1226,6 +1228,7 @@ export class SellerApplicationService {
 
       // Compare-and-set version/status prevents a concurrent decision or retention
       // cleanup from being overwritten. Preserve redacted operational history.
+      mutationLease.assertActive();
       const cancelled = await this.model.findOneAndUpdate(
         {
           _id: app._id,

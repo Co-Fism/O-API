@@ -233,9 +233,9 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
           { consumerName, eventId: event.eventId, fingerprint: identity.fingerprint, status: 'PROCESSING' },
           [{
             $set: {
-              receivedAt: '$NOW',
+              receivedAt: '$$NOW',
               ...(policy.retention.mode === 'TTL' ? {
-                expiresAt: { $dateAdd: { startDate: '$NOW', unit: 'second', amount: policy.retention.ttlSeconds } },
+                expiresAt: { $dateAdd: { startDate: '$$NOW', unit: 'second', amount: policy.retention.ttlSeconds } },
               } : {}),
             },
           }],
@@ -257,7 +257,7 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
 
         const acknowledged = await this.receipts.updateOne(
           { consumerName, eventId: event.eventId, fingerprint: identity.fingerprint, status: 'PROCESSING' },
-          [{ $set: { status: 'PROCESSED', processedAt: '$NOW' } }],
+          [{ $set: { status: 'PROCESSED', processedAt: '$$NOW' } }],
           { session },
         );
         if (acknowledged.matchedCount !== 1) {

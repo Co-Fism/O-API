@@ -46,6 +46,9 @@ test('Seller activation saga recovers safely after a process crash using MongoDB
   const service = Object.create(SellerApplicationService.prototype);
   service.model = Model;
   service.redis = redis;
+  service.lifecycleAudit = {
+    record: async () => undefined,
+  };
   service.users = {
     findById: async (id) => {
       const role = roles.get(id?.getValue ? id.getValue().toString() : String(id));

@@ -209,7 +209,7 @@ const DOCUMENT_TITLES: Record<Exclude<SellerDocumentKind, SellerDocumentKind.OTH
 
 export function sellerDocumentTitle(kind: SellerDocumentKind, customTitle?: string | null): string {
   if (kind === SellerDocumentKind.OTHER) {
-    const title = typeof customTitle === 'string' ? customTitle.replace(/[\\u0000-\\u001F\\u007F]/g, ' ').replace(/\\s+/g, ' ').trim() : '';
+    const title = typeof customTitle === 'string' ? customTitle.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim() : '';
     if (!title || title.length > 120) throw new Error('A custom title of 1 to 120 characters is required for OTHER documents.');
     return title;
   }

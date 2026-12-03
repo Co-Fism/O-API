@@ -670,7 +670,7 @@ test('document removal stores its lifecycle event with the document cleanup outb
     applicantUserId: 'applicant-2',
     status: 'CHANGES_REQUESTED',
     retentionCleanupQueued: false,
-    documentRefs: [{ id: 'doc-delete-1', storageKey: 'opaque-key', originalName: 'document.pdf', mimeType: 'application/pdf', size: 100, uploadedAt: new Date() }],
+    documentRefs: [{ id: 'doc-delete-1', storageKey: '7f3d6e10-2a8b-4c91-9d62-5e4a1b7c8f30', originalName: 'document.pdf', mimeType: 'application/pdf', size: 100, uploadedAt: new Date() }],
     documentCleanupOutbox: [],
     domainEventOutbox: [],
     audit: [],

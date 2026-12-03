@@ -756,6 +756,8 @@ export class SellerApplicationService {
         app.status = SellerApplicationStatus.CHANGES_REQUESTED;
         app.reviewOwnerId = null;
         app.reviewAssignedAt = null;
+        app.reviewStartedAt = null;
+        app.reviewCompletedAt = now;
         app.statusChangedAt = now;
       }
       app.revision += 1;
@@ -796,6 +798,8 @@ export class SellerApplicationService {
         app.status = SellerApplicationStatus.CHANGES_REQUESTED;
         app.reviewOwnerId = null;
         app.reviewAssignedAt = null;
+        app.reviewStartedAt = null;
+        app.reviewCompletedAt = new Date();
         app.statusChangedAt = new Date();
       }
       const document = app.documentRefs.find(item => item.id === documentId);

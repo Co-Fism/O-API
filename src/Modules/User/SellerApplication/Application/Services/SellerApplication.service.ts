@@ -3087,6 +3087,11 @@ export class SellerApplicationService {
   }
 
   /**
+   * Outbox claim/ack/retry writes are operational metadata, not aggregate
+   * mutations. They use per-item CAS/fencing and deliberately do not advance
+   * Mongoose __v, so a concurrent aggregate save cannot fail solely because
+   * a background dispatcher updated delivery metadata.
+   *
    * Delete encrypted files detached by cancellation, rejection or retention.
    * Storage deletion is idempotent, and failed attempts remain durable for retry.
    */
@@ -3132,7 +3137,6 @@ export class SellerApplicationService {
             'documentCleanupOutbox.$.status': 'PROCESSING',
             'documentCleanupOutbox.$.lockedAt': now,
           },
-          $inc: { __v: 1 },
         },
         { new: true },
       );
@@ -3154,7 +3158,6 @@ export class SellerApplicationService {
               'documentCleanupOutbox.$.lockedAt': null,
               'documentCleanupOutbox.$.lastError': null,
             },
-            $inc: { __v: 1 },
           },
         );
       } catch {
@@ -3171,7 +3174,6 @@ export class SellerApplicationService {
               'documentCleanupOutbox.$.lockedAt': null,
               'documentCleanupOutbox.$.lastError': 'DOCUMENT_DELETE_FAILED',
             },
-            $inc: { __v: 1 },
           },
         );
       }
@@ -3287,7 +3289,6 @@ export class SellerApplicationService {
               history,
             ].slice(-50),
           },
-          $inc: { __v: 1 },
         },
       );
       if (!acknowledged.matchedCount) throw new ServiceUnavailableException('Replay was emitted but its acknowledgement could not be committed; lease recovery will reconcile it.');
@@ -3310,7 +3311,6 @@ export class SellerApplicationService {
               history,
             ].slice(-50),
           },
-          $inc: { __v: 1 },
         },
       );
       if (!recorded.matchedCount) throw new ServiceUnavailableException('Replay failure could not be durably recorded; the processing lease will be recovered.');
@@ -3362,7 +3362,6 @@ export class SellerApplicationService {
           'domainEventOutbox.$.lockToken': lockToken,
           'domainEventOutbox.$.claimKind': 'AUTOMATIC',
         },
-        $inc: { __v: 1 },
       };
       // Keep the exact history we submit in the CAS locally. Mongoose may
       // hydrate the returned document from its pre-update array snapshot when
@@ -3425,7 +3424,6 @@ export class SellerApplicationService {
                 },
               ].slice(-50),
             },
-            $inc: { __v: 1 },
           },
         );
         if (!published.matchedCount) throw new Error('DOMAIN_EVENT_STATE_CHANGED_AFTER_PUBLISH');
@@ -3458,7 +3456,6 @@ export class SellerApplicationService {
               },
             ].slice(-50),
           },
-          $inc: { __v: 1 },
         },
         );
       }
@@ -3513,7 +3510,6 @@ export class SellerApplicationService {
             'notificationOutbox.$.status': 'PROCESSING',
             'notificationOutbox.$.lockedAt': now,
           },
-          $inc: { __v: 1 },
         },
         { new: true },
       );
@@ -3603,7 +3599,6 @@ export class SellerApplicationService {
                 retentionCleanupQueued: true,
               },
               ...(cleanupItems.length ? { $push: { documentCleanupOutbox: { $each: cleanupItems } } } : {}),
-              $inc: { __v: 1 },
             },
           );
           if (!finalized.matchedCount) throw new Error('Expired application changed before secure cleanup was queued.');
@@ -3618,7 +3613,6 @@ export class SellerApplicationService {
                 'notificationOutbox.$.lockedAt': null,
                 'notificationOutbox.$.lastError': null,
               },
-              $inc: { __v: 1 },
             },
           );
           if (!delivered.matchedCount) throw new Error('Notification outbox event changed before delivery could be recorded.');
@@ -3639,7 +3633,6 @@ export class SellerApplicationService {
               'notificationOutbox.$.lockedAt': null,
               'notificationOutbox.$.lastError': 'DELIVERY_FAILED',
             },
-            $inc: { __v: 1 },
           },
         );
       }

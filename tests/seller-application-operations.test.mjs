@@ -282,7 +282,7 @@ test('activation decline shares the activation lease and commits with an atomic 
       return { status: 'DECLINED' };
     },
   };
-  service.toDomain = () => ({ declineActivation: () => undefined });
+  service.toDomain = () => ({ declineActivation: () => undefined, clearEvents: () => undefined });
   service.createDomainEventOutboxItems = () => [event];
   service.audit = async (app, action, actorId) => {
     app.audit.push({ action, actorId, details: { status: app.status }, at: new Date() });
@@ -330,7 +330,7 @@ test('activation decline returns conflict when its atomic compare-and-set loses 
     findOne: async () => application,
     findOneAndUpdate: async () => null,
   };
-  service.toDomain = () => ({ declineActivation: () => undefined });
+  service.toDomain = () => ({ declineActivation: () => undefined, clearEvents: () => undefined });
   service.createDomainEventOutboxItems = () => [];
   service.audit = async (app, action, actorId) => {
     app.audit.push({ action, actorId, at: new Date() });

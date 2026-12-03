@@ -26,7 +26,8 @@ Supported ranges: `1h`, `6h`, `12h`, `24h`, `3d`, `7d`, `30d`.
 ## Data and integrity boundaries
 
 - Reads: `logs/*.jsonl` and the existing three rotated generations for each category.
-- The latest bounded number of records per file is considered, then filtered by event timestamp and requested range.
+- Reads are bounded to 32 MiB per query and at most 8 MiB per file, distributed across selected categories and rotations; only the latest complete lines in each bounded tail are considered.
+- Records are filtered by event timestamp and requested range.
 - Malformed individual JSONL lines are skipped; a malformed line does not make the entire report unavailable.
 - The source logs are never rewritten, deleted, or normalized in place.
 - This first version analyzes categorized application logs. It does not yet query Sentry, Redis monitoring evidence, container metrics, or audit exports.

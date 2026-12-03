@@ -263,7 +263,7 @@ export class SellerApplicationService {
         mergeSellerApplicationDraftProfile((app.profile ?? {}) as Record<string, unknown>, dto.profile),
       );
       const aggregate = this.toDomain(app);
-      aggregate.updateProfile(mergedProfile as Record<string, unknown>);
+      aggregate.replaceProfile(mergedProfile as Record<string, unknown>);
       app.profile = aggregate.getProfile() as Partial<SellerApplicationProfile>;
     }
 
@@ -1336,7 +1336,7 @@ export class SellerApplicationService {
           mergeSellerApplicationDraftProfile((app.profile ?? {}) as Record<string, unknown>, dto.profile),
         );
         const aggregate = this.toDomain(app);
-        aggregate.updateProfile(mergedProfile as Record<string, unknown>);
+        aggregate.replaceProfile(mergedProfile as Record<string, unknown>);
         app.profile = aggregate.getProfile() as Partial<SellerApplicationProfile>;
       }
       app.revision += 1;

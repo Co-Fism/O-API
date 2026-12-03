@@ -14,6 +14,21 @@ import {
 const mongoUri = process.env.SELLER_APPLICATION_TEST_MONGO_URI;
 const redisUrl = process.env.REDIS_URL;
 
+async function waitForRedisReady(redis, timeoutMs = 10_000) {
+  if (redis.status === 'ready') return;
+  await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      redis.removeListener('ready', onReady);
+      reject(new Error('Redis did not reach ready state before the integration-test deadline.'));
+    }, timeoutMs);
+    const onReady = () => {
+      clearTimeout(timeout);
+      resolve();
+    };
+    redis.once('ready', onReady);
+  });
+}
+
 function inboxPolicy(consumerName) {
   return {
     policyId: 'consumer-test-' + consumerName.slice(-12),
@@ -126,6 +141,7 @@ test('Redis Streams consumer commits Inbox effects before ACK, deduplicates, rec
   });
 
   try {
+    await waitForRedisReady(redis);
     await redis.ping();
     await inbox.onModuleInit();
 

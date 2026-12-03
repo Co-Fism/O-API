@@ -1,7 +1,6 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import type { ClientSession, Connection } from 'mongoose';
-import type { Collection, Document } from 'mongodb';
 
 export interface DurableDomainEventEnvelope {
   eventId: string;
@@ -12,7 +11,7 @@ export interface DurableDomainEventEnvelope {
 
 export type DomainEventInboxResult = 'PROCESSED' | 'DUPLICATE';
 
-interface DomainEventInboxRecord extends Document {
+interface DomainEventInboxRecord {
   consumerName: string;
   eventId: string;
   eventName: string;
@@ -34,10 +33,10 @@ interface DomainEventInboxRecord extends Document {
  */
 @Injectable()
 export class MongoDomainEventInboxService implements OnModuleInit {
-  private readonly collection: Collection<DomainEventInboxRecord>;
+  private readonly collection: ReturnType<Connection['collection']>;
 
   constructor(@InjectConnection() private readonly connection: Connection) {
-    this.collection = this.connection.collection<DomainEventInboxRecord>('domain_event_inbox');
+    this.collection = this.connection.collection('domain_event_inbox');
   }
 
   async onModuleInit(): Promise<void> {

@@ -1,5 +1,5 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import type { Model } from 'mongoose';
 import {
@@ -37,7 +37,7 @@ export class SellerApplicationLifecycleAuditService {
   private integrityKey(): string {
     const key = process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY;
     if (!key || key.length < 32) {
-      throw new Error('Seller Application audit integrity key is not configured.');
+      throw new ServiceUnavailableException('Seller application audit integrity is not configured.');
     }
     return key;
   }

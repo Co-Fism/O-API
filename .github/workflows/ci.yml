@@ -68,6 +68,31 @@ jobs:
       - name: Build project
         run: pnpm run build
 
+      - name: Validate Docker Compose configuration
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+          rm .env
+
+      - name: Build production Docker image
+        run: docker build --target production -t o-api:seller-application-ci .
+
+      - name: Smoke test private storage mounts in production image
+        shell: bash
+        run: |
+          private_docs="$(mktemp -d)"
+          private_apps="$(mktemp -d)"
+          chmod 700 "$private_docs" "$private_apps"
+          trap 'rm -rf "$private_docs" "$private_apps"' EXIT
+          docker run --rm \
+            -v "$private_docs:/app/private/seller-documents" \
+            -v "$private_apps:/app/private-data/seller-applications" \
+            -e PRIVATE_SELLER_DOCUMENT_DIR=/app/private/seller-documents \
+            --entrypoint node \
+            o-api:seller-application-ci \
+            -e "const fs=require('node:fs');const path=require('node:path');const roots=['/app/private/seller-documents','/app/private-data/seller-applications'];for(const root of roots){if(!fs.statSync(root).isDirectory())throw new Error('private mount missing: '+root);const file=path.join(root,'.production-volume-probe');fs.writeFileSync(file,'probe',{flag:'wx',mode:0o600});if((fs.statSync(file).mode&0o777)!==0o600)throw new Error('private file permissions are not 0600: '+root);if(fs.existsSync(path.join('/app/public',path.basename(file))))throw new Error('private probe leaked into public assets');fs.unlinkSync(file);}"
+          test -z "$(find "$private_docs" "$private_apps" -mindepth 1 -print -quit)"
+
       - name: Test distributed monitoring lock
         run: pnpm run test:monitoring-lock
 
@@ -87,3 +112,8 @@ jobs:
       - name: Test Seller Application domain, security, OTP and recovery
         if: hashFiles('tests/seller-application-domain.test.mjs') != ''
         run: pnpm run test:seller-application
+
+      - name: Test Seller Application live HTTP E2E and dependency connectivity
+        if: hashFiles('tests/seller-application-e2e.integration.test.mjs') != ''
+        timeout-minutes: 8
+        run: pnpm run test:seller-application-e2e

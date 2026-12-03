@@ -168,11 +168,16 @@ An attempt is never mutated into another attempt. Recovery appends a new attempt
 - **Gate:** old and shared paths must never process the same logical consumer concurrently; duplicate deliveries cannot duplicate local effects; quota rejection must not create receipts or consume persistent quota.
 
 ### Phase 4 — Audit Engine
-- Introduce append-only storage port and durable adapter.
-- Define canonical byte representation before signing.
-- Add HMAC key version, rotation, verification and failure policy.
-- Enforce allowlists, redaction, retention, authorization and export controls.
-- **Gate:** tampering is detected; key rotation preserves historical verification; audit failure policy is explicit for each mutation class.
+- [x] Introduce append-only storage port and durable MongoDB adapter.
+- [x] Define canonical byte representation before signing.
+- [x] Add HMAC key version, key rotation and historical verification.
+- [x] Add transactional hash chaining, stream sequence and tail-truncation detection.
+- [x] Add bounded integrity verification with explicit complete/incomplete result.
+- [x] Add non-destructive collection/index migration.
+- [ ] Add module/action-specific detail allowlists and policy snapshots before production writers are enabled.
+- [ ] Add KMS/secret-manager provider, external immutable stream-head checkpoints and database-role provisioning.
+- [ ] Define and test fail-closed/best-effort policy for every mutation class; add authorized read/export controls.
+- **Gate:** tampering is detected; key rotation preserves historical verification; audit failure policy is explicit for each mutation class; external checkpoint and least-privilege DB boundary are rehearsed.
 
 ### Phase 5 — Seller Application migration
 - Adapt Seller Application to shared envelope, operation, attempt, outbox and audit ports.

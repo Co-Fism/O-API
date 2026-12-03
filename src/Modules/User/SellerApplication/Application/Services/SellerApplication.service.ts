@@ -18,6 +18,7 @@ import { isDeepStrictEqual } from 'node:util';
 import sharp from 'sharp';
 import { JwtService } from '@nestjs/jwt';
 import { Cron } from '@nestjs/schedule';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { UserService } from '../../../Application/Services/User.service.js';
 import { IUserRepository } from '../../../Domain/Repositories/User.repository.interface.js';
 import { UserId } from '../../../Domain/ValueObjects/UserId.vo.js';
@@ -25,7 +26,7 @@ import { UserRole } from '../../../Domain/Enums/Role.enum.js';
 import { AdminLevel } from '../../../Domain/Enums/AdminLevel.enum.js';
 import { UserStatus } from '../../../Domain/Enums/Status.enum.js';
 import { NotificationService } from '../../../../Notification/Application/Services/Notification.service.js';
-import { SellerApplicationSchema, SellerApplicationDocument, SellerApplicationNotificationOutboxItem, SellerApplicationDocumentCleanupItem } from '../../Infrastructure/Schemas/SellerApplication.schema.js';
+import { SellerApplicationSchema, SellerApplicationDocument, SellerApplicationNotificationOutboxItem, SellerApplicationDocumentCleanupItem, SellerApplicationDomainEventOutboxItem } from '../../Infrastructure/Schemas/SellerApplication.schema.js';
 import { SellerApplicationStatus } from '../../Domain/Enums/SellerApplicationStatus.enum.js';
 import { SellerApplication, } from '../../Domain/Entities/SellerApplication.entity.js';
 import { SellerApplicationActorType } from '../../Domain/Enums/SellerApplicationActorType.enum.js';
@@ -43,6 +44,7 @@ import { SellerDocumentAccessAuditSchema, SellerDocumentAccessOperation, SellerD
 import { RedisCapacityLimiter, type RedisCapacityLease } from '../../../../../Shared/Redis/RedisCapacityLimiter.service.js';
 import type { SellerDocumentAccessAuditDocument } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
 import { SellerApplicationLifecycleAuditService } from '../../Infrastructure/Audit/SellerApplicationLifecycleAudit.service.js';
+import { sellerDocumentTitle } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
 
 // Keep libvips from creating a large per-process worker pool under upload load.
 sharp.concurrency(1);
@@ -56,14 +58,14 @@ function sanitizeDecisionReason(value: string): string {
     .slice(0, 1000);
 }
 
-function otpHash(applicationId: string, userId: string, target: string, code: string): string {
+function otpHash(purpose: 'CONTACT_VERIFICATION' | 'SELLER_ACTIVATION', applicationId: string, userId: string, target: string, code: string): string {
   const secret = process.env.OTP_HASH_SECRET ?? process.env.JWT_SECRET;
   if (
     !secret
   ) {
     throw new Error('OTP_HASH_SECRET or JWT_SECRET must be configured.');
   }
-  return createHmac('sha256', secret).update(['seller_activation', applicationId, userId, target, code].join(':')).digest('hex');
+  return createHmac('sha256', secret).update([purpose, applicationId, userId, target, code].join(':')).digest('hex');
 }
 
 @Injectable()
@@ -81,6 +83,7 @@ export class SellerApplicationService {
     private readonly documentStorage: PrivateSellerDocumentStorage,
     @Inject(SELLER_DOCUMENT_MALWARE_SCANNER) private readonly malwareScanner: SellerDocumentMalwareScannerPort,
     private readonly lifecycleAudit: SellerApplicationLifecycleAuditService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   private async getApplicant(userId: string) {
@@ -248,6 +251,8 @@ export class SellerApplicationService {
       });
     }
 
+    if (app.isNew) this.queueDomainEvents(app, SellerApplication.create(app.id, userId));
+
     let businessTypeChange: { from: string; to: string } | undefined;
     if (dto.profile) {
       const incomingProfile = dto.profile as Record<string, unknown>;
@@ -303,10 +308,27 @@ export class SellerApplicationService {
     }
   }
 
+  private createDomainEventOutboxItems(aggregate: SellerApplication): SellerApplicationDomainEventOutboxItem[] {
+    const now = new Date();
+    return aggregate.getDomainEvents().map((event) => {
+      const payload = { ...(event as Record<string, unknown>) };
+      if (typeof payload.reason === 'string') payload.reason = sanitizeDecisionReason(payload.reason);
+      return { eventId: randomUUID(), eventName: event.constructor.name, payload, status: 'PENDING' as const,
+        attempts: 0, nextAttemptAt: now, lockedAt: null, publishedAt: null, lastError: null, createdAt: now };
+    });
+  }
+
+  private queueDomainEvents(app: SellerApplicationDocument, aggregate: SellerApplication): void {
+    const entries = this.createDomainEventOutboxItems(aggregate);
+    if (entries.length) app.domainEventOutbox.push(...entries as any[]);
+    aggregate.clearEvents();
+  }
+
   private publicView(app: SellerApplicationDocument) {
     const value = app.toObject();
     delete (value as any).audit;
     delete (value as any).notificationOutbox;
+    delete (value as any).domainEventOutbox;
     delete (value as any).documentCleanupOutbox;
     delete (value as any).sensitiveAccessAudit;
     if (Array.isArray((value as any).documentRefs)) {
@@ -391,7 +413,7 @@ export class SellerApplicationService {
     }, 120_000, () => image?.destroy());
   }
 
-  async uploadDocument(userId: string, applicationId: string, file: Express.Multer.File, documentKind: SellerDocumentKind) {
+  async uploadDocument(userId: string, applicationId: string, file: Express.Multer.File, documentKind: SellerDocumentKind, documentTitle?: string) {
     // Authorization must precede acquiring the shared application mutation lease.
     await this.getApplicant(userId);
     await this.getOwned(applicationId, userId);
@@ -401,13 +423,13 @@ export class SellerApplicationService {
     }
     try {
       lease.assertActive();
-      return await this.performUploadDocument(userId, applicationId, file, documentKind, lease);
+      return await this.performUploadDocument(userId, applicationId, file, documentKind, documentTitle, lease);
     } finally {
       await lease.release();
     }
   }
 
-  private async performUploadDocument(userId: string, applicationId: string, file: Express.Multer.File, documentKind: SellerDocumentKind, lease: RedisCapacityLease) {
+  private async performUploadDocument(userId: string, applicationId: string, file: Express.Multer.File, documentKind: SellerDocumentKind, documentTitle: string | undefined, lease: RedisCapacityLease) {
     await this.getApplicant(userId);
     const app = await this.getOwned(applicationId, userId);
     if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
@@ -440,6 +462,10 @@ export class SellerApplicationService {
       throw new BadRequestException('Processed document exceeds the 10 MB storage limit.');
     }
     if (!Object.values(SellerDocumentKind).includes(documentKind)) throw new BadRequestException('A valid documentKind is required.');
+    let normalizedDocumentTitle: string | null = null;
+    try {
+      normalizedDocumentTitle = documentKind === SellerDocumentKind.OTHER ? sellerDocumentTitle(documentKind, documentTitle) : (documentTitle === undefined || documentTitle.trim() === '' ? null : (() => { throw new Error('Custom document titles are only allowed for OTHER documents.'); })());
+    } catch (error) { throw new BadRequestException(error instanceof Error ? error.message : 'Invalid document title.'); }
     const businessType = app.profile?.businessType as SellerBusinessType | undefined;
     // The profile is a partial draft until the applicant selects a supported business type.
     // Validate the persisted value before calling policy helpers: those helpers intentionally
@@ -453,10 +479,10 @@ export class SellerApplicationService {
       throw new BadRequestException('documentKind is not applicable to the selected business type.');
     }
     const failedScanForKind = app.documentRefs.find((item: any) =>
-      item.documentKind === documentKind && item.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED,
+      item.documentKind === documentKind && (documentKind !== SellerDocumentKind.OTHER || item.documentTitle === normalizedDocumentTitle) && item.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED,
     );
     const previewDocumentForKind = app.documentRefs.find((item: any) =>
-      item.documentKind === documentKind && item.reviewStatus === SellerDocumentReviewStatus.PREVIEW,
+      item.documentKind === documentKind && (documentKind !== SellerDocumentKind.OTHER || item.documentTitle === normalizedDocumentTitle) && item.reviewStatus === SellerDocumentReviewStatus.PREVIEW,
     );
     const isImageUpload = normalized.mimeType.startsWith('image/');
     const isPdfUpload = normalized.mimeType === 'application/pdf';
@@ -464,7 +490,7 @@ export class SellerApplicationService {
       ? createHash('sha256').update(normalized.buffer).digest('hex')
       : null;
     const duplicateImage = contentHash
-      ? app.documentRefs.find((item: any) => item.contentHash === contentHash && item.documentKind === documentKind)
+      ? app.documentRefs.find((item: any) => item.contentHash === contentHash && item.documentKind === documentKind && (documentKind !== SellerDocumentKind.OTHER || item.documentTitle === normalizedDocumentTitle))
       : undefined;
     const failedScanSameCategory = !!failedScanForKind && (
       (isImageUpload && failedScanForKind.mimeType?.startsWith('image/')) ||
@@ -510,6 +536,7 @@ export class SellerApplicationService {
           size: normalized.buffer.length,
           uploadedAt: new Date(),
           documentKind,
+          documentTitle: normalizedDocumentTitle,
           reviewStatus: SellerDocumentReviewStatus.SCAN_FAILED,
           scanEngine: 'CLAMAV',
           scannedAt: new Date(),
@@ -547,6 +574,8 @@ export class SellerApplicationService {
       uploadedAt: new Date(),
       ...(contentHash ? { contentHash } : {}),
       documentKind,
+      documentTitle: normalizedDocumentTitle,
+      mappedDocumentKind: null,
       reviewStatus: SellerDocumentReviewStatus.PENDING_REVIEW,
       scanEngine: scan.engine,
       scannedAt: new Date(),
@@ -593,6 +622,7 @@ export class SellerApplicationService {
       scanStatus: 'CLEAN',
       reviewStatus: document.reviewStatus,
       documentKind: document.documentKind,
+      documentTitle: normalizedDocumentTitle,
     };
   }
 
@@ -667,6 +697,8 @@ export class SellerApplicationService {
     const documents = (app.documentRefs ?? []).map((doc: any) => ({
       id: doc.id,
       documentKind: doc.documentKind ?? null,
+      documentTitle: doc.documentKind ? sellerDocumentTitle(doc.documentKind, doc.documentTitle) : null,
+      mappedDocumentKind: doc.mappedDocumentKind ?? null,
       reviewStatus: doc.reviewStatus ?? SellerDocumentReviewStatus.PENDING_SCAN,
       scannedAt: doc.scannedAt ?? null,
       reviewReason: doc.reviewReason ?? null,
@@ -684,7 +716,7 @@ export class SellerApplicationService {
     const scanProblemDocumentIds = documents.filter(doc => !doc.scannedAt || doc.reviewStatus === SellerDocumentReviewStatus.PENDING_SCAN || doc.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED).map(doc => doc.id);
     const previewDocumentIds = documents.filter(doc => doc.reviewStatus === SellerDocumentReviewStatus.PREVIEW).map(doc => doc.id);
     const missingApprovedKinds = required.filter(kind => !documents.some(doc =>
-      doc.documentKind === kind && doc.reviewStatus === SellerDocumentReviewStatus.APPROVED,
+      (doc.documentKind === kind || (doc.documentKind === SellerDocumentKind.OTHER && doc.mappedDocumentKind === kind)) && doc.reviewStatus === SellerDocumentReviewStatus.APPROVED,
     ));
     const unapprovedDocumentIds = documents.filter(doc => doc.reviewStatus !== SellerDocumentReviewStatus.APPROVED).map(doc => doc.id);
     return {
@@ -698,13 +730,13 @@ export class SellerApplicationService {
       previewDocumentIds,
       incompatibleDocuments,
       incompatibleDocumentIds,
-      readyForApplicationApproval: profileValid && required.length > 0 && missingApprovedKinds.length === 0 && unapprovedDocumentIds.length === 0 && scanProblemDocumentIds.length === 0,
+      readyForApplicationApproval: profileValid && required.length > 0 && missingApprovedKinds.length === 0 && unapprovedDocumentIds.length === 0 && scanProblemDocumentIds.length === 0 && incompatibleDocumentIds.length === 0,
       unapprovedDocumentIds,
       documents,
     };
   }
 
-  async reviewDocument(actorId: string, applicationId: string, documentId: string, decision: 'APPROVED' | 'REJECTED', reason?: string) {
+  async reviewDocument(actorId: string, applicationId: string, documentId: string, decision: 'APPROVED' | 'REJECTED', reason?: string, acceptedAsKind?: SellerDocumentKind) {
     await this.assertReviewer(actorId);
     return this.withApplicationMutationLease(applicationId, async lease => {
       if (!['APPROVED', 'REJECTED'].includes(decision)) throw new BadRequestException('Invalid document review decision.');
@@ -718,6 +750,16 @@ export class SellerApplicationService {
       if (reason !== undefined && typeof reason !== 'string') throw new BadRequestException('Document review reason must be a string.');
       const safeReason = reason?.trim() ? sanitizeDecisionReason(reason.trim()).slice(0, 1000) : null;
       if (decision === 'REJECTED' && !safeReason) throw new BadRequestException('A rejection reason is required.');
+      if (acceptedAsKind !== undefined) {
+        if (decision !== 'APPROVED' || document.documentKind !== SellerDocumentKind.OTHER) throw new BadRequestException('Only an approved OTHER document can be mapped to a required document kind.');
+        let requiredKinds: SellerDocumentKind[];
+        try { requiredKinds = requiredDocumentKindsForBusinessType(app.profile.businessType as SellerBusinessType); } catch { throw new ConflictException('Application business type is not valid for document mapping.'); }
+        if (!requiredKinds.includes(acceptedAsKind)) throw new BadRequestException('OTHER documents can only be mapped to a required kind for the selected business type.');
+        const alreadySatisfied = app.documentRefs.some((item: any) => item.id !== documentId && item.reviewStatus === SellerDocumentReviewStatus.APPROVED && (item.documentKind === acceptedAsKind || (item.documentKind === SellerDocumentKind.OTHER && item.mappedDocumentKind === acceptedAsKind)));
+        if (alreadySatisfied) throw new ConflictException('Another approved document already satisfies this required document kind.');
+      } else if (document.documentKind === SellerDocumentKind.OTHER && decision === 'APPROVED') { document.mappedDocumentKind = null; }
+      if (document.documentKind !== SellerDocumentKind.OTHER && acceptedAsKind !== undefined) throw new BadRequestException('Only OTHER documents may be mapped to a required document kind.');
+      document.mappedDocumentKind = acceptedAsKind ?? (decision === 'REJECTED' ? null : document.mappedDocumentKind ?? null);
       document.reviewStatus = decision === 'APPROVED' ? SellerDocumentReviewStatus.APPROVED : SellerDocumentReviewStatus.REJECTED;
       document.reviewReason = safeReason;
       document.reviewedBy = actorId;
@@ -725,7 +767,7 @@ export class SellerApplicationService {
       await this.audit(app, 'DOCUMENT_REVIEWED', actorId, { documentId, decision, reason: safeReason });
       lease.assertActive();
       await app.save();
-      return { documentId, reviewStatus: document.reviewStatus };
+      return { documentId, reviewStatus: document.reviewStatus, documentKind: document.documentKind, documentTitle: document.documentKind ? sellerDocumentTitle(document.documentKind, document.documentTitle) : null, mappedDocumentKind: document.mappedDocumentKind ?? null };
     });
   }
 
@@ -1990,7 +2032,7 @@ export class SellerApplicationService {
       let requiredKinds: SellerDocumentKind[];
       try { requiredKinds = requiredSellerDocuments(app.profile); }
       catch { throw new ConflictException('Application profile is no longer valid for approval.'); }
-      const notApproved = requiredKinds.filter(kind => !app.documentRefs.some((doc: any) => doc.documentKind === kind && doc.reviewStatus === SellerDocumentReviewStatus.APPROVED));
+      const notApproved = requiredKinds.filter(kind => !app.documentRefs.some((doc: any) => (doc.documentKind === kind || (doc.documentKind === SellerDocumentKind.OTHER && doc.mappedDocumentKind === kind)) && doc.reviewStatus === SellerDocumentReviewStatus.APPROVED));
       const unapprovedDocumentIds = app.documentRefs.filter((doc: any) => doc.reviewStatus !== SellerDocumentReviewStatus.APPROVED).map((doc: any) => doc.id);
       if (notApproved.length || unapprovedDocumentIds.length) throw new ConflictException({ message: 'Every required document must be present and every uploaded document must be approved before application approval.', missingRequiredKinds: notApproved, unapprovedDocumentIds });
       const aggregate = this.toDomain(app);

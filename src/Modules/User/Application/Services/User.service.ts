@@ -511,12 +511,13 @@ class UserService {
             targetUser.changeAdminLevel(dto.adminLevel, admin);
         }
 
-        await this.userRepository.save(targetUser);
-        this.publishEvents(targetUser);
-        // Admin-level claims are embedded in access tokens; revoke stale tokens immediately after a level change.
+        // Admin-level claims are embedded in access tokens. Revoke first so a Redis
+        // outage cannot persist a privilege reduction while leaving old elevated tokens valid.
         if (dto.adminLevel !== undefined) {
             await this.tokenRevocation.revokeAllUserTokens(targetUserId);
         }
+        await this.userRepository.save(targetUser);
+        this.publishEvents(targetUser);
 
         return UserResponseMapper.toResponse(targetUser);
     }

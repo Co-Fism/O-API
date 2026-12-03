@@ -9,7 +9,13 @@ function safeGroups(value: unknown): unknown[] {
         const group = item as Record<string, unknown>;
         const rawKey = typeof group.key === 'string' ? group.key : 'unclassified';
         // Never export free-form messages or identifiers as group labels.
-        const safeKey = /^[a-zA-Z0-9_.:/-]{1,100}$/.test(rawKey) ? rawKey.split('?')[0] : 'redacted';
+        const normalizedKey = rawKey.split(/[?#]/, 1)[0]
+            .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/gi, ':id')
+            .replace(/\\b[0-9a-f]{24}\\b/gi, ':id')
+            .replace(/\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b/g, ':ip')
+            .replace(/\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b/gi, ':email')
+            .replace(/\\/(?:\\d{2,}|[A-Za-z0-9_-]{32,})(?=\\/|$)/g, '/:id');
+        const safeKey = /^[a-zA-Z0-9_.:/-]{1,100}$/.test(normalizedKey) ? normalizedKey : 'redacted';
         return {
             key: safeKey,
             count: typeof group.count === 'number' ? group.count : 0,

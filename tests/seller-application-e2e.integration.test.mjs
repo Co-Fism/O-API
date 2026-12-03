@@ -1827,6 +1827,12 @@ test('E2E durable consumer inbox deduplicates eventId atomically with MongoDB si
     assert.equal(duplicate, 'DUPLICATE');
     assert.equal(applied, 1, 'a redelivered event must not re-run the consumer callback');
     assert.equal(await effects.countDocuments({ _id: effectId }), 1);
+    await assert.rejects(() => inbox.consume(consumerName + ':unrelated-duplicate', event, async session => {
+      // This duplicate belongs to the consumer's business collection, not the
+      // inbox unique key; it must remain a visible handler failure.
+      await effects.insertOne({ _id: effectId, eventId: event.eventId }, { session });
+    }), error => error?.code === 11000,
+    'an unrelated business unique-key violation must not be mistaken for an inbox duplicate');
 
     // A failure after a local write must roll back both the write and inbox
     // receipt, allowing a later delivery to apply the effect exactly once.

@@ -69,7 +69,7 @@ export class SellerApplicationService {
   }
 
   async getPublic(sellerIdOrSlug: string) {
-    const seller = /^[a-f\\d]{24}$/i.test(sellerIdOrSlug)
+    const seller = /^[a-f\d]{24}$/i.test(sellerIdOrSlug)
       ? await this.sellerRepository.findPublicById(sellerIdOrSlug)
       : await this.sellerRepository.findPublicBySlug(sellerIdOrSlug);
     if (!seller) throw new NotFoundException('Seller not found');

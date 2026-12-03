@@ -87,14 +87,14 @@ export class MonitoringAIService {
                     },
                 },
                 errors: {
-                    count: errors.count,
-                    byEvent: safeGroups(errors.byEvent),
-                    byCategory: safeGroups(errors.byCategory),
+                    count: local.errors.count,
+                    byEvent: safeGroups(local.errors.byEvent),
+                    byCategory: safeGroups(local.errors.byCategory),
                 },
                 slowOperations: {
-                    count: slowOperations.count,
-                    latency: slowOperations.latency,
-                    groups: safeGroups(slowOperations.groups),
+                    count: local.slowOperations.count,
+                    latency: local.slowOperations.latency,
+                    groups: safeGroups(local.slowOperations.groups),
                 },
             });
             return { ...local, mode: 'hybrid', externalAI: { attempted: true, available: true, status: 'success' }, aiAnalysis };

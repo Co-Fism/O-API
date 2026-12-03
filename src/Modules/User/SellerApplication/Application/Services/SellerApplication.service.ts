@@ -26,7 +26,7 @@ import { UserRole } from '../../../Domain/Enums/Role.enum.js';
 import { AdminLevel } from '../../../Domain/Enums/AdminLevel.enum.js';
 import { UserStatus } from '../../../Domain/Enums/Status.enum.js';
 import { NotificationService } from '../../../../Notification/Application/Services/Notification.service.js';
-import { SellerApplicationSchema, SellerApplicationDocument, SellerApplicationNotificationOutboxItem, SellerApplicationDocumentCleanupItem, SellerApplicationDomainEventOutboxItem } from '../../Infrastructure/Schemas/SellerApplication.schema.js';
+import { SellerApplicationSchema, SellerApplicationDocument, SellerApplicationNotificationOutboxItem, SellerApplicationDocumentCleanupItem, SellerApplicationDomainEventOutboxItem, SellerApplicationDomainEventAttempt } from '../../Infrastructure/Schemas/SellerApplication.schema.js';
 import { SellerApplicationStatus } from '../../Domain/Enums/SellerApplicationStatus.enum.js';
 import { SellerApplication, } from '../../Domain/Entities/SellerApplication.entity.js';
 import { SellerApplicationActorType } from '../../Domain/Enums/SellerApplicationActorType.enum.js';
@@ -3203,6 +3203,91 @@ export class SellerApplicationService {
         // remain because the idempotent delete above already ran.
         continue;
       }
+    }
+  }
+
+  /**
+   * A controlled, one-shot replay of a terminal event. MongoDB owns the claim;
+   * the FAILED -> PROCESSING compare-and-set prevents concurrent operators or
+   * automatic workers from replaying the same event at the same time.
+   */
+  async replayDomainEvent(actorId: string, applicationId: string, eventId: string) {
+    await this.assertReviewer(actorId);
+    if (!isValidObjectId(applicationId) || typeof eventId !== 'string' || eventId.length < 8 || eventId.length > 128) {
+      throw new BadRequestException('Invalid application or event identifier.');
+    }
+    const lockToken = randomUUID();
+    const now = new Date();
+    const claimed = await this.model.findOneAndUpdate(
+      { _id: applicationId, domainEventOutbox: { $elemMatch: { eventId, status: 'FAILED' } } },
+      { $set: {
+        'domainEventOutbox.$.status': 'PROCESSING',
+        'domainEventOutbox.$.lockedAt': now,
+        'domainEventOutbox.$.lockToken': lockToken,
+        'domainEventOutbox.$.lastReplayAt': now,
+        'domainEventOutbox.$.lastReplayBy': actorId,
+      }, $inc: {
+        'domainEventOutbox.$.attempts': 1,
+        'domainEventOutbox.$.replayCount': 1,
+        __v: 1,
+      } },
+      { new: true },
+    );
+    if (!claimed) throw new ConflictException('Domain event is not FAILED or another replay is already in progress.');
+    const event = (claimed.domainEventOutbox ?? []).find((item: any) => item.eventId === eventId) as SellerApplicationDomainEventOutboxItem | undefined;
+    if (!event) throw new ConflictException('Domain event changed before replay could start.');
+    const attempt = Number(event.attempts) || 1;
+    const historyBase = { attempt, kind: 'MANUAL_REPLAY' as const, at: now };
+    try {
+      const allowedEventNames = new Set([
+        'SellerApplicationCreatedEvent', 'SellerApplicationSubmittedEvent',
+        'SellerApplicationDecisionRecordedEvent', 'SellerApplicationActivationEvent',
+        'SellerApplicationLifecycleEvent',
+      ]);
+      if (!allowedEventNames.has(event.eventName)) throw new Error('UNSUPPORTED_DOMAIN_EVENT');
+      const schemaVersion = event.schemaVersion ?? 1;
+      if (schemaVersion !== 1) throw new Error('UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION');
+      const payload = allowlistedDomainEventPayload(event.eventName, event.payload);
+      await this.eventEmitter.emitAsync(event.eventName, {
+        ...payload, eventId: event.eventId, eventName: event.eventName,
+        schemaVersion, correlationId: event.correlationId ?? null,
+      });
+      const history: SellerApplicationDomainEventAttempt = { ...historyBase, outcome: 'PUBLISHED' };
+      const acknowledged = await this.model.updateOne(
+        { _id: claimed._id, domainEventOutbox: { $elemMatch: { eventId, status: 'PROCESSING', lockToken } } },
+        {
+          $set: {
+            'domainEventOutbox.$.status': 'PUBLISHED',
+            'domainEventOutbox.$.publishedAt': new Date(),
+            'domainEventOutbox.$.lockedAt': null,
+            'domainEventOutbox.$.lockToken': null,
+            'domainEventOutbox.$.lastError': null,
+          },
+          $push: { 'domainEventOutbox.$.attemptHistory': { $each: [history], $slice: -50 } },
+          $inc: { __v: 1 },
+        },
+      );
+      if (!acknowledged.matchedCount) throw new ServiceUnavailableException('Replay was emitted but its acknowledgement could not be committed; lease recovery will reconcile it.');
+      return { applicationId, eventId, status: 'PUBLISHED', replayCount: event.replayCount ?? 1, attempt };
+    } catch (error) {
+      const errorCode = error instanceof Error && ['UNSUPPORTED_DOMAIN_EVENT', 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION'].includes(error.message)
+        ? error.message : 'PUBLISH_FAILED';
+      const history: SellerApplicationDomainEventAttempt = { ...historyBase, outcome: 'FAILED', errorCode };
+      const recorded = await this.model.updateOne(
+        { _id: claimed._id, domainEventOutbox: { $elemMatch: { eventId, status: 'PROCESSING', lockToken } } },
+        {
+          $set: {
+            'domainEventOutbox.$.status': 'FAILED',
+            'domainEventOutbox.$.lockedAt': null,
+            'domainEventOutbox.$.lockToken': null,
+            'domainEventOutbox.$.lastError': errorCode,
+          },
+          $push: { 'domainEventOutbox.$.attemptHistory': { $each: [history], $slice: -50 } },
+          $inc: { __v: 1 },
+        },
+      );
+      if (!recorded.matchedCount) throw new ServiceUnavailableException('Replay failure could not be durably recorded; the processing lease will be recovered.');
+      throw new ServiceUnavailableException('Domain event replay failed and was recorded for operational review.');
     }
   }
 

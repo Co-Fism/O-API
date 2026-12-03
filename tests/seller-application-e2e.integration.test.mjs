@@ -1200,6 +1200,17 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   assert.equal(deletedSubmittedBody.deleted, true);
   assert.equal(deletedSubmittedBody.applicationStatus, 'CHANGES_REQUESTED');
 
+  clamavMode = 'infected';
+  const infectedPreviewReplacement = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT', 'infected-preview-replacement.pdf');
+  assert.equal(infectedPreviewReplacement.status, 400, 'malware-positive replacement must be rejected');
+  clamavMode = 'clean';
+  const afterInfectedReplacement = await applicationModel.findById(applicationId).lean();
+  const preservedPreview = afterInfectedReplacement.documentRefs.find(document => document.id === identityFrontId);
+  assert.equal(preservedPreview.reviewStatus, 'PREVIEW', 'a failed replacement must preserve the previously clean preview');
+  assert.equal(typeof preservedPreview.storageKey, 'string', 'the previous encrypted preview blob must remain referenced');
+  assert.ok(afterInfectedReplacement.documentRefs.some(document => document.reviewStatus === 'SCAN_FAILED'),
+    'the rejected replacement attempt must remain represented as scan-failure metadata');
+
   const resubmissionOtp = await request('/users/me/seller-applications/' + applicationId + '/contact-otp', {
     method: 'POST',
     token: applicantToken,

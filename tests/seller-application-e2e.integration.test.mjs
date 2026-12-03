@@ -1174,16 +1174,12 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   });
   assert.equal(forbiddenTypeSwitch.status, 409, 'business type must be immutable after submission');
 
-  // Applicants may remove a submitted document, or return one to PREVIEW.
-  // Both operations reopen the application for changes and release its reviewer assignment.
-  const deleteSubmitted = await request('/users/me/seller-applications/' + applicationId + '/documents/' + identityBackId, {
-    method: 'DELETE',
-    token: applicantToken,
+  // Assign the first submission, then prove applicant re-editing revokes the active reviewer assignment.
+  const initialAssign = await request('/users/admin/seller-applications/' + applicationId + '/review', {
+    method: 'POST',
+    token: adminToken,
   });
-  await expectStatus(deleteSubmitted, 200);
-  const deletedSubmittedBody = await deleteSubmitted.json();
-  assert.equal(deletedSubmittedBody.deleted, true);
-  assert.equal((await applicationModel.findById(applicationId).lean()).status, 'CHANGES_REQUESTED');
+  await expectStatus(initialAssign, 201);
 
   const returnToPreview = await request('/users/me/seller-applications/' + applicationId + '/documents/' + identityFrontId + '/preview', {
     method: 'PATCH',
@@ -1193,6 +1189,16 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   const previewBody = await returnToPreview.json();
   assert.equal(previewBody.documentStatus, 'PREVIEW');
   assert.equal(previewBody.applicationStatus, 'CHANGES_REQUESTED');
+  assert.equal(previewBody.reviewerAssignmentCleared, true, 'returning a document while IN_REVIEW must release the reviewer');
+
+  const deleteSubmitted = await request('/users/me/seller-applications/' + applicationId + '/documents/' + identityBackId, {
+    method: 'DELETE',
+    token: applicantToken,
+  });
+  await expectStatus(deleteSubmitted, 200);
+  const deletedSubmittedBody = await deleteSubmitted.json();
+  assert.equal(deletedSubmittedBody.deleted, true);
+  assert.equal(deletedSubmittedBody.applicationStatus, 'CHANGES_REQUESTED');
 
   const resubmissionOtp = await request('/users/me/seller-applications/' + applicationId + '/contact-otp', {
     method: 'POST',

@@ -1047,8 +1047,11 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
 
   const storedFiles = await readdir(privateRoot);
   assert.ok(storedFiles.some(name => name.endsWith('.enc')), 'document must be stored encrypted outside public assets');
-  const encryptedFile = storedFiles.find(name => name.endsWith('.enc'));
-  assert.ok(encryptedFile);
+  const storedApplication = await applicationModel.findById(applicationId).lean();
+  const storedDocumentRef = storedApplication.documentRefs.find(document => document.id === identityFrontId);
+  assert.ok(storedDocumentRef?.storageKey, 'the uploaded document must have a private storage reference');
+  const encryptedFile = storedDocumentRef.storageKey + '.enc';
+  assert.ok(storedFiles.includes(encryptedFile), 'the encrypted blob selected for tampering must belong to the uploaded document');
   const [privateRootStat, encryptedFileStat] = await Promise.all([
     stat(privateRoot),
     stat(path.join(privateRoot, encryptedFile)),

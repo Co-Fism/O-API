@@ -1936,6 +1936,7 @@ export class SellerApplicationService {
     }
     const now = Date.now();
     const staleJobLockBefore = new Date(now - 2 * 60 * 1000);
+    const staleManualReplayLockBefore = new Date(now - 10 * 60 * 1000);
     const query = {
       $or: [
         { status: SellerApplicationStatus.PENDING_REVIEW, lastActivityAt: { $lte: new Date(now - pendingHours * 3600000) } },
@@ -1956,8 +1957,8 @@ export class SellerApplicationService {
       this.model.aggregate([{ $match: { notificationOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', lockedAt: { $lte: staleJobLockBefore } }] } } } }, { $unwind: '$notificationOutbox' }, { $match: { $or: [{ 'notificationOutbox.status': 'FAILED' }, { 'notificationOutbox.status': 'PROCESSING', 'notificationOutbox.lockedAt': { $lte: staleJobLockBefore } }] } }, { $count: 'count' }]),
       this.model.find({ documentCleanupOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', lockedAt: { $lte: staleJobLockBefore } }] } } }).select({ documentCleanupOutbox: 1 }).limit(50).lean(),
       this.model.aggregate([{ $match: { documentCleanupOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', lockedAt: { $lte: staleJobLockBefore } }] } } } }, { $unwind: '$documentCleanupOutbox' }, { $match: { $or: [{ 'documentCleanupOutbox.status': 'FAILED' }, { 'documentCleanupOutbox.status': 'PROCESSING', 'documentCleanupOutbox.lockedAt': { $lte: staleJobLockBefore } }] } }, { $count: 'count' }]),
-      this.model.find({ domainEventOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', lockedAt: { $lte: staleJobLockBefore } }] } } }).select({ domainEventOutbox: 1 }).limit(50).lean(),
-      this.model.aggregate([{ $match: { domainEventOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', lockedAt: { $lte: staleJobLockBefore } }] } } } }, { $unwind: '$domainEventOutbox' }, { $match: { $or: [{ 'domainEventOutbox.status': 'FAILED' }, { 'domainEventOutbox.status': 'PROCESSING', 'domainEventOutbox.lockedAt': { $lte: staleJobLockBefore } }] } }, { $count: 'count' }]),
+      this.model.find({ domainEventOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', claimKind: { $ne: 'MANUAL_REPLAY' }, lockedAt: { $lte: staleJobLockBefore } }, { status: 'PROCESSING', claimKind: 'MANUAL_REPLAY', lockedAt: { $lte: staleManualReplayLockBefore } }, { status: 'PROCESSING', lockedAt: null }, { status: 'PROCESSING', lockedAt: { $exists: false } }] } } }).select({ domainEventOutbox: 1 }).limit(50).lean(),
+      this.model.aggregate([{ $match: { domainEventOutbox: { $elemMatch: { $or: [{ status: 'FAILED' }, { status: 'PROCESSING', claimKind: { $ne: 'MANUAL_REPLAY' }, lockedAt: { $lte: staleJobLockBefore } }, { status: 'PROCESSING', claimKind: 'MANUAL_REPLAY', lockedAt: { $lte: staleManualReplayLockBefore } }, { status: 'PROCESSING', lockedAt: null }, { status: 'PROCESSING', lockedAt: { $exists: false } }] } } } }, { $unwind: '$domainEventOutbox' }, { $match: { $or: [{ 'domainEventOutbox.status': 'FAILED' }, { 'domainEventOutbox.status': 'PROCESSING', 'domainEventOutbox.claimKind': { $ne: 'MANUAL_REPLAY' }, 'domainEventOutbox.lockedAt': { $lte: staleJobLockBefore } }, { 'domainEventOutbox.status': 'PROCESSING', 'domainEventOutbox.claimKind': 'MANUAL_REPLAY', 'domainEventOutbox.lockedAt': { $lte: staleManualReplayLockBefore } }, { 'domainEventOutbox.status': 'PROCESSING', 'domainEventOutbox.lockedAt': null }, { 'domainEventOutbox.status': 'PROCESSING', 'domainEventOutbox.lockedAt': { $exists: false } }] } }, { $count: 'count' }]),
     ]);
     if (apps.length) {
       await this.accessAuditModel.insertMany(apps.map((app: any) => ({
@@ -1979,7 +1980,7 @@ export class SellerApplicationService {
         jobId: job.cleanupId, attempts: job.attempts, nextAttemptAt: job.nextAttemptAt, lockedAt: job.lockedAt ?? null,
         lastError: job.lastError ? sanitizeDecisionReason(String(job.lastError)).slice(0, 500) : null,
       }))),
-      ...failedDomainEventApps.flatMap((app: any) => (app.domainEventOutbox ?? []).filter((job: any) => job.status === 'FAILED' || (job.status === 'PROCESSING' && job.lockedAt && job.lockedAt <= staleJobLockBefore)).map((job: any) => ({
+      ...failedDomainEventApps.flatMap((app: any) => (app.domainEventOutbox ?? []).filter((job: any) => job.status === 'FAILED' || (job.status === 'PROCESSING' && (!job.lockedAt || (job.claimKind === 'MANUAL_REPLAY' ? job.lockedAt <= staleManualReplayLockBefore : job.lockedAt <= staleJobLockBefore)))).map((job: any) => ({
         applicationId: String(app._id), jobType: 'DOMAIN_EVENT', eventType: job.eventName, status: job.status,
         jobId: job.eventId, attempts: job.attempts, nextAttemptAt: job.nextAttemptAt, lockedAt: job.lockedAt ?? null,
         replayCount: job.replayCount ?? 0, lastReplayAt: job.lastReplayAt ?? null, lastReplayBy: job.lastReplayBy ?? null,
@@ -1987,7 +1988,7 @@ export class SellerApplicationService {
           ? job.lastError : (job.lastError ? 'PUBLISH_FAILED' : null),
         attemptHistory: (job.attemptHistory ?? []).slice(-20).map((entry: any) => ({
           attempt: entry.attempt, kind: entry.kind, actorId: entry.actorId ?? null, outcome: entry.outcome,
-          errorCode: ['PUBLISH_FAILED', 'UNSUPPORTED_DOMAIN_EVENT', 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION'].includes(String(entry.errorCode)) ? entry.errorCode : (entry.errorCode ? 'PUBLISH_FAILED' : null), at: entry.at,
+          errorCode: ['PUBLISH_FAILED', 'UNSUPPORTED_DOMAIN_EVENT', 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION', 'LEASE_EXPIRED_RECOVERED', 'MANUAL_REPLAY_LEASE_EXPIRED'].includes(String(entry.errorCode)) ? entry.errorCode : (entry.errorCode ? 'PUBLISH_FAILED' : null), at: entry.at,
         })),
       }))),
     ];

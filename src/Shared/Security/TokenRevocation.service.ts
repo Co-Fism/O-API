@@ -30,8 +30,8 @@ export class TokenRevocationService {
 
     async isRevoked(payload: RevocableJwtPayload & { ver?: number }): Promise<boolean> {
         if (!payload.sub || !payload.jti || typeof payload.ver !== 'number') return true;
-        let tokenRevoked: string | null;
-        let currentVersion: string | null;
+        let tokenRevoked: string | null | undefined;
+        let currentVersion: string | null | undefined;
         try {
             [tokenRevoked, currentVersion] = await this.redis.mget(
                 `auth:revoked:jti:${payload.jti}`,

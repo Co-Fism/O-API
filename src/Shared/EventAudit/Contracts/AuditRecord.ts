@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { deepFreezeJson, JsonValueSchema } from './JsonValue.js';
+
+const sensitiveKey = /password|secret|token|otp|storage.?key|content.?hash|file.?name|original.?name|national.?id|phone|email|address/i;
 
 export const AuditRecordSchema = z.object({
   auditId: z.string().uuid(),
@@ -13,11 +16,35 @@ export const AuditRecordSchema = z.object({
   evidenceType: z.enum(['PRE_COMMIT_INTENT', 'COMMITTED', 'HTTP_OUTCOME', 'DELIVERY_ATTEMPT']),
   outcome: z.enum(['ATTEMPTED', 'SUCCEEDED', 'REJECTED', 'FAILED']),
   actorId: z.string().trim().min(1).max(128).optional(),
-  occurredAt: z.string().datetime({ offset: true }),
+  occurredAt: z.string().min(20).max(40).refine(
+    value => Number.isFinite(Date.parse(value)) &&
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value),
+    'A valid timezone-aware ISO-8601 timestamp is required.',
+  ),
   durationMs: z.number().int().nonnegative().max(86_400_000).optional(),
   errorCode: z.string().trim().min(1).max(100).regex(/^[A-Z0-9_.-]+$/).optional(),
-  details: z.record(z.string(), z.unknown()).default({}),
-}).strict();
+  details: z.record(z.string().max(128), JsonValueSchema).default({}),
+}).strict().superRefine((record, context) => {
+  const inspect = (value: unknown, path: (string | number)[] = [], depth = 0): void => {
+    if (depth > 8) {
+      context.addIssue({ code: 'custom', path, message: 'Audit details exceed maximum nesting depth.' });
+      return;
+    }
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => inspect(item, [...path, index], depth + 1));
+      return;
+    }
+    if (!value || typeof value !== 'object') return;
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      const childPath = [...path, key];
+      if (sensitiveKey.test(key)) {
+        context.addIssue({ code: 'custom', path: childPath, message: 'Sensitive audit detail keys are not permitted.' });
+      }
+      inspect(child, childPath, depth + 1);
+    }
+  };
+  inspect(record.details, ['details']);
+});
 
 export type AuditRecord = Readonly<z.infer<typeof AuditRecordSchema>>;
 
@@ -29,16 +56,19 @@ export type CreateAuditRecordInput = Omit<z.input<typeof AuditRecordSchema>, 'au
 /**
  * Creates a validated audit fact. This is a contract/factory only; durable
  * append-only storage, canonical signing and access policy are implemented
- * by the Audit Engine in a later phase.
+ * by the Audit Engine in a later phase. Module-specific allowlists are still
+ * required: a generic audit contract cannot infer the meaning of arbitrary text.
  */
 export function createAuditRecord(input: CreateAuditRecordInput): AuditRecord {
   const occurredAt = input.occurredAt instanceof Date
     ? input.occurredAt.toISOString()
     : input.occurredAt ?? new Date().toISOString();
 
-  return Object.freeze(AuditRecordSchema.parse({
+  const parsed = AuditRecordSchema.parse({
     ...input,
     auditId: input.auditId ?? randomUUID(),
     occurredAt,
-  }));
+  });
+  deepFreezeJson(parsed.details);
+  return Object.freeze(parsed);
 }

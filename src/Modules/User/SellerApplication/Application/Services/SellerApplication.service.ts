@@ -920,30 +920,13 @@ export class SellerApplicationService {
   }
 
   async submit(userId: string, applicationId: string, requestId: string, code: string) {
-    const lockKey = 'seller-application:mutation:' + applicationId;
-    const lockToken = randomUUID();
-    let acquired: string | null;
-    try {
-      acquired = await this.redis.set(lockKey, lockToken, 'EX', 120, 'NX');
-    } catch {
-      throw new ServiceUnavailableException('Application mutation service is temporarily unavailable.');
-    }
-    if (acquired !== 'OK') {
-      throw new ConflictException('Another application operation is in progress. Please retry shortly.');
-    }
-    try {
-      return await this.performSubmit(userId, applicationId, requestId, code);
-    } finally {
-      await this.redis.eval(
-        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
-        1,
-        lockKey,
-        lockToken,
-      ).catch(() => undefined);
-    }
+    return this.withApplicationMutationLease(applicationId, async lease => {
+      lease.assertActive();
+      return this.performSubmit(userId, applicationId, requestId, code, lease);
+    });
   }
 
-  private async performSubmit(userId: string, applicationId: string, requestId: string, code: string) {
+  private async performSubmit(userId: string, applicationId: string, requestId: string, code: string, lease: RedisCapacityLease) {
     const app = await this.getOwned(applicationId, userId);
     if (app.retentionCleanupQueued) throw new ConflictException('Application retention expiry is already in progress.');
     if (
@@ -973,6 +956,10 @@ export class SellerApplicationService {
     if (scanProblemDocuments.length) {
       throw new BadRequestException({ message: 'Every uploaded document must complete a clean malware scan before submission. Remove or replace quarantined documents.', documentIds: scanProblemDocuments.map((doc: any) => doc.id) });
     }
+    const previewDocuments = (app.documentRefs ?? []).filter((doc: any) => doc.reviewStatus === SellerDocumentReviewStatus.PREVIEW);
+    if (previewDocuments.length) {
+      throw new BadRequestException({ message: 'Preview documents must be replaced or removed before submission.', documentIds: previewDocuments.map((doc: any) => doc.id) });
+    }
     const cleanDocuments = (app.documentRefs ?? []).filter((doc: any) =>
       doc.scannedAt && [SellerDocumentReviewStatus.PENDING_REVIEW, SellerDocumentReviewStatus.APPROVED].includes(doc.reviewStatus),
     );
@@ -983,7 +970,9 @@ export class SellerApplicationService {
       throw new BadRequestException({ message: 'Required documents are missing or have not passed malware scanning.', missingDocuments });
     }
     // Profile and required documents are validated before the one-time OTP is consumed.
+    lease.assertActive();
     const proof = await this.consumeOtp(userId, applicationId, requestId, code);
+    lease.assertActive();
     const aggregate = this.toDomain(app);
     aggregate.verifyContact(proof.channel, proof.target);
     aggregate.submitForReview();
@@ -1001,6 +990,7 @@ export class SellerApplicationService {
     app.submittedAt = aggregate.toPrimitives().submittedAt;
     app.revision = aggregate.toPrimitives().revision;
     await this.audit(app, 'SUBMITTED', userId, { revision: app.revision, channel: proof.channel });
+    lease.assertActive();
     await app.save();
     return this.publicView(app);
   }

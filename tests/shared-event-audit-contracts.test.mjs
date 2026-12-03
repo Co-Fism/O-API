@@ -60,7 +60,7 @@ test('domain event factory rejects malformed identity, versions and payload shap
 
 test('registry validates payloads and rejects unsupported event versions', () => {
   const registry = new DomainEventSchemaRegistry();
-  registry.register('SellerApplication.Submitted', 1, eventPayloadSchema);
+  registry.register('SellerApplication.Submitted', 1, eventPayloadSchema, { retentionPolicy: { policyId: 'seller-application-record', policyVersion: 1, mode: 'PERMANENT', retentionScore: '100' } });
 
   const envelope = createDomainEventEnvelope({
     module: 'SellerApplication',

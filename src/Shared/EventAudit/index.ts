@@ -31,3 +31,21 @@ export {
   DomainEventSchemaRegistry,
   UnsupportedDomainEventVersionError,
 } from './Registry/DomainEventSchemaRegistry.js';
+
+export {
+  EventRetentionPolicySchema,
+  snapshotEventRetentionPolicy,
+  type EventRetentionPolicy,
+  type EventRetentionSnapshot,
+} from './Contracts/EventRetentionPolicy.js';
+
+export {
+  MongoDomainEventOutboxStore,
+} from './Persistence/MongoDomainEventOutboxStore.js';
+
+export type {
+  OutboxPersistencePort,
+  OutboxClaim,
+  OutboxEventStatus,
+  StoredOutboxEvent,
+} from './Persistence/OutboxPersistencePort.js';

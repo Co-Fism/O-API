@@ -120,16 +120,19 @@ An attempt is never mutated into another attempt. Recovery appends a new attempt
 - [x] Add runtime payload schema registry.
 - [x] Add typed audit evidence contract.
 - [x] Restrict event and audit payload values to bounded JSON data; reject sensitive audit detail keys and deeply freeze parsed payloads.
-- [ ] Add ADRs for transaction boundary, storage port and key management.
+- [x] Add ADR for transaction boundary, storage port and event retention policy.
+- [x] Add MongoDB transactional outbox persistence port and adapter with atomic claims, lease fencing, retry/failure transitions and guarded retention purge.
+- [x] Bind a versioned retention policy to each event schema registration; snapshot the resolved policy at append time.
 - **Gate:** contract tests and TypeScript build pass; no existing consumer behavior changes.
 
 ### Phase 1 — Persistence ports and MongoDB outbox
-- Define storage interfaces independently of Mongoose models.
-- Implement transactional append and aggregate-document CAS adapter.
-- Add indexes with explicit migration/rollout procedure.
-- Implement claim/ack/retry with fencing tokens and lease expiry.
-- Add crash-after-publish-before-ack tests and competing-worker tests against real MongoDB.
-- **Gate:** no lost event under tested crash windows; stale workers cannot acknowledge; duplicate publication retains eventId.
+- [x] Define a persistence port independently of business aggregates.
+- [x] Implement MongoDB durable append requiring the caller's active transaction/session.
+- [x] Add unique event identity, due-claim, tenant lookup and guarded retention indexes.
+- [x] Implement atomic claim, monotonically increasing lease generation, unguessable lease token, ack, retry and terminal failure transitions.
+- [x] Add explicit retention policy registration, immutable policy snapshots and guarded purge; no TTL index is used.
+- [ ] Add production migration/rollout command and crash-after-publish-before-ack dispatcher tests in Phase 2.
+- **Gate:** transaction rollback removes both business mutation and outbox row; competing workers cannot claim the same live lease; stale workers cannot acknowledge; permanent/held/undelivered records cannot be purged.
 
 ### Phase 2 — Dispatcher and retry engine
 - Implement bounded polling, concurrency limits, backoff+jitter and graceful shutdown.
@@ -201,6 +204,19 @@ An attempt is never mutated into another attempt. Recovery appends a new attempt
 - No shared abstraction that leaks Seller Application terminology into the kernel.
 - No production-ready claim until all phase gates and operational readiness checks pass.
 
-## 9. Current implementation boundary
+## 9. Event retention policy
 
-This commit establishes only the initial contract layer and its focused tests. It does not yet provide durable shared outbox storage, a dispatcher, a generalized inbox adapter, a complete Audit Engine, operational endpoints or production readiness. Those are explicit roadmap deliverables, not implied capabilities.
+Every event schema registration must provide an explicit, versioned retention policy. The registry supports `TTL` and `PERMANENT` modes and an arbitrary-precision decimal `retentionScore` stored as a string (up to 128 digits to avoid numeric precision loss and unbounded-input abuse). The score is metadata for future storage-tiering/retention prioritization; it never overrides the mode, expiry, legal hold or delivery-safety guards.
+
+- `User.LoginRecorded`: a short TTL policy (for example, 30 days) is appropriate after the security/operational purpose and applicable legal requirements are assessed.
+- `Order.Created` and legally required order lifecycle evidence: `PERMANENT`, with no expiry timestamp. This is a conservative technical default, not a claim that every jurisdiction requires infinite retention; legal retention, privacy erasure and accounting obligations must be reconciled before production use.
+- `TTL` is calculated from the event's `occurredAt` and snapshotted into the outbox row at append time. Changing a registry policy does not retroactively shorten existing records.
+- A legal hold blocks deletion. `PERMANENT` blocks deletion. `PENDING`, `PROCESSING` and `FAILED` block deletion. Only `PUBLISHED` + expired `TTL` + no legal hold is eligible for explicit purge.
+- MongoDB TTL indexes are intentionally forbidden for outbox data: TTL deletion is asynchronous and cannot check delivery state, leases, legal holds or dependent cleanup.
+- Purge is an explicit bounded worker operation with a guarded delete predicate; it is not performed during event publication.
+
+The policy must be selected by the event owner at schema registration, not inferred from payload contents. No implicit default policy is allowed.
+
+## 10. Current implementation boundary
+
+Phase 0 contracts and Phase 1 persistence primitives are present on this branch. The Mongo adapter requires the business mutation and outbox append to share one active MongoDB transaction/session. Existing Seller Application embedded outbox remains unchanged and is not dual-published or migrated in this phase. Dispatcher scheduling, bounded retry orchestration, inbox consolidation, audit engine and production rollout migration remain future phases. A green CI run is necessary but does not alone establish production readiness.

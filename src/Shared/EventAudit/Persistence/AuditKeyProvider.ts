@@ -18,6 +18,14 @@ export interface AuditSignature {
 export class HmacSha256AuditSigner {
   constructor(private readonly keys: AuditKeyProvider) {}
 
+  activeKeyId(): string {
+    const active = this.keys.activeKey();
+    if (!/^[A-Za-z0-9._-]{1,80}$/.test(active.keyId) || !Buffer.isBuffer(active.secret) || active.secret.length < 32) {
+      throw new Error('AUDIT_ACTIVE_KEY_INVALID');
+    }
+    return active.keyId;
+  }
+
   sign(canonicalBytes: Buffer): AuditSignature {
     const active = this.keys.activeKey();
     if (!/^[A-Za-z0-9._-]{1,80}$/.test(active.keyId) ||
@@ -28,6 +36,12 @@ export class HmacSha256AuditSigner {
       keyId: active.keyId,
       signature: createHmac('sha256', active.secret).update(canonicalBytes).digest('hex'),
     };
+  }
+
+  signWithKey(keyId: string, canonicalBytes: Buffer): AuditSignature {
+    const secret = this.keys.keyById(keyId);
+    if (!secret || secret.length < 32) throw new Error('AUDIT_SIGNING_KEY_UNAVAILABLE');
+    return { keyId, signature: createHmac('sha256', secret).update(canonicalBytes).digest('hex') };
   }
 
   verify(keyId: string, canonicalBytes: Buffer, signature: string): boolean {

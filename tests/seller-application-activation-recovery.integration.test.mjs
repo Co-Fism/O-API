@@ -25,6 +25,7 @@ test('Seller activation saga recovers safely after a process crash using MongoDB
     status: String,
     activationExpiresAt: Date,
     activatedAt: Date,
+    audit: { type: [mongoose.Schema.Types.Mixed], default: [] },
   }, { timestamps: false, strict: false, versionKey: '__v' });
   const Model = mongoose.model(modelName, schema);
   const stale = new Date(Date.now() - 20 * 60 * 1000);

@@ -77,6 +77,7 @@ export class SellerApplicationDocumentsController {
           description: 'PDF/JPEG/PNG/WebP؛ حداکثر ۱۰ مگابایت؛ تصاویر حداقل ۶۴×۶۴ و حداکثر ۲۰ مگاپیکسل؛ سقف ۵ تصویر و ۲ PDF در هر درخواست',
         },
         documentKind: { type: 'string', enum: Object.values(SellerDocumentKind) },
+        documentTitle: { type: 'string', maxLength: 120, description: 'برای OTHER الزامی است؛ عنوان اختصاصی مدرک تکمیلی.' },
       },
     },
   })
@@ -121,6 +122,7 @@ export class SellerApplicationDocumentsController {
     @UploadedFile() file: Express.Multer.File,
     @Body('documentKind') bodyDocumentKind: SellerDocumentKind,
     @Query('documentKind') queryDocumentKind: SellerDocumentKind,
+    @Body('documentTitle') documentTitle?: string,
   ) {
     if (!file) {
       throw new BadRequestException('A document file is required.');
@@ -131,7 +133,7 @@ export class SellerApplicationDocumentsController {
       throw new BadRequestException('A valid documentKind is required.');
     }
 
-    return this.service.uploadDocument(userId, applicationId, file, documentKind);
+    return this.service.uploadDocument(userId, applicationId, file, documentKind, documentTitle);
   }
 
   @Get('me/seller-applications/:applicationId/verification')

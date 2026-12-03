@@ -496,7 +496,7 @@ export class SellerApplicationService {
         if (duplicateImage && failedScanForKind) {
           app.documentRefs = app.documentRefs.filter((item: any) => item.id !== failedScanForKind.id);
         }
-        const failedTarget = duplicateImage ?? failedScanForKind ?? previewDocumentForKind;
+        const failedTarget = previewDocumentForKind ?? duplicateImage ?? failedScanForKind;
         const hasFailureSlot = !!duplicateImage || !!previewDocumentForKind || failedScanSameCategory || (isImageUpload ? imageCount < 5 : pdfCount < 2);
         if (!hasFailureSlot) {
           throw new ConflictException(isImageUpload
@@ -535,7 +535,7 @@ export class SellerApplicationService {
     }
     // Identical normalized images replace the existing image instead of
     // consuming another slot. A prior failed scan of this kind is replaceable.
-    const duplicate = duplicateImage ?? failedScanForKind ?? previewDocumentForKind;
+    const duplicate = previewDocumentForKind ?? duplicateImage ?? failedScanForKind;
 
     lease.assertActive();
     const stored = await this.documentStorage.put(normalized.buffer);
@@ -676,6 +676,7 @@ export class SellerApplicationService {
       doc.documentKind === kind && [SellerDocumentReviewStatus.PENDING_REVIEW, SellerDocumentReviewStatus.APPROVED].includes(doc.reviewStatus),
     ));
     const scanProblemDocumentIds = documents.filter(doc => !doc.scannedAt || doc.reviewStatus === SellerDocumentReviewStatus.PENDING_SCAN || doc.reviewStatus === SellerDocumentReviewStatus.SCAN_FAILED).map(doc => doc.id);
+    const previewDocumentIds = documents.filter(doc => doc.reviewStatus === SellerDocumentReviewStatus.PREVIEW).map(doc => doc.id);
     const missingApprovedKinds = required.filter(kind => !documents.some(doc =>
       doc.documentKind === kind && doc.reviewStatus === SellerDocumentReviewStatus.APPROVED,
     ));
@@ -686,8 +687,9 @@ export class SellerApplicationService {
       missingDocuments,
       unapprovedDocuments: unapprovedDocumentIds,
       profileValid,
-      readyForSubmission: profileValid && required.length > 0 && missingDocuments.length === 0 && scanProblemDocumentIds.length === 0,
+      readyForSubmission: profileValid && required.length > 0 && missingDocuments.length === 0 && scanProblemDocumentIds.length === 0 && previewDocumentIds.length === 0,
       scanProblemDocumentIds,
+      previewDocumentIds,
       readyForApplicationApproval: profileValid && required.length > 0 && missingApprovedKinds.length === 0 && unapprovedDocumentIds.length === 0 && scanProblemDocumentIds.length === 0,
       unapprovedDocumentIds,
       documents,

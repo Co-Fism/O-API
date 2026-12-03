@@ -1632,10 +1632,16 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
         JSON.stringify(staleClaimObservation),
     );
     const afterStaleRecovery = await applicationModel.findById(stale.record._id).lean();
+    const afterStaleRecoveryRaw = await applicationModel.collection.findOne({ _id: stale.record._id });
     assert.equal(afterStaleRecovery.domainEventOutbox[0].status, 'PUBLISHED');
+    assert.ok(afterStaleRecoveryRaw.domainEventOutbox[0].attemptHistory.some((entry) => entry.errorCode === 'LEASE_EXPIRED_RECOVERED'),
+      'raw MongoDB document must retain lease-recovery history after successful publication; mongoose=' +
+        JSON.stringify(afterStaleRecovery.domainEventOutbox[0].attemptHistory) +
+        '; raw=' + JSON.stringify(afterStaleRecoveryRaw.domainEventOutbox[0].attemptHistory) +
+        '; claim=' + JSON.stringify(staleClaimObservation) +
+        '; acknowledgement=' + JSON.stringify(staleAcknowledgementObservation));
     assert.ok(afterStaleRecovery.domainEventOutbox[0].attemptHistory.some((entry) => entry.errorCode === 'LEASE_EXPIRED_RECOVERED'),
-      'stale automatic lease recovery must remain in the bounded attempt history after successful publication; claim=' +
-        JSON.stringify(staleClaimObservation) + '; acknowledgement=' + JSON.stringify(staleAcknowledgementObservation));
+      'Mongoose lean reads must expose the persisted lease-recovery history after publication');
     assert.equal(emitted.filter(item => item.eventId === stale.eventId).length, 1);
 
     // Legacy PROCESSING rows without a lease timestamp are also recoverable.

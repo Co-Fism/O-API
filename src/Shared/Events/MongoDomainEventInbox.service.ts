@@ -83,7 +83,18 @@ export class MongoDomainEventInboxService implements OnModuleInit {
           (candidate.keyPattern?.consumerName === 1 && candidate.keyPattern?.eventId === 1) ||
           candidate.message?.includes('uniq_domain_event_inbox_consumer_event') === true
         ));
-      if (isInboxUniqueConflict) return 'DUPLICATE';
+      if (isInboxUniqueConflict) {
+        const receipt = await this.collection.findOne({ consumerName, eventId: event.eventId });
+        if (!receipt) throw error;
+        if (
+          receipt.eventName !== event.eventName ||
+          receipt.schemaVersion !== event.schemaVersion ||
+          (receipt.correlationId ?? null) !== (event.correlationId ?? null)
+        ) {
+          throw new Error('DOMAIN_EVENT_IDENTITY_CONFLICT');
+        }
+        return 'DUPLICATE';
+      }
       throw error;
     }
   }

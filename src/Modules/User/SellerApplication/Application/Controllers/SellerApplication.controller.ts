@@ -264,6 +264,23 @@ export class SellerApplicationController {
     return this.service.assignReview(actorId, id, dto.reviewerId);
   }
 
+  @Post('admin/seller-applications/:applicationId/events/:eventId/replay')
+  @Throttle({ short: { limit: 3, ttl: 60000 } })
+  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @ApiOperation({
+    summary: 'Replay کنترل‌شدهٔ Domain Event ناموفق',
+    description: 'فقط Event با وضعیت FAILED قابل Replay است. Claim اتمیک MongoDB مانع Replay هم‌زمان می‌شود؛ eventId ثابت می‌ماند و تاریخچه تلاش‌ها ثبت می‌شود. این عملیات at-least-once است و Consumer همچنان باید Inbox یکتا بر اساس eventId داشته باشد.',
+  })
+  @ApiParam({ name: 'applicationId' })
+  @ApiParam({ name: 'eventId', description: 'شناسه پایدار Event؛ در Replay تغییر نمی‌کند.' })
+  replayDomainEvent(
+    @GetUser('sub') actorId: string,
+    @Param('applicationId') applicationId: string,
+    @Param('eventId') eventId: string,
+  ) {
+    return this.service.replayDomainEvent(actorId, applicationId, eventId);
+  }
+
   @Get('admin/seller-applications/:applicationId')
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
   @ApiOperation({ summary: 'جزئیات مدیریتی درخواست', description: 'اطلاعات درخواست به‌همراه audit trail مدیریتی را نمایش می‌دهد. DRAFT برای ADMIN مخفی است و فقط DEVELOPER به آن دسترسی دارد. محتوای فایل خصوصی از endpoint دانلود مجزا دریافت می‌شود.' })

@@ -27,6 +27,7 @@ let baseUrl;
 let userModel;
 let mongoConnection;
 let applicationModel;
+let sellerApplicationService;
 let auditModel;
 let lifecycleAuditService;
 let redis;
@@ -439,7 +440,7 @@ async function setup() {
   process.env.CLAMAV_HOST = '127.0.0.1';
   process.env.CLAMAV_PORT = String(clamavPort);
 
-  const [{ AppModule }, { RedisModule }, { UserModule }, { ProductModule }, { ReviewModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }] = await Promise.all([
+  const [{ AppModule }, { RedisModule }, { UserModule }, { ProductModule }, { ReviewModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationService }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }] = await Promise.all([
     import('../dist/app.module.js'),
     import('../dist/Shared/Redis/Redis.module.js'),
     import('../dist/Modules/User/User.module.js'),
@@ -447,6 +448,7 @@ async function setup() {
     import('../dist/Modules/Reviews/Review.module.js'),
     import('../dist/Modules/User/Infrastructure/Schemas/User.schema.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplication.schema.js'),
+    import('../dist/Modules/User/SellerApplication/Application/Services/SellerApplication.service.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplicationLifecycleAudit.schema.js'),
     import('../dist/Modules/Notification/Application/Services/Notification.service.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleAudit.service.js'),
@@ -519,6 +521,7 @@ async function setup() {
 
   userModel = app.get(getModelToken(UserSchema.name));
   applicationModel = app.get(getModelToken(SellerApplicationSchema.name));
+  sellerApplicationService = app.get(SellerApplicationService, { strict: false });
   auditModel = app.get(getModelToken(SellerApplicationLifecycleAuditSchema.name));
   lifecycleAuditService = app.get(SellerApplicationLifecycleAuditService);
   redis = app.get('REDIS_CLIENT');
@@ -1481,6 +1484,114 @@ test('E2E OTHER document title can be mapped by an assigned reviewer to one miss
   assert.ok(domainEventNames.includes('SellerApplicationSubmittedEvent'));
   assert.ok(domainEventNames.includes('SellerApplicationDecisionRecordedEvent'),
     'domain events must be durably recorded with the corresponding lifecycle transitions');
+});
+
+
+
+test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers and crash recovery', { skip: !enabled, timeout: 60000 }, async () => {
+  await setupPromise;
+  const createdIds = [];
+  const emitted = [];
+  const originalEmitAsync = sellerApplicationService.eventEmitter.emitAsync.bind(sellerApplicationService.eventEmitter);
+  const originalUpdateOne = applicationModel.updateOne;
+  sellerApplicationService.eventEmitter.emitAsync = async (eventName, payload) => {
+    emitted.push({ eventName, eventId: payload.eventId });
+    return originalEmitAsync(eventName, payload);
+  };
+
+  const createOutboxRecord = async ({ status = 'PENDING', lockedAt = null } = {}) => {
+    const id = new mongoose.Types.ObjectId();
+    const eventId = randomUUID();
+    const now = new Date();
+    const [record] = await applicationModel.create([{
+      _id: id,
+      applicantUserId: 'outbox-e2e-' + randomUUID(),
+      isCurrent: false,
+      status: 'DRAFT',
+      profile: {},
+      documentRefs: [],
+      audit: [],
+      domainEventOutbox: [{
+        eventId,
+        eventName: 'SellerApplicationCreatedEvent',
+        schemaVersion: 1,
+        correlationId: randomUUID(),
+        payload: { applicationId: id.toString(), occurredAt: now },
+        status,
+        attempts: 0,
+        nextAttemptAt: new Date(now.getTime() - 1000),
+        lockedAt,
+        lockToken: status === 'PROCESSING' ? 'dead-worker-token' : null,
+        publishedAt: null,
+        lastError: null,
+        createdAt: now,
+      }],
+    }]);
+    createdIds.push(record._id);
+    return { record, eventId };
+  };
+
+  try {
+    // Two independently scheduled invocations race against the same Mongo row.
+    // The database's atomic $elemMatch + positional update must grant one claim.
+    const competing = await createOutboxRecord();
+    await Promise.all([
+      sellerApplicationService.dispatchDomainEventOutbox(),
+      sellerApplicationService.dispatchDomainEventOutbox(),
+    ]);
+    const afterCompetition = await applicationModel.findById(competing.record._id).lean();
+    assert.equal(afterCompetition.domainEventOutbox[0].status, 'PUBLISHED');
+    assert.equal(emitted.filter(item => item.eventId === competing.eventId).length, 1,
+      'only one worker may publish a concurrently claimed event');
+
+    // A crashed worker leaves PROCESSING. Once its lease is stale, a new worker
+    // must reclaim it, replace the fencing token and finish publication.
+    const stale = await createOutboxRecord({
+      status: 'PROCESSING',
+      lockedAt: new Date(Date.now() - 5 * 60 * 1000),
+    });
+    await sellerApplicationService.dispatchDomainEventOutbox();
+    const afterStaleRecovery = await applicationModel.findById(stale.record._id).lean();
+    assert.equal(afterStaleRecovery.domainEventOutbox[0].status, 'PUBLISHED');
+    assert.equal(emitted.filter(item => item.eventId === stale.eventId).length, 1);
+
+    // Simulate abrupt process death after emitAsync has returned but before the
+    // PUBLISHED write can be committed. Both acknowledgement and recovery writes
+    // fail in this invocation, so the durable row remains PROCESSING.
+    const crash = await createOutboxRecord();
+    applicationModel.updateOne = function (filter, update, ...args) {
+      if (filter?.domainEventOutbox?.$elemMatch?.eventId === crash.eventId) {
+        throw new Error('simulated process death at acknowledgement boundary');
+      }
+      return originalUpdateOne.call(this, filter, update, ...args);
+    };
+    await assert.rejects(
+      () => sellerApplicationService.dispatchDomainEventOutbox(),
+      /simulated process death at acknowledgement boundary/,
+    );
+    applicationModel.updateOne = originalUpdateOne;
+
+    const afterCrash = await applicationModel.findById(crash.record._id).lean();
+    assert.equal(afterCrash.domainEventOutbox[0].status, 'PROCESSING');
+    assert.ok(afterCrash.domainEventOutbox[0].lockToken);
+    assert.equal(emitted.filter(item => item.eventId === crash.eventId).length, 1);
+
+    await originalUpdateOne.call(applicationModel,
+      { _id: crash.record._id, 'domainEventOutbox.eventId': crash.eventId },
+      { $set: { 'domainEventOutbox.$.lockedAt': new Date(Date.now() - 5 * 60 * 1000) } },
+    );
+    await sellerApplicationService.dispatchDomainEventOutbox();
+    const afterRedelivery = await applicationModel.findById(crash.record._id).lean();
+    assert.equal(afterRedelivery.domainEventOutbox[0].status, 'PUBLISHED');
+    const crashDeliveries = emitted.filter(item => item.eventId === crash.eventId);
+    assert.equal(crashDeliveries.length, 2);
+    assert.equal(crashDeliveries[0].eventId, crashDeliveries[1].eventId,
+      'redelivery must preserve the same eventId for consumer inbox idempotency');
+  } finally {
+    applicationModel.updateOne = originalUpdateOne;
+    sellerApplicationService.eventEmitter.emitAsync = originalEmitAsync;
+    await applicationModel.deleteMany({ _id: { $in: createdIds } });
+  }
 });
 
 test('E2E teardown closes app, Redis, ClamAV and private test storage', { skip: !enabled, timeout: 30_000 }, async () => {

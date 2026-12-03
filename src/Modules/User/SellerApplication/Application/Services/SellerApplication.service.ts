@@ -3349,6 +3349,30 @@ export class SellerApplicationService {
       // lease and another worker reclaims the event, the stale worker cannot
       // acknowledge or reschedule the newer worker's claim.
       const lockToken = randomUUID();
+      const claimMutation: any = {
+        $set: {
+          'domainEventOutbox.$.status': 'PROCESSING',
+          'domainEventOutbox.$.lockedAt': now,
+          'domainEventOutbox.$.lockToken': lockToken,
+          'domainEventOutbox.$.claimKind': 'AUTOMATIC',
+        },
+        $inc: { __v: 1 },
+      };
+      // Record an abandoned lease when recovering a crashed worker/replay. The
+      // raw exception is unavailable (and may have been sensitive); use a
+      // stable operational code instead.
+      if (candidate.status === 'PROCESSING') {
+        claimMutation.$push = {
+          'domainEventOutbox.$.attemptHistory': { $each: [{
+            attempt: (Number(candidate.attempts) || 0) + 1,
+            kind: candidate.claimKind === 'MANUAL_REPLAY' ? 'MANUAL_REPLAY' : 'AUTOMATIC',
+            actorId: candidate.claimKind === 'MANUAL_REPLAY' ? candidate.lastReplayBy ?? null : null,
+            outcome: 'FAILED',
+            errorCode: candidate.claimKind === 'MANUAL_REPLAY' ? 'MANUAL_REPLAY_LEASE_EXPIRED' : 'LEASE_EXPIRED_RECOVERED',
+            at: now,
+          }], $slice: -50 },
+        };
+      }
       const claimed = await this.model.findOneAndUpdate(
         { _id: application._id, domainEventOutbox: { $elemMatch: {
           eventId: candidate.eventId,
@@ -3360,12 +3384,7 @@ export class SellerApplicationService {
             { status: 'PROCESSING', lockedAt: { $exists: false } },
           ],
         } } },
-        { $set: {
-          'domainEventOutbox.$.status': 'PROCESSING',
-          'domainEventOutbox.$.lockedAt': now,
-          'domainEventOutbox.$.lockToken': lockToken,
-          'domainEventOutbox.$.claimKind': 'AUTOMATIC',
-        }, $inc: { __v: 1 } },
+        claimMutation,
         { new: true },
       );
       if (!claimed) continue;

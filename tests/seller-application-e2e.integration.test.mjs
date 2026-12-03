@@ -1472,6 +1472,15 @@ test('E2E OTHER document title can be mapped by an assigned reviewer to one miss
   });
   await expectStatus(approval, 201);
   assert.equal((await approval.json()).status, 'APPROVED_ACTIVATION_PENDING');
+
+  const historyResponse = await request('/users/admin/seller-applications/' + otherApplicationId + '/history', { token: adminToken });
+  await expectStatus(historyResponse, 200);
+  const history = await historyResponse.json();
+  const domainEventNames = (history.systemJobs?.domainEvents ?? []).map(event => event.eventName);
+  assert.ok(domainEventNames.includes('SellerApplicationCreatedEvent'));
+  assert.ok(domainEventNames.includes('SellerApplicationSubmittedEvent'));
+  assert.ok(domainEventNames.includes('SellerApplicationDecisionRecordedEvent'),
+    'domain events must be durably recorded with the corresponding lifecycle transitions');
 });
 
 test('E2E teardown closes app, Redis, ClamAV and private test storage', { skip: !enabled, timeout: 30_000 }, async () => {

@@ -17,6 +17,7 @@ export interface AuditStreamVerification {
   streamId: string;
   checked: number;
   valid: boolean;
+  complete: boolean;
   firstInvalidSequence: number | null;
   reason: 'OK' | 'SEQUENCE_GAP' | 'PREVIOUS_HASH_MISMATCH' | 'SIGNATURE_INVALID' | 'RECORD_HASH_MISMATCH';
 }

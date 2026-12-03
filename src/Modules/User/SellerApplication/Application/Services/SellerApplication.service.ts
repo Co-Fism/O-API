@@ -734,6 +734,8 @@ export class SellerApplicationService {
       }
 
       const now = new Date();
+      const previousApplicationStatus = app.status;
+      const reviewerAssignmentCleared = [SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW].includes(previousApplicationStatus);
       const previousReview = {
         reviewStatus: document.reviewStatus,
         reviewedBy: document.reviewedBy ?? null,
@@ -755,7 +757,7 @@ export class SellerApplicationService {
         previousReviewStatus: previousReview.reviewStatus,
         previousReviewerId: previousReview.reviewedBy,
         previousReviewedAt: previousReview.reviewedAt,
-        applicationStatusChanged: app.status === SellerApplicationStatus.CHANGES_REQUESTED,
+        applicationStatusChanged: app.status !== previousApplicationStatus,
       });
       lease.assertActive();
       await app.save();
@@ -764,7 +766,7 @@ export class SellerApplicationService {
         documentId,
         documentStatus: SellerDocumentReviewStatus.PREVIEW,
         applicationStatus: app.status,
-        reviewerAssignmentCleared: previousReview.reviewStatus !== undefined && previousReview.reviewStatus !== null,
+        reviewerAssignmentCleared,
       };
     });
   }

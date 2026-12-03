@@ -114,6 +114,31 @@ export function validateSellerApplicationProfile(input: unknown): SellerApplicat
   }
   return { ...value } as unknown as SellerApplicationProfile;
 }
+export function mergeSellerApplicationDraftProfile(
+  current: Record<string, unknown>,
+  incoming: unknown,
+): Partial<SellerApplicationProfile> {
+  const partial = validateSellerApplicationDraft(incoming);
+  const merged: Record<string, unknown> = { ...current, ...partial };
+  const previousType = current.businessType as SellerBusinessType | undefined;
+  const nextType = merged.businessType as SellerBusinessType | undefined;
+
+  if (previousType && nextType && previousType !== nextType) {
+    const allowedTypeFields: Record<SellerBusinessType, ReadonlySet<string>> = {
+      [SellerBusinessType.INDIVIDUAL]: new Set(['nationalId']),
+      [SellerBusinessType.SOLE_PROPRIETOR]: new Set(['nationalId', 'licenseNumber']),
+      [SellerBusinessType.REGISTERED_COMPANY]: new Set(['nationalId', 'registrationNumber', 'representativeName', 'representativeNationalId']),
+      [SellerBusinessType.OTHER_LEGAL_ENTITY]: new Set(['nationalId', 'registrationNumber', 'representativeName', 'representativeNationalId']),
+    };
+    const allowed = allowedTypeFields[nextType];
+    for (const field of ['nationalId', 'registrationNumber', 'representativeName', 'representativeNationalId', 'licenseNumber']) {
+      if (!allowed.has(field)) delete merged[field];
+    }
+  }
+
+  return validateSellerApplicationDraft(merged);
+}
+
 export function validateSellerApplicationDraft(input: unknown): Partial<SellerApplicationProfile> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Profile must be an object.');
   const value = input as Record<string, unknown>;

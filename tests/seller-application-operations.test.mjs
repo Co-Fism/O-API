@@ -259,6 +259,46 @@ test('failed domain event publication remains durable and retryable', async () =
 
 
 
+test('dispatcher rejects unsupported event schema versions without publishing or dropping the outbox item', async () => {
+  const service = serviceWithoutDependencies();
+  const now = new Date();
+  const event = {
+    eventId: 'event-unsupported-version',
+    eventName: 'SellerApplicationCreatedEvent',
+    schemaVersion: 2,
+    payload: { applicationId: 'app-version-2', applicantUserId: 'must-not-leak' },
+    status: 'PENDING',
+    attempts: 0,
+    nextAttemptAt: now,
+    createdAt: now,
+  };
+  const app = { _id: 'app-version-2', domainEventOutbox: [event] };
+  let emitted = false;
+  service.eventEmitter.emitAsync = async () => { emitted = true; };
+  service.model = {
+    findOne: () => ({ sort: async () => event.status === 'PENDING' && event.nextAttemptAt <= new Date() ? app : null }),
+    findOneAndUpdate: async () => { event.status = 'PROCESSING'; return app; },
+    updateOne: async (_filter, update) => {
+      Object.assign(event, {
+        status: update.$set['domainEventOutbox.$.status'],
+        attempts: update.$set['domainEventOutbox.$.attempts'],
+        nextAttemptAt: update.$set['domainEventOutbox.$.nextAttemptAt'],
+        lockedAt: update.$set['domainEventOutbox.$.lockedAt'],
+        lastError: update.$set['domainEventOutbox.$.lastError'],
+      });
+      return { matchedCount: 1 };
+    },
+  };
+
+  await service.dispatchDomainEventOutbox();
+  assert.equal(emitted, false);
+  assert.equal(event.status, 'PENDING');
+  assert.equal(event.attempts, 1);
+  assert.equal(event.lastError, 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION');
+  assert.ok(event.nextAttemptAt > now);
+});
+
+
 test('activation decline shares the activation lease and commits with an atomic Mongo compare-and-set', async () => {
   const service = serviceWithoutDependencies();
   const expiresAt = new Date(Date.now() + 60_000);

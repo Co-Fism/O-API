@@ -330,7 +330,7 @@ export class SellerApplicationService {
    */
   private createLifecycleDomainEventOutboxItem(
     applicationId: string,
-    action: 'CANCELLED_BY_APPLICANT' | 'APPLICATION_RETENTION_EXPIRED',
+    action: string,
     actorId: string,
     previousStatus: string,
     status: string,
@@ -797,6 +797,10 @@ export class SellerApplicationService {
       document.reviewedBy = actorId;
       document.reviewedAt = new Date();
       await this.audit(app, 'DOCUMENT_REVIEWED', actorId, { documentId, decision, reason: safeReason });
+      const reviewedAt = document.reviewedAt ?? new Date();
+      app.domainEventOutbox.push(this.createLifecycleDomainEventOutboxItem(
+        app.id, 'DOCUMENT_REVIEWED', actorId, app.status, app.status, reviewedAt,
+      ));
       lease.assertActive();
       await app.save();
       return { documentId, reviewStatus: document.reviewStatus, documentKind: document.documentKind, documentTitle: document.documentKind === SellerDocumentKind.OTHER ? document.documentTitle ?? null : null, title: document.documentKind ? sellerDocumentTitle(document.documentKind, document.documentTitle) : null, mappedDocumentKind: document.mappedDocumentKind ?? null };
@@ -856,6 +860,9 @@ export class SellerApplicationService {
         applicationStatusChanged: app.status !== previousApplicationStatus,
         reviewerAssignmentCleared,
       });
+      app.domainEventOutbox.push(this.createLifecycleDomainEventOutboxItem(
+        app.id, 'APPLICANT_DOCUMENT_RETURNED_TO_PREVIEW', userId, previousApplicationStatus, app.status, now,
+      ));
       lease.assertActive();
       await app.save();
       return {
@@ -896,6 +903,9 @@ export class SellerApplicationService {
         app.documentCleanupOutbox.push({ cleanupId: randomUUID(), storageKey: document.storageKey, status: 'PENDING', attempts: 0, nextAttemptAt: new Date(), createdAt: new Date() });
       }
       await this.audit(app, 'DOCUMENT_REMOVED', userId, { documentId, previousApplicationStatus, previousReviewerId, applicationStatusChanged: previousApplicationStatus !== app.status });
+      app.domainEventOutbox.push(this.createLifecycleDomainEventOutboxItem(
+        app.id, 'DOCUMENT_REMOVED', userId, previousApplicationStatus, app.status, new Date(),
+      ));
       lease.assertActive();
       await app.save();
       return {
@@ -1637,7 +1647,8 @@ export class SellerApplicationService {
 
       const now = new Date();
       const previousReviewerId = app.reviewOwnerId ?? null;
-      await this.audit(app, previousReviewerId && previousReviewerId !== reviewerId ? 'REVIEW_REASSIGNED' : 'REVIEW_ASSIGNED', actorId, { previousReviewerId, reviewerId });
+      const assignmentAction = previousReviewerId && previousReviewerId !== reviewerId ? 'REVIEW_REASSIGNED' : 'REVIEW_ASSIGNED';
+      await this.audit(app, assignmentAction, actorId, { previousReviewerId, reviewerId });
       lease.assertActive();
       const updated = await this.model.findOneAndUpdate(
         {
@@ -1665,6 +1676,9 @@ export class SellerApplicationService {
               details: { assignedBy: actorId, previousReviewerId, reviewerId, assignedReviewerId: reviewerId, status: SellerApplicationStatus.IN_REVIEW },
               at: now,
             },
+            domainEventOutbox: this.createLifecycleDomainEventOutboxItem(
+              String(app._id), assignmentAction, actorId, app.status, SellerApplicationStatus.IN_REVIEW, now,
+            ),
           },
         },
         { new: true },
@@ -2772,7 +2786,12 @@ export class SellerApplicationService {
           {
             $set: { profile: {}, documentRefs: [], verifiedChannel: null, verifiedContact: null, audit: [], retentionCleanupQueued: true },
             $inc: { __v: 1 },
-            ...(cleanupItems.length ? { $push: { documentCleanupOutbox: { $each: cleanupItems } } } : {}),
+            $push: {
+              domainEventOutbox: this.createLifecycleDomainEventOutboxItem(
+                app.id, 'APPLICATION_RETENTION_EXPIRED', 'system', currentStatus, 'DRAFT_RETENTION_QUEUED', nowForRecord,
+              ),
+              ...(cleanupItems.length ? { documentCleanupOutbox: { $each: cleanupItems } } : {}),
+            },
           },
         );
         // Even when no files exist, the shared finalizer removes the draft

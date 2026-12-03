@@ -9,7 +9,6 @@ export {
 export {
   createOperationAttempt,
   finishOperationAttempt,
-  finishOperationAttempt,
   OperationAttemptSchema,
   type CreateOperationAttemptInput,
   type OperationAttempt,

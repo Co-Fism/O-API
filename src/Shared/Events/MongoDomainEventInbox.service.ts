@@ -11,16 +11,6 @@ export interface DurableDomainEventEnvelope {
 
 export type DomainEventInboxResult = 'PROCESSED' | 'DUPLICATE';
 
-interface DomainEventInboxRecord {
-  consumerName: string;
-  eventId: string;
-  eventName: string;
-  schemaVersion: number;
-  correlationId: string | null;
-  status: 'PROCESSING' | 'PROCESSED';
-  receivedAt: Date;
-  processedAt?: Date;
-}
 
 /**
  * Durable consumer-side idempotency for MongoDB-owned effects.

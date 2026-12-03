@@ -328,6 +328,9 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
       if (!isInboxReceiptConflict(error)) throw error;
       const receipt = await this.receipts.findOne({ consumerName, eventId: event.eventId });
       if (!receipt) throw error;
+      if (receipt.status !== 'PROCESSED') {
+        throw new Error('SHARED_INBOX_RECEIPT_STATE_INVALID');
+      }
       if (
         receipt.fingerprintVersion !== 1 || receipt.fingerprint !== identity.fingerprint ||
         receipt.eventName !== event.eventName ||

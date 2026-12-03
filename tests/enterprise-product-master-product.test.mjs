@@ -1,3 +1,4 @@
+import 'reflect-metadata';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MasterProduct } from '../src/Modules/EnterpriseProductSystem/MasterProduct/Domain/Entities/MasterProduct.entity.ts';
@@ -11,6 +12,7 @@ import { MasterProductTagSlug } from '../src/Modules/EnterpriseProductSystem/Mas
 import { MasterProductApplicationService } from '../src/Modules/EnterpriseProductSystem/MasterProduct/Application/Services/MasterProduct.application.service.ts';
 import { UserRole } from '../src/Modules/User/Domain/Enums/Role.enum.ts';
 import { AdminLevel } from '../src/Modules/User/Domain/Enums/AdminLevel.enum.ts';
+import { SellerRepository } from '../src/Modules/EnterpriseProductSystem/Seller/Infrastructure/Repositories/Seller.repository.impl.ts';
 
 const creator = { actorId: 'admin-1', role: MasterProductCreatorRole.ADMIN };
 const base = {
@@ -145,5 +147,37 @@ test('catalog access is granted to every admin level except TRAINEE', async () =
     await assert.rejects(
         service.getById('not-found', { id: 'trainee-1', role: UserRole.ADMIN, adminLevel: AdminLevel.TRAINEE }),
         /Master Product access requires/,
+    );
+});
+
+test('seller repository accepts ordinary hexadecimal ObjectIds and escapes public search literals', async () => {
+    const validId = '64b000000000000000000021';
+    let requestedId;
+    let pipeline;
+    const model = {
+        findById(id) {
+            requestedId = id;
+            return { exec: async () => null };
+        },
+        aggregate(value) {
+            pipeline = value;
+            return { exec: async () => [{ items: [], total: [{ count: 0 }] }] };
+        },
+    };
+    const repository = new SellerRepository(model);
+    await repository.findById(validId);
+    assert.equal(requestedId, validId, 'valid ObjectIds containing decimal digits must not be rejected');
+
+    await repository.findPublicMany({
+        page: 1,
+        limit: 10,
+        q: 'a.b[foo]+',
+        sortBy: 'createdAt',
+        sortOrder: 'desc',
+    });
+    assert.equal(
+        pipeline[0].$match.$or[0].name.$regex,
+        'a\\.b\\[foo\\]\\+',
+        'public seller search must treat regex metacharacters as literal text',
     );
 });

@@ -1986,7 +1986,7 @@ export class SellerApplicationService {
         lastError: ['PUBLISH_FAILED', 'UNSUPPORTED_DOMAIN_EVENT', 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION'].includes(String(job.lastError))
           ? job.lastError : (job.lastError ? 'PUBLISH_FAILED' : null),
         attemptHistory: (job.attemptHistory ?? []).slice(-20).map((entry: any) => ({
-          attempt: entry.attempt, kind: entry.kind, outcome: entry.outcome,
+          attempt: entry.attempt, kind: entry.kind, actorId: entry.actorId ?? null, outcome: entry.outcome,
           errorCode: entry.errorCode ?? null, at: entry.at,
         })),
       }))),
@@ -2058,11 +2058,11 @@ export class SellerApplicationService {
           eventId: event.eventId, eventName: event.eventName, status: event.status,
           attempts: event.attempts, replayCount: event.replayCount ?? 0,
           lastReplayAt: event.lastReplayAt ?? null, createdAt: event.createdAt,
-          publishedAt: event.publishedAt ?? null,
+          publishedAt: event.publishedAt ?? null, lastReplayBy: event.lastReplayBy ?? null,
           lastError: ['PUBLISH_FAILED', 'UNSUPPORTED_DOMAIN_EVENT', 'UNSUPPORTED_DOMAIN_EVENT_SCHEMA_VERSION'].includes(String(event.lastError))
             ? event.lastError : (event.lastError ? 'PUBLISH_FAILED' : null),
           attemptHistory: (event.attemptHistory ?? []).slice(-50).map((entry: any) => ({
-            attempt: entry.attempt, kind: entry.kind, outcome: entry.outcome,
+            attempt: entry.attempt, kind: entry.kind, actorId: entry.actorId ?? null, outcome: entry.outcome,
             errorCode: entry.errorCode ?? null, at: entry.at,
           })),
         })),
@@ -3254,7 +3254,7 @@ export class SellerApplicationService {
     const event = (claimed.domainEventOutbox ?? []).find((item: any) => item.eventId === eventId) as SellerApplicationDomainEventOutboxItem | undefined;
     if (!event) throw new ConflictException('Domain event changed before replay could start.');
     const attempt = Number(event.attempts) || 1;
-    const historyBase = { attempt, kind: 'MANUAL_REPLAY' as const, at: now };
+    const historyBase = { attempt, kind: 'MANUAL_REPLAY' as const, actorId, at: now };
     try {
       const allowedEventNames = new Set([
         'SellerApplicationCreatedEvent', 'SellerApplicationSubmittedEvent',

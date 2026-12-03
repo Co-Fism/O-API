@@ -1,0 +1,27 @@
+# Shared Domain Event Inbox Migration
+
+Run this non-destructive migration before enabling a consumer on the shared Inbox:
+
+```sh
+MONGO_URI="mongodb://.../database?replicaSet=rs0" pnpm run migrate:shared-event-inbox
+```
+
+The target must be a MongoDB replica set or sharded cluster with transaction support.
+
+The script creates and verifies:
+
+- `shared_domain_event_inbox`: unique `(consumerName,eventId)` receipt index and bounded retention lookup index.
+- `shared_domain_event_inbox_admission`: unique per-consumer/per-scope/per-window quota index and TTL cleanup for short-lived admission buckets.
+
+The migration does not copy, delete, rewrite or infer fingerprints for legacy records. It reports the count of records in `domain_event_inbox`. Those historical records lack a canonical payload fingerprint, so silently importing them would falsely claim full identity verification. Keep each existing consumer on the legacy service until its receipt history is reconciled and its cutover is explicitly approved.
+
+Before cutover:
+1. Register an explicit consumer policy (retention, maximum replay horizon, maximum envelope bytes, global quota, tenant quota and tenant requirement).
+2. Ensure the producer authenticates the event and tenant identity before calling the Inbox.
+3. Stop the legacy consumer and drain its in-flight transactions.
+4. Reconcile existing receipt keys against the new collection. Resolve collisions manually; do not discard or guess.
+5. Switch that consumer once, then verify duplicate, rollback and replay behavior.
+
+Never let one logical consumer process the same event through both legacy and shared Inbox collections. PERMANENT receipts are required for financial or irreversible effects unless an independent permanent business uniqueness constraint provides the same replay protection. TTL receipts are safe only when their retention exceeds the maximum automatic redelivery/manual replay window by at least 60 seconds.
+
+Admission quotas are transactionally charged with the receipt and local effect. A rejected event leaves no receipt and no consumed quota. The consumer-wide limit prevents tenant-ID rotation from bypassing the total storage budget; tenant limits prevent one authenticated tenant from monopolizing the consumer's budget.

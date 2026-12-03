@@ -42,6 +42,7 @@ export interface SellerApplicationNotificationOutboxItem {
 export interface SellerApplicationDomainEventAttempt {
   attempt: number;
   kind: 'AUTOMATIC' | 'MANUAL_REPLAY';
+  actorId?: string | null;
   outcome: 'PUBLISHED' | 'FAILED';
   errorCode?: string | null;
   at: Date;

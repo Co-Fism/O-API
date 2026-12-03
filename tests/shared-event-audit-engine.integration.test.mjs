@@ -99,7 +99,6 @@ test('shared audit is transaction-bound, append-only, hash chained, tamper evide
     assert.equal(tampered.firstInvalidSequence, 4);
     assert.equal(tampered.reason, 'RECORD_HASH_MISMATCH');
 
-    const cleanRecord = await records.findOne({ streamId, sequence: 4 });
     await records.updateOne({ streamId, sequence: 4 }, { $set: {
       'record.details.revision': originalRecord.record.details.revision,
       signature: 'f'.repeat(64),

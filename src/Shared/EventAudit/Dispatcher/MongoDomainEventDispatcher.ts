@@ -14,6 +14,7 @@ export interface DispatcherOptions {
   maxEventsPerBatch?: number;
   retryPolicy?: RetryPolicyOptions;
   random?: () => number;
+  reliabilityRecorder?: MongoReliabilitySignalRecorder;
 }
 
 export type DispatchOutcome =
@@ -45,6 +46,7 @@ export class MongoDomainEventDispatcher {
   private readonly maxEventsPerBatch: number;
   private readonly retryPolicy: RetryPolicyOptions;
   private readonly random: () => number;
+  private readonly reliabilityRecorder?: MongoReliabilitySignalRecorder;
 
   constructor(
     private readonly outbox: OutboxPersistencePort,
@@ -57,6 +59,7 @@ export class MongoDomainEventDispatcher {
     this.maxEventsPerBatch = options.maxEventsPerBatch ?? 100;
     this.retryPolicy = options.retryPolicy ?? DEFAULT_OUTBOX_RETRY_POLICY;
     this.random = options.random ?? Math.random;
+    this.reliabilityRecorder = options.reliabilityRecorder;
 
     if (!Number.isSafeInteger(this.leaseMs) || this.leaseMs < 1000 || this.leaseMs > 15 * 60_000 ||
         !Number.isSafeInteger(this.publishTimeoutMs) || this.publishTimeoutMs < 1 || this.publishTimeoutMs + 1000 > this.leaseMs ||
@@ -156,6 +159,25 @@ export class MongoDomainEventDispatcher {
     const normalized = publishError instanceof NonRetryablePublishError || publishError instanceof RetryablePublishError
       ? publishError.errorCode
       : 'PUBLISHER_UNCLASSIFIED_FAILURE';
+    // Persist normalized attempt evidence before changing the outbox state.
+    // If reporting is unavailable, leave the claim for lease-based recovery.
+    if (this.reliabilityRecorder) {
+      const terminal = publishError instanceof NonRetryablePublishError ||
+        claim.event.attemptCount >= this.retryPolicy.maxAttempts;
+      await this.reliabilityRecorder.record({
+        category: 'DELIVERY',
+        severity: terminal ? 'ERROR' : 'WARNING',
+        source: 'SharedEvent.OutboxDispatcher',
+        errorCode: normalized,
+        eventId: claim.event.eventId,
+        operationId: claim.event.operationId,
+        ...(claim.event.correlationId ? { correlationId: claim.event.correlationId } : {}),
+        ...(claim.event.tenantId ? { tenantId: claim.event.tenantId } : {}),
+        subjectId: claim.event.eventId,
+        occurredAt: new Date(),
+        details: { attemptId: claim.attemptId, attemptCount: claim.event.attemptCount, terminal },
+      }, claim.attemptId);
+    }
     if (publishError instanceof NonRetryablePublishError || claim.event.attemptCount >= this.retryPolicy.maxAttempts) {
       const failed = await this.outbox.markFailed(claim, normalized);
       return failed

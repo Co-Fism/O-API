@@ -15,7 +15,8 @@ export type AwsKmsSignOperation = (input: AwsKmsSignInput, signal: AbortSignal) 
 const KEY_ARN = /^arn:[A-Za-z0-9-]+:kms:[a-z0-9-]+:\d{12}:key\/[A-Za-z0-9-]+$/;
 
 /**
- * Inject an AWS SDK v3 operation implemented as input => kmsClient.send(new SignCommand(input)).
+ * Inject an AWS SDK v3 operation implemented as (input, signal) =>
+ * kmsClient.send(new SignCommand(input), { abortSignal: signal }).
  * Only public GetPublicKey material is loaded in-process; private key material never leaves KMS.
  */
 export class AwsKmsAuditCryptoProvider implements AuditCryptoProvider {

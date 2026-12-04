@@ -199,7 +199,7 @@ export {
   type ReliabilityIncidentReadAuthorizer,
 } from './Operations/ReliabilityIncidentReadService.js';
 
-export { AwsKmsAuditCryptoProvider, type AwsKmsSignInput, type AwsKmsSignOutput, type AwsKmsSignOperation } from './Persistence/AwsKmsAuditCryptoProvider.js';
+export { AwsKmsAuditCryptoProvider, type AwsKmsSignInput, type AwsKmsSignOutput, type AwsKmsSignOperation, type AwsKmsPublicKey } from './Persistence/AwsKmsAuditCryptoProvider.js';
 
 export { createAuditSignatureBytes, type AuditSignaturePayload } from './Persistence/AuditSignatureBytes.js';
 
@@ -215,3 +215,5 @@ export {
   type AuditCheckpointDeliveryWorkerOptions,
   type AuditCheckpointPublisher,
 } from './Operations/AuditCheckpointDeliveryWorker.js';
+
+export type { SharedAuditModuleOptions } from './SharedAudit.module.js';

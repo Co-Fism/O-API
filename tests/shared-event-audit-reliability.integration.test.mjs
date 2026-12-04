@@ -22,7 +22,7 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
   const store = new MongoReliabilitySignalStore(mongoose.connection);
   const eventId = '11111111-1111-4111-8111-111111111111';
   const operationId = '22222222-2222-4222-8222-222222222222';
-  const makeSignal = (severity, signalId, details = { attempt: 1 }) => createReliabilitySignal({
+  const makeSignal = (severity, signalId, details = { attempt: 1 }, occurredAt = new Date('2026-12-04T10:00:00.000Z')) => createReliabilitySignal({
     signalId,
     category: 'DELIVERY',
     severity,
@@ -33,14 +33,14 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
     correlationId: 'reliability-test-correlation',
     tenantId: 'reliability-test-tenant',
     subjectId: eventId,
-    occurredAt: new Date('2026-12-04T10:00:00.000Z'),
+    occurredAt,
     details,
   });
 
   try {
     await store.ensureIndexes();
     const first = makeSignal('WARNING', '33333333-3333-4333-8333-333333333331');
-    const second = makeSignal('CRITICAL', '33333333-3333-4333-8333-333333333332', { attempt: 2 });
+    const second = makeSignal('CRITICAL', '33333333-3333-4333-8333-333333333332', { attempt: 2 }, new Date('2026-12-04T10:00:01.000Z'));
 
     const append = async signal => {
       const session = await mongoose.startSession();
@@ -72,7 +72,7 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
     assert.deepEqual(await append(second), { duplicate: false, incidentKey: second.incidentKey });
 
     const [incident] = await store.listIncidents({
-      tenantId: 'reliability-test-tenant',
+      scope: { tenantId: 'reliability-test-tenant' },
       minimumSeverity: 'CRITICAL',
       limit: 10,
     });
@@ -82,9 +82,10 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
     assert.equal(incident.severity, 'CRITICAL');
     assert.equal(incident.status, 'OPEN');
 
-    const history = await store.listSignals({ incidentKey: first.incidentKey, limit: 10 });
+    const history = await store.listSignals({ incidentKey: first.incidentKey, scope: { tenantId: 'reliability-test-tenant' }, limit: 10 });
     assert.equal(history.length, 2);
-    assert.ok(history.every(signal => !('signalHash' in signal)));
+    assert.ok(history.every(signal => !('signalHash' in signal) && !('_id' in signal) && !('occurredAtDate' in signal)));
+    assert.deepEqual(history.map(signal => signal.signalId), [first.signalId, second.signalId]);
 
     assert.throws(() => createReliabilitySignal({
       category: 'SECURITY',

@@ -77,7 +77,6 @@ connection.on('error', error => console.error(JSON.stringify({ level: 'error', e
 const outbox = new MongoDomainEventOutboxStore(connection);
 const reliabilityStore = new MongoReliabilitySignalStore(connection);
 const reliabilityRecorder = new MongoReliabilitySignalRecorder(connection, reliabilityStore);
-await reliabilityStore.ensureIndexes();
 const publisher = new RedisStreamDomainEventPublisher(redis, streamKey);
 const dispatcher = new MongoDomainEventDispatcher(outbox, publisher, {
   leaseMs,

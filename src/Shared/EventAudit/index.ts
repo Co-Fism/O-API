@@ -200,3 +200,5 @@ export {
 } from './Operations/ReliabilityIncidentReadService.js';
 
 export { AwsKmsAuditCryptoProvider, type AwsKmsSignInput, type AwsKmsSignOutput, type AwsKmsSignOperation } from './Persistence/AwsKmsAuditCryptoProvider.js';
+
+export { createAuditSignatureBytes, type AuditSignaturePayload } from './Persistence/AuditSignatureBytes.js';

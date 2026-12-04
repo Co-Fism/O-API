@@ -6,6 +6,7 @@ import { AuditRecordSchema, type AuditRecord } from '../Contracts/AuditRecord.js
 import { HmacSha256AuditSigner, type AuditCryptoProvider, type AuditKeyProvider, type AuditSignatureAlgorithm } from './AuditKeyProvider.js';
 import type { AuditPersistencePort, AuditStreamVerification, StoredAuditRecord } from './AuditPersistencePort.js';
 import { MongoReliabilitySignalRecorder } from './MongoReliabilitySignalRecorder.js';
+import { createAuditSignatureBytes } from './AuditSignatureBytes.js';
 
 const RECORDS = 'shared_audit_records';
 const HEADS = 'shared_audit_stream_heads';
@@ -19,11 +20,6 @@ function canonical(value: unknown): string {
   return '{' + Object.keys(object).sort().map(key => JSON.stringify(key) + ':' + canonical(object[key])).join(',') + '}';
 }
 
-function signedBytes(input: {
-  streamId: string; sequence: number; previousHash: string; recordHash: string; keyId: string; appendedAt: Date; signatureAlgorithm?: AuditSignatureAlgorithm;
-}): Buffer {
-  return Buffer.from(canonical(input), 'utf8');
-}
 
 export function createAuditStreamId(record: Pick<AuditRecord, 'module' | 'tenantId'>): string {
   const scope = record.tenantId ? 'tenant/' + encodeURIComponent(record.tenantId) : 'global';
@@ -91,7 +87,7 @@ export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
       streamId, sequence: head.sequence, previousHash: head.previousHash, recordHash, keyId,
       appendedAt: head.updatedAt, signatureAlgorithm,
     };
-    const signature = await this.signer.signWithKey(keyId, signedBytes(signatureInput));
+    const signature = await this.signer.signWithKey(keyId, createAuditSignatureBytes(signatureInput));
     if (signature.keyId !== keyId || signature.signatureAlgorithm !== signatureAlgorithm) {
       throw new Error('SHARED_AUDIT_SIGNATURE_PROVIDER_IDENTITY_MISMATCH');
     }
@@ -149,7 +145,7 @@ export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
       if (!parsed.success || item.auditId !== parsed.data.auditId || hashRecord(parsed.data as AuditRecord) !== item.recordHash) {
         return this.reportIntegrityFailure({ streamId, checked: item.sequence - afterSequence - 1, valid: false, complete: false, firstInvalidSequence: item.sequence, reason: 'RECORD_HASH_MISMATCH' });
       }
-      const bytes = signedBytes({
+      const bytes = createAuditSignatureBytes({
         streamId, sequence: item.sequence, previousHash: item.previousHash,
         recordHash: item.recordHash, keyId: item.keyId, appendedAt: item.appendedAt,
         ...(item.signatureAlgorithm ? { signatureAlgorithm: item.signatureAlgorithm } : {}),

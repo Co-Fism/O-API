@@ -72,10 +72,14 @@ export class AwsS3ImmutableAuditCheckpointStore {
     private readonly options: { prefix?: string; retentionDays: number },
   ) {
     const prefix = options.prefix ?? 'audit-checkpoints/v1';
-        new RegExp('^\\d{1,3}(?:\\.\\d{1,3}){3}
-        /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(bucket) ||
-        !/^[A-Za-z0-9][A-Za-z0-9/_-]{0,150}$/.test(prefix) || prefix.endsWith('/') ||
-        prefix.split('/').some(part => part === '.' || part === '..') ||
+    const ipv4Parts = bucket.split('.');
+    const looksLikeIpv4 = ipv4Parts.length === 4 && ipv4Parts.every(part =>
+      part.length >= 1 && part.length <= 3 && [...part].every(char => char >= '0' && char <= '9'));
+    const invalidPrefix = prefix.endsWith('/') || prefix.includes('//') ||
+      prefix.split('/').some(part => part === '.' || part === '..');
+    if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket) || bucket.includes('..') ||
+        bucket.includes('.-') || bucket.includes('-.') || looksLikeIpv4 ||
+        !/^[A-Za-z0-9][A-Za-z0-9/_-]{0,150}$/.test(prefix) || invalidPrefix ||
         !Number.isSafeInteger(options.retentionDays) || options.retentionDays < 1 || options.retentionDays > 36_500) {
       throw new TypeError('AWS_S3_AUDIT_CHECKPOINT_CONFIGURATION_INVALID');
     }

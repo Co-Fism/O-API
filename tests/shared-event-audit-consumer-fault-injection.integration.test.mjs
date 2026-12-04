@@ -217,7 +217,10 @@ test('two independent consumer workers competing in one Redis group never apply 
   const quarantineKey = 'oapi:test:race-quarantine:' + suffix;
   const effects = connection.collection('shared_domain_event_consumer_race_effects');
   const receipts = connection.collection('shared_domain_event_inbox');
-  const inbox = new SharedMongoDomainEventInboxService(connection);
+  // Model two independent worker processes: each owns its own Inbox
+  // service/policy registry while sharing the same MongoDB database.
+  const firstInbox = new SharedMongoDomainEventInboxService(connection);
+  const secondInbox = new SharedMongoDomainEventInboxService(connection);
   const registry = new DomainEventSchemaRegistry();
   registry.register('Fault.ConsumerRace', 1,
     z.object({ effectKey: z.string().min(1) }).strict(),
@@ -239,8 +242,8 @@ test('two independent consumer workers competing in one Redis group never apply 
       }, { session });
     },
   };
-  const makeConsumer = consumerId => new RedisStreamDomainEventConsumer(
-    redis, inbox, registry, handler, {
+  const makeConsumer = (consumerId, workerInbox) => new RedisStreamDomainEventConsumer(
+    redis, workerInbox, registry, handler, {
       consumerName, policy: policy(consumerName),
       supportedEventNames: ['Fault.ConsumerRace'],
       streamKey, quarantineStreamKey: quarantineKey,
@@ -250,12 +253,12 @@ test('two independent consumer workers competing in one Redis group never apply 
   );
 
   try {
-    await inbox.onModuleInit();
+    await Promise.all([firstInbox.onModuleInit(), secondInbox.onModuleInit()]);
     for (const event of events) {
       await redis.xadd(streamKey, '*', 'eventId', event.eventId, 'envelope', JSON.stringify(event));
     }
-    const firstWorker = makeConsumer('race-worker-one');
-    const secondWorker = makeConsumer('race-worker-two');
+    const firstWorker = makeConsumer('race-worker-one', firstInbox);
+    const secondWorker = makeConsumer('race-worker-two', secondInbox);
 
     // Provision the shared group before starting independent workers. Group
     // creation is a one-time infrastructure operation; this fault test targets

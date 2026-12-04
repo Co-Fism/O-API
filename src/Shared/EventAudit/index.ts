@@ -158,4 +158,5 @@ export type {
   ReliabilitySignalQuery,
   ReliabilitySignalAppendResult,
   ReliabilitySignalPersistencePort,
+  ReliabilityReadScope,
 } from './Persistence/ReliabilitySignalPersistencePort.js';

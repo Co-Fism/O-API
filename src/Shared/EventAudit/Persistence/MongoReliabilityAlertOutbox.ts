@@ -185,7 +185,7 @@ export class MongoReliabilityAlertOutbox {
           $inc: { attempts: 1, fence: 1 },
         } as never, { session });
         if (update.matchedCount !== 1) return;
-        const row = await this.collection.findOne({ _id: candidate._id, leaseToken }, { session }) as unknown as StoredAlert | null;
+        const row = await this.collection.findOne({ _id: candidate._id, leaseToken } as never, { session }) as unknown as StoredAlert | null;
         if (!row) return;
         claim = {
           alertId: row.alertId,

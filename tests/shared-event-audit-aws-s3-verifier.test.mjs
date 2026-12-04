@@ -106,12 +106,12 @@ test('independent S3 verifier rejects gaps, delete markers and duplicate object 
   assert.equal(gap.valid, false);
   assert.equal(gap.reason, 'S3_CHECKPOINT_SEQUENCE_GAP');
 
-  const deleted = new AwsS3AuditCheckpointVerifier(bucket, verifier.crypto,
+  const deleted = new AwsS3AuditCheckpointVerifier(bucket, crypto,
     async () => ({ Versions: versions, DeleteMarkers: [{ Key: versions[0].Key, VersionId: 'delete-marker', IsLatest: true }], IsTruncated: false }),
     async () => { throw new Error('unexpected read'); });
   assert.equal((await deleted.verifyStream(streamId)).reason, 'S3_CHECKPOINT_DELETE_MARKER_FOUND');
 
-  const duplicateVersions = new AwsS3AuditCheckpointVerifier(bucket, verifier.crypto,
+  const duplicateVersions = new AwsS3AuditCheckpointVerifier(bucket, crypto,
     async () => ({ Versions: [...versions, { ...versions[0], VersionId: 'older-version', IsLatest: false }], DeleteMarkers: [], IsTruncated: false }),
     async () => { throw new Error('unexpected read'); });
   assert.equal((await duplicateVersions.verifyStream(streamId)).reason, 'S3_CHECKPOINT_DUPLICATE_VERSION');
@@ -119,7 +119,7 @@ test('independent S3 verifier rejects gaps, delete markers and duplicate object 
 
 test('independent S3 verifier never treats a bounded partial scan as complete', async () => {
   const { verifier, crypto } = fixture();
-  const bounded = new AwsS3AuditCheckpointVerifier(bucket, verifier.crypto,
+  const bounded = new AwsS3AuditCheckpointVerifier(bucket, crypto,
     async () => ({ Versions: [
       { Key: prefix + '/' + streamIdHash + '/00000000000000000001.json', VersionId: 'v1', IsLatest: true },
       { Key: prefix + '/' + streamIdHash + '/00000000000000000002.json', VersionId: 'v2', IsLatest: true },

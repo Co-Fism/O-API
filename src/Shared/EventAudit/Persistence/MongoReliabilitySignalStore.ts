@@ -125,7 +125,8 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
     ) as unknown as { severityRank?: number; status?: ReliabilityIncident['status']; revision?: number } | null;
     const nextRevision = (priorIncident?.revision ?? 0) + 1;
     const severityRank = reliabilitySeverityRank(signal.severity);
-    const shouldAlert = severityRank >= reliabilitySeverityRank('ERROR') &&
+    const effectiveSeverityRank = Math.max(severityRank, priorIncident?.severityRank ?? 0);
+    const shouldAlert = effectiveSeverityRank >= reliabilitySeverityRank('ERROR') &&
       (!priorIncident || severityRank > (priorIncident.severityRank ?? 0) || priorIncident.status !== 'OPEN');
     const stored: StoredSignal = { ...signal, signalHash, occurredAtDate: occurredAt };
     await this.signals.insertOne(stored as never, { session });
@@ -169,7 +170,7 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
         incidentKey: signal.incidentKey,
         ...(signal.tenantId ? { tenantId: signal.tenantId } : {}),
         category: signal.category,
-        severity: severityFromRank(severityRank) as 'ERROR' | 'CRITICAL',
+        severity: severityFromRank(effectiveSeverityRank) as 'ERROR' | 'CRITICAL',
         source: signal.source,
         errorCode: signal.errorCode,
         incidentRevision: nextRevision,

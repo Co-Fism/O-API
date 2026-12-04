@@ -8,15 +8,18 @@ import type {
 import { MongoReliabilitySignalStore } from '../Persistence/MongoReliabilitySignalStore.js';
 
 export interface ReliabilityIncidentCommandAuthorizer {
-  assertCanManageIncident(input: {
-    actorId: string;
+  authorizeAndResolveActor(input: {
+    principal: unknown;
     incidentKey: string;
     scope: ReliabilityReadScope;
     action: ReliabilityIncidentActionType;
-  }): Promise<void>;
+  }): Promise<{ actorId: string }>;
 }
 
-export type ReliabilityIncidentCommand = Omit<ReliabilityIncidentTransitionInput, 'action'>;
+/** principal is an opaque host authentication context, never a body-supplied actor identifier. */
+export type ReliabilityIncidentCommand = Omit<ReliabilityIncidentTransitionInput, 'action' | 'actorId'> & {
+  principal: unknown;
+};
 
 /**
  * Internal control-plane service. The authenticated actor must come from the
@@ -41,17 +44,22 @@ export class ReliabilityIncidentControlService {
   private async transition(
     input: ReliabilityIncidentTransitionInput,
   ): Promise<ReliabilityIncidentTransitionResult> {
-    await this.authorizer.assertCanManageIncident({
-      actorId: input.actorId,
+    const authorization = await this.authorizer.authorizeAndResolveActor({
+      principal: input.principal,
       incidentKey: input.incidentKey,
       scope: input.scope,
       action: input.action,
     });
+    if (!authorization || !/^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$/.test(authorization.actorId)) {
+      throw new Error('RELIABILITY_INCIDENT_ACTOR_NOT_AUTHENTICATED');
+    }
+    const { principal: _principal, ...command } = input;
+    const transition = { ...command, actorId: authorization.actorId };
     const session = await this.connection.startSession();
     try {
       let result: ReliabilityIncidentTransitionResult | undefined;
       await session.withTransaction(async () => {
-        result = await this.store.transitionIncident(input, session);
+        result = await this.store.transitionIncident(transition, session);
       });
       if (!result) throw new Error('SHARED_RELIABILITY_TRANSITION_RESULT_MISSING');
       return result;

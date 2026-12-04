@@ -217,3 +217,15 @@ export {
 } from './Operations/AuditCheckpointDeliveryWorker.js';
 
 export type { SharedAuditModuleOptions } from './SharedAudit.module.js';
+
+export {
+  AwsS3AuditCheckpointVerifier,
+  type AwsS3AuditCheckpointVerification,
+  type AwsS3ExpectedAuditHead,
+  type AwsS3ListCheckpointVersionsInput,
+  type AwsS3ListCheckpointVersionsOutput,
+  type AwsS3ReadCheckpointVersionInput,
+  type AwsS3ReadCheckpointVersionOutput,
+  type AwsS3ListCheckpointVersionsOperation,
+  type AwsS3ReadCheckpointVersionOperation,
+} from './Persistence/AwsS3AuditCheckpointVerifier.js';

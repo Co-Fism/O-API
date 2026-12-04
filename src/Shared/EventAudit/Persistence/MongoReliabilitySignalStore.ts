@@ -157,7 +157,9 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
     if (!session || !session.inTransaction()) {
       throw new Error('SHARED_RELIABILITY_TRANSITION_REQUIRES_ACTIVE_TRANSACTION');
     }
-    if (!/^[0-9a-f-]{36}$/i.test(input.commandId) ||
+    if (!['ACKNOWLEDGE', 'RESOLVE'].includes(input.action) ||
+        !input.scope ||
+        !/^[0-9a-f-]{36}$/i.test(input.commandId) ||
         !/^[a-f0-9]{64}$/.test(input.incidentKey) ||
         !/^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$/.test(input.actorId) ||
         !/^[A-Z0-9_.-]{1,100}$/.test(input.reasonCode) ||

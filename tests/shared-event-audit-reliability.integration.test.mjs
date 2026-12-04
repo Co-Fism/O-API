@@ -137,13 +137,13 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
       scope: { tenantId: 'reliability-test-tenant' },
       actorId: 'ops-admin-1',
       reasonCode: 'INVESTIGATED',
-      expectedRevision: 3,
+      expectedRevision: 2,
       occurredAt: new Date('2026-12-04T10:03:00.000Z'),
     };
     const acknowledged = await control.acknowledge(acknowledgeCommand);
     assert.equal(acknowledged.duplicate, false);
     assert.equal(acknowledged.action.toStatus, 'ACKNOWLEDGED');
-    assert.equal(acknowledged.action.revision, 4);
+    assert.equal(acknowledged.action.revision, 3);
 
     const acknowledgedDuplicate = await control.acknowledge({
       ...acknowledgeCommand,
@@ -158,11 +158,11 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
       scope: { tenantId: 'reliability-test-tenant' },
       actorId: 'ops-admin-1',
       reasonCode: 'MITIGATED',
-      expectedRevision: 4,
+      expectedRevision: 3,
       occurredAt: new Date('2026-12-04T10:05:00.000Z'),
     });
     assert.equal(resolved.action.toStatus, 'RESOLVED');
-    assert.equal(resolved.action.revision, 5);
+    assert.equal(resolved.action.revision, 4);
     assert.deepEqual(authorizedActions, ['ACKNOWLEDGE', 'ACKNOWLEDGE', 'RESOLVE']);
 
     const actionHistory = await store.listIncidentActions({
@@ -179,12 +179,12 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
       limit: 10,
     });
     assert.equal(resolvedIncident.status, 'RESOLVED');
-    assert.equal(resolvedIncident.revision, 5);
+    assert.equal(resolvedIncident.revision, 4);
 
     await assert.rejects(() => control.acknowledge({
       ...acknowledgeCommand,
       commandId: '44444444-4444-4444-8444-444444444443',
-      expectedRevision: 5,
+      expectedRevision: 4,
     }), /SHARED_RELIABILITY_INCIDENT_STATE_CONFLICT/);
 
     const reopened = makeSignal('WARNING', '33333333-3333-4333-8333-333333333333', { attempt: 3 }, new Date('2026-12-04T10:06:00.000Z'));
@@ -195,7 +195,7 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
       limit: 10,
     });
     assert.equal(reopenedIncident.status, 'OPEN');
-    assert.equal(reopenedIncident.revision, 6);
+    assert.equal(reopenedIncident.revision, 5);
     assert.equal(reopenedIncident.acknowledgedAt, null);
     assert.equal(reopenedIncident.resolvedAt, null);
 

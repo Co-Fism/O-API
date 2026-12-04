@@ -155,3 +155,33 @@ test('independent S3 verifier rejects checksum and signature corruption', async 
   assert.equal(signature.valid, false);
   assert.equal(signature.reason, 'S3_CHECKPOINT_SIGNATURE_INVALID');
 });
+
+test('independent S3 verifier follows version pagination and rejects a repeated cursor', async () => {
+  const { crypto, versions, objects, hash2 } = fixture();
+  let page = 0;
+  const paginated = new AwsS3AuditCheckpointVerifier(bucket, crypto,
+    async input => {
+      page += 1;
+      if (page === 1) return { Versions: [versions[0]], DeleteMarkers: [], IsTruncated: true,
+        NextKeyMarker: versions[0].Key, NextVersionIdMarker: versions[0].VersionId };
+      assert.equal(input.KeyMarker, versions[0].Key);
+      assert.equal(input.VersionIdMarker, versions[0].VersionId);
+      return { Versions: [versions[1]], DeleteMarkers: [], IsTruncated: false };
+    },
+    async input => objects.get(input.Key + ':' + input.VersionId));
+  const valid = await paginated.verifyStream(streamId, { sequence: 2, recordHash: hash2 });
+  assert.equal(valid.valid, true);
+  assert.equal(valid.checked, 2);
+
+  let repeatedCalls = 0;
+  const repeated = new AwsS3AuditCheckpointVerifier(bucket, crypto,
+    async () => {
+      repeatedCalls += 1;
+      return { Versions: [], DeleteMarkers: [], IsTruncated: true, NextKeyMarker: 'same-cursor' };
+    },
+    async () => { throw new Error('unexpected read'); });
+  const invalid = await repeated.verifyStream(streamId);
+  assert.equal(invalid.valid, false);
+  assert.equal(invalid.reason, 'S3_VERSION_LIST_CURSOR_REPEATED');
+  assert.equal(repeatedCalls, 2);
+});

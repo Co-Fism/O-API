@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import type { Connection, ClientSession } from 'mongoose';
 import { AuditRecordSchema, type AuditRecord } from '../Contracts/AuditRecord.js';
@@ -45,7 +45,7 @@ export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
   constructor(
     @InjectConnection() connection: Connection,
     @Inject(AUDIT_KEY_PROVIDER) keys: AuditKeyProvider,
-    private readonly reliabilityRecorder?: MongoReliabilitySignalRecorder,
+    @Optional() @Inject(MongoReliabilitySignalRecorder) private readonly reliabilityRecorder?: MongoReliabilitySignalRecorder,
   ) {
     this.records = connection.collection(RECORDS);
     this.heads = connection.collection(HEADS);

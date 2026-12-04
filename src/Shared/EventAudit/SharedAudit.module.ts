@@ -1,6 +1,6 @@
 import { DynamicModule, Module } from '@nestjs/common';
 import { getConnectionToken } from '@nestjs/mongoose';
-import type { AuditKeyProvider } from './Persistence/AuditKeyProvider.js';
+import type { AuditCryptoProvider, AuditKeyProvider } from './Persistence/AuditKeyProvider.js';
 import { AUDIT_KEY_PROVIDER } from './Persistence/AuditKeyProvider.js';
 import { MongoAppendOnlyAuditStore } from './Persistence/MongoAppendOnlyAuditStore.js';
 import { MongoReliabilitySignalStore } from './Persistence/MongoReliabilitySignalStore.js';
@@ -14,7 +14,7 @@ import { MongoReliabilityReadAuditStore } from './Persistence/MongoReliabilityRe
  */
 @Module({})
 export class SharedAuditModule {
-  static register(keyProvider: AuditKeyProvider): DynamicModule {
+  static register(keyProvider: AuditKeyProvider | AuditCryptoProvider): DynamicModule {
     return {
       module: SharedAuditModule,
       providers: [

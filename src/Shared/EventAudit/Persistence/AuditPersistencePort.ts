@@ -1,5 +1,6 @@
 import type { ClientSession } from 'mongoose';
 import type { AuditRecord } from '../Contracts/AuditRecord.js';
+import type { AuditSignatureAlgorithm } from './AuditKeyProvider.js';
 
 export interface StoredAuditRecord {
   auditId: string;
@@ -10,6 +11,7 @@ export interface StoredAuditRecord {
   recordHash: string;
   keyId: string;
   signature: string;
+  signatureAlgorithm?: AuditSignatureAlgorithm;
   appendedAt: Date;
 }
 

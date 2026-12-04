@@ -3,7 +3,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import type { Connection, ClientSession } from 'mongoose';
 import { AuditRecordSchema, type AuditRecord } from '../Contracts/AuditRecord.js';
-import { AUDIT_KEY_PROVIDER, HmacSha256AuditSigner, type AuditKeyProvider } from './AuditKeyProvider.js';
+import { HmacSha256AuditSigner, type AuditCryptoProvider, type AuditKeyProvider, type AuditSignatureAlgorithm } from './AuditKeyProvider.js';
 import type { AuditPersistencePort, AuditStreamVerification, StoredAuditRecord } from './AuditPersistencePort.js';
 import { MongoReliabilitySignalRecorder } from './MongoReliabilitySignalRecorder.js';
 
@@ -20,7 +20,7 @@ function canonical(value: unknown): string {
 }
 
 function signedBytes(input: {
-  streamId: string; sequence: number; previousHash: string; recordHash: string; keyId: string; appendedAt: Date;
+  streamId: string; sequence: number; previousHash: string; recordHash: string; keyId: string; appendedAt: Date; signatureAlgorithm?: AuditSignatureAlgorithm;
 }): Buffer {
   return Buffer.from(canonical(input), 'utf8');
 }
@@ -40,16 +40,16 @@ function hashRecord(record: AuditRecord): string {
 export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
   private readonly records: ReturnType<Connection['collection']>;
   private readonly heads: ReturnType<Connection['collection']>;
-  private readonly signer: HmacSha256AuditSigner;
+  private readonly signer: AuditCryptoProvider;
 
   constructor(
     @InjectConnection() connection: Connection,
-    @Inject(AUDIT_KEY_PROVIDER) keys: AuditKeyProvider,
+    @Inject(Symbol.for('O_API_AUDIT_KEY_PROVIDER')) keys: AuditKeyProvider | AuditCryptoProvider,
     @Optional() @Inject(MongoReliabilitySignalRecorder) private readonly reliabilityRecorder?: MongoReliabilitySignalRecorder,
   ) {
     this.records = connection.collection(RECORDS);
     this.heads = connection.collection(HEADS);
-    this.signer = new HmacSha256AuditSigner(keys);
+    this.signer = 'activeKey' in keys ? new HmacSha256AuditSigner(keys) : keys;
   }
 
   async ensureIndexes(): Promise<void> {
@@ -73,7 +73,7 @@ export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
       }
       return existing;
     }
-    const keyId = this.signer.activeKeyId(); // resolve once so rotation cannot split one append across keys
+    const keyId = await this.signer.activeKeyId(); // resolve once so rotation cannot split one append across keys
     const head = await this.heads.findOneAndUpdate(
       { streamId },
       [{ $set: {
@@ -86,19 +86,24 @@ export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
     if (!head || !Number.isSafeInteger(head.sequence) || head.sequence < 1 || !/^[a-f0-9]{64}$/.test(head.previousHash) || !(head.updatedAt instanceof Date)) {
       throw new Error('SHARED_AUDIT_STREAM_HEAD_INVALID');
     }
+    const signatureAlgorithm = this.signer.activeSignatureAlgorithm;
     const signatureInput = {
-      streamId, sequence: head.sequence, previousHash: head.previousHash, recordHash, keyId, appendedAt: head.updatedAt,
+      streamId, sequence: head.sequence, previousHash: head.previousHash, recordHash, keyId,
+      appendedAt: head.updatedAt, signatureAlgorithm,
     };
-    const signature = this.signer.signWithKey(keyId, signedBytes(signatureInput));
+    const signature = await this.signer.signWithKey(keyId, signedBytes(signatureInput));
+    if (signature.keyId !== keyId || signature.signatureAlgorithm !== signatureAlgorithm) {
+      throw new Error('SHARED_AUDIT_SIGNATURE_PROVIDER_IDENTITY_MISMATCH');
+    }
     const stored: StoredAuditRecord = {
       auditId, streamId, sequence: head.sequence, record,
       previousHash: head.previousHash, recordHash,
-      keyId: signature.keyId, signature: signature.signature, appendedAt: head.updatedAt,
+      keyId: signature.keyId, signature: signature.signature, signatureAlgorithm: signature.signatureAlgorithm, appendedAt: head.updatedAt,
     };
     await this.records.insertOne(stored as never, { session });
     const headUpdate = await this.heads.updateOne(
       { streamId, sequence: head.sequence, previousHash: head.previousHash },
-      { $set: { recordHash, keyId: signature.keyId, signature } },
+      { $set: { recordHash, keyId: signature.keyId, signature, signatureAlgorithm: signature.signatureAlgorithm } },
       { session },
     );
     if (headUpdate.matchedCount !== 1) throw new Error('SHARED_AUDIT_STREAM_HEAD_CAS_FAILED');
@@ -147,8 +152,10 @@ export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
       const bytes = signedBytes({
         streamId, sequence: item.sequence, previousHash: item.previousHash,
         recordHash: item.recordHash, keyId: item.keyId, appendedAt: item.appendedAt,
+        ...(item.signatureAlgorithm ? { signatureAlgorithm: item.signatureAlgorithm } : {}),
       });
-      if (!this.signer.verify(item.keyId, bytes, item.signature)) {
+      const signatureAlgorithm = item.signatureAlgorithm ?? 'HMAC_SHA256';
+      if (!await this.signer.verify(item.keyId, signatureAlgorithm, bytes, item.signature)) {
         return this.reportIntegrityFailure({ streamId, checked: item.sequence - afterSequence - 1, valid: false, complete: false, firstInvalidSequence: item.sequence, reason: 'SIGNATURE_INVALID' });
       }
       previousHash = item.recordHash;

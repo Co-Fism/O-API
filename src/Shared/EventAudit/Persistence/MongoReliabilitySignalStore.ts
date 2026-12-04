@@ -56,11 +56,11 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
     );
     await this.signals.createIndex(
       { incidentKey: 1, occurredAtDate: 1, signalId: 1 },
-      { name: 'shared_reliability_incident_history_idx' },
+      { name: 'shared_reliability_incident_history_v2_idx' },
     );
     await this.signals.createIndex(
       { tenantId: 1, occurredAtDate: -1 },
-      { name: 'shared_reliability_tenant_history_idx', sparse: true },
+      { name: 'shared_reliability_tenant_history_v2_idx', sparse: true },
     );
     await this.incidents.createIndex(
       { incidentKey: 1 },

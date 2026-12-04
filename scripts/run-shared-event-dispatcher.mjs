@@ -5,6 +5,8 @@ import { hostname } from 'node:os';
 import { MongoDomainEventOutboxStore } from '../dist/Shared/EventAudit/Persistence/MongoDomainEventOutboxStore.js';
 import { MongoDomainEventDispatcher } from '../dist/Shared/EventAudit/Dispatcher/MongoDomainEventDispatcher.js';
 import { RedisStreamDomainEventPublisher } from '../dist/Shared/EventAudit/Dispatcher/RedisStreamDomainEventPublisher.js';
+import { MongoReliabilitySignalStore } from '../dist/Shared/EventAudit/Persistence/MongoReliabilitySignalStore.js';
+import { MongoReliabilitySignalRecorder } from '../dist/Shared/EventAudit/Persistence/MongoReliabilitySignalRecorder.js';
 
 function integerSetting(name, fallback, minimum, maximum) {
   const value = process.env[name] === undefined ? fallback : Number(process.env[name]);
@@ -73,12 +75,16 @@ await redis.ping();
 connection.on('error', error => console.error(JSON.stringify({ level: 'error', event: 'shared_event_dispatcher_mongo_client_error', errorName: error instanceof Error ? error.name : 'UnknownError' })));
 
 const outbox = new MongoDomainEventOutboxStore(connection);
+const reliabilityStore = new MongoReliabilitySignalStore(connection);
+const reliabilityRecorder = new MongoReliabilitySignalRecorder(connection, reliabilityStore);
+await reliabilityStore.ensureIndexes();
 const publisher = new RedisStreamDomainEventPublisher(redis, streamKey);
 const dispatcher = new MongoDomainEventDispatcher(outbox, publisher, {
   leaseMs,
   publishTimeoutMs,
   concurrency,
   maxEventsPerBatch,
+  reliabilityRecorder,
 });
 
 const abortController = new AbortController();

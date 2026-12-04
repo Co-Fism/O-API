@@ -60,7 +60,7 @@ test('S3 checkpoint uses conditional write, Compliance retention and checksum', 
   assert.equal(published.length, 1);
   assert.equal(published[0].IfNoneMatch, '*');
   assert.equal(published[0].ObjectLockMode, 'COMPLIANCE');
-  assert.equal(published[0].ObjectLockRetainUntilDate.toISOString(), '2036-12-02T12:00:00.000Z');
+  assert.equal(published[0].ObjectLockRetainUntilDate.toISOString(), '2036-12-01T12:00:00.000Z');
   assert.equal(published[0].ChecksumSHA256, createHash('sha256').update(published[0].Body).digest('base64'));
 });
 

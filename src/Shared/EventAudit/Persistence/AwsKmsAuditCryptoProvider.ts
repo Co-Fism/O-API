@@ -25,8 +25,13 @@ export class AwsKmsAuditCryptoProvider implements AuditCryptoProvider {
         (material instanceof Uint8Array && material.byteLength >= 64 && material.byteLength <= 4096))) {
         throw new TypeError('AWS_KMS_AUDIT_PUBLIC_KEY_INVALID');
       }
-      parsed.set(keyArn, createPublicKey(typeof material === 'string' ? material :
-        { key: Buffer.from(material), format: 'der', type: 'spki' }));
+      const publicKey = createPublicKey(typeof material === 'string' ? material :
+        { key: Buffer.from(material), format: 'der', type: 'spki' });
+      if (publicKey.asymmetricKeyType !== 'ec' ||
+          publicKey.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
+        throw new TypeError('AWS_KMS_AUDIT_PUBLIC_KEY_MUST_BE_P256');
+      }
+      parsed.set(keyArn, publicKey);
     }
     if (!parsed.has(activeKeyArn)) throw new TypeError('AWS_KMS_ACTIVE_PUBLIC_KEY_MISSING');
     this.publicKeys = parsed;

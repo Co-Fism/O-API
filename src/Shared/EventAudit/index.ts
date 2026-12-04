@@ -202,3 +202,5 @@ export {
 export { AwsKmsAuditCryptoProvider, type AwsKmsSignInput, type AwsKmsSignOutput, type AwsKmsSignOperation } from './Persistence/AwsKmsAuditCryptoProvider.js';
 
 export { createAuditSignatureBytes, type AuditSignaturePayload } from './Persistence/AuditSignatureBytes.js';
+
+export { AwsS3ImmutableAuditCheckpointStore, type AuditCheckpointInput, type AuditCheckpointPublishResult, type AwsS3PutCheckpointInput, type AwsS3PutCheckpointOutput, type AwsS3ExistingCheckpoint, type AwsS3BucketReadiness, type AwsS3PutCheckpointOperation, type AwsS3GetCheckpointOperation, type AwsS3AssertBucketReady } from './Persistence/AwsS3ImmutableAuditCheckpointStore.js';

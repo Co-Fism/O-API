@@ -5,7 +5,7 @@ import type { Connection, ClientSession } from 'mongoose';
 import { AuditRecordSchema, type AuditRecord } from '../Contracts/AuditRecord.js';
 import { AUDIT_KEY_PROVIDER, HmacSha256AuditSigner, type AuditKeyProvider } from './AuditKeyProvider.js';
 import type { AuditPersistencePort, AuditStreamVerification, StoredAuditRecord } from './AuditPersistencePort.js';
-import type { MongoReliabilitySignalRecorder } from './MongoReliabilitySignalRecorder.js';
+import { MongoReliabilitySignalRecorder } from './MongoReliabilitySignalRecorder.js';
 
 const RECORDS = 'shared_audit_records';
 const HEADS = 'shared_audit_stream_heads';

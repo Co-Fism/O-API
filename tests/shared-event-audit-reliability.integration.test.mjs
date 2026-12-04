@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import mongoose from 'mongoose';
+import {
+  createReliabilitySignal,
+  MongoReliabilitySignalStore,
+} from '../src/Shared/EventAudit/index.ts';
+
+const mongoUri = process.env.SELLER_APPLICATION_TEST_MONGO_URI;
+
+test('reliability signal journal is append-only, idempotent, privacy-bounded and transactionally projected', {
+  skip: !mongoUri,
+  timeout: 30000,
+}, async () => {
+  const databaseName = new URL(mongoUri).pathname.slice(1);
+  assert.match(databaseName, /(^|_)test($|_)/i,
+    'refusing to run against a database not clearly named as a test database');
+  await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000, maxPoolSize: 20 });
+  const db = mongoose.connection.db;
+  const signals = db.collection('shared_reliability_signals');
+  const incidents = db.collection('shared_reliability_incidents');
+  const store = new MongoReliabilitySignalStore(mongoose.connection);
+  const eventId = '11111111-1111-4111-8111-111111111111';
+  const operationId = '22222222-2222-4222-8222-222222222222';
+  const makeSignal = (severity, signalId, details = { attempt: 1 }) => createReliabilitySignal({
+    signalId,
+    category: 'DELIVERY',
+    severity,
+    source: 'SharedEvent.OutboxDispatcher',
+    errorCode: 'PUBLISH_TIMEOUT',
+    eventId,
+    operationId,
+    correlationId: 'reliability-test-correlation',
+    tenantId: 'reliability-test-tenant',
+    subjectId: eventId,
+    occurredAt: new Date('2026-12-04T10:00:00.000Z'),
+    details,
+  });
+
+  try {
+    await store.ensureIndexes();
+    const first = makeSignal('WARNING', '33333333-3333-4333-8333-333333333331');
+    const second = makeSignal('CRITICAL', '33333333-3333-4333-8333-333333333332', { attempt: 2 });
+
+    const append = async signal => {
+      const session = await mongoose.startSession();
+      try {
+        let result;
+        await session.withTransaction(async () => {
+          result = await store.append(signal, session);
+        });
+        return result;
+      } finally {
+        await session.endSession();
+      }
+    };
+
+    const rollback = await mongoose.startSession();
+    try {
+      await assert.rejects(() => rollback.withTransaction(async () => {
+        await store.append(first, rollback);
+        throw new Error('RELIABILITY_TEST_ABORT');
+      }), /RELIABILITY_TEST_ABORT/);
+    } finally {
+      await rollback.endSession();
+    }
+    assert.equal(await signals.countDocuments({ eventId }), 0);
+    assert.equal(await incidents.countDocuments({ eventId }), 0);
+
+    assert.deepEqual(await append(first), { duplicate: false, incidentKey: first.incidentKey });
+    assert.deepEqual(await append(first), { duplicate: true, incidentKey: first.incidentKey });
+    assert.deepEqual(await append(second), { duplicate: false, incidentKey: second.incidentKey });
+
+    const [incident] = await store.listIncidents({
+      tenantId: 'reliability-test-tenant',
+      minimumSeverity: 'CRITICAL',
+      limit: 10,
+    });
+    assert.ok(incident);
+    assert.equal(incident.incidentKey, first.incidentKey);
+    assert.equal(incident.occurrenceCount, 2);
+    assert.equal(incident.severity, 'CRITICAL');
+    assert.equal(incident.status, 'OPEN');
+
+    const history = await store.listSignals({ incidentKey: first.incidentKey, limit: 10 });
+    assert.equal(history.length, 2);
+    assert.ok(history.every(signal => !('signalHash' in signal)));
+
+    await assert.rejects(() => Promise.resolve(createReliabilitySignal({
+      category: 'SECURITY',
+      severity: 'CRITICAL',
+      source: 'SharedEvent.Consumer',
+      errorCode: 'IDENTITY_CONFLICT',
+      details: { requestPayload: 'must-not-be-recorded' },
+    })), /Sensitive or unbounded diagnostic fields are forbidden/);
+
+    await assert.rejects(() => append({
+      ...first,
+      details: { attempt: 999 },
+    }), /SHARED_RELIABILITY_SIGNAL_IDENTITY_CONFLICT/);
+  } finally {
+    await signals.deleteMany({ tenantId: 'reliability-test-tenant' }).catch(() => undefined);
+    await incidents.deleteMany({ tenantId: 'reliability-test-tenant' }).catch(() => undefined);
+    await mongoose.disconnect();
+  }
+});

@@ -131,15 +131,20 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
     return { duplicate: false, incidentKey: signal.incidentKey };
   }
 
-  async listIncidents(query: ReliabilityIncidentQuery = {}): Promise<ReliabilityIncident[]> {
+  async listIncidents(query: ReliabilityIncidentQuery): Promise<ReliabilityIncident[]> {
     const limit = query.limit ?? 100;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
       throw new TypeError('RELIABILITY_INCIDENT_QUERY_LIMIT_INVALID');
     }
     const filter: Record<string, unknown> = {};
+    if ('tenantId' in query.scope) {
+      if (!query.scope.tenantId || query.scope.tenantId.length > 128) throw new TypeError('RELIABILITY_TENANT_SCOPE_INVALID');
+      filter.tenantId = query.scope.tenantId;
+    } else {
+      filter.$or = [{ tenantId: { $exists: false } }, { tenantId: null }];
+    }
     if (query.status) filter.status = query.status;
     if (query.category) filter.category = query.category;
-    if (query.tenantId) filter.tenantId = query.tenantId;
     if (query.minimumSeverity) {
       filter.severityRank = { $gte: reliabilitySeverityRank(query.minimumSeverity) };
     }
@@ -165,7 +170,12 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
       throw new TypeError('RELIABILITY_SIGNAL_QUERY_CURSOR_INVALID');
     }
     const filter: Record<string, unknown> = { incidentKey: query.incidentKey };
-    if (query.tenantId) filter.tenantId = query.tenantId;
+    if ('tenantId' in query.scope) {
+      if (!query.scope.tenantId || query.scope.tenantId.length > 128) throw new TypeError('RELIABILITY_TENANT_SCOPE_INVALID');
+      filter.tenantId = query.scope.tenantId;
+    } else {
+      filter.$or = [{ tenantId: { $exists: false } }, { tenantId: null }];
+    }
     if (query.after) filter.occurredAtDate = { $gt: query.after };
     const rows = await this.signals.find(filter as never, {
       projection: { _id: 0, signalHash: 0, occurredAtDate: 0 },

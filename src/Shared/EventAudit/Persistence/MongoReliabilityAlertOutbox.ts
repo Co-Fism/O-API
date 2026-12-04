@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { ClientSession, Connection } from 'mongoose';
 import { Injectable } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
+import type { ReliabilitySignal } from '../Contracts/ReliabilitySignal.js';
 
 export type ReliabilityAlertSeverity = 'ERROR' | 'CRITICAL';
 
@@ -9,7 +10,7 @@ export interface ReliabilityAlertMessage {
   alertId: string;
   incidentKey: string;
   tenantId?: string;
-  category: string;
+  category: ReliabilitySignal['category'];
   severity: ReliabilityAlertSeverity;
   source: string;
   errorCode: string;
@@ -101,6 +102,10 @@ export class MongoReliabilityAlertOutbox {
         !/^[a-f0-9]{64}$/.test(message.alertId) ||
         !Number.isSafeInteger(message.incidentRevision) || message.incidentRevision < 1 ||
         !['ERROR', 'CRITICAL'].includes(message.severity) ||
+        !['DELIVERY', 'CONSUMER', 'AUDIT_INTEGRITY', 'SECURITY', 'CAPACITY', 'RETENTION', 'WORKER', 'INFRASTRUCTURE'].includes(message.category) ||
+        !/^[A-Za-z][A-Za-z0-9._:-]{1,127}$/.test(message.source) ||
+        !/^[A-Z0-9_.-]{1,100}$/.test(message.errorCode) ||
+        (message.tenantId !== undefined && (typeof message.tenantId !== 'string' || !message.tenantId || message.tenantId.length > 128)) ||
         !(message.occurredAt instanceof Date) || !Number.isFinite(message.occurredAt.getTime())) {
       throw new TypeError('RELIABILITY_ALERT_MESSAGE_INVALID');
     }

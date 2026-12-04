@@ -35,6 +35,7 @@ export interface ReliabilityIncidentQuery {
 export interface ReliabilitySignalQuery {
   incidentKey: string;
   after?: Date;
+  tenantId?: string;
   limit?: number;
 }
 

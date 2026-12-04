@@ -35,6 +35,7 @@ export interface AwsS3BucketReadiness {
   objectLockEnabled: boolean;
 }
 export type AwsS3PutCheckpointOperation = (input: AwsS3PutCheckpointInput) => Promise<AwsS3PutCheckpointOutput>;
+/** Must combine GetObject with GetObjectRetention for the returned current version. */
 export type AwsS3GetCheckpointOperation = (input: { Bucket: string; Key: string }) => Promise<AwsS3ExistingCheckpoint>;
 export type AwsS3AssertBucketReady = () => Promise<AwsS3BucketReadiness>;
 
@@ -71,8 +72,10 @@ export class AwsS3ImmutableAuditCheckpointStore {
     private readonly options: { prefix?: string; retentionDays: number },
   ) {
     const prefix = options.prefix ?? 'audit-checkpoints/v1';
-    if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket) || bucket.includes('..') ||
-        !/^[A-Za-z0-9][A-Za-z0-9/_-]{0,150}$/.test(prefix) || prefix.includes('//') ||
+    if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket) || bucket.includes('..') || bucket.includes('.-') || bucket.includes('-.') ||
+        /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(bucket) ||
+        !/^[A-Za-z0-9][A-Za-z0-9/_-]{0,150}$/.test(prefix) || prefix.endsWith('/') ||
+        prefix.split('/').some(part => part === '.' || part === '..') ||
         !Number.isSafeInteger(options.retentionDays) || options.retentionDays < 1 || options.retentionDays > 36_500) {
       throw new TypeError('AWS_S3_AUDIT_CHECKPOINT_CONFIGURATION_INVALID');
     }
@@ -89,7 +92,7 @@ export class AwsS3ImmutableAuditCheckpointStore {
     }
 
     const signedBytes = createAuditSignatureBytes({
-      streamId: input.streamId,
+      streamIdHash: createHash('sha256').update(input.streamId, 'utf8').digest('hex'),
       sequence: input.sequence,
       previousHash: input.previousHash,
       recordHash: input.recordHash,
@@ -107,7 +110,7 @@ export class AwsS3ImmutableAuditCheckpointStore {
     }
 
     const retainedUntil = new Date(input.appendedAt.getTime() + this.options.retentionDays * 86_400_000);
-    if (!Number.isFinite(retainedUntil.getTime()) || retainedUntil <= input.appendedAt) {
+    if (!Number.isFinite(retainedUntil.getTime()) || retainedUntil <= input.appendedAt || retainedUntil <= new Date()) {
       throw new Error('AUDIT_CHECKPOINT_RETENTION_DATE_INVALID');
     }
     const checkpoint = {
@@ -126,7 +129,7 @@ export class AwsS3ImmutableAuditCheckpointStore {
     const checksum = createHash('sha256').update(body).digest();
     const checkpointHash = checksum.toString('hex');
     const objectKey = (this.options.prefix ?? 'audit-checkpoints/v1') + '/' +
-      Buffer.from(input.streamId, 'utf8').toString('base64url') + '/' +
+      createHash('sha256').update(input.streamId, 'utf8').digest('hex') + '/' +
       String(input.sequence).padStart(20, '0') + '.json';
     const request: AwsS3PutCheckpointInput = {
       Bucket: this.bucket,

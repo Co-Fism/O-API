@@ -24,7 +24,7 @@ function fixture() {
   };
   const bytes = createAuditSignatureBytes(input);
   const signature = cryptoSign('sha256', bytes, pair.privateKey).toString('base64url');
-  const crypto = new AwsKmsAuditCryptoProvider(keyArn, { [keyArn]: publicPem }, async request => ({
+  const crypto = new AwsKmsAuditCryptoProvider(keyArn, { [keyArn]: { keyMaterial: publicPem, keySpec: 'ECC_NIST_P256', keyUsage: 'SIGN_VERIFY', signingAlgorithms: ['ECDSA_SHA_256'] } }, async request => ({
     KeyId: keyArn,
     SigningAlgorithm: 'ECDSA_SHA_256',
     Signature: cryptoSign('sha256', Buffer.from(request.Message).equals(createHash('sha256').update(bytes).digest()) ? bytes : Buffer.from('wrong'), pair.privateKey),
@@ -62,6 +62,8 @@ test('S3 checkpoint uses conditional write, Compliance retention and checksum', 
   assert.equal(published[0].ObjectLockMode, 'COMPLIANCE');
   assert.equal(published[0].ObjectLockRetainUntilDate.toISOString(), '2036-12-01T12:00:00.000Z');
   assert.equal(published[0].ChecksumSHA256, createHash('sha256').update(published[0].Body).digest('base64'));
+  assert.equal(published[0].Body.toString('utf8').includes(checkpoint.streamId), false, 'external checkpoint must not expose tenant-bearing stream identifiers');
+  assert.equal(result.objectKey.includes(checkpoint.streamId), false, 'object key must not expose stream identifiers');
 });
 
 test('S3 checkpoint retries are idempotent only when the immutable object matches exactly', async () => {

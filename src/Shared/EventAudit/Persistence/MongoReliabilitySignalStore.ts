@@ -14,6 +14,7 @@ import type {
   ReliabilitySignalPersistencePort,
   ReliabilitySignalQuery,
   ReliabilityIncidentAction,
+  ReliabilityIncidentStatus,
   ReliabilityIncidentTransitionInput,
   ReliabilityIncidentTransitionResult,
 } from './ReliabilitySignalPersistencePort.js';
@@ -170,8 +171,8 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
     if ('tenantId' in input.scope && (typeof tenantId !== 'string' || !tenantId || tenantId.length > 128)) {
       throw new TypeError('RELIABILITY_TENANT_SCOPE_INVALID');
     }
-    const fromStatus = input.action === 'ACKNOWLEDGE' ? 'OPEN' : 'ACKNOWLEDGED';
-    const toStatus = input.action === 'ACKNOWLEDGE' ? 'ACKNOWLEDGED' : 'RESOLVED';
+    const fromStatus: ReliabilityIncidentStatus = input.action === 'ACKNOWLEDGE' ? 'OPEN' : 'ACKNOWLEDGED';
+    const toStatus: ReliabilityIncidentStatus = input.action === 'ACKNOWLEDGE' ? 'ACKNOWLEDGED' : 'RESOLVED';
     const occurredAt = input.occurredAt ?? new Date();
     if (!(occurredAt instanceof Date) || !Number.isFinite(occurredAt.getTime())) {
       throw new TypeError('RELIABILITY_INCIDENT_ACTION_TIMESTAMP_INVALID');
@@ -196,10 +197,11 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
     }
 
     const incidentFilter: Record<string, unknown> = { incidentKey: input.incidentKey };
-    if (tenantId) incidentFilter.tenantId = tenantId;
-    else {
-      if (input.scope.global !== true) throw new TypeError('RELIABILITY_READ_SCOPE_REQUIRED');
+    if ('tenantId' in input.scope) incidentFilter.tenantId = tenantId;
+    else if ('global' in input.scope && input.scope.global === true) {
       incidentFilter.$or = [{ tenantId: { $exists: false } }, { tenantId: null }];
+    } else {
+      throw new TypeError('RELIABILITY_READ_SCOPE_REQUIRED');
     }
     const incident = await this.incidents.findOne(incidentFilter as never, { session }) as unknown as {
       status: ReliabilityIncident['status']; revision: number;

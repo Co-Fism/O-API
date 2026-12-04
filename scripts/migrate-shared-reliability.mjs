@@ -9,7 +9,9 @@ const definitions = [
     indexes: [
       [{ signalId: 1 }, { unique: true, name: 'uniq_shared_reliability_signal_id' }],
       [{ incidentKey: 1, occurredAt: 1, signalId: 1 }, { name: 'shared_reliability_incident_history_idx' }],
+      [{ incidentKey: 1, occurredAtDate: 1, signalId: 1 }, { name: 'shared_reliability_incident_history_v2_idx' }],
       [{ tenantId: 1, occurredAt: -1 }, { name: 'shared_reliability_tenant_history_idx', sparse: true }],
+      [{ tenantId: 1, occurredAtDate: -1 }, { name: 'shared_reliability_tenant_history_v2_idx', sparse: true }],
     ],
   },
   {

@@ -134,3 +134,24 @@ export {
   type RedisStreamDomainEventConsumerWorkerFailure,
   type RedisStreamDomainEventConsumerWorkerOptions,
 } from './Inbox/RedisStreamDomainEventConsumerWorker.js';
+
+export {
+  createReliabilitySignal,
+  ReliabilitySignalSchema,
+  reliabilitySeverityRank,
+  type CreateReliabilitySignalInput,
+  type ReliabilitySignal,
+} from './Contracts/ReliabilitySignal.js';
+
+export {
+  MongoReliabilitySignalStore,
+} from './Persistence/MongoReliabilitySignalStore.js';
+
+export type {
+  ReliabilityIncident,
+  ReliabilityIncidentStatus,
+  ReliabilityIncidentQuery,
+  ReliabilitySignalQuery,
+  ReliabilitySignalAppendResult,
+  ReliabilitySignalPersistencePort,
+} from './Persistence/ReliabilitySignalPersistencePort.js';

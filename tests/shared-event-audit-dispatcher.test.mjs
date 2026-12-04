@@ -152,3 +152,37 @@ test('batch dispatcher enforces a hard event budget and bounded concurrency', as
   assert.equal(outcomes.length, 3);
   assert.equal(peak <= 2, true);
 });
+
+test('dispatcher persists reliability evidence before scheduling a failed delivery retry', async () => {
+  const outbox = makeOutbox();
+  const order = [];
+  const dispatcher = new MongoDomainEventDispatcher(outbox, {
+    async publish() { throw new RetryablePublishError('BROKER_UNAVAILABLE'); },
+  }, {
+    reliabilityRecorder: {
+      async record(signal, occurrenceKey) {
+        order.push(['record', signal.errorCode, occurrenceKey]);
+      },
+    },
+    retryPolicy: { maxAttempts: 3, baseDelayMs: 100, maxDelayMs: 1000 },
+  });
+  const result = await dispatcher.dispatchOne();
+  assert.equal(result.status, 'RETRY_SCHEDULED');
+  assert.deepEqual(order, [['record', 'BROKER_UNAVAILABLE', 'attempt-1']]);
+  assert.equal(outbox.state.rescheduled.length, 1);
+});
+
+test('dispatcher does not transition Outbox state when critical reliability recording fails', async () => {
+  const outbox = makeOutbox();
+  const dispatcher = new MongoDomainEventDispatcher(outbox, {
+    async publish() { throw new RetryablePublishError('BROKER_UNAVAILABLE'); },
+  }, {
+    reliabilityRecorder: {
+      async record() { throw new Error('RELIABILITY_STORE_UNAVAILABLE'); },
+    },
+    retryPolicy: { maxAttempts: 3, baseDelayMs: 100, maxDelayMs: 1000 },
+  });
+  await assert.rejects(() => dispatcher.dispatchOne(), /RELIABILITY_STORE_UNAVAILABLE/);
+  assert.equal(outbox.state.rescheduled.length, 0);
+  assert.equal(outbox.state.failed.length, 0);
+});

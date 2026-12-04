@@ -183,3 +183,15 @@ export {
   type ReliabilityAlertSender,
   type ReliabilityAlertDeliveryWorkerOptions,
 } from './Operations/ReliabilityAlertDeliveryWorker.js';
+
+export {
+  MongoReliabilityReadAuditStore,
+  type ReliabilityReadAuditInput,
+  type ReliabilityReadAuditRecord,
+  type ReliabilityReadResource,
+} from './Persistence/MongoReliabilityReadAuditStore.js';
+
+export {
+  ReliabilityIncidentReadService,
+  type ReliabilityIncidentReadAuthorizer,
+} from './Operations/ReliabilityIncidentReadService.js';

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import test from 'node:test';
 import {
   AuditCheckpointDeliveryWorker,
+  AwsKmsAuditCryptoProvider,
   MongoAppendOnlyAuditStore,
   MongoAuditCheckpointOutbox,
   StaticAuditKeyring,
@@ -147,6 +148,51 @@ test('audit append and external checkpoint outbox are atomic; delivery is retry-
     await heads.deleteMany({ streamId: { $regex: suffix } }).catch(() => undefined);
     await outboxRows.deleteMany({ streamId: { $regex: suffix } }).catch(() => undefined);
     await capacity.deleteMany({ _id: 'global' }).catch(() => undefined);
+    await connection.close().catch(() => undefined);
+  }
+});
+
+test('AWS KMS signing outage aborts the MongoDB audit transaction without leaving a stream head', {
+  timeout: 20_000,
+}, async () => {
+  assert.ok(mongoUri, 'SELLER_APPLICATION_TEST_MONGO_URI is required; no silent skip');
+  const databaseName = new URL(mongoUri).pathname.slice(1);
+  assert.match(databaseName, /(^|_)test($|_)/i, 'refusing to run against a non-test database');
+  const connection = await mongoose.createConnection(mongoUri, {
+    serverSelectionTimeoutMS: 5000, maxPoolSize: 10,
+  }).asPromise();
+  const suffix = randomUUID();
+  const tenantId = 'kms-outage-' + suffix;
+  const record = createAuditRecord({
+    operationId: randomUUID(), correlationId: 'kms-outage-correlation-' + suffix,
+    tenantId, module: 'AuditKmsOutageTest', action: 'audit.append_kms_outage',
+    evidenceType: 'PRE_COMMIT_INTENT', outcome: 'ATTEMPTED', details: { attempt: 1 },
+  });
+  const streamId = createAuditStreamId(record);
+  const keyArn = 'arn:aws:kms:eu-central-1:123456789012:key/11111111-2222-4333-8444-555555555555';
+  const pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const publicKey = pair.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  const crypto = new AwsKmsAuditCryptoProvider(keyArn, {
+    [keyArn]: { keyMaterial: publicKey, keySpec: 'ECC_NIST_P256',
+      keyUsage: 'SIGN_VERIFY', signingAlgorithms: ['ECDSA_SHA_256'] },
+  }, async () => { throw Object.assign(new Error('KMS unavailable'), { code: 'KMS_UNAVAILABLE' }); });
+  const store = new MongoAppendOnlyAuditStore(connection, crypto);
+  const records = connection.collection('shared_audit_records');
+  const heads = connection.collection('shared_audit_stream_heads');
+  const session = await connection.startSession();
+  try {
+    await store.ensureIndexes();
+    await assert.rejects(() => session.withTransaction(async () => {
+      await store.append(record, streamId, session);
+    }), /KMS unavailable/);
+    assert.equal(await records.countDocuments({ streamId }), 0,
+      'a failed KMS signature must not leave an unsigned Audit record');
+    assert.equal(await heads.countDocuments({ streamId }), 0,
+      'the sequence/head reservation must roll back with the failed signature');
+  } finally {
+    await session.endSession();
+    await records.deleteMany({ streamId }).catch(() => undefined);
+    await heads.deleteMany({ streamId }).catch(() => undefined);
     await connection.close().catch(() => undefined);
   }
 });

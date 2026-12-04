@@ -198,3 +198,82 @@ test('consumer process death after MongoDB commit but before XACK recovers as du
     await connection.close().catch(() => undefined);
   }
 });
+
+
+test('two independent consumer workers competing in one Redis group never apply an event twice', {
+  timeout: 30_000,
+}, async () => {
+  assert.ok(mongoUri, 'SELLER_APPLICATION_TEST_MONGO_URI is required; no silent skip');
+  assert.ok(redisUrl, 'REDIS_URL is required; no silent skip');
+  const dbName = new URL(mongoUri).pathname.replace(/^\\//, '');
+  assert.match(dbName, /(^|_)test($|_)/i, 'refusing non-test database');
+  const connection = await mongoose.createConnection(mongoUri, {
+    serverSelectionTimeoutMS: 5000, maxPoolSize: 30,
+  }).asPromise();
+  const redis = await connectRedis();
+  const suffix = randomUUID();
+  const consumerName = 'race-consumer-' + suffix;
+  const streamKey = 'oapi:test:race-stream:' + suffix;
+  const quarantineKey = 'oapi:test:race-quarantine:' + suffix;
+  const effects = connection.collection('shared_domain_event_consumer_race_effects');
+  const receipts = connection.collection('shared_domain_event_inbox');
+  const inbox = new SharedMongoDomainEventInboxService(connection);
+  const registry = new DomainEventSchemaRegistry();
+  registry.register('Fault.ConsumerRace', 1,
+    z.object({ effectKey: z.string().min(1) }).strict(),
+    { retentionPolicy: {
+      policyId: 'consumer-race-permanent', policyVersion: 1,
+      mode: 'PERMANENT', retentionScore: '100',
+    } });
+  const events = Array.from({ length: 20 }, (_, index) => createDomainEventEnvelope({
+    module: 'SharedInfrastructure',
+    eventName: 'Fault.ConsumerRace',
+    schemaVersion: 1,
+    tenantId: 'race-tenant-' + suffix,
+    payload: { effectKey: 'race-effect:' + suffix + ':' + index },
+  }));
+  const handler = {
+    async apply(received, session) {
+      await effects.insertOne({
+        _id: received.payload.effectKey, eventId: received.eventId,
+      }, { session });
+    },
+  };
+  const makeConsumer = consumerId => new RedisStreamDomainEventConsumer(
+    redis, inbox, registry, handler, {
+      consumerName, policy: policy(consumerName),
+      supportedEventNames: ['Fault.ConsumerRace'],
+      streamKey, quarantineStreamKey: quarantineKey,
+      consumerId, batchSize: 10, concurrency: 4, blockMs: 5,
+      claimIdleMs: 1000, maxDeliveryAttempts: 3,
+    },
+  );
+
+  try {
+    await inbox.onModuleInit();
+    for (const event of events) {
+      await redis.xadd(streamKey, '*', 'eventId', event.eventId, 'envelope', JSON.stringify(event));
+    }
+    const [first, second] = await Promise.all([
+      makeConsumer('race-worker-one').pollOnce(),
+      makeConsumer('race-worker-two').pollOnce(),
+    ]);
+    assert.equal(first.processed + second.processed, events.length,
+      'the competing consumers must collectively process the complete batch');
+    assert.equal(await effects.countDocuments({}), events.length,
+      'each event must produce exactly one committed local effect');
+    assert.equal(await receipts.countDocuments({
+      consumerName, status: 'PROCESSED',
+    }), events.length, 'each logical event must have one processed receipt');
+    assert.equal(Number((await redis.call('XPENDING', streamKey, consumerName))[0]), 0,
+      'no successfully processed entry may remain pending');
+  } finally {
+    await redis.del(streamKey, quarantineKey).catch(() => undefined);
+    await receipts.deleteMany({ consumerName }).catch(() => undefined);
+    await connection.collection('shared_domain_event_inbox_admission').deleteMany({ consumerName }).catch(() => undefined);
+    await connection.collection('shared_domain_event_inbox_capacity').deleteMany({ consumerName }).catch(() => undefined);
+    await effects.deleteMany({ _id: { $regex: suffix } }).catch(() => undefined);
+    await redis.quit().catch(() => redis.disconnect());
+    await connection.close().catch(() => undefined);
+  }
+});

@@ -205,7 +205,7 @@ test('two independent consumer workers competing in one Redis group never apply 
 }, async () => {
   assert.ok(mongoUri, 'SELLER_APPLICATION_TEST_MONGO_URI is required; no silent skip');
   assert.ok(redisUrl, 'REDIS_URL is required; no silent skip');
-  const dbName = new URL(mongoUri).pathname.replace(/^\\//, '');
+  const dbName = new URL(mongoUri).pathname.slice(1);
   assert.match(dbName, /(^|_)test($|_)/i, 'refusing non-test database');
   const connection = await mongoose.createConnection(mongoUri, {
     serverSelectionTimeoutMS: 5000, maxPoolSize: 30,

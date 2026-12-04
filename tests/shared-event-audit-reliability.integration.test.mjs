@@ -6,6 +6,8 @@ import {
   MongoReliabilitySignalStore,
   MongoReliabilitySignalRecorder,
   ReliabilityIncidentControlService,
+  MongoReliabilityAlertOutbox,
+  ReliabilityAlertDeliveryWorker,
 } from '../src/Shared/EventAudit/index.ts';
 
 const mongoUri = process.env.SELLER_APPLICATION_TEST_MONGO_URI;
@@ -21,6 +23,7 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
   const db = mongoose.connection.db;
   const signals = db.collection('shared_reliability_signals');
   const incidents = db.collection('shared_reliability_incidents');
+  const alerts = db.collection('shared_reliability_alert_outbox');
   const store = new MongoReliabilitySignalStore(mongoose.connection);
   const recorder = new MongoReliabilitySignalRecorder(mongoose.connection, store);
   const eventId = '11111111-1111-4111-8111-111111111111';
@@ -73,6 +76,18 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
     assert.deepEqual(await append(first), { duplicate: false, incidentKey: first.incidentKey });
     assert.deepEqual(await append(first), { duplicate: true, incidentKey: first.incidentKey });
     assert.deepEqual(await append(second), { duplicate: false, incidentKey: second.incidentKey });
+    assert.equal(await alerts.countDocuments({ incidentKey: first.incidentKey }), 1,
+      'critical threshold crossing must enqueue one durable alert in the same transaction');
+    const alertOutbox = new MongoReliabilityAlertOutbox(mongoose.connection);
+    await alertOutbox.ensureIndexes();
+    const delivery = new ReliabilityAlertDeliveryWorker(
+      alertOutbox,
+      { async send(alert) { assert.equal(alert.alertId.length, 64); assert.equal(alert.severity, 'CRITICAL'); } },
+      { workerId: 'reliability-alert-worker-1', random: () => 0.5 },
+    );
+    const deliveryResult = await delivery.pollOnce();
+    assert.deepEqual(deliveryResult, { claimed: 1, published: 1, retried: 0, dead: 0, stale: 0 });
+    assert.equal((await alertOutbox.countByStatus()).PUBLISHED, 1);
 
     const [incident] = await store.listIncidents({
       scope: { tenantId: 'reliability-test-tenant' },
@@ -222,6 +237,38 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
     assert.equal(reopenedIncident.revision, 5);
     assert.equal(reopenedIncident.acknowledgedAt, null);
     assert.equal(reopenedIncident.resolvedAt, null);
+    assert.equal(await alerts.countDocuments({ incidentKey: first.incidentKey }), 2,
+      'a new critical occurrence after resolution must create a fresh alert cycle');
+
+    const boundedOutbox = new MongoReliabilityAlertOutbox(mongoose.connection, { leaseMs: 1_000, maxAttempts: 2 });
+    const deadLetterAlert = {
+      alertId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      incidentKey: first.incidentKey,
+      tenantId: 'reliability-test-tenant',
+      category: 'DELIVERY',
+      severity: 'ERROR',
+      source: 'SharedEvent.Test',
+      errorCode: 'TEST_ALERT_FAILURE',
+      incidentRevision: 99,
+      occurredAt: new Date('2026-12-04T10:07:00.000Z'),
+    };
+    const enqueueSession = await mongoose.startSession();
+    try {
+      await enqueueSession.withTransaction(async () => boundedOutbox.enqueue(deadLetterAlert, enqueueSession));
+    } finally {
+      await enqueueSession.endSession();
+    }
+    const firstClaim = await boundedOutbox.claimNext('alert-worker-a');
+    assert.ok(firstClaim);
+    const retryOutcome = await boundedOutbox.markFailed(firstClaim, 'PROVIDER_UNAVAILABLE', new Date(Date.now() - 1_000));
+    assert.equal(retryOutcome, 'RETRY');
+    const secondClaim = await boundedOutbox.claimNext('alert-worker-b');
+    assert.ok(secondClaim);
+    assert.equal(secondClaim.attempts, 2);
+    assert.equal(await boundedOutbox.markFailed(secondClaim, 'PROVIDER_UNAVAILABLE', new Date()), 'DEAD');
+    assert.equal((await boundedOutbox.countByStatus()).DEAD, 1);
+    assert.equal(await boundedOutbox.markPublished(secondClaim), false,
+      'a stale claim must not publish after it has been dead-lettered');
 
     assert.throws(() => createReliabilitySignal({
       category: 'SECURITY',
@@ -238,6 +285,7 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
   } finally {
     await signals.deleteMany({ tenantId: 'reliability-test-tenant' }).catch(() => undefined);
     await incidents.deleteMany({ tenantId: 'reliability-test-tenant' }).catch(() => undefined);
+    await alerts.deleteMany({ tenantId: 'reliability-test-tenant' }).catch(() => undefined);
     await mongoose.disconnect();
   }
 });

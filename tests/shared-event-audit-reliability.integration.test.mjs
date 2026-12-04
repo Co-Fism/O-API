@@ -152,6 +152,7 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
       incidentKey: first.incidentKey,
       scope: { tenantId: 'reliability-test-tenant' },
       principal: { subject: 'verified-ops-admin' },
+      actorId: 'forged-body-actor',
       reasonCode: 'INVESTIGATED',
       expectedRevision: 2,
       occurredAt: new Date('2026-12-04T10:03:00.000Z'),
@@ -159,6 +160,7 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
     const acknowledged = await control.acknowledge(acknowledgeCommand);
     assert.equal(acknowledged.duplicate, false);
     assert.equal(acknowledged.action.toStatus, 'ACKNOWLEDGED');
+    assert.equal(acknowledged.action.actorId, 'ops-admin-1', 'audit actor must be resolved by the trusted authorizer, not request input');
     assert.equal(acknowledged.action.revision, 3);
 
     const acknowledgedDuplicate = await control.acknowledge({

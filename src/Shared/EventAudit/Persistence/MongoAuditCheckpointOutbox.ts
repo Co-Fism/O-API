@@ -90,8 +90,8 @@ export class MongoAuditCheckpointOutbox {
     const activeCount = await this.collection.countDocuments({ status: { $in: ['PENDING', 'PROCESSING'] } });
     await this.capacity.updateOne({ _id: 'global' } as never,
       { $setOnInsert: { activeCount, maximum: this.maxActive } } as never, { upsert: true });
-    const ledger = await this.capacity.findOne({ _id: 'global' }) as unknown as { activeCount: number; maximum: number } | null;
-    if (!ledger || ledger.maximum !== this.maxActive || ledger.activeCount > ledger.maximum) {
+    const ledger = await this.capacity.findOne({ _id: 'global' } as never) as unknown as { activeCount: number; maximum: number } | null;
+    if (!ledger || ledger.maximum !== this.maxActive || ledger.activeCount !== activeCount || ledger.activeCount > ledger.maximum) {
       throw new Error('AUDIT_CHECKPOINT_CAPACITY_LEDGER_INVALID');
     }
     await this.collection.createIndex({ checkpointId: 1 }, { unique: true, name: 'uniq_shared_audit_checkpoint_id' });

@@ -74,12 +74,17 @@ export function createReliabilitySignal(input: CreateReliabilitySignalInput): Re
     input.category, input.source, input.errorCode, input.tenantId ?? 'global', subject,
   ].join('\\u001f');
   const incidentKey = createHash('sha256').update(incidentIdentity, 'utf8').digest('hex');
-  const parsed = ReliabilitySignalSchema.parse({
+  const candidate = {
     ...input,
     signalId: input.signalId ?? randomUUID(),
     incidentKey,
     occurredAt,
-  });
+  };
+  const result = ReliabilitySignalSchema.safeParse(candidate);
+  if (!result.success) {
+    throw new TypeError('RELIABILITY_SIGNAL_INVALID: ' + JSON.stringify(result.error.issues));
+  }
+  const parsed = result.data;
   deepFreezeJson(parsed.details as JsonValue);
   return Object.freeze(parsed);
 }

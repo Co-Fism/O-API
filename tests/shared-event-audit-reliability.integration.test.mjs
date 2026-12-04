@@ -139,10 +139,11 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
       mongoose.connection,
       store,
       {
-        async assertCanManageIncident(input) {
+        async authorizeAndResolveActor(input) {
           authorizedActions.push(input.action);
-          assert.equal(input.actorId, 'ops-admin-1');
+          assert.equal(input.principal.subject, 'verified-ops-admin');
           assert.equal(input.scope.tenantId, 'reliability-test-tenant');
+          return { actorId: 'ops-admin-1' };
         },
       },
     );
@@ -150,7 +151,7 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
       commandId: '44444444-4444-4444-8444-444444444441',
       incidentKey: first.incidentKey,
       scope: { tenantId: 'reliability-test-tenant' },
-      actorId: 'ops-admin-1',
+      principal: { subject: 'verified-ops-admin' },
       reasonCode: 'INVESTIGATED',
       expectedRevision: 2,
       occurredAt: new Date('2026-12-04T10:03:00.000Z'),
@@ -171,7 +172,7 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
       commandId: '44444444-4444-4444-8444-444444444442',
       incidentKey: first.incidentKey,
       scope: { tenantId: 'reliability-test-tenant' },
-      actorId: 'ops-admin-1',
+      principal: { subject: 'verified-ops-admin' },
       reasonCode: 'MITIGATED',
       expectedRevision: 3,
       occurredAt: new Date('2026-12-04T10:05:00.000Z'),
@@ -200,7 +201,7 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
       mongoose.connection,
       store,
       {
-        async assertCanManageIncident() {
+        async authorizeAndResolveActor() {
           throw new Error('RELIABILITY_INCIDENT_ACTION_FORBIDDEN');
         },
       },
@@ -209,7 +210,7 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
       commandId: '44444444-4444-4444-8444-444444444444',
       incidentKey: first.incidentKey,
       scope: { tenantId: 'reliability-test-tenant' },
-      actorId: 'unprivileged-user',
+      principal: { subject: 'unprivileged-user' },
       reasonCode: 'UNAUTHORIZED_ATTEMPT',
       expectedRevision: 4,
     }), /RELIABILITY_INCIDENT_ACTION_FORBIDDEN/);

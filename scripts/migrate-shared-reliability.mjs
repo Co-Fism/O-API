@@ -15,6 +15,15 @@ const definitions = [
     ],
   },
   {
+    collectionName: 'shared_reliability_read_audit',
+    indexes: [
+      [{ readId: 1 }, { unique: true, name: 'uniq_shared_reliability_read_id' }],
+      [{ actorId: 1, occurredAt: -1, readId: 1 }, { name: 'shared_reliability_read_actor_history_idx' }],
+      [{ tenantId: 1, occurredAt: -1, readId: 1 }, { name: 'shared_reliability_read_tenant_history_idx', sparse: true }],
+      [{ resource: 1, occurredAt: -1 }, { name: 'shared_reliability_read_resource_history_idx' }],
+    ],
+  },
+  {
     collectionName: 'shared_reliability_alert_capacity',
     indexes: [],
   },

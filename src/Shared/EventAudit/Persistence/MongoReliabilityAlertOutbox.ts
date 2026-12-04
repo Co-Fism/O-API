@@ -29,6 +29,8 @@ export interface ReliabilityAlertOutboxOptions {
   maxAttempts?: number;
 }
 
+const MAX_ACTIVE_ALERTS = 100_000;
+
 type AlertStatus = 'PENDING' | 'PROCESSING' | 'PUBLISHED' | 'DEAD';
 type StoredAlert = ReliabilityAlertMessage & {
   _id?: unknown;
@@ -56,11 +58,15 @@ function validWorkerId(value: string): boolean {
 @Injectable()
 export class MongoReliabilityAlertOutbox {
   private readonly collection: ReturnType<Connection['collection']>;
+  private readonly capacity: ReturnType<Connection['collection']>;
+  private readonly connection: Connection;
   private readonly leaseMs: number;
   private readonly maxAttempts: number;
 
   constructor(@InjectConnection() connection: Connection, options: ReliabilityAlertOutboxOptions = {}) {
+    this.connection = connection;
     this.collection = connection.collection('shared_reliability_alert_outbox');
+    this.capacity = connection.collection('shared_reliability_alert_capacity');
     this.leaseMs = options.leaseMs ?? 30_000;
     this.maxAttempts = options.maxAttempts ?? 12;
     if (!Number.isSafeInteger(this.leaseMs) || this.leaseMs < 1_000 || this.leaseMs > 300_000 ||
@@ -70,6 +76,7 @@ export class MongoReliabilityAlertOutbox {
   }
 
   async ensureIndexes(): Promise<void> {
+    await this.capacity.updateOne({ _id: 'global' } as never, { $setOnInsert: { activeCount: 0, maximum: MAX_ACTIVE_ALERTS } } as never, { upsert: true });
     await this.collection.createIndex({ alertId: 1 }, { unique: true, name: 'uniq_shared_reliability_alert_id' });
     await this.collection.createIndex(
       { status: 1, availableAt: 1, createdAt: 1 },
@@ -100,28 +107,31 @@ export class MongoReliabilityAlertOutbox {
       ...message,
       occurredAt: message.occurredAt.toISOString(),
     })).digest('hex');
-    try {
-      await this.collection.insertOne({
-        ...message,
-        contentHash,
-        status: 'PENDING',
-        attempts: 0,
-        fence: 0,
-        availableAt: message.occurredAt,
-        leaseUntil: null,
-        leaseToken: null,
-        workerId: null,
-        lastErrorCode: null,
-        publishedAt: null,
-        createdAt: new Date(),
-      } as never, { session });
-    } catch (error) {
-      if ((error as { code?: number })?.code !== 11000) throw error;
-      const existing = await this.collection.findOne({ alertId: message.alertId }, { session }) as unknown as (StoredAlert & { contentHash: string }) | null;
-      if (!existing || existing.contentHash !== contentHash) {
-        throw new Error('SHARED_RELIABILITY_ALERT_IDENTITY_CONFLICT');
-      }
+    const existing = await this.collection.findOne({ alertId: message.alertId }, { session }) as unknown as (StoredAlert & { contentHash: string }) | null;
+    if (existing) {
+      if (existing.contentHash !== contentHash) throw new Error('SHARED_RELIABILITY_ALERT_IDENTITY_CONFLICT');
+      return;
     }
+    const reserved = await this.capacity.updateOne(
+      { _id: 'global', activeCount: { $lt: MAX_ACTIVE_ALERTS } } as never,
+      { $inc: { activeCount: 1 } } as never,
+      { session },
+    );
+    if (reserved.matchedCount !== 1) throw new Error('SHARED_RELIABILITY_ALERT_OUTBOX_CAPACITY_EXCEEDED');
+    await this.collection.insertOne({
+      ...message,
+      contentHash,
+      status: 'PENDING',
+      attempts: 0,
+      fence: 0,
+      availableAt: message.occurredAt,
+      leaseUntil: null,
+      leaseToken: null,
+      workerId: null,
+      lastErrorCode: null,
+      publishedAt: null,
+      createdAt: new Date(),
+    } as never, { session });
   }
 
   async claimNext(workerId: string, now = new Date()): Promise<ReliabilityAlertClaim | null> {
@@ -129,6 +139,9 @@ export class MongoReliabilityAlertOutbox {
       throw new TypeError('RELIABILITY_ALERT_CLAIM_INPUT_INVALID');
     }
     const leaseToken = randomUUID();
+    await this.collection.updateMany({ status: 'PROCESSING', leaseUntil: { $lte: now }, attempts: { $gte: this.maxAttempts } } as never, {
+      $set: { status: 'DEAD', leaseUntil: null, leaseToken: null, workerId: null, lastErrorCode: 'DELIVERY_LEASE_EXHAUSTED' },
+    } as never);
     const candidate = await this.collection.findOne({
       attempts: { $lt: this.maxAttempts },
       $or: [
@@ -170,17 +183,37 @@ export class MongoReliabilityAlertOutbox {
   }
 
   async markPublished(claim: ReliabilityAlertClaim, publishedAt = new Date()): Promise<boolean> {
-    const result = await this.collection.updateOne({
-      alertId: claim.alertId,
-      status: 'PROCESSING',
-      leaseToken: claim.leaseToken,
-      fence: claim.fence,
-      workerId: claim.workerId,
-    } as never, {
-      $set: { status: 'PUBLISHED', publishedAt, leaseUntil: null, leaseToken: null, workerId: null },
-      $unset: { lastErrorCode: '' },
-    } as never);
-    return result.matchedCount === 1;
+    if (!(publishedAt instanceof Date) || !Number.isFinite(publishedAt.getTime())) {
+      throw new TypeError('RELIABILITY_ALERT_PUBLISHED_TIMESTAMP_INVALID');
+    }
+    const session = await this.connection.startSession();
+    try {
+      let matched = false;
+      await session.withTransaction(async () => {
+        const result = await this.collection.updateOne({
+          alertId: claim.alertId,
+          status: 'PROCESSING',
+          leaseToken: claim.leaseToken,
+          fence: claim.fence,
+          workerId: claim.workerId,
+        } as never, {
+          $set: { status: 'PUBLISHED', publishedAt, leaseUntil: null, leaseToken: null, workerId: null },
+          $unset: { lastErrorCode: '' },
+        } as never, { session });
+        matched = result.matchedCount === 1;
+        if (matched) {
+          const capacityUpdate = await this.capacity.updateOne(
+            { _id: 'global', activeCount: { $gt: 0 } } as never,
+            { $inc: { activeCount: -1 } } as never,
+            { session },
+          );
+          if (capacityUpdate.matchedCount !== 1) throw new Error('RELIABILITY_ALERT_CAPACITY_COUNTER_CORRUPT');
+        }
+      });
+      return matched;
+    } finally {
+      await session.endSession();
+    }
   }
 
   async markFailed(
@@ -192,24 +225,43 @@ export class MongoReliabilityAlertOutbox {
       throw new TypeError('RELIABILITY_ALERT_FAILURE_INPUT_INVALID');
     }
     const dead = claim.attempts >= this.maxAttempts;
-    const result = await this.collection.updateOne({
-      alertId: claim.alertId,
-      status: 'PROCESSING',
-      leaseToken: claim.leaseToken,
-      fence: claim.fence,
-      workerId: claim.workerId,
-    } as never, {
-      $set: {
-        status: dead ? 'DEAD' : 'PENDING',
-        availableAt: retryAt,
-        leaseUntil: null,
-        leaseToken: null,
-        workerId: null,
-        lastErrorCode: errorCode,
-      },
-    } as never);
-    if (result.matchedCount !== 1) return 'STALE';
-    return dead ? 'DEAD' : 'RETRY';
+    const session = await this.connection.startSession();
+    try {
+      let outcome: 'RETRY' | 'DEAD' | 'STALE' = 'STALE';
+      await session.withTransaction(async () => {
+        const result = await this.collection.updateOne({
+          alertId: claim.alertId,
+          status: 'PROCESSING',
+          leaseToken: claim.leaseToken,
+          fence: claim.fence,
+          workerId: claim.workerId,
+        } as never, {
+          $set: {
+            status: dead ? 'DEAD' : 'PENDING',
+            availableAt: retryAt,
+            leaseUntil: null,
+            leaseToken: null,
+            workerId: null,
+            lastErrorCode: errorCode,
+          },
+        } as never, { session });
+        if (result.matchedCount !== 1) return;
+        if (dead) {
+          const capacityUpdate = await this.capacity.updateOne(
+            { _id: 'global', activeCount: { $gt: 0 } } as never,
+            { $inc: { activeCount: -1 } } as never,
+            { session },
+          );
+          if (capacityUpdate.matchedCount !== 1) throw new Error('RELIABILITY_ALERT_CAPACITY_COUNTER_CORRUPT');
+          outcome = 'DEAD';
+        } else {
+          outcome = 'RETRY';
+        }
+      });
+      return outcome;
+    } finally {
+      await session.endSession();
+    }
   }
 
   async countByStatus(): Promise<Record<AlertStatus, number>> {

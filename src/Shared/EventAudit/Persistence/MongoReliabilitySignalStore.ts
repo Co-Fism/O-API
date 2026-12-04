@@ -7,6 +7,7 @@ import {
   reliabilitySeverityRank,
   type ReliabilitySignal,
 } from '../Contracts/ReliabilitySignal.js';
+import { MongoReliabilityAlertOutbox } from './MongoReliabilityAlertOutbox.js';
 import type {
   ReliabilityIncident,
   ReliabilityIncidentQuery,
@@ -50,14 +51,17 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
   private readonly signals: ReturnType<Connection['collection']>;
   private readonly incidents: ReturnType<Connection['collection']>;
   private readonly actions: ReturnType<Connection['collection']>;
+  private readonly alertOutbox: MongoReliabilityAlertOutbox;
 
   constructor(@InjectConnection() connection: Connection) {
     this.signals = connection.collection(SIGNALS);
     this.incidents = connection.collection(INCIDENTS);
     this.actions = connection.collection(ACTIONS);
+    this.alertOutbox = new MongoReliabilityAlertOutbox(connection);
   }
 
   async ensureIndexes(): Promise<void> {
+    await this.alertOutbox.ensureIndexes();
     await this.signals.createIndex(
       { signalId: 1 },
       { unique: true, name: 'uniq_shared_reliability_signal_id' },
@@ -115,6 +119,14 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
     }
 
     const occurredAt = new Date(signal.occurredAt);
+    const priorIncident = await this.incidents.findOne(
+      { incidentKey: signal.incidentKey },
+      { session, projection: { severityRank: 1, status: 1, revision: 1 } },
+    ) as unknown as { severityRank?: number; status?: ReliabilityIncident['status']; revision?: number } | null;
+    const nextRevision = (priorIncident?.revision ?? 0) + 1;
+    const severityRank = reliabilitySeverityRank(signal.severity);
+    const shouldAlert = severityRank >= reliabilitySeverityRank('ERROR') &&
+      (!priorIncident || severityRank > (priorIncident.severityRank ?? 0) || priorIncident.status !== 'OPEN');
     const stored: StoredSignal = { ...signal, signalHash, occurredAtDate: occurredAt };
     await this.signals.insertOne(stored as never, { session });
 
@@ -148,6 +160,22 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
       incidentUpdate as never,
       { upsert: true, session },
     );
+    if (shouldAlert) {
+      const alertId = createHash('sha256')
+        .update(signal.incidentKey + ':' + String(nextRevision), 'utf8')
+        .digest('hex');
+      await this.alertOutbox.enqueue({
+        alertId,
+        incidentKey: signal.incidentKey,
+        ...(signal.tenantId ? { tenantId: signal.tenantId } : {}),
+        category: signal.category,
+        severity: severityFromRank(severityRank) as 'ERROR' | 'CRITICAL',
+        source: signal.source,
+        errorCode: signal.errorCode,
+        incidentRevision: nextRevision,
+        occurredAt,
+      }, session);
+    }
     return { duplicate: false, incidentKey: signal.incidentKey };
   }
 
@@ -247,16 +275,19 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
   }
 
   async listIncidents(query: ReliabilityIncidentQuery): Promise<ReliabilityIncident[]> {
+    if (!query?.scope) throw new TypeError('RELIABILITY_READ_SCOPE_REQUIRED');
     const limit = query.limit ?? 100;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
       throw new TypeError('RELIABILITY_INCIDENT_QUERY_LIMIT_INVALID');
     }
     const filter: Record<string, unknown> = {};
     if ('tenantId' in query.scope) {
-      if (!query.scope.tenantId || query.scope.tenantId.length > 128) throw new TypeError('RELIABILITY_TENANT_SCOPE_INVALID');
+      if (typeof query.scope.tenantId !== 'string' || !query.scope.tenantId || query.scope.tenantId.length > 128) throw new TypeError('RELIABILITY_TENANT_SCOPE_INVALID');
       filter.tenantId = query.scope.tenantId;
-    } else {
+    } else if ('global' in query.scope && query.scope.global === true) {
       filter.$or = [{ tenantId: { $exists: false } }, { tenantId: null }];
+    } else {
+      throw new TypeError('RELIABILITY_READ_SCOPE_REQUIRED');
     }
     if (query.status) filter.status = query.status;
     if (query.category) filter.category = query.category;

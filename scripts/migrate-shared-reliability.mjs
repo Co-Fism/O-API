@@ -15,6 +15,14 @@ const definitions = [
     ],
   },
   {
+    collectionName: 'shared_reliability_incident_actions',
+    indexes: [
+      [{ commandId: 1 }, { unique: true, name: 'uniq_shared_reliability_action_command' }],
+      [{ incidentKey: 1, occurredAt: 1, commandId: 1 }, { name: 'shared_reliability_incident_actions_history' }],
+      [{ tenantId: 1, occurredAt: -1 }, { name: 'shared_reliability_tenant_actions_history', sparse: true }],
+    ],
+  },
+  {
     collectionName: 'shared_reliability_incidents',
     indexes: [
       [{ incidentKey: 1 }, { unique: true, name: 'uniq_shared_reliability_incident_key' }],

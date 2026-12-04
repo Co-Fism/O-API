@@ -19,6 +19,19 @@ const definitions = [
       [{ streamId: 1 }, { unique: true, name: 'uniq_shared_audit_stream_head' }],
     ],
   },
+  {
+    collectionName: 'shared_audit_checkpoint_outbox',
+    indexes: [
+      [{ checkpointId: 1 }, { unique: true, name: 'uniq_shared_audit_checkpoint_id' }],
+      [{ streamId: 1, sequence: 1 }, { unique: true, name: 'uniq_shared_audit_checkpoint_stream_sequence' }],
+      [{ status: 1, availableAt: 1, createdAt: 1 }, { name: 'shared_audit_checkpoint_pending_idx' }],
+      [{ status: 1, leaseUntil: 1, createdAt: 1 }, { name: 'shared_audit_checkpoint_lease_idx' }],
+    ],
+  },
+  {
+    collectionName: 'shared_audit_checkpoint_capacity',
+    indexes: [],
+  },
 ];
 
 function sameDefinition(existing, keys, options) {
@@ -50,12 +63,22 @@ try {
     }
   }
 
-  const [recordCount, streamCount] = await Promise.all([
+  const [recordCount, streamCount, activeCheckpointCount] = await Promise.all([
     database.collection('shared_audit_records').countDocuments({}),
     database.collection('shared_audit_stream_heads').countDocuments({}),
+    database.collection('shared_audit_checkpoint_outbox').countDocuments({ status: { $in: ['PENDING', 'PROCESSING'] } }),
   ]);
+  const checkpointCapacity = database.collection('shared_audit_checkpoint_capacity');
+  await checkpointCapacity.updateOne({ _id: 'global' }, {
+    $setOnInsert: { activeCount: activeCheckpointCount, maximum: 100_000 },
+  }, { upsert: true });
+  const checkpointLedger = await checkpointCapacity.findOne({ _id: 'global' });
+  if (!checkpointLedger || checkpointLedger.activeCount !== activeCheckpointCount || checkpointLedger.maximum !== 100_000) {
+    throw new Error('Shared Audit checkpoint capacity ledger is inconsistent; migration will not rewrite it.');
+  }
   console.log('Shared Audit collections and indexes are ready. No audit evidence was copied, deleted or rewritten.');
   console.log('Existing shared audit records: ' + recordCount + '; stream heads: ' + streamCount);
+  console.log('Active external checkpoint intents: ' + activeCheckpointCount + '; maximum: 100000');
   console.log('This migration does not configure signing keys or grant application database permissions.');
 } catch (error) {
   console.error('Shared Audit migration failed:', error);

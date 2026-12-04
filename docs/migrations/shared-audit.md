@@ -7,9 +7,9 @@ The shared append-only Audit Engine is implemented as an infrastructure primitiv
 ## Provisioning
 
 1. Provision MongoDB as a replica set or sharded cluster; append requires transactions.
-2. Run `MONGO_URI=<deployment-uri> pnpm run migrate:shared-audit` with a deployment-only database principal.
+2. Run `MONGO_URI=<deployment-uri> pnpm run migrate:shared-audit` with a deployment-only database principal. This provisions the signed Audit collections plus the bounded external-checkpoint outbox and its capacity ledger.
 3. For AWS production signing, provision an asymmetric KMS key with key spec `ECC_NIST_P256` and signing usage. Grant the writer role only `kms:Sign` on the exact key ARN. Export its public key with `GetPublicKey` and pin the DER/SPKI or PEM public material plus the returned `KeySpec`, `KeyUsage` and `SigningAlgorithms` metadata in verifier configuration. Inject `AwsKmsAuditCryptoProvider`; its signing operation must call AWS SDK v3 `KMSClient.send(new SignCommand(input))`. Private key material never enters this process. Keep historical public keys available for verification. During migration, use `CompositeAuditCryptoProvider` with the legacy HMAC verifier and active KMS signer.
-4. Register `SharedAuditModule.register(cryptoProvider)` in the Nest application after the Mongoose connection is configured. Do not register it with `StaticAuditKeyring` in production.
+4. Register `SharedAuditModule.register(cryptoProvider, { checkpointPublisher, checkpointWorkerOptions })` in the Nest application after the Mongoose connection is configured. The publisher should wrap `AwsS3ImmutableAuditCheckpointStore`; supplying it enables transaction-bound checkpoint enqueue. Start the exported `AuditCheckpointDeliveryWorker` under the host's supervised worker lifecycle. Do not register it with `StaticAuditKeyring` in production.
 5. Configure the API database principal to insert/find audit records and update only the stream-head collection. It must not update/delete records. Use a separate deployment principal for collection/index migrations.
 6. Back up and retain historical key versions. Never remove a verification key while records signed by it remain subject to retention or legal hold.
 
@@ -97,3 +97,14 @@ Do not enable production writers until those gates are reviewed and tested for t
 - The S3 adapter is a storage primitive. It is not yet the transactional publisher: the next implementation step must add a MongoDB-transactional checkpoint outbox and a bounded, lease-fenced delivery worker. Do not claim external anchoring is active until that worker and independent verification are integrated and tested.
 
 The KMS Sign operation is bounded by a configurable 100–30,000 ms timeout (5,000 ms default). The SDK callback must pass the supplied AbortSignal to `KMSClient.send` so timed-out requests are cancelled rather than left running inside the MongoDB transaction.
+
+
+## Transactional external checkpoint delivery
+
+When a checkpoint publisher is supplied to `SharedAuditModule.register`, each new signed Audit append also enqueues a metadata-only checkpoint intent in the same MongoDB transaction as the Audit record and stream head. A transaction rollback therefore cannot leave an orphaned checkpoint request, and a committed Audit record cannot omit its corresponding outbox intent.
+
+The delivery worker is deliberately not started automatically by Nest module initialization. The host must run it under a supervised process lifecycle with an AbortSignal. Delivery is at-least-once: if S3 accepted a PutObject but the worker lost the response or failed before MongoDB completion, the next claim repeats the same stream/sequence object key. The S3 adapter reads back and compares the existing object before treating that retry as published.
+
+The checkpoint outbox is bounded to 100,000 active intents by default. Its capacity ledger is transactionally incremented/decremented and must match the active row count; a mismatch fails closed. Do not change the configured maximum without a reviewed migration and matching application configuration. Monitor PENDING, PROCESSING and DEAD counts and alert on oldest pending age. A DEAD checkpoint means the corresponding Audit record is not externally anchored and must be treated as a critical integrity incident.
+
+This is an asynchronous anchor. The Mongo transaction guarantees a durable intent, not that S3 has already accepted the checkpoint at business-commit time. Production acceptance therefore also requires an explicit maximum checkpoint lag policy and a fail-closed admission gate for sensitive mutation classes. That gate and external rollback verification remain follow-up acceptance items; do not claim zero-window external anchoring until they are implemented and rehearsed.

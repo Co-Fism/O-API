@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import type { MongoReliabilitySignalRecorder } from '../Persistence/MongoReliabilitySignalRecorder.js';
 import type { RedisStreamDomainEventPollResult } from './RedisStreamDomainEventConsumer.js';
 
 export interface RedisStreamDomainEventPoller {
@@ -15,6 +17,8 @@ export interface RedisStreamDomainEventConsumerWorkerOptions {
   maxErrorBackoffMs?: number;
   random?: () => number;
   onError?: (failure: RedisStreamDomainEventConsumerWorkerFailure) => void;
+  reliabilityRecorder?: MongoReliabilitySignalRecorder;
+  workerId?: string;
 }
 
 function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
@@ -94,6 +98,17 @@ export class RedisStreamDomainEventConsumerWorker {
         } catch (error) {
           consecutiveFailures = Math.min(consecutiveFailures + 1, 31);
           const failure = normalizeFailure(error, consecutiveFailures);
+          if (this.options.reliabilityRecorder) {
+            await this.options.reliabilityRecorder.record({
+              category: 'WORKER',
+              severity: consecutiveFailures >= 10 ? 'CRITICAL' : consecutiveFailures >= 3 ? 'ERROR' : 'WARNING',
+              source: 'SharedEvent.RedisConsumerWorker',
+              errorCode: failure.errorCode,
+              subjectId: this.options.workerId ?? 'redis-stream-consumer',
+              occurredAt: new Date(),
+              details: { errorName: failure.errorName, consecutiveFailures },
+            }, randomUUID());
+          }
           try {
             this.options.onError?.(failure);
           } catch {

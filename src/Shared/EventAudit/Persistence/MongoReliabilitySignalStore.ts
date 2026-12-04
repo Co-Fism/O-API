@@ -110,7 +110,6 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
         ...(signal.tenantId ? { tenantId: signal.tenantId } : {}),
         ...(signal.subjectId ? { subjectId: signal.subjectId } : {}),
         firstSeenAt: occurredAt,
-        occurrenceCount: 0,
       },
       $inc: { occurrenceCount: 1 },
       $max: {

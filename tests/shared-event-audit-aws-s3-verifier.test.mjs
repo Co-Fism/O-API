@@ -134,7 +134,7 @@ test('independent S3 verifier never treats a bounded partial scan as complete', 
 });
 
 test('independent S3 verifier rejects checksum and signature corruption', async () => {
-  const { verifier, crypto, versions, objects } = fixture();
+  const { verifier, versions, objects } = fixture();
   const firstKey = versions[0].Key + ':' + versions[0].VersionId;
   const original = objects.get(firstKey);
   objects.set(firstKey, { ...original, ChecksumSHA256: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' });
@@ -145,7 +145,6 @@ test('independent S3 verifier rejects checksum and signature corruption', async 
   objects.set(firstKey, original);
   const altered = JSON.parse(Buffer.from(original.Body).toString('utf8'));
   altered.signature = Buffer.from('invalid-signature').toString('base64url');
-  const body = Buffer.from(JSON.stringify(altered, Object.keys(altered).sort()));
   const canonical = value => value === null || typeof value !== 'object' ? JSON.stringify(value) :
     Array.isArray(value) ? '[' + value.map(canonical).join(',') + ']' :
       '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';

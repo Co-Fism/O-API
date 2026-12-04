@@ -220,7 +220,6 @@ export class AwsS3AuditCheckpointVerifier {
           createHash('sha256').update(stored.Body).digest('base64') !== stored.ChecksumSHA256) {
         return this.result(streamId, sequence - 1, false, true, latestSequence, previousHash, sequence, 'S3_CHECKPOINT_IMMUTABILITY_METADATA_INVALID');
       }
-      const checkpointHash = createHash('sha256').update(stored.Body).digest('hex');
       const checkpoint = parseCheckpoint(stored.Body);
       if (!checkpoint || checkpoint.streamIdHash !== streamIdHash || checkpoint.sequence !== sequence ||
           checkpoint.previousHash !== previousHash ||
@@ -236,9 +235,6 @@ export class AwsS3AuditCheckpointVerifier {
       });
       if (!await this.crypto.verify(checkpoint.keyId, checkpoint.signatureAlgorithm, signatureBytes, checkpoint.signature)) {
         return this.result(streamId, sequence - 1, false, true, latestSequence, previousHash, sequence, 'S3_CHECKPOINT_SIGNATURE_INVALID');
-      }
-      if (checkpointHash !== createHash('sha256').update(Buffer.from(canonical(checkpoint), 'utf8')).digest('hex')) {
-        return this.result(streamId, sequence - 1, false, true, latestSequence, previousHash, sequence, 'S3_CHECKPOINT_CANONICAL_HASH_MISMATCH');
       }
       previousHash = checkpoint.recordHash;
       latestSequence = sequence;

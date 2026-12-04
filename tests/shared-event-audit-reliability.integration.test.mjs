@@ -86,13 +86,13 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
     assert.equal(history.length, 2);
     assert.ok(history.every(signal => !('signalHash' in signal)));
 
-    await assert.rejects(() => Promise.resolve(createReliabilitySignal({
+    assert.throws(() => createReliabilitySignal({
       category: 'SECURITY',
       severity: 'CRITICAL',
       source: 'SharedEvent.Consumer',
       errorCode: 'IDENTITY_CONFLICT',
       details: { requestPayload: 'must-not-be-recorded' },
-    })), /Sensitive or unbounded diagnostic fields are forbidden/);
+    }), /Sensitive or unbounded diagnostic fields are forbidden/);
 
     await assert.rejects(() => append({
       ...first,

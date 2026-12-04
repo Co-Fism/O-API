@@ -283,10 +283,12 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
       throw new TypeError('RELIABILITY_SIGNAL_QUERY_CURSOR_INVALID');
     }
     const filter: Record<string, unknown> = { incidentKey: query.incidentKey };
+    if (!query.scope) throw new TypeError('RELIABILITY_READ_SCOPE_REQUIRED');
     if ('tenantId' in query.scope) {
-      if (!query.scope.tenantId || query.scope.tenantId.length > 128) throw new TypeError('RELIABILITY_TENANT_SCOPE_INVALID');
+      if (typeof query.scope.tenantId !== 'string' || !query.scope.tenantId || query.scope.tenantId.length > 128) throw new TypeError('RELIABILITY_TENANT_SCOPE_INVALID');
       filter.tenantId = query.scope.tenantId;
     } else {
+      if (query.scope.global !== true) throw new TypeError('RELIABILITY_READ_SCOPE_REQUIRED');
       filter.$or = [{ tenantId: { $exists: false } }, { tenantId: null }];
     }
     if (query.after) filter.occurredAtDate = { $gt: query.after };

@@ -76,6 +76,15 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
     );
   }
 
+  async findBySignalId(signalId: string): Promise<ReliabilitySignal | null> {
+    if (!/^[0-9a-f-]{36}$/i.test(signalId)) throw new TypeError('RELIABILITY_SIGNAL_ID_INVALID');
+    const row = await this.signals.findOne(
+      { signalId },
+      { projection: { _id: 0, signalHash: 0, occurredAtDate: 0 } },
+    ) as unknown as ReliabilitySignal | null;
+    return row;
+  }
+
   async append(signalInput: ReliabilitySignal, session: ClientSession): Promise<ReliabilitySignalAppendResult> {
     if (!session || !session.inTransaction()) {
       throw new Error('SHARED_RELIABILITY_APPEND_REQUIRES_ACTIVE_TRANSACTION');

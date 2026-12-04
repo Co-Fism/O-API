@@ -107,6 +107,10 @@ jobs:
         timeout-minutes: 3
         run: MONGO_URI="$SELLER_APPLICATION_TEST_MONGO_URI" pnpm run migrate:shared-audit
 
+      - name: Prepare shared Reliability schema in isolated test database
+        timeout-minutes: 3
+        run: MONGO_URI="$SELLER_APPLICATION_TEST_MONGO_URI" pnpm run migrate:shared-reliability
+
       - name: Build project
         timeout-minutes: 8
         run: pnpm run build

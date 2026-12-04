@@ -39,7 +39,7 @@ test('AWS KMS adapter fails closed on wrong KMS identity or malformed signature 
     SigningAlgorithm: 'ECDSA_SHA_256', Signature: Buffer.alloc(70),
   }));
   await assert.rejects(() => wrongIdentity.signWithKey(keyArn, canonicalBytes), /AWS_KMS_AUDIT_SIGN_RESPONSE_INVALID/);
-  const malformed = new AwsKmsAuditCryptoProvider(keyArn, { [keyArn]: publicPem }, async () => ({
+  const malformed = new AwsKmsAuditCryptoProvider(keyArn, { [keyArn]: { keyMaterial: publicPem, keySpec: 'ECC_NIST_P256', keyUsage: 'SIGN_VERIFY', signingAlgorithms: ['ECDSA_SHA_256'] } }, async () => ({
     KeyId: keyArn, SigningAlgorithm: 'ECDSA_SHA_256', Signature: Buffer.alloc(10),
   }));
   await assert.rejects(() => malformed.signWithKey(keyArn, canonicalBytes), /AWS_KMS_AUDIT_SIGN_RESPONSE_INVALID/);

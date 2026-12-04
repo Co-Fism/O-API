@@ -92,7 +92,7 @@ export class AwsS3ImmutableAuditCheckpointStore {
     }
 
     const signedBytes = createAuditSignatureBytes({
-      streamIdHash: createHash('sha256').update(input.streamId, 'utf8').digest('hex'),
+      streamId: input.streamId,
       sequence: input.sequence,
       previousHash: input.previousHash,
       recordHash: input.recordHash,
@@ -115,7 +115,7 @@ export class AwsS3ImmutableAuditCheckpointStore {
     }
     const checkpoint = {
       schemaVersion: 1,
-      streamId: input.streamId,
+      streamIdHash: createHash('sha256').update(input.streamId, 'utf8').digest('hex'),
       sequence: input.sequence,
       previousHash: input.previousHash,
       recordHash: input.recordHash,

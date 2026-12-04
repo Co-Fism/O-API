@@ -42,7 +42,7 @@ export class ReliabilityIncidentControlService {
   }
 
   private async transition(
-    input: ReliabilityIncidentTransitionInput,
+    input: ReliabilityIncidentCommand & { action: ReliabilityIncidentActionType },
   ): Promise<ReliabilityIncidentTransitionResult> {
     const authorization = await this.authorizer.authorizeAndResolveActor({
       principal: input.principal,

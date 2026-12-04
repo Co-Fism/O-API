@@ -98,9 +98,12 @@ export type {
 export {
   AUDIT_KEY_PROVIDER,
   HmacSha256AuditSigner,
+  CompositeAuditCryptoProvider,
   StaticAuditKeyring,
   type AuditKeyProvider,
+  type AuditCryptoProvider,
   type AuditSignature,
+  type AuditSignatureAlgorithm,
 } from './Persistence/AuditKeyProvider.js';
 
 export {
@@ -195,3 +198,5 @@ export {
   ReliabilityIncidentReadService,
   type ReliabilityIncidentReadAuthorizer,
 } from './Operations/ReliabilityIncidentReadService.js';
+
+export { AwsKmsAuditCryptoProvider, type AwsKmsSignInput, type AwsKmsSignOutput, type AwsKmsSignOperation } from './Persistence/AwsKmsAuditCryptoProvider.js';

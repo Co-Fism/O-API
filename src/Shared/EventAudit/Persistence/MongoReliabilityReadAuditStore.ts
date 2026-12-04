@@ -45,8 +45,8 @@ export class MongoReliabilityReadAuditStore {
   }
 
   async append(input: ReliabilityReadAuditInput): Promise<ReliabilityReadAuditRecord> {
-    const tenantScoped = input.scope && 'tenantId' in input.scope;
-    const tenantId = tenantScoped ? input.scope.tenantId : undefined;
+    const tenantScoped = 'tenantId' in input.scope;
+    const tenantId = 'tenantId' in input.scope ? input.scope.tenantId : undefined;
     const occurredAt = input.occurredAt ?? new Date();
     if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$/.test(input.actorId) ||
         !input.scope ||

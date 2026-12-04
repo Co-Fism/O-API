@@ -254,9 +254,18 @@ test('two independent consumer workers competing in one Redis group never apply 
     for (const event of events) {
       await redis.xadd(streamKey, '*', 'eventId', event.eventId, 'envelope', JSON.stringify(event));
     }
+    const firstWorker = makeConsumer('race-worker-one');
+    const secondWorker = makeConsumer('race-worker-two');
+
+    // Provision the shared group before starting independent workers. Group
+    // creation is a one-time infrastructure operation; this fault test targets
+    // concurrent PEL reads, claims and transactional processing, not a race
+    // between two XGROUP CREATE commands during bootstrap.
+    await firstWorker.ensureGroup();
+
     const [first, second] = await Promise.all([
-      makeConsumer('race-worker-one').pollOnce(),
-      makeConsumer('race-worker-two').pollOnce(),
+      firstWorker.pollOnce(),
+      secondWorker.pollOnce(),
     ]);
     assert.equal(first.processed + second.processed, events.length,
       'the competing consumers must collectively process the complete batch');

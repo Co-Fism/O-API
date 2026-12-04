@@ -6,6 +6,7 @@ import type { InboxConsumerPolicy } from '../Contracts/InboxConsumerPolicy.js';
 import type { InboxEventEnvelope } from '../Persistence/InboxPersistencePort.js';
 import { SharedMongoDomainEventInboxService } from '../Inbox/SharedMongoDomainEventInbox.service.js';
 import { DomainEventSchemaRegistry, UnsupportedDomainEventVersionError } from '../Registry/DomainEventSchemaRegistry.js';
+import type { MongoReliabilitySignalRecorder } from '../Persistence/MongoReliabilitySignalRecorder.js';
 
 const QUARANTINE_SCRIPT = `
 local quarantineId = redis.call(
@@ -43,6 +44,7 @@ export interface RedisStreamDomainEventConsumerOptions {
   blockMs?: number;
   claimIdleMs?: number;
   maxDeliveryAttempts?: number;
+  reliabilityRecorder?: MongoReliabilitySignalRecorder;
 }
 
 export interface RedisStreamDomainEventHandler {
@@ -120,6 +122,7 @@ export class RedisStreamDomainEventConsumer {
   private readonly claimIdleMs: number;
   private readonly maxDeliveryAttempts: number;
   private readonly supportedEventNames: ReadonlySet<string>;
+  private readonly reliabilityRecorder?: MongoReliabilitySignalRecorder;
   private running = false;
   private claimCursor = '0-0';
 
@@ -147,6 +150,7 @@ export class RedisStreamDomainEventConsumer {
     this.claimIdleMs = options.claimIdleMs ?? 30_000;
     this.maxDeliveryAttempts = options.maxDeliveryAttempts ?? 8;
     this.supportedEventNames = new Set(options.supportedEventNames);
+    this.reliabilityRecorder = options.reliabilityRecorder;
 
     const redisKeyPattern = /^[A-Za-z0-9][A-Za-z0-9:_-]{0,127}$/;
     const groupPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$/;
@@ -234,9 +238,23 @@ export class RedisStreamDomainEventConsumer {
     return Number.isSafeInteger(count) && count > 0 ? count : 1;
   }
 
-  private async quarantine(entry: StreamEntry, errorCode: string, eventId = ''): Promise<void> {
-    // Redis executes this Lua script atomically: the payload-free quarantine
-    // pointer is durable before the source PEL entry is acknowledged.
+  private async quarantine(entry: StreamEntry, errorCode: string, eventId = '', event?: DomainEventEnvelope): Promise<void> {
+    // Persist the operational occurrence before Redis atomically writes the
+    // payload-free quarantine pointer and acknowledges the source entry.
+    // A recorder outage therefore leaves the source entry pending for retry.
+    if (this.reliabilityRecorder) {
+      await this.reliabilityRecorder.record({
+        category: errorCode === 'EVENT_IDENTITY_CONFLICT' || errorCode === 'STREAM_EVENT_ID_MISMATCH' ? 'SECURITY' : 'CONSUMER',
+        severity: errorCode === 'EVENT_IDENTITY_CONFLICT' ? 'CRITICAL' : 'ERROR',
+        source: 'SharedEvent.RedisStreamConsumer',
+        errorCode,
+        ...(event ? { eventId: event.eventId, operationId: event.operationId, correlationId: event.correlationId, ...(event.tenantId ? { tenantId: event.tenantId } : {}) } : {}),
+        subjectId: event?.eventId ?? (this.consumerName + ':' + entry.id),
+        occurredAt: new Date(),
+        details: { consumer: this.consumerName, streamEntry: entry.id },
+      }, this.consumerName + ':' + entry.id + ':' + errorCode);
+    }
+
     await this.redis.call(
       'EVAL', QUARANTINE_SCRIPT, '2',
       this.streamKey, this.quarantineStreamKey,
@@ -308,11 +326,11 @@ export class RedisStreamDomainEventConsumer {
         return 'quarantined';
       }
       if (isIdentityConflict(error)) {
-        await this.quarantine(entry, 'EVENT_IDENTITY_CONFLICT', event.eventId);
+        await this.quarantine(entry, 'EVENT_IDENTITY_CONFLICT', event.eventId, event);
         return 'quarantined';
       }
       if (attempts >= this.maxDeliveryAttempts) {
-        await this.quarantine(entry, 'DELIVERY_ATTEMPTS_EXHAUSTED', event.eventId);
+        await this.quarantine(entry, 'DELIVERY_ATTEMPTS_EXHAUSTED', event.eventId, event);
         return 'quarantined';
       }
       // Leave the entry in the PEL. XAUTOCLAIM recovers it after claimIdleMs.

@@ -76,7 +76,8 @@ export class MongoReliabilityAlertOutbox {
   }
 
   async ensureIndexes(): Promise<void> {
-    await this.capacity.updateOne({ _id: 'global' } as never, { $setOnInsert: { activeCount: 0, maximum: MAX_ACTIVE_ALERTS } } as never, { upsert: true });
+    const activeCount = await this.collection.countDocuments({ status: { $in: ['PENDING', 'PROCESSING'] } });
+    await this.capacity.updateOne({ _id: 'global' } as never, { $setOnInsert: { activeCount, maximum: MAX_ACTIVE_ALERTS } } as never, { upsert: true });
     await this.collection.createIndex({ alertId: 1 }, { unique: true, name: 'uniq_shared_reliability_alert_id' });
     await this.collection.createIndex(
       { status: 1, availableAt: 1, createdAt: 1 },
@@ -139,47 +140,68 @@ export class MongoReliabilityAlertOutbox {
       throw new TypeError('RELIABILITY_ALERT_CLAIM_INPUT_INVALID');
     }
     const leaseToken = randomUUID();
-    await this.collection.updateMany({ status: 'PROCESSING', leaseUntil: { $lte: now }, attempts: { $gte: this.maxAttempts } } as never, {
-      $set: { status: 'DEAD', leaseUntil: null, leaseToken: null, workerId: null, lastErrorCode: 'DELIVERY_LEASE_EXHAUSTED' },
-    } as never);
-    const candidate = await this.collection.findOne({
-      attempts: { $lt: this.maxAttempts },
-      $or: [
-        { status: 'PENDING', availableAt: { $lte: now } },
-        { status: 'PROCESSING', leaseUntil: { $lte: now } },
-      ],
-    }, { projection: { _id: 1 }, sort: { availableAt: 1, createdAt: 1 } }) as unknown as { _id: unknown } | null;
-    if (!candidate) return null;
-    const leaseUntil = new Date(now.getTime() + this.leaseMs);
-    const update = await this.collection.updateOne({
-      _id: candidate._id,
-      attempts: { $lt: this.maxAttempts },
-      $or: [
-        { status: 'PENDING', availableAt: { $lte: now } },
-        { status: 'PROCESSING', leaseUntil: { $lte: now } },
-      ],
-    } as never, {
-      $set: { status: 'PROCESSING', leaseToken, leaseUntil, workerId },
-      $inc: { attempts: 1, fence: 1 },
-    } as never);
-    if (update.matchedCount !== 1) return null;
-    const row = await this.collection.findOne({ _id: candidate._id, leaseToken }) as unknown as StoredAlert | null;
-    if (!row) return null;
-    return {
-      alertId: row.alertId,
-      incidentKey: row.incidentKey,
-      ...(row.tenantId ? { tenantId: row.tenantId } : {}),
-      category: row.category,
-      severity: row.severity,
-      source: row.source,
-      errorCode: row.errorCode,
-      incidentRevision: row.incidentRevision,
-      occurredAt: row.occurredAt,
-      leaseToken,
-      fence: row.fence,
-      attempts: row.attempts,
-      workerId,
-    };
+    const session = await this.connection.startSession();
+    try {
+      let claim: ReliabilityAlertClaim | null = null;
+      await session.withTransaction(async () => {
+        const exhausted = await this.collection.updateMany({
+          status: 'PROCESSING',
+          leaseUntil: { $lte: now },
+          attempts: { $gte: this.maxAttempts },
+        } as never, {
+          $set: { status: 'DEAD', leaseUntil: null, leaseToken: null, workerId: null, lastErrorCode: 'DELIVERY_LEASE_EXHAUSTED' },
+        } as never, { session });
+        if (exhausted.modifiedCount > 0) {
+          const capacityUpdate = await this.capacity.updateOne(
+            { _id: 'global', activeCount: { $gte: exhausted.modifiedCount } } as never,
+            { $inc: { activeCount: -exhausted.modifiedCount } } as never,
+            { session },
+          );
+          if (capacityUpdate.matchedCount !== 1) throw new Error('RELIABILITY_ALERT_CAPACITY_COUNTER_CORRUPT');
+        }
+        const candidate = await this.collection.findOne({
+          attempts: { $lt: this.maxAttempts },
+          $or: [
+            { status: 'PENDING', availableAt: { $lte: now } },
+            { status: 'PROCESSING', leaseUntil: { $lte: now } },
+          ],
+        }, { projection: { _id: 1 }, sort: { availableAt: 1, createdAt: 1 }, session }) as unknown as { _id: unknown } | null;
+        if (!candidate) return;
+        const leaseUntil = new Date(now.getTime() + this.leaseMs);
+        const update = await this.collection.updateOne({
+          _id: candidate._id,
+          attempts: { $lt: this.maxAttempts },
+          $or: [
+            { status: 'PENDING', availableAt: { $lte: now } },
+            { status: 'PROCESSING', leaseUntil: { $lte: now } },
+          ],
+        } as never, {
+          $set: { status: 'PROCESSING', leaseToken, leaseUntil, workerId },
+          $inc: { attempts: 1, fence: 1 },
+        } as never, { session });
+        if (update.matchedCount !== 1) return;
+        const row = await this.collection.findOne({ _id: candidate._id, leaseToken }, { session }) as unknown as StoredAlert | null;
+        if (!row) return;
+        claim = {
+          alertId: row.alertId,
+          incidentKey: row.incidentKey,
+          ...(row.tenantId ? { tenantId: row.tenantId } : {}),
+          category: row.category,
+          severity: row.severity,
+          source: row.source,
+          errorCode: row.errorCode,
+          incidentRevision: row.incidentRevision,
+          occurredAt: row.occurredAt,
+          leaseToken,
+          fence: row.fence,
+          attempts: row.attempts,
+          workerId,
+        };
+      });
+      return claim;
+    } finally {
+      await session.endSession();
+    }
   }
 
   async markPublished(claim: ReliabilityAlertClaim, publishedAt = new Date()): Promise<boolean> {

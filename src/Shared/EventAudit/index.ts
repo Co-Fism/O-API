@@ -204,3 +204,14 @@ export { AwsKmsAuditCryptoProvider, type AwsKmsSignInput, type AwsKmsSignOutput,
 export { createAuditSignatureBytes, type AuditSignaturePayload } from './Persistence/AuditSignatureBytes.js';
 
 export { AwsS3ImmutableAuditCheckpointStore, type AuditCheckpointInput, type AuditCheckpointPublishResult, type AwsS3PutCheckpointInput, type AwsS3PutCheckpointOutput, type AwsS3ExistingCheckpoint, type AwsS3BucketReadiness, type AwsS3PutCheckpointOperation, type AwsS3GetCheckpointOperation, type AwsS3AssertBucketReady } from './Persistence/AwsS3ImmutableAuditCheckpointStore.js';
+
+export {
+  MongoAuditCheckpointOutbox,
+  type MongoAuditCheckpointOutboxOptions,
+  type AuditCheckpointClaim,
+} from './Persistence/MongoAuditCheckpointOutbox.js';
+export {
+  AuditCheckpointDeliveryWorker,
+  type AuditCheckpointDeliveryWorkerOptions,
+  type AuditCheckpointPublisher,
+} from './Operations/AuditCheckpointDeliveryWorker.js';

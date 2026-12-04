@@ -7,6 +7,7 @@ import { HmacSha256AuditSigner, type AuditCryptoProvider, type AuditKeyProvider 
 import type { AuditPersistencePort, AuditStreamVerification, StoredAuditRecord } from './AuditPersistencePort.js';
 import { MongoReliabilitySignalRecorder } from './MongoReliabilitySignalRecorder.js';
 import { createAuditSignatureBytes } from './AuditSignatureBytes.js';
+import { MongoAuditCheckpointOutbox } from './MongoAuditCheckpointOutbox.js';
 
 const RECORDS = 'shared_audit_records';
 const HEADS = 'shared_audit_stream_heads';
@@ -42,6 +43,7 @@ export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
     @InjectConnection() connection: Connection,
     @Inject(Symbol.for('O_API_AUDIT_KEY_PROVIDER')) keys: AuditKeyProvider | AuditCryptoProvider,
     @Optional() @Inject(MongoReliabilitySignalRecorder) private readonly reliabilityRecorder?: MongoReliabilitySignalRecorder,
+    @Optional() @Inject(MongoAuditCheckpointOutbox) private readonly checkpointOutbox?: MongoAuditCheckpointOutbox,
   ) {
     this.records = connection.collection(RECORDS);
     this.heads = connection.collection(HEADS);
@@ -54,6 +56,7 @@ export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
     await this.records.createIndex({ 'record.operationId': 1, 'record.occurredAt': -1 }, { name: 'shared_audit_operation_history' });
     await this.records.createIndex({ 'record.tenantId': 1, streamId: 1, sequence: -1 }, { name: 'shared_audit_tenant_stream_history' });
     await this.heads.createIndex({ streamId: 1 }, { unique: true, name: 'uniq_shared_audit_stream_head' });
+    await this.checkpointOutbox?.ensureIndexes();
   }
 
   async append(input: AuditRecord, streamId: string, session: ClientSession): Promise<StoredAuditRecord> {
@@ -103,6 +106,13 @@ export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
       { session },
     );
     if (headUpdate.matchedCount !== 1) throw new Error('SHARED_AUDIT_STREAM_HEAD_CAS_FAILED');
+    if (this.checkpointOutbox) {
+      await this.checkpointOutbox.enqueue({
+        streamId, sequence: head.sequence, previousHash: head.previousHash, recordHash,
+        keyId: signature.keyId, signatureAlgorithm: signature.signatureAlgorithm,
+        signature: signature.signature, appendedAt: head.updatedAt,
+      }, session);
+    }
     return stored;
   }
 

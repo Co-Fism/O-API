@@ -5,6 +5,7 @@ import {
   createReliabilitySignal,
   MongoReliabilitySignalStore,
   MongoReliabilitySignalRecorder,
+  ReliabilityIncidentControlService,
 } from '../src/Shared/EventAudit/index.ts';
 
 const mongoUri = process.env.SELLER_APPLICATION_TEST_MONGO_URI;
@@ -117,6 +118,86 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
     assert.equal(recordedB.signalId, recordedA.signalId);
     assert.equal(recordedB.occurredAt, recordedA.occurredAt);
     assert.equal(await signals.countDocuments({ signalId: recordedA.signalId }), 1);
+
+    const authorizedActions = [];
+    const control = new ReliabilityIncidentControlService(
+      mongoose.connection,
+      store,
+      {
+        async assertCanManageIncident(input) {
+          authorizedActions.push(input.action);
+          assert.equal(input.actorId, 'ops-admin-1');
+          assert.equal(input.scope.tenantId, 'reliability-test-tenant');
+        },
+      },
+    );
+    const acknowledgeCommand = {
+      commandId: '44444444-4444-4444-8444-444444444441',
+      incidentKey: first.incidentKey,
+      scope: { tenantId: 'reliability-test-tenant' },
+      actorId: 'ops-admin-1',
+      reasonCode: 'INVESTIGATED',
+      expectedRevision: 3,
+      occurredAt: new Date('2026-12-04T10:03:00.000Z'),
+    };
+    const acknowledged = await control.acknowledge(acknowledgeCommand);
+    assert.equal(acknowledged.duplicate, false);
+    assert.equal(acknowledged.action.toStatus, 'ACKNOWLEDGED');
+    assert.equal(acknowledged.action.revision, 4);
+
+    const acknowledgedDuplicate = await control.acknowledge({
+      ...acknowledgeCommand,
+      occurredAt: new Date('2026-12-04T10:04:00.000Z'),
+    });
+    assert.equal(acknowledgedDuplicate.duplicate, true);
+    assert.equal(acknowledgedDuplicate.action.occurredAt.toISOString(), '2026-12-04T10:03:00.000Z');
+
+    const resolved = await control.resolve({
+      commandId: '44444444-4444-4444-8444-444444444442',
+      incidentKey: first.incidentKey,
+      scope: { tenantId: 'reliability-test-tenant' },
+      actorId: 'ops-admin-1',
+      reasonCode: 'MITIGATED',
+      expectedRevision: 4,
+      occurredAt: new Date('2026-12-04T10:05:00.000Z'),
+    });
+    assert.equal(resolved.action.toStatus, 'RESOLVED');
+    assert.equal(resolved.action.revision, 5);
+    assert.deepEqual(authorizedActions, ['ACKNOWLEDGE', 'ACKNOWLEDGE', 'RESOLVE']);
+
+    const actionHistory = await store.listIncidentActions({
+      incidentKey: first.incidentKey,
+      scope: { tenantId: 'reliability-test-tenant' },
+      limit: 10,
+    });
+    assert.equal(actionHistory.length, 2);
+    assert.ok(actionHistory.every(action => !('_id' in action) && !('actionHash' in action)));
+
+    const [resolvedIncident] = await store.listIncidents({
+      scope: { tenantId: 'reliability-test-tenant' },
+      minimumSeverity: 'CRITICAL',
+      limit: 10,
+    });
+    assert.equal(resolvedIncident.status, 'RESOLVED');
+    assert.equal(resolvedIncident.revision, 5);
+
+    await assert.rejects(() => control.acknowledge({
+      ...acknowledgeCommand,
+      commandId: '44444444-4444-4444-8444-444444444443',
+      expectedRevision: 5,
+    }), /SHARED_RELIABILITY_INCIDENT_STATE_CONFLICT/);
+
+    const reopened = makeSignal('WARNING', '33333333-3333-4333-8333-333333333333', { attempt: 3 }, new Date('2026-12-04T10:06:00.000Z'));
+    await append(reopened);
+    const [reopenedIncident] = await store.listIncidents({
+      scope: { tenantId: 'reliability-test-tenant' },
+      minimumSeverity: 'CRITICAL',
+      limit: 10,
+    });
+    assert.equal(reopenedIncident.status, 'OPEN');
+    assert.equal(reopenedIncident.revision, 6);
+    assert.equal(reopenedIncident.acknowledgedAt, null);
+    assert.equal(reopenedIncident.resolvedAt, null);
 
     assert.throws(() => createReliabilitySignal({
       category: 'SECURITY',

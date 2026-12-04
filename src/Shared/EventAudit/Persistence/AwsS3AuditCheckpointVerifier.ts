@@ -36,6 +36,7 @@ export interface AwsS3ReadCheckpointVersionOutput {
   VersionId: string;
   ObjectLockMode: 'COMPLIANCE' | 'GOVERNANCE' | null;
   RetainUntilDate: Date | null;
+  ChecksumSHA256: string;
 }
 export type AwsS3ListCheckpointVersionsOperation =
   (input: AwsS3ListCheckpointVersionsInput) => Promise<AwsS3ListCheckpointVersionsOutput>;
@@ -111,21 +112,24 @@ function parseCheckpoint(body: Uint8Array): StoredCheckpoint | null {
 export class AwsS3AuditCheckpointVerifier {
   private readonly prefix: string;
   private readonly maxCheckpoints: number;
+  private readonly maxCheckpointBytes: number;
 
   constructor(
     private readonly bucket: string,
     private readonly crypto: AuditCryptoProvider,
     private readonly listVersions: AwsS3ListCheckpointVersionsOperation,
     private readonly readVersion: AwsS3ReadCheckpointVersionOperation,
-    options: { prefix?: string; maxCheckpoints?: number } = {},
+    options: { prefix?: string; maxCheckpoints?: number; maxCheckpointBytes?: number } = {},
   ) {
     this.prefix = options.prefix ?? 'audit-checkpoints/v1';
     this.maxCheckpoints = options.maxCheckpoints ?? 10_000;
+    this.maxCheckpointBytes = options.maxCheckpointBytes ?? 16_384;
     if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket) || bucket.includes('..') ||
         !/^[A-Za-z0-9][A-Za-z0-9/_-]{0,150}$/.test(this.prefix) ||
         this.prefix.endsWith('/') || this.prefix.includes('//') ||
         this.prefix.split('/').some(part => part === '.' || part === '..') ||
-        !Number.isSafeInteger(this.maxCheckpoints) || this.maxCheckpoints < 1 || this.maxCheckpoints > 100_000) {
+        !Number.isSafeInteger(this.maxCheckpoints) || this.maxCheckpoints < 1 || this.maxCheckpoints > 100_000 ||
+        !Number.isSafeInteger(this.maxCheckpointBytes) || this.maxCheckpointBytes < 1024 || this.maxCheckpointBytes > 65_536) {
       throw new TypeError('AWS_S3_AUDIT_CHECKPOINT_VERIFIER_CONFIGURATION_INVALID');
     }
   }
@@ -152,11 +156,12 @@ export class AwsS3AuditCheckpointVerifier {
         ...(versionIdMarker ? { VersionIdMarker: versionIdMarker } : {}),
       });
       if (!page || !Array.isArray(page.Versions ?? []) || !Array.isArray(page.DeleteMarkers ?? []) ||
+          (page.Versions ?? []).length > 1000 || (page.DeleteMarkers ?? []).length > 1000 ||
           typeof page.IsTruncated !== 'boolean') {
         return this.result(streamId, 0, false, false, 0, ZERO_HASH, null, 'S3_VERSION_LIST_RESPONSE_INVALID');
       }
       const deleteMarkers = page.DeleteMarkers ?? [];
-      if (deleteMarkers.some(item => typeof item.Key === 'string' && item.Key.startsWith(prefix))) {
+      if (deleteMarkers.length > 0) {
         return this.result(streamId, 0, false, true, 0, ZERO_HASH, null, 'S3_CHECKPOINT_DELETE_MARKER_FOUND');
       }
       for (const item of page.Versions ?? []) {
@@ -208,15 +213,19 @@ export class AwsS3AuditCheckpointVerifier {
         return this.result(streamId, sequence - 1, false, true, latestSequence, previousHash, sequence, 'S3_CHECKPOINT_OBJECT_KEY_MISMATCH');
       }
       const stored = await this.readVersion({ Bucket: this.bucket, Key: key, VersionId: version.VersionId! });
-      if (!(stored.Body instanceof Uint8Array) || stored.VersionId !== version.VersionId ||
-          stored.ObjectLockMode !== 'COMPLIANCE' || !(stored.RetainUntilDate instanceof Date) ||
-          !Number.isFinite(stored.RetainUntilDate.getTime())) {
+      if (!(stored.Body instanceof Uint8Array) || stored.Body.byteLength > this.maxCheckpointBytes ||
+          stored.VersionId !== version.VersionId || stored.ObjectLockMode !== 'COMPLIANCE' ||
+          !(stored.RetainUntilDate instanceof Date) || !Number.isFinite(stored.RetainUntilDate.getTime()) ||
+          typeof stored.ChecksumSHA256 !== 'string' ||
+          createHash('sha256').update(stored.Body).digest('base64') !== stored.ChecksumSHA256) {
         return this.result(streamId, sequence - 1, false, true, latestSequence, previousHash, sequence, 'S3_CHECKPOINT_IMMUTABILITY_METADATA_INVALID');
       }
       const checkpointHash = createHash('sha256').update(stored.Body).digest('hex');
       const checkpoint = parseCheckpoint(stored.Body);
       if (!checkpoint || checkpoint.streamIdHash !== streamIdHash || checkpoint.sequence !== sequence ||
           checkpoint.previousHash !== previousHash ||
+          !Number.isFinite(Date.parse(checkpoint.retainedUntil)) ||
+          Date.parse(checkpoint.retainedUntil) <= Date.parse(checkpoint.appendedAt) ||
           Date.parse(checkpoint.retainedUntil) > stored.RetainUntilDate.getTime()) {
         return this.result(streamId, sequence - 1, false, true, latestSequence, previousHash, sequence, 'S3_CHECKPOINT_CONTENT_INVALID');
       }

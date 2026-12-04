@@ -3,7 +3,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import type { Connection, ClientSession } from 'mongoose';
 import { AuditRecordSchema, type AuditRecord } from '../Contracts/AuditRecord.js';
-import { HmacSha256AuditSigner, type AuditCryptoProvider, type AuditKeyProvider, type AuditSignatureAlgorithm } from './AuditKeyProvider.js';
+import { HmacSha256AuditSigner, type AuditCryptoProvider, type AuditKeyProvider } from './AuditKeyProvider.js';
 import type { AuditPersistencePort, AuditStreamVerification, StoredAuditRecord } from './AuditPersistencePort.js';
 import { MongoReliabilitySignalRecorder } from './MongoReliabilitySignalRecorder.js';
 import { createAuditSignatureBytes } from './AuditSignatureBytes.js';

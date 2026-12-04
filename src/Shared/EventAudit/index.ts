@@ -159,4 +159,14 @@ export type {
   ReliabilitySignalAppendResult,
   ReliabilitySignalPersistencePort,
   ReliabilityReadScope,
+  ReliabilityIncidentActionType,
+  ReliabilityIncidentAction,
+  ReliabilityIncidentTransitionInput,
+  ReliabilityIncidentTransitionResult,
 } from './Persistence/ReliabilitySignalPersistencePort.js';
+
+export {
+  ReliabilityIncidentControlService,
+  type ReliabilityIncidentCommand,
+  type ReliabilityIncidentCommandAuthorizer,
+} from './Operations/ReliabilityIncidentControlService.js';

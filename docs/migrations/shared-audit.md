@@ -84,3 +84,14 @@ Do not enable production writers until those gates are reviewed and tested for t
 - Keep old HMAC verification material available through a separate legacy verifier until every HMAC-signed record has passed the approved retention/legal-hold horizon.
 - KMS unavailability is a hard signing failure. There is no local-key fallback, unsigned append, or alternate application-secret fallback.
 - The repository intentionally does not bundle AWS SDK clients or credentials. The host composition root owns SDK client construction, credential-chain selection, region, retries, network timeouts and IAM role assignment, then injects the narrow `AwsKmsSignOperation`. Use workload identity/instance/task roles; do not embed long-lived AWS credentials.
+
+
+## AWS S3 immutable checkpoint contract
+
+- Use a dedicated, versioned S3 bucket with Object Lock enabled. The adapter refuses to publish unless the host's bucket-readiness probe confirms both versioning and Object Lock.
+- Every checkpoint object is written with `If-None-Match: *`, `ObjectLockMode: COMPLIANCE`, an explicit retain-until date, and an SHA-256 checksum.
+- Object keys are deterministic per stream and sequence. A retry after an ambiguous successful PutObject performs a read-back and accepts the existing object only when its bytes, version ID, Compliance mode and retention horizon match exactly. A conflicting object is a critical integrity error.
+- The writer role must not have `s3:DeleteObject`, `s3:DeleteObjectVersion`, `s3:PutLifecycleConfiguration`, or permissions to weaken bucket versioning/Object Lock. A separate security-account role owns bucket configuration. Conditional writes prevent overwrite of the current version; delete-marker creation must also be denied.
+- Compliance mode prevents deletion or shortening retention of a protected object version during its retention period, including by the account root user. Object Lock requires bucket versioning. See AWS documentation: Object Lock configuration and conditional writes.
+- Prefer a separate AWS account for the checkpoint bucket. Keep the writer permission to `s3:PutObject` on the exact checkpoint prefix; give a separate verifier role read and retention-inspection permissions only.
+- The S3 adapter is a storage primitive. It is not yet the transactional publisher: the next implementation step must add a MongoDB-transactional checkpoint outbox and a bounded, lease-fenced delivery worker. Do not claim external anchoring is active until that worker and independent verification are integrated and tested.

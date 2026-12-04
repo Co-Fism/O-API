@@ -1,5 +1,6 @@
 import type { DomainEventEnvelope } from '../Contracts/DomainEventEnvelope.js';
 import type { OutboxClaim, OutboxPersistencePort, StoredOutboxEvent } from '../Persistence/OutboxPersistencePort.js';
+import type { MongoReliabilitySignalRecorder } from '../Persistence/MongoReliabilitySignalRecorder.js';
 import { DEFAULT_OUTBOX_RETRY_POLICY, calculateRetryDelayMs, type RetryPolicyOptions } from './RetryPolicy.js';
 import {
   DomainEventPublisher,

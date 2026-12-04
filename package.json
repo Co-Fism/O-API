@@ -25,7 +25,7 @@
     "migrate:seller-application-unique-applicant": "node scripts/migrate-seller-application-unique-applicant.mjs",
     "migrate:shared-event-outbox": "node scripts/migrate-shared-event-outbox.mjs",
     "test:monitoring-intelligence": "tsx --test tests/monitoring-intelligence.test.mjs",
-    "test:shared-event-audit": "tsx --test tests/shared-event-audit-contracts.test.mjs tests/shared-event-audit-outbox.integration.test.mjs tests/shared-event-audit-dispatcher.test.mjs tests/shared-event-audit-inbox.integration.test.mjs tests/shared-event-audit-engine.integration.test.mjs tests/shared-event-audit-redis-stream.integration.test.mjs tests/shared-event-audit-mongo-reconnect.integration.test.mjs tests/shared-event-audit-consumer.integration.test.mjs tests/shared-event-audit-consumer-worker.test.mjs tests/shared-event-audit-consumer-fault-injection.integration.test.mjs",
+    "test:shared-event-audit": "tsx --test tests/shared-event-audit-contracts.test.mjs tests/shared-event-audit-outbox.integration.test.mjs tests/shared-event-audit-dispatcher.test.mjs tests/shared-event-audit-inbox.integration.test.mjs tests/shared-event-audit-engine.integration.test.mjs tests/shared-event-audit-redis-stream.integration.test.mjs tests/shared-event-audit-mongo-reconnect.integration.test.mjs tests/shared-event-audit-consumer.integration.test.mjs tests/shared-event-audit-consumer-worker.test.mjs tests/shared-event-audit-consumer-fault-injection.integration.test.mjs tests/shared-event-audit-reliability.integration.test.mjs",
     "migrate:shared-event-inbox": "node scripts/migrate-shared-event-inbox.mjs",
     "migrate:shared-audit": "node scripts/migrate-shared-audit.mjs",
     "worker:shared-event-dispatcher": "node scripts/run-shared-event-dispatcher.mjs"

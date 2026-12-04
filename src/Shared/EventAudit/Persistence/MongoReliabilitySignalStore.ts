@@ -18,7 +18,7 @@ import type {
 const SIGNALS = 'shared_reliability_signals';
 const INCIDENTS = 'shared_reliability_incidents';
 
-type StoredSignal = ReliabilitySignal & { signalHash: string };
+type StoredSignal = ReliabilitySignal & { signalHash: string; occurredAtDate: Date };
 
 function canonical(value: unknown): string {
   if (value instanceof Date) return JSON.stringify(value.toISOString());
@@ -55,11 +55,11 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
       { unique: true, name: 'uniq_shared_reliability_signal_id' },
     );
     await this.signals.createIndex(
-      { incidentKey: 1, occurredAt: 1, signalId: 1 },
+      { incidentKey: 1, occurredAtDate: 1, signalId: 1 },
       { name: 'shared_reliability_incident_history_idx' },
     );
     await this.signals.createIndex(
-      { tenantId: 1, occurredAt: -1 },
+      { tenantId: 1, occurredAtDate: -1 },
       { name: 'shared_reliability_tenant_history_idx', sparse: true },
     );
     await this.incidents.createIndex(
@@ -95,7 +95,7 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
     }
 
     const occurredAt = new Date(signal.occurredAt);
-    const stored: StoredSignal = { ...signal, occurredAt: signal.occurredAt, signalHash };
+    const stored: StoredSignal = { ...signal, signalHash, occurredAtDate: occurredAt };
     await this.signals.insertOne(stored as never, { session });
 
     const incidentUpdate: Record<string, unknown> = {
@@ -143,7 +143,7 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
     if (query.minimumSeverity) {
       filter.severityRank = { $gte: reliabilitySeverityRank(query.minimumSeverity) };
     }
-    const rows = await this.incidents.find(filter as never)
+    const rows = await this.incidents.find(filter as never, { projection: { _id: 0 } })
       .sort({ severityRank: -1, lastSeenAt: -1, incidentKey: 1 })
       .limit(limit)
       .toArray() as unknown as Array<Record<string, unknown>>;
@@ -165,11 +165,14 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
       throw new TypeError('RELIABILITY_SIGNAL_QUERY_CURSOR_INVALID');
     }
     const filter: Record<string, unknown> = { incidentKey: query.incidentKey };
-    if (query.after) filter.occurredAt = { $gt: query.after.toISOString() };
-    const rows = await this.signals.find(filter as never)
-      .sort({ occurredAt: 1, signalId: 1 })
+    if (query.tenantId) filter.tenantId = query.tenantId;
+    if (query.after) filter.occurredAtDate = { $gt: query.after };
+    const rows = await this.signals.find(filter as never, {
+      projection: { _id: 0, signalHash: 0, occurredAtDate: 0 },
+    })
+      .sort({ occurredAtDate: 1, signalId: 1 })
       .limit(limit)
       .toArray() as unknown as StoredSignal[];
-    return rows.map(({ signalHash: _signalHash, ...signal }) => signal);
+    return rows as unknown as ReliabilitySignal[];
   }
 }

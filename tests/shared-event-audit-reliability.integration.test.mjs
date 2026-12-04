@@ -102,6 +102,17 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
 
     const history = await store.listSignals({ incidentKey: first.incidentKey, scope: { tenantId: 'reliability-test-tenant' }, limit: 10 });
     assert.equal(history.length, 2);
+    const globalHistory = await store.listSignals({
+      incidentKey: first.incidentKey,
+      scope: { global: true },
+      limit: 10,
+    });
+    assert.equal(globalHistory.length, 2, 'explicit global scope must include tenant-owned records');
+    assert.ok((await store.listIncidents({
+      scope: { global: true },
+      minimumSeverity: 'CRITICAL',
+      limit: 100,
+    })).some(item => item.incidentKey === first.incidentKey));
     assert.ok(history.every(signal => !('signalHash' in signal) && !('_id' in signal) && !('occurredAtDate' in signal)));
     assert.deepEqual(history.map(signal => signal.signalId), [first.signalId, second.signalId]);
     assert.equal((await store.listSignals({

@@ -72,7 +72,7 @@ export function createReliabilitySignal(input: CreateReliabilitySignalInput): Re
     input.correlationId ?? input.tenantId ?? 'global';
   const incidentIdentity = [
     input.category, input.source, input.errorCode, input.tenantId ?? 'global', subject,
-  ].join('\\u001f');
+  ].join('\u001f');
   const incidentKey = createHash('sha256').update(incidentIdentity, 'utf8').digest('hex');
   const candidate = {
     ...input,

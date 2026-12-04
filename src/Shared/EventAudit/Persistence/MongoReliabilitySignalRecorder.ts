@@ -37,7 +37,7 @@ export class MongoReliabilitySignalRecorder {
       throw new TypeError('RELIABILITY_OCCURRENCE_KEY_INVALID');
     }
     const digest = createHash('sha256')
-      .update(input.source + '\\u001f' + occurrenceKey, 'utf8')
+      .update(input.source + '\u001f' + occurrenceKey, 'utf8')
       .digest();
     const bytes = Buffer.from(digest.subarray(0, 16));
     bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x50;

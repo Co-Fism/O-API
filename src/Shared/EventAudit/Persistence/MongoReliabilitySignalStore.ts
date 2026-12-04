@@ -13,10 +13,15 @@ import type {
   ReliabilitySignalAppendResult,
   ReliabilitySignalPersistencePort,
   ReliabilitySignalQuery,
+  ReliabilityIncidentAction,
+  ReliabilityIncidentTransitionInput,
+  ReliabilityIncidentTransitionResult,
 } from './ReliabilitySignalPersistencePort.js';
 
 const SIGNALS = 'shared_reliability_signals';
 const INCIDENTS = 'shared_reliability_incidents';
+const ACTIONS = 'shared_reliability_incident_actions';
+type StoredIncidentAction = ReliabilityIncidentAction & { actionHash: string };
 
 type StoredSignal = ReliabilitySignal & { signalHash: string; occurredAtDate: Date };
 
@@ -43,10 +48,12 @@ function severityFromRank(rank: number): ReliabilitySignal['severity'] {
 export class MongoReliabilitySignalStore implements ReliabilitySignalPersistencePort {
   private readonly signals: ReturnType<Connection['collection']>;
   private readonly incidents: ReturnType<Connection['collection']>;
+  private readonly actions: ReturnType<Connection['collection']>;
 
   constructor(@InjectConnection() connection: Connection) {
     this.signals = connection.collection(SIGNALS);
     this.incidents = connection.collection(INCIDENTS);
+    this.actions = connection.collection(ACTIONS);
   }
 
   async ensureIndexes(): Promise<void> {
@@ -74,6 +81,9 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
       { tenantId: 1, status: 1, severityRank: -1, lastSeenAt: -1 },
       { name: 'shared_reliability_tenant_incidents_idx', sparse: true },
     );
+    await this.actions.createIndex({ commandId: 1 }, { unique: true, name: 'uniq_shared_reliability_action_command' });
+    await this.actions.createIndex({ incidentKey: 1, occurredAt: 1, commandId: 1 }, { name: 'shared_reliability_incident_actions_history' });
+    await this.actions.createIndex({ tenantId: 1, occurredAt: -1 }, { name: 'shared_reliability_tenant_actions_history', sparse: true });
   }
 
   async findBySignalId(signalId: string): Promise<ReliabilitySignal | null> {
@@ -120,7 +130,7 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
         ...(signal.subjectId ? { subjectId: signal.subjectId } : {}),
         firstSeenAt: occurredAt,
       },
-      $inc: { occurrenceCount: 1 },
+      $inc: { occurrenceCount: 1, revision: 1 },
       $max: {
         severityRank: reliabilitySeverityRank(signal.severity),
         lastSeenAt: occurredAt,
@@ -138,6 +148,93 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
       { upsert: true, session },
     );
     return { duplicate: false, incidentKey: signal.incidentKey };
+  }
+
+  async transitionIncident(
+    input: ReliabilityIncidentTransitionInput,
+    session: ClientSession,
+  ): Promise<ReliabilityIncidentTransitionResult> {
+    if (!session || !session.inTransaction()) {
+      throw new Error('SHARED_RELIABILITY_TRANSITION_REQUIRES_ACTIVE_TRANSACTION');
+    }
+    if (!/^[0-9a-f-]{36}$/i.test(input.commandId) ||
+        !/^[a-f0-9]{64}$/.test(input.incidentKey) ||
+        !/^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$/.test(input.actorId) ||
+        !/^[A-Z0-9_.-]{1,100}$/.test(input.reasonCode) ||
+        !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1) {
+      throw new TypeError('RELIABILITY_INCIDENT_TRANSITION_INPUT_INVALID');
+    }
+    const tenantId = 'tenantId' in input.scope ? input.scope.tenantId : undefined;
+    if ('tenantId' in input.scope && (!tenantId || tenantId.length > 128)) {
+      throw new TypeError('RELIABILITY_TENANT_SCOPE_INVALID');
+    }
+    const fromStatus = input.action === 'ACKNOWLEDGE' ? 'OPEN' : 'ACKNOWLEDGED';
+    const toStatus = input.action === 'ACKNOWLEDGE' ? 'ACKNOWLEDGED' : 'RESOLVED';
+    const occurredAt = input.occurredAt ?? new Date();
+    if (!(occurredAt instanceof Date) || !Number.isFinite(occurredAt.getTime())) {
+      throw new TypeError('RELIABILITY_INCIDENT_ACTION_TIMESTAMP_INVALID');
+    }
+    const identity = {
+      commandId: input.commandId,
+      incidentKey: input.incidentKey,
+      ...(tenantId ? { tenantId } : {}),
+      action: input.action,
+      actorId: input.actorId,
+      reasonCode: input.reasonCode,
+      fromStatus,
+      toStatus,
+      revision: input.expectedRevision + 1,
+    };
+    const actionHash = createHash('sha256').update(canonical(identity), 'utf8').digest('hex');
+    const existing = await this.actions.findOne({ commandId: input.commandId }, { session }) as unknown as StoredIncidentAction | null;
+    if (existing) {
+      if (existing.actionHash !== actionHash) throw new Error('SHARED_RELIABILITY_ACTION_IDENTITY_CONFLICT');
+      const { actionHash: _hash, ...action } = existing;
+      return { duplicate: true, action };
+    }
+
+    const incidentFilter: Record<string, unknown> = { incidentKey: input.incidentKey };
+    if (tenantId) incidentFilter.tenantId = tenantId;
+    else incidentFilter.$or = [{ tenantId: { $exists: false } }, { tenantId: null }];
+    const incident = await this.incidents.findOne(incidentFilter as never, { session }) as unknown as {
+      status: ReliabilityIncident['status']; revision: number;
+    } | null;
+    if (!incident) throw new Error('SHARED_RELIABILITY_INCIDENT_NOT_FOUND');
+    if (incident.revision !== input.expectedRevision) throw new Error('SHARED_RELIABILITY_INCIDENT_REVISION_CONFLICT');
+    if (incident.status !== fromStatus) throw new Error('SHARED_RELIABILITY_INCIDENT_STATE_CONFLICT');
+
+    const action: StoredIncidentAction = { ...identity, occurredAt, actionHash };
+    await this.actions.insertOne(action as never, { session });
+    const update = await this.incidents.updateOne(
+      { ...incidentFilter, status: fromStatus, revision: input.expectedRevision } as never,
+      {
+        $set: input.action === 'ACKNOWLEDGE'
+          ? { status: toStatus, acknowledgedAt: occurredAt, acknowledgedBy: input.actorId, resolvedAt: null }
+          : { status: toStatus, resolvedAt: occurredAt },
+        $inc: { revision: 1 },
+      } as never,
+      { session },
+    );
+    if (update.matchedCount !== 1) throw new Error('SHARED_RELIABILITY_INCIDENT_REVISION_CONFLICT');
+    const { actionHash: _hash, ...publicAction } = action;
+    return { duplicate: false, action: publicAction };
+  }
+
+  async listIncidentActions(query: ReliabilitySignalQuery): Promise<ReliabilityIncidentAction[]> {
+    if (!/^[a-f0-9]{64}$/.test(query.incidentKey)) throw new TypeError('RELIABILITY_INCIDENT_KEY_INVALID');
+    const limit = query.limit ?? 100;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw new TypeError('RELIABILITY_ACTION_QUERY_LIMIT_INVALID');
+    const filter: Record<string, unknown> = { incidentKey: query.incidentKey };
+    if ('tenantId' in query.scope) {
+      if (!query.scope.tenantId || query.scope.tenantId.length > 128) throw new TypeError('RELIABILITY_TENANT_SCOPE_INVALID');
+      filter.tenantId = query.scope.tenantId;
+    } else {
+      filter.$or = [{ tenantId: { $exists: false } }, { tenantId: null }];
+    }
+    if (query.after) filter.occurredAt = { $gt: query.after };
+    const rows = await this.actions.find(filter as never, { projection: { _id: 0, actionHash: 0 } })
+      .sort({ occurredAt: 1, commandId: 1 }).limit(limit).toArray();
+    return rows as unknown as ReliabilityIncidentAction[];
   }
 
   async listIncidents(query: ReliabilityIncidentQuery): Promise<ReliabilityIncident[]> {

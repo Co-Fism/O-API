@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import test from 'node:test';
-import { AwsKmsAuditCryptoProvider } from '../src/Shared/EventAudit/index.ts';
+import { AwsKmsAuditCryptoProvider, CompositeAuditCryptoProvider, HmacSha256AuditSigner, StaticAuditKeyring } from '../src/Shared/EventAudit/index.ts';
 
 const keyArn = 'arn:aws:kms:eu-central-1:123456789012:key/11111111-2222-4333-8444-555555555555';
 const canonicalBytes = Buffer.from('canonical audit bytes for AWS KMS');

@@ -17,6 +17,7 @@ export interface ReliabilityIncident {
   subjectId?: string;
   status: ReliabilityIncidentStatus;
   occurrenceCount: number;
+  revision: number;
   firstSeenAt: Date;
   lastSeenAt: Date;
   acknowledgedAt: Date | null;
@@ -43,6 +44,38 @@ export interface ReliabilitySignalQuery {
   limit?: number;
 }
 
+
+export type ReliabilityIncidentActionType = 'ACKNOWLEDGE' | 'RESOLVE';
+
+export interface ReliabilityIncidentTransitionInput {
+  commandId: string;
+  incidentKey: string;
+  scope: ReliabilityReadScope;
+  action: ReliabilityIncidentActionType;
+  actorId: string;
+  reasonCode: string;
+  expectedRevision: number;
+  occurredAt?: Date;
+}
+
+export interface ReliabilityIncidentAction {
+  commandId: string;
+  incidentKey: string;
+  tenantId?: string;
+  action: ReliabilityIncidentActionType;
+  actorId: string;
+  reasonCode: string;
+  fromStatus: ReliabilityIncidentStatus;
+  toStatus: ReliabilityIncidentStatus;
+  revision: number;
+  occurredAt: Date;
+}
+
+export interface ReliabilityIncidentTransitionResult {
+  duplicate: boolean;
+  action: ReliabilityIncidentAction;
+}
+
 export interface ReliabilitySignalAppendResult {
   duplicate: boolean;
   incidentKey: string;
@@ -53,4 +86,6 @@ export interface ReliabilitySignalPersistencePort {
   append(signal: ReliabilitySignal, session: ClientSession): Promise<ReliabilitySignalAppendResult>;
   listIncidents(query?: ReliabilityIncidentQuery): Promise<ReliabilityIncident[]>;
   listSignals(query: ReliabilitySignalQuery): Promise<ReliabilitySignal[]>;
+  transitionIncident(input: ReliabilityIncidentTransitionInput, session: ClientSession): Promise<ReliabilityIncidentTransitionResult>;
+  listIncidentActions(query: ReliabilitySignalQuery): Promise<ReliabilityIncidentAction[]>;
 }

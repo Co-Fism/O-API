@@ -175,7 +175,12 @@ An attempt is never mutated into another attempt. Recovery appends a new attempt
 - [x] Add bounded integrity verification with explicit complete/incomplete result.
 - [x] Add non-destructive collection/index migration.
 - [ ] Add module/action-specific detail allowlists and policy snapshots before production writers are enabled.
-- [ ] Add KMS/secret-manager provider, external immutable stream-head checkpoints and database-role provisioning.
+- [x] Add asynchronous AWS KMS ECDSA signing adapter and legacy HMAC verification compatibility.
+- [x] Add AWS S3 Object Lock Compliance checkpoint storage adapter and conditional idempotent writes.
+- [x] Add MongoDB-transactional checkpoint outbox and lease/fencing delivery worker.
+- [ ] Add independent S3 checkpoint listing/verification and rollback/truncation detection.
+- [ ] Provision AWS KMS/S3 resources, IAM policies, application wiring and live AWS smoke tests.
+- [ ] Add checkpoint-lag admission gate for sensitive mutations and database-role provisioning.
 - [ ] Define and test fail-closed/best-effort policy for every mutation class; add authorized read/export controls.
 - **Gate:** tampering is detected; key rotation preserves historical verification; audit failure policy is explicit for each mutation class; external checkpoint and least-privilege DB boundary are rehearsed.
 
@@ -258,10 +263,10 @@ The shared Audit Engine now provides:
 - Non-destructive collection/index migration. No existing Seller Application audit data is copied, rewritten or deleted.
 
 ### Key custody and database trust boundary
-- Production must inject a KMS/secret-manager-backed AuditKeyProvider; the shared engine never reads JWT_SECRET, Seller Application's legacy environment key, or an implicit fallback.
+- Production must inject an AWS KMS-backed AuditCryptoProvider; the shared engine never reads JWT_SECRET, Seller Application's legacy environment key, or an implicit fallback.
 - Retain historical verification keys for at least the approved retention/legal-hold lifetime of every record signed by that key. Losing an old key makes those records unverifiable; rotating does not mean deleting old keys.
 - The API database principal should have insert and narrowly scoped find access on shared_audit_records, plus minimum required stream-head update permission. It must not have update/remove permission on shared_audit_records. Migration/index creation should use a separate deployment principal.
-- MongoDB collection immutability and Mongoose immutable flags are not a security boundary against database administrators. HMAC detects unauthorized edits while the key remains secret; a privileged attacker who can delete both records and stream heads can truncate history. For administrator-level tamper resistance, periodically anchor stream-head hashes outside the database (KMS-backed immutable storage/WORM or independently controlled checkpoint service). This external anchoring is a production gate, not claimed as implemented here.
+- MongoDB collection immutability and Mongoose immutable flags are not a security boundary against database administrators. Signatures detect unauthorized edits while the signing key remains protected; a privileged attacker who can delete both records and stream heads can truncate history. The AWS S3 checkpoint adapter and transactional delivery outbox are implemented, but independent checkpoint verification, production AWS wiring and the checkpoint-lag admission gate remain production gates.
 - The engine exposes no public audit-history endpoint. Read authorization, tenant/actor scoping, export approval and operational control-plane APIs remain separate gates; raw audit rows and signatures must not be exposed to ordinary API responses.
 
 ### Evidence semantics and failure policy
@@ -294,3 +299,27 @@ This is an at-least-once transport. Broker acceptance and Outbox acknowledgement
 The local Compose Redis configuration uses AOF \`appendfsync always\`, so the server fsyncs before replying to an acknowledged write. This improves the local broker acceptance guarantee at a throughput/latency cost. Production Redis must be configured and tested for equivalent persistence and failover guarantees. AOF \`everysec\` is weaker and can lose recently acknowledged writes after a host-level power failure. The Outbox remains the authoritative producer-side record.
 
 No consumer-group, pending-entry recovery, per-consumer lag, or stream archival policy is enabled by this publisher. Those are mandatory gates before production consumers are attached. Stream trimming or TTL must not be introduced until all consumer completion and replay horizons are proven.
+
+
+## 12. Phase 5.5 — AWS-backed Audit protection (in progress)
+
+The AWS-backed implementation currently includes:
+
+- `AwsKmsAuditCryptoProvider`: asymmetric `ECC_NIST_P256` / `SIGN_VERIFY` signing through AWS KMS `Sign` with `ECDSA_SHA_256`. The adapter pins public-key material and KMS metadata, verifies locally, checks the returned key ARN/algorithm, and applies an abortable signing timeout. No local secret fallback exists.
+- `CompositeAuditCryptoProvider`: permits historical HMAC verification while new records use KMS. Signature algorithm metadata is stored with new Audit records; legacy records without that field retain their original signed-byte representation.
+- `AwsS3ImmutableAuditCheckpointStore`: deterministic stream/sequence object keys, SHA-256 stream identifier pseudonymization, conditional `If-None-Match: *`, explicit Compliance retention and checksum. Ambiguous retries are accepted only after exact body, version and retention verification.
+- `MongoAuditCheckpointOutbox`: checkpoint intent is enqueued in the same MongoDB transaction as the Audit record and stream head. Active capacity is bounded to 100,000 by default and guarded by a consistency-checked ledger.
+- `AuditCheckpointDeliveryWorker`: bounded claims, lease/fencing, at-least-once delivery, capped full-jitter retry and DEAD state. The host starts it under its own supervised lifecycle; module registration does not silently start a worker.
+
+The outbox guarantees a durable checkpoint intent, not an already completed S3 write at business-transaction commit. Production must define a maximum checkpoint lag and fail-closed admission policy for sensitive mutation classes. A DEAD checkpoint is a critical integrity incident.
+
+Still outstanding before production acceptance:
+
+1. Provision the asymmetric KMS key and Object Lock bucket in AWS; use workload identity and least-privilege roles, preferably with the checkpoint bucket in a separate security account.
+2. Add the live AWS SDK composition adapter and verify bucket versioning/Object Lock configuration at runtime.
+3. Add independent S3 latest-checkpoint discovery and verification against MongoDB stream heads, including rollback, missing checkpoint, hash mismatch and retention tampering.
+4. Add a checkpoint-lag health/admission gate and connect DEAD/lag states to Reliability Signals, metrics and alerts.
+5. Add real AWS smoke tests and heavy fault-injection for KMS timeout/outage, S3 timeout/conditional conflicts, worker crash after S3 success, MongoDB outage and prolonged recovery.
+6. Provision DB least-privilege roles and rehearse key rotation, key disablement and historical verification.
+
+No business module has been connected to this infrastructure.

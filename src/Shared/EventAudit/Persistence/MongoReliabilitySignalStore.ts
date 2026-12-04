@@ -227,9 +227,7 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
 
     const incidentFilter: Record<string, unknown> = { incidentKey: input.incidentKey };
     if ('tenantId' in input.scope) incidentFilter.tenantId = tenantId;
-    else if ('global' in input.scope && input.scope.global === true) {
-      incidentFilter.$or = [{ tenantId: { $exists: false } }, { tenantId: null }];
-    } else {
+    else if (!('global' in input.scope && input.scope.global === true)) {
       throw new TypeError('RELIABILITY_READ_SCOPE_REQUIRED');
     }
     const incident = await this.incidents.findOne(incidentFilter as never, { session }) as unknown as {
@@ -265,9 +263,8 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
     if ('tenantId' in query.scope) {
       if (typeof query.scope.tenantId !== 'string' || !query.scope.tenantId || query.scope.tenantId.length > 128) throw new TypeError('RELIABILITY_TENANT_SCOPE_INVALID');
       filter.tenantId = query.scope.tenantId;
-    } else {
-      if (query.scope.global !== true) throw new TypeError('RELIABILITY_READ_SCOPE_REQUIRED');
-      filter.$or = [{ tenantId: { $exists: false } }, { tenantId: null }];
+    } else if (!('global' in query.scope && query.scope.global === true)) {
+      throw new TypeError('RELIABILITY_READ_SCOPE_REQUIRED');
     }
     if (query.after) filter.occurredAt = { $gt: query.after };
     const rows = await this.actions.find(filter as never, { projection: { _id: 0, actionHash: 0 } })
@@ -285,9 +282,7 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
     if ('tenantId' in query.scope) {
       if (typeof query.scope.tenantId !== 'string' || !query.scope.tenantId || query.scope.tenantId.length > 128) throw new TypeError('RELIABILITY_TENANT_SCOPE_INVALID');
       filter.tenantId = query.scope.tenantId;
-    } else if ('global' in query.scope && query.scope.global === true) {
-      filter.$or = [{ tenantId: { $exists: false } }, { tenantId: null }];
-    } else {
+    } else if (!('global' in query.scope && query.scope.global === true)) {
       throw new TypeError('RELIABILITY_READ_SCOPE_REQUIRED');
     }
     if (query.status) filter.status = query.status;

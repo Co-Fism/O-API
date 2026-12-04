@@ -6,6 +6,7 @@ import { MongoAppendOnlyAuditStore } from './Persistence/MongoAppendOnlyAuditSto
 import { MongoReliabilitySignalStore } from './Persistence/MongoReliabilitySignalStore.js';
 import { MongoReliabilitySignalRecorder } from './Persistence/MongoReliabilitySignalRecorder.js';
 import { MongoReliabilityAlertOutbox } from './Persistence/MongoReliabilityAlertOutbox.js';
+import { MongoReliabilityReadAuditStore } from './Persistence/MongoReliabilityReadAuditStore.js';
 
 /**
  * Register only with a secret-manager/KMS-backed key provider in production.
@@ -21,13 +22,18 @@ export class SharedAuditModule {
         MongoReliabilitySignalStore,
         MongoReliabilitySignalRecorder,
         {
+          provide: MongoReliabilityReadAuditStore,
+          useFactory: (connection: import('mongoose').Connection) => new MongoReliabilityReadAuditStore(connection),
+          inject: [getConnectionToken()],
+        },
+        {
           provide: MongoReliabilityAlertOutbox,
           useFactory: (connection: import('mongoose').Connection) => new MongoReliabilityAlertOutbox(connection),
           inject: [getConnectionToken()],
         },
         MongoAppendOnlyAuditStore,
       ],
-      exports: [MongoAppendOnlyAuditStore, MongoReliabilitySignalStore, MongoReliabilitySignalRecorder, MongoReliabilityAlertOutbox],
+      exports: [MongoAppendOnlyAuditStore, MongoReliabilitySignalStore, MongoReliabilitySignalRecorder, MongoReliabilityAlertOutbox, MongoReliabilityReadAuditStore],
     };
   }
 }

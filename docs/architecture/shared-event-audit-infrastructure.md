@@ -178,7 +178,7 @@ An attempt is never mutated into another attempt. Recovery appends a new attempt
 - [x] Add asynchronous AWS KMS ECDSA signing adapter and legacy HMAC verification compatibility.
 - [x] Add AWS S3 Object Lock Compliance checkpoint storage adapter and conditional idempotent writes.
 - [x] Add MongoDB-transactional checkpoint outbox and lease/fencing delivery worker.
-- [ ] Add independent S3 checkpoint listing/verification and rollback/truncation detection.
+- [x] Add a bounded independent S3 ListObjectVersions/GetObjectVersion verifier with delete-marker, version, sequence, hash-chain, signature, checksum and Compliance-retention checks plus database-head comparison. Live AWS wiring and smoke tests remain deployment gates.
 - [ ] Provision AWS KMS/S3 resources, IAM policies, application wiring and live AWS smoke tests.
 - [ ] Add checkpoint-lag admission gate for sensitive mutations and database-role provisioning.
 - [ ] Define and test fail-closed/best-effort policy for every mutation class; add authorized read/export controls.
@@ -323,3 +323,16 @@ Still outstanding before production acceptance:
 6. Provision DB least-privilege roles and rehearse key rotation, key disablement and historical verification.
 
 No business module has been connected to this infrastructure.
+
+
+### Phase 5.5 — AWS integrity verification and resilience (in progress)
+- [x] Add independent S3 Object Lock version-history verification with bounded pagination and bounded checkpoint reads.
+- [x] Detect Delete Markers, duplicate object versions, missing sequence numbers, stale/non-latest versions and malformed checkpoint objects.
+- [x] Verify canonical checkpoint bytes, SHA-256 object checksum, stream identity, previous-hash continuity, KMS/HMAC signature and Compliance retention metadata.
+- [x] Compare the latest external checkpoint against a caller-supplied MongoDB stream head to detect database rollback, missing external anchors and hash divergence.
+- [ ] Wire the verifier to real AWS SDK v3 ListObjectVersions/GetObject/GetObjectRetention operations under a separately scoped read-only IAM role.
+- [ ] Provision and rehearse AWS KMS/S3 resources, IAM policies, key rotation and live AWS failure scenarios.
+- [ ] Add checkpoint-lag admission policy for sensitive mutation classes; fail closed when the configured anchoring freshness/continuity requirement is not met.
+- [ ] Remove application roles' ability to update/delete Audit records; provision separate API, Worker, verifier and migration database roles.
+- [ ] Exercise KMS outage, S3 outage, ambiguous PutObject response, S3 pagination interruption, delete-marker injection, MongoDB rollback and recovery with real fault injection.
+- **Gate:** no production writer is enabled until the host wiring, IAM boundary, external verifier, checkpoint freshness policy and failure-mode behavior are independently exercised.

@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import {
   createReliabilitySignal,
   MongoReliabilitySignalStore,
+  MongoReliabilitySignalRecorder,
 } from '../src/Shared/EventAudit/index.ts';
 
 const mongoUri = process.env.SELLER_APPLICATION_TEST_MONGO_URI;
@@ -20,6 +21,7 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
   const signals = db.collection('shared_reliability_signals');
   const incidents = db.collection('shared_reliability_incidents');
   const store = new MongoReliabilitySignalStore(mongoose.connection);
+  const recorder = new MongoReliabilitySignalRecorder(mongoose.connection, store);
   const eventId = '11111111-1111-4111-8111-111111111111';
   const operationId = '22222222-2222-4222-8222-222222222222';
   const makeSignal = (severity, signalId, details = { attempt: 1 }, occurredAt = new Date('2026-12-04T10:00:00.000Z')) => createReliabilitySignal({
@@ -86,6 +88,35 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
     assert.equal(history.length, 2);
     assert.ok(history.every(signal => !('signalHash' in signal) && !('_id' in signal) && !('occurredAtDate' in signal)));
     assert.deepEqual(history.map(signal => signal.signalId), [first.signalId, second.signalId]);
+    assert.equal((await store.listSignals({
+      incidentKey: first.incidentKey,
+      scope: { tenantId: 'another-tenant' },
+      limit: 10,
+    })).length, 0, 'tenant-scoped history must not cross tenant boundaries');
+
+    const recordedA = await recorder.record({
+      category: 'WORKER',
+      severity: 'WARNING',
+      source: 'SharedEvent.TestWorker',
+      errorCode: 'WORKER_RUNTIME_FAILURE',
+      tenantId: 'reliability-test-tenant',
+      subjectId: 'worker-1',
+      occurredAt: new Date('2026-12-04T10:01:00.000Z'),
+      details: { consecutiveFailures: 1 },
+    }, 'stable-worker-occurrence-1');
+    const recordedB = await recorder.record({
+      category: 'WORKER',
+      severity: 'WARNING',
+      source: 'SharedEvent.TestWorker',
+      errorCode: 'WORKER_RUNTIME_FAILURE',
+      tenantId: 'reliability-test-tenant',
+      subjectId: 'worker-1',
+      occurredAt: new Date('2026-12-04T10:02:00.000Z'),
+      details: { consecutiveFailures: 1 },
+    }, 'stable-worker-occurrence-1');
+    assert.equal(recordedB.signalId, recordedA.signalId);
+    assert.equal(recordedB.occurredAt, recordedA.occurredAt);
+    assert.equal(await signals.countDocuments({ signalId: recordedA.signalId }), 1);
 
     assert.throws(() => createReliabilitySignal({
       category: 'SECURITY',

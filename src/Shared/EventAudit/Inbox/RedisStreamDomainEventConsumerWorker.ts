@@ -67,14 +67,15 @@ export class RedisStreamDomainEventConsumerWorker {
     this.maxErrorBackoffMs = options.maxErrorBackoffMs ?? 30_000;
     this.random = options.random ?? Math.random;
 
+    const jitterSample = this.random();
     if (!Number.isSafeInteger(this.baseErrorBackoffMs) ||
         this.baseErrorBackoffMs < 25 || this.baseErrorBackoffMs > 10_000 ||
         !Number.isSafeInteger(this.maxErrorBackoffMs) ||
         this.maxErrorBackoffMs < this.baseErrorBackoffMs ||
         this.maxErrorBackoffMs > 120_000 ||
-        typeof this.random() !== 'number' ||
-        !Number.isFinite(this.random()) ||
-        this.random() < 0 || this.random() >= 1) {
+        typeof jitterSample !== 'number' ||
+        !Number.isFinite(jitterSample) ||
+        jitterSample < 0 || jitterSample >= 1) {
       throw new TypeError('Invalid Redis consumer worker backoff or jitter configuration.');
     }
   }

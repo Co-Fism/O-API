@@ -8,6 +8,8 @@ import {
   ReliabilityIncidentControlService,
   MongoReliabilityAlertOutbox,
   ReliabilityAlertDeliveryWorker,
+  MongoReliabilityReadAuditStore,
+  ReliabilityIncidentReadService,
 } from '../src/Shared/EventAudit/index.ts';
 
 const mongoUri = process.env.SELLER_APPLICATION_TEST_MONGO_URI;
@@ -24,6 +26,7 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
   const signals = db.collection('shared_reliability_signals');
   const incidents = db.collection('shared_reliability_incidents');
   const alerts = db.collection('shared_reliability_alert_outbox');
+  const readAudit = db.collection('shared_reliability_read_audit');
   const store = new MongoReliabilitySignalStore(mongoose.connection);
   const recorder = new MongoReliabilitySignalRecorder(mongoose.connection, store);
   const eventId = '11111111-1111-4111-8111-111111111111';
@@ -210,6 +213,49 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
     assert.equal(resolvedIncident.status, 'RESOLVED');
     assert.equal(resolvedIncident.revision, 4);
 
+    const readAuditStore = new MongoReliabilityReadAuditStore(mongoose.connection);
+    await readAuditStore.ensureIndexes();
+    const readService = new ReliabilityIncidentReadService(
+      store,
+      readAuditStore,
+      {
+        async authorizeAndResolveActor(input) {
+          assert.equal(input.principal.subject, 'verified-ops-reader');
+          if (input.scope.global === true) throw new Error('GLOBAL_RELIABILITY_READ_FORBIDDEN');
+          return { actorId: 'ops-reader-1' };
+        },
+      },
+    );
+    const auditedIncidents = await readService.listIncidents({
+      scope: { tenantId: 'reliability-test-tenant' },
+      minimumSeverity: 'CRITICAL',
+      limit: 10,
+    }, { subject: 'verified-ops-reader' });
+    assert.equal(auditedIncidents.length, 1);
+    const auditedSignals = await readService.listSignals({
+      incidentKey: first.incidentKey,
+      scope: { tenantId: 'reliability-test-tenant' },
+      limit: 10,
+    }, { subject: 'verified-ops-reader' });
+    assert.equal(auditedSignals.length, 2);
+    const auditedActions = await readService.listActions({
+      incidentKey: first.incidentKey,
+      scope: { tenantId: 'reliability-test-tenant' },
+      limit: 10,
+    }, { subject: 'verified-ops-reader' });
+    assert.equal(auditedActions.length, 2);
+    assert.equal(await readAudit.countDocuments({ actorId: 'ops-reader-1' }), 3);
+    const readAuditRows = await readAudit.find({ actorId: 'ops-reader-1' }, {
+      projection: { _id: 0, recordHash: 0 },
+    }).toArray();
+    assert.ok(readAuditRows.every(row => !('details' in row) && !('payload' in row) && !('exception' in row)));
+    await assert.rejects(() => readService.listIncidents({
+      scope: { global: true },
+      limit: 10,
+    }, { subject: 'verified-ops-reader' }), /GLOBAL_RELIABILITY_READ_FORBIDDEN/);
+    assert.equal(await readAudit.countDocuments({ actorId: 'ops-reader-1' }), 3,
+      'denied reads must not create successful-read audit records');
+
     const deniedControl = new ReliabilityIncidentControlService(
       mongoose.connection,
       store,
@@ -282,6 +328,7 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
     await signals.deleteMany({ tenantId: 'reliability-test-tenant' }).catch(() => undefined);
     await incidents.deleteMany({ tenantId: 'reliability-test-tenant' }).catch(() => undefined);
     await alerts.deleteMany({ tenantId: 'reliability-test-tenant' }).catch(() => undefined);
+    await readAudit.deleteMany({ actorId: 'ops-reader-1' }).catch(() => undefined);
     await db.collection('shared_reliability_alert_capacity').updateOne(
       { _id: 'global' },
       { $set: { activeCount: await alerts.countDocuments({ status: { $in: ['PENDING', 'PROCESSING'] } }) } },

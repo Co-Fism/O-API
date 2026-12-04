@@ -266,6 +266,7 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
     } else if (!('global' in query.scope && query.scope.global === true)) {
       throw new TypeError('RELIABILITY_READ_SCOPE_REQUIRED');
     }
+    if (query.after && !Number.isFinite(query.after.getTime())) throw new TypeError('RELIABILITY_ACTION_QUERY_CURSOR_INVALID');
     if (query.after) filter.occurredAt = { $gt: query.after };
     const rows = await this.actions.find(filter as never, { projection: { _id: 0, actionHash: 0 } })
       .sort({ occurredAt: 1, commandId: 1 }).limit(limit).toArray();
@@ -316,9 +317,8 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
     if ('tenantId' in query.scope) {
       if (typeof query.scope.tenantId !== 'string' || !query.scope.tenantId || query.scope.tenantId.length > 128) throw new TypeError('RELIABILITY_TENANT_SCOPE_INVALID');
       filter.tenantId = query.scope.tenantId;
-    } else {
-      if (query.scope.global !== true) throw new TypeError('RELIABILITY_READ_SCOPE_REQUIRED');
-      filter.$or = [{ tenantId: { $exists: false } }, { tenantId: null }];
+    } else if (!('global' in query.scope && query.scope.global === true)) {
+      throw new TypeError('RELIABILITY_READ_SCOPE_REQUIRED');
     }
     if (query.after) filter.occurredAtDate = { $gt: query.after };
     const rows = await this.signals.find(filter as never, {

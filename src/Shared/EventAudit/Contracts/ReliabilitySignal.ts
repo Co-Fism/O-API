@@ -21,7 +21,7 @@ export const ReliabilitySignalSchema = z.object({
   subjectId: z.string().trim().min(1).max(191).optional(),
   occurredAt: z.string().min(20).max(40).refine(
     value => Number.isFinite(Date.parse(value)) &&
-      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value),
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value),
     'A timezone-aware ISO-8601 timestamp is required.',
   ),
   details: z.record(z.string().max(128), JsonValueSchema).default({}),

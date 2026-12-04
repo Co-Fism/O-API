@@ -5,6 +5,7 @@ import type { Connection, ClientSession } from 'mongoose';
 import { AuditRecordSchema, type AuditRecord } from '../Contracts/AuditRecord.js';
 import { AUDIT_KEY_PROVIDER, HmacSha256AuditSigner, type AuditKeyProvider } from './AuditKeyProvider.js';
 import type { AuditPersistencePort, AuditStreamVerification, StoredAuditRecord } from './AuditPersistencePort.js';
+import type { MongoReliabilitySignalRecorder } from './MongoReliabilitySignalRecorder.js';
 
 const RECORDS = 'shared_audit_records';
 const HEADS = 'shared_audit_stream_heads';
@@ -44,6 +45,7 @@ export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
   constructor(
     @InjectConnection() connection: Connection,
     @Inject(AUDIT_KEY_PROVIDER) keys: AuditKeyProvider,
+    private readonly reliabilityRecorder?: MongoReliabilitySignalRecorder,
   ) {
     this.records = connection.collection(RECORDS);
     this.heads = connection.collection(HEADS);
@@ -103,6 +105,21 @@ export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
     return stored;
   }
 
+  private async reportIntegrityFailure(result: AuditStreamVerification): Promise<AuditStreamVerification> {
+    if (this.reliabilityRecorder && result.firstInvalidSequence !== null) {
+      await this.reliabilityRecorder.record({
+        category: 'AUDIT_INTEGRITY',
+        severity: 'CRITICAL',
+        source: 'SharedEvent.AppendOnlyAudit',
+        errorCode: result.reason,
+        subjectId: result.streamId,
+        occurredAt: new Date(),
+        details: { firstInvalidSequence: result.firstInvalidSequence, checked: result.checked },
+      }, result.streamId + ':' + result.firstInvalidSequence + ':' + result.reason);
+    }
+    return result;
+  }
+
   async verifyStream(streamId: string, options: { afterSequence?: number; limit?: number } = {}): Promise<AuditStreamVerification> {
     const afterSequence = options.afterSequence ?? 0;
     const limit = options.limit ?? 1000;
@@ -117,22 +134,22 @@ export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
     let previousHash = afterSequence === 0 ? ZERO_HASH : null;
     if (afterSequence > 0) {
       const prior = await this.records.findOne({ streamId, sequence: afterSequence }) as unknown as StoredAuditRecord | null;
-      if (!prior) return { streamId, checked: 0, valid: false, complete: false, firstInvalidSequence: afterSequence, reason: 'SEQUENCE_GAP' };
+      if (!prior) return this.reportIntegrityFailure({ streamId, checked: 0, valid: false, complete: false, firstInvalidSequence: afterSequence, reason: 'SEQUENCE_GAP' });
       previousHash = prior.recordHash;
     }
     for (const item of docs) {
-      if (item.sequence !== expectedSequence) return { streamId, checked: expectedSequence - afterSequence - 1, valid: false, complete: false, firstInvalidSequence: expectedSequence, reason: 'SEQUENCE_GAP' };
-      if (item.previousHash !== previousHash) return { streamId, checked: item.sequence - afterSequence - 1, valid: false, complete: false, firstInvalidSequence: item.sequence, reason: 'PREVIOUS_HASH_MISMATCH' };
+      if (item.sequence !== expectedSequence) return this.reportIntegrityFailure({ streamId, checked: expectedSequence - afterSequence - 1, valid: false, complete: false, firstInvalidSequence: expectedSequence, reason: 'SEQUENCE_GAP' });
+      if (item.previousHash !== previousHash) return this.reportIntegrityFailure({ streamId, checked: item.sequence - afterSequence - 1, valid: false, complete: false, firstInvalidSequence: item.sequence, reason: 'PREVIOUS_HASH_MISMATCH' });
       const parsed = AuditRecordSchema.safeParse(item.record);
       if (!parsed.success || item.auditId !== parsed.data.auditId || hashRecord(parsed.data as AuditRecord) !== item.recordHash) {
-        return { streamId, checked: item.sequence - afterSequence - 1, valid: false, complete: false, firstInvalidSequence: item.sequence, reason: 'RECORD_HASH_MISMATCH' };
+        return this.reportIntegrityFailure({ streamId, checked: item.sequence - afterSequence - 1, valid: false, complete: false, firstInvalidSequence: item.sequence, reason: 'RECORD_HASH_MISMATCH' });
       }
       const bytes = signedBytes({
         streamId, sequence: item.sequence, previousHash: item.previousHash,
         recordHash: item.recordHash, keyId: item.keyId, appendedAt: item.appendedAt,
       });
       if (!this.signer.verify(item.keyId, bytes, item.signature)) {
-        return { streamId, checked: item.sequence - afterSequence - 1, valid: false, complete: false, firstInvalidSequence: item.sequence, reason: 'SIGNATURE_INVALID' };
+        return this.reportIntegrityFailure({ streamId, checked: item.sequence - afterSequence - 1, valid: false, complete: false, firstInvalidSequence: item.sequence, reason: 'SIGNATURE_INVALID' });
       }
       previousHash = item.recordHash;
       expectedSequence++;
@@ -142,7 +159,7 @@ export class MongoAppendOnlyAuditStore implements AuditPersistencePort {
       const head = await this.heads.findOne({ streamId }) as unknown as { sequence: number; recordHash: string } | null;
       const lastSequence = expectedSequence - 1;
       if ((head?.sequence ?? 0) !== lastSequence || (head?.recordHash ?? ZERO_HASH) !== previousHash) {
-        return { streamId, checked: docs.length, valid: false, complete: false, firstInvalidSequence: lastSequence + 1, reason: 'SEQUENCE_GAP' };
+        return this.reportIntegrityFailure({ streamId, checked: docs.length, valid: false, complete: false, firstInvalidSequence: lastSequence + 1, reason: 'SEQUENCE_GAP' });
       }
       complete = true;
     }

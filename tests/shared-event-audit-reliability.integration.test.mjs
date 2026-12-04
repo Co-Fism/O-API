@@ -181,6 +181,30 @@ test('reliability signal journal is append-only, idempotent, privacy-bounded and
     assert.equal(resolvedIncident.status, 'RESOLVED');
     assert.equal(resolvedIncident.revision, 4);
 
+    const deniedControl = new ReliabilityIncidentControlService(
+      mongoose.connection,
+      store,
+      {
+        async assertCanManageIncident() {
+          throw new Error('RELIABILITY_INCIDENT_ACTION_FORBIDDEN');
+        },
+      },
+    );
+    await assert.rejects(() => deniedControl.resolve({
+      commandId: '44444444-4444-4444-8444-444444444444',
+      incidentKey: first.incidentKey,
+      scope: { tenantId: 'reliability-test-tenant' },
+      actorId: 'unprivileged-user',
+      reasonCode: 'UNAUTHORIZED_ATTEMPT',
+      expectedRevision: 4,
+    }), /RELIABILITY_INCIDENT_ACTION_FORBIDDEN/);
+    const [stillResolved] = await store.listIncidents({
+      scope: { tenantId: 'reliability-test-tenant' },
+      minimumSeverity: 'CRITICAL',
+      limit: 10,
+    });
+    assert.equal(stillResolved.status, 'RESOLVED', 'authorization failure must not mutate incident state');
+
     await assert.rejects(() => control.acknowledge({
       ...acknowledgeCommand,
       commandId: '44444444-4444-4444-8444-444444444443',

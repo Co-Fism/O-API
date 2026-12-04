@@ -71,7 +71,7 @@ function fixture() {
       if (!object) throw new Error('S3_OBJECT_VERSION_NOT_FOUND');
       return object;
     });
-  return { verifier, versions, objects, hash1, hash2 };
+  return { verifier, crypto, versions, objects, hash1, hash2 };
 }
 
 test('independent S3 verifier validates the full immutable chain and matches MongoDB head', async () => {
@@ -98,8 +98,8 @@ test('independent S3 verifier detects database rollback and missing external anc
 });
 
 test('independent S3 verifier rejects gaps, delete markers and duplicate object versions', async () => {
-  const { verifier, versions } = fixture();
-  const missing = new AwsS3AuditCheckpointVerifier(bucket, verifier.crypto,
+  const { verifier, crypto, versions } = fixture();
+  const missing = new AwsS3AuditCheckpointVerifier(bucket, crypto,
     async () => ({ Versions: [versions[1]], DeleteMarkers: [], IsTruncated: false }),
     async () => { throw new Error('unexpected read'); });
   const gap = await missing.verifyStream(streamId);
@@ -118,7 +118,7 @@ test('independent S3 verifier rejects gaps, delete markers and duplicate object 
 });
 
 test('independent S3 verifier never treats a bounded partial scan as complete', async () => {
-  const { verifier } = fixture();
+  const { verifier, crypto } = fixture();
   const bounded = new AwsS3AuditCheckpointVerifier(bucket, verifier.crypto,
     async () => ({ Versions: [
       { Key: prefix + '/' + streamIdHash + '/00000000000000000001.json', VersionId: 'v1', IsLatest: true },

@@ -49,6 +49,7 @@ function fixture() {
     const versionId = 'version-' + sequence;
     objects.set(key + ':' + versionId, {
       Body: Buffer.from(canonical(checkpoint)),
+      ChecksumSHA256: createHash('sha256').update(Buffer.from(canonical(checkpoint))).digest('base64'),
       VersionId: versionId,
       ObjectLockMode: 'COMPLIANCE',
       RetainUntilDate: retainedUntil,
@@ -130,4 +131,28 @@ test('independent S3 verifier never treats a bounded partial scan as complete', 
   assert.equal(result.valid, true);
   assert.equal(result.complete, false);
   assert.equal(result.reason, 'CHECKPOINT_SCAN_LIMIT_REACHED');
+});
+
+test('independent S3 verifier rejects checksum and signature corruption', async () => {
+  const { verifier, crypto, versions, objects } = fixture();
+  const firstKey = versions[0].Key + ':' + versions[0].VersionId;
+  const original = objects.get(firstKey);
+  objects.set(firstKey, { ...original, ChecksumSHA256: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' });
+  const checksum = await verifier.verifyStream(streamId);
+  assert.equal(checksum.valid, false);
+  assert.equal(checksum.reason, 'S3_CHECKPOINT_IMMUTABILITY_METADATA_INVALID');
+
+  objects.set(firstKey, original);
+  const altered = JSON.parse(Buffer.from(original.Body).toString('utf8'));
+  altered.signature = Buffer.from('invalid-signature').toString('base64url');
+  const body = Buffer.from(JSON.stringify(altered, Object.keys(altered).sort()));
+  const canonical = value => value === null || typeof value !== 'object' ? JSON.stringify(value) :
+    Array.isArray(value) ? '[' + value.map(canonical).join(',') + ']' :
+      '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';
+  const alteredBody = Buffer.from(canonical(altered));
+  objects.set(firstKey, { ...original, Body: alteredBody,
+    ChecksumSHA256: createHash('sha256').update(alteredBody).digest('base64') });
+  const signature = await verifier.verifyStream(streamId);
+  assert.equal(signature.valid, false);
+  assert.equal(signature.reason, 'S3_CHECKPOINT_SIGNATURE_INVALID');
 });

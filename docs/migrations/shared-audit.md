@@ -108,3 +108,24 @@ The delivery worker is deliberately not started automatically by Nest module ini
 The checkpoint outbox is bounded to 100,000 active intents by default. Its capacity ledger is transactionally incremented/decremented and must match the active row count; a mismatch fails closed. Do not change the configured maximum without a reviewed migration and matching application configuration. Monitor PENDING, PROCESSING and DEAD counts and alert on oldest pending age. A DEAD checkpoint means the corresponding Audit record is not externally anchored and must be treated as a critical integrity incident.
 
 This is an asynchronous anchor. The Mongo transaction guarantees a durable intent, not that S3 has already accepted the checkpoint at business-commit time. Production acceptance therefore also requires an explicit maximum checkpoint lag policy and a fail-closed admission gate for sensitive mutation classes. That gate and external rollback verification remain follow-up acceptance items; do not claim zero-window external anchoring until they are implemented and rehearsed.
+
+## Independent S3 checkpoint verification
+
+AwsS3AuditCheckpointVerifier verifies a stream using a read-only AWS identity, independently of MongoDB writes:
+
+- The list operation must call ListObjectVersions with the exact bucket and hashed stream prefix, preserving both KeyMarker and VersionIdMarker until pagination completes.
+- Any Delete Marker, duplicate object version, missing sequence, non-latest version, malformed object key or repeated pagination cursor is an integrity failure.
+- The version read operation must fetch the exact listed VersionId, request ChecksumMode: ENABLED on GetObject, and combine the response with GetObjectRetention. It must return bounded object bytes, ChecksumSHA256, version ID, retention mode and retain-until date.
+- The verifier caps each checkpoint body at 16 KiB by default (configurable only up to 64 KiB), caps the total scan at 10,000 checkpoints by default (maximum 100,000), checks the SHA-256 checksum, canonical JSON shape, stream hash, sequence continuity, previous-hash chain, Compliance retention and KMS/HMAC signature.
+- A bounded scan returns complete: false; callers must never treat that as a successful full-history verification.
+- Supply the independently read MongoDB stream head as expectedHead. The verifier reports an external checkpoint behind the database, a database head behind the external checkpoint (rollback), or a same-sequence hash mismatch.
+
+The verifier's operation callbacks should wrap AWS SDK v3 ListObjectVersionsCommand, GetObjectCommand and GetObjectRetentionCommand. The GetObject callback must stream the body into a bounded buffer and abort once the configured byte limit is exceeded; do not buffer arbitrary S3 object sizes before the verifier can check them.
+
+Recommended IAM separation:
+- Checkpoint writer: s3:PutObject, s3:PutObjectRetention, and only the narrowly required read/retention permissions for resolving an ambiguous conditional write. Restrict resources to the dedicated checkpoint prefix.
+- Independent verifier: s3:ListBucketVersions restricted to the checkpoint prefix, plus s3:GetObjectVersion and s3:GetObjectRetention on that prefix. It must not have write or delete permissions.
+- Bucket/security administrator: separately controlled role for bucket versioning, Object Lock configuration, retention policy and policy changes. The application writer must not be able to weaken these controls.
+- Explicitly deny s3:DeleteObject, s3:DeleteObjectVersion, lifecycle-policy mutation and Object Lock/versioning configuration changes to application roles. Use a separate AWS account for the checkpoint bucket where feasible.
+
+The code-level verifier is not proof that the live bucket, IAM policy or SDK callback is correct. Production acceptance still requires a live AWS smoke test, an independent verifier identity and a rehearsed rollback/tamper exercise.

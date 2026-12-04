@@ -147,6 +147,10 @@ export {
   MongoReliabilitySignalStore,
 } from './Persistence/MongoReliabilitySignalStore.js';
 
+export {
+  MongoReliabilitySignalRecorder,
+} from './Persistence/MongoReliabilitySignalRecorder.js';
+
 export type {
   ReliabilityIncident,
   ReliabilityIncidentStatus,

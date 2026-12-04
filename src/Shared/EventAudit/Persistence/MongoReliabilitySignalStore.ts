@@ -167,7 +167,7 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
       throw new TypeError('RELIABILITY_INCIDENT_TRANSITION_INPUT_INVALID');
     }
     const tenantId = 'tenantId' in input.scope ? input.scope.tenantId : undefined;
-    if ('tenantId' in input.scope && (!tenantId || tenantId.length > 128)) {
+    if ('tenantId' in input.scope && (typeof tenantId !== 'string' || !tenantId || tenantId.length > 128)) {
       throw new TypeError('RELIABILITY_TENANT_SCOPE_INVALID');
     }
     const fromStatus = input.action === 'ACKNOWLEDGE' ? 'OPEN' : 'ACKNOWLEDGED';
@@ -197,7 +197,10 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
 
     const incidentFilter: Record<string, unknown> = { incidentKey: input.incidentKey };
     if (tenantId) incidentFilter.tenantId = tenantId;
-    else incidentFilter.$or = [{ tenantId: { $exists: false } }, { tenantId: null }];
+    else {
+      if (input.scope.global !== true) throw new TypeError('RELIABILITY_READ_SCOPE_REQUIRED');
+      incidentFilter.$or = [{ tenantId: { $exists: false } }, { tenantId: null }];
+    }
     const incident = await this.incidents.findOne(incidentFilter as never, { session }) as unknown as {
       status: ReliabilityIncident['status']; revision: number;
     } | null;
@@ -227,10 +230,12 @@ export class MongoReliabilitySignalStore implements ReliabilitySignalPersistence
     const limit = query.limit ?? 100;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw new TypeError('RELIABILITY_ACTION_QUERY_LIMIT_INVALID');
     const filter: Record<string, unknown> = { incidentKey: query.incidentKey };
+    if (!query.scope) throw new TypeError('RELIABILITY_READ_SCOPE_REQUIRED');
     if ('tenantId' in query.scope) {
-      if (!query.scope.tenantId || query.scope.tenantId.length > 128) throw new TypeError('RELIABILITY_TENANT_SCOPE_INVALID');
+      if (typeof query.scope.tenantId !== 'string' || !query.scope.tenantId || query.scope.tenantId.length > 128) throw new TypeError('RELIABILITY_TENANT_SCOPE_INVALID');
       filter.tenantId = query.scope.tenantId;
     } else {
+      if (query.scope.global !== true) throw new TypeError('RELIABILITY_READ_SCOPE_REQUIRED');
       filter.$or = [{ tenantId: { $exists: false } }, { tenantId: null }];
     }
     if (query.after) filter.occurredAt = { $gt: query.after };

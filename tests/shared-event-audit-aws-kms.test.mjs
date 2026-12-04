@@ -66,3 +66,33 @@ test('AWS KMS adapter bounds remote signing time and aborts the SDK request', as
   await assert.rejects(() => provider.signWithKey(keyArn, canonicalBytes), /AWS_KMS_AUDIT_SIGN_TIMEOUT/);
   assert.equal(aborted, true);
 });
+
+test('AWS KMS key rotation preserves old KMS and legacy HMAC verification', async () => {
+  const oldArn = 'arn:aws:kms:eu-central-1:123456789012:key/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const newArn = 'arn:aws:kms:eu-central-1:123456789012:key/99999999-8888-4777-8666-555555555555';
+  const oldPair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const newPair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const publicKey = pair => pair.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  const metadata = keyMaterial => ({ keyMaterial, keySpec: 'ECC_NIST_P256',
+    keyUsage: 'SIGN_VERIFY', signingAlgorithms: ['ECDSA_SHA_256'] });
+  const oldProvider = new AwsKmsAuditCryptoProvider(oldArn, { [oldArn]: metadata(publicKey(oldPair)) },
+    async input => ({ KeyId: oldArn, SigningAlgorithm: 'ECDSA_SHA_256',
+      Signature: cryptoSign('sha256', canonicalBytes, oldPair.privateKey) }));
+  const newProvider = new AwsKmsAuditCryptoProvider(newArn, {
+    [oldArn]: metadata(publicKey(oldPair)),
+    [newArn]: metadata(publicKey(newPair)),
+  }, async input => ({ KeyId: newArn, SigningAlgorithm: 'ECDSA_SHA_256',
+    Signature: cryptoSign('sha256', canonicalBytes, newPair.privateKey) }));
+  const oldSignature = await oldProvider.signWithKey(oldArn, canonicalBytes);
+  const newSignature = await newProvider.signWithKey(newArn, canonicalBytes);
+  const legacy = new HmacSha256AuditSigner(new StaticAuditKeyring('legacy-v1', {
+    'legacy-v1': Buffer.from('legacy-audit-key-material-32-bytes'),
+  }));
+  const legacySignature = await legacy.signWithKey('legacy-v1', canonicalBytes);
+  const composite = new CompositeAuditCryptoProvider(newProvider, [newProvider, oldProvider, legacy]);
+
+  assert.equal(await composite.verify(oldArn, oldSignature.signatureAlgorithm, canonicalBytes, oldSignature.signature), true);
+  assert.equal(await composite.verify(newArn, newSignature.signatureAlgorithm, canonicalBytes, newSignature.signature), true);
+  assert.equal(await composite.verify('legacy-v1', legacySignature.signatureAlgorithm, canonicalBytes, legacySignature.signature), true);
+  assert.equal((await composite.activeKeyId()), newArn);
+});

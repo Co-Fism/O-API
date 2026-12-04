@@ -8,8 +8,8 @@ The shared append-only Audit Engine is implemented as an infrastructure primitiv
 
 1. Provision MongoDB as a replica set or sharded cluster; append requires transactions.
 2. Run `MONGO_URI=<deployment-uri> pnpm run migrate:shared-audit` with a deployment-only database principal.
-3. Provide the API process with a KMS/secret-manager-backed implementation of `AuditKeyProvider`. Its `activeKey()` must return a stable key ID and at least 32 bytes of HMAC key material; `keyById(keyId)` must resolve historical versions.
-4. Register `SharedAuditModule.register(keyProvider)` in the Nest application after the Mongoose connection is configured.
+3. For AWS production signing, provision an asymmetric KMS key with key spec `ECC_NIST_P256` and signing usage. Grant the writer role only `kms:Sign` on the exact key ARN. Export its public key with `GetPublicKey` and pin the DER/SPKI or PEM public material in verifier configuration. Inject `AwsKmsAuditCryptoProvider`; its signing operation must call AWS SDK v3 `KMSClient.send(new SignCommand(input))`. Private key material never enters this process. Keep historical public keys available for verification. During migration, use `CompositeAuditCryptoProvider` with the legacy HMAC verifier and active KMS signer.
+4. Register `SharedAuditModule.register(cryptoProvider)` in the Nest application after the Mongoose connection is configured. Do not register it with `StaticAuditKeyring` in production.
 5. Configure the API database principal to insert/find audit records and update only the stream-head collection. It must not update/delete records. Use a separate deployment principal for collection/index migrations.
 6. Back up and retain historical key versions. Never remove a verification key while records signed by it remain subject to retention or legal hold.
 
@@ -65,7 +65,7 @@ A full-stream verification starts at sequence zero. A suffix verification trusts
 HMAC protects against modification by parties that cannot access the signing key. The in-database stream head detects ordinary tail deletion, but a database administrator able to rewrite both the record collection and stream-head collection could truncate the entire chain. Periodically export signed stream-head checkpoints to independently controlled immutable storage/WORM or a separate checkpoint service before claiming administrator-level tamper evidence.
 
 The following are not enabled by this guide:
-- KMS/secret-manager adapter implementation and key-custody operations.
+- AWS KMS signing adapter code is available; account provisioning, IAM policy deployment, key rotation automation, alarms and production wiring remain deployment gates.
 - External immutable stream-head checkpointing.
 - Strict module/action detail-policy registry and per-action allowlist enforcement.
 - Tenant/actor-authorized audit reads, export approval, and operational control plane.
@@ -73,3 +73,14 @@ The following are not enabled by this guide:
 - Mutation-class-specific fail-closed/best-effort decisions.
 
 Do not enable production writers until those gates are reviewed and tested for the relevant operation classes.
+
+
+## AWS KMS signing contract
+
+- Use an asymmetric KMS key with `ECC_NIST_P256` and `SIGN_VERIFY` usage; symmetric keys are not accepted.
+- The adapter sends SHA-256 digests using `MessageType: DIGEST` and `SigningAlgorithm: ECDSA_SHA_256`.
+- Configure the exact key ARN (not an alias) as the active key ID. The KMS response key ARN and signing algorithm are checked before a signature is accepted.
+- Configure public keys returned by `GetPublicKey` for every historical KMS key ID. Verification is local and does not require KMS availability; public keys are not secrets.
+- Keep old HMAC verification material available through a separate legacy verifier until every HMAC-signed record has passed the approved retention/legal-hold horizon.
+- KMS unavailability is a hard signing failure. There is no local-key fallback, unsigned append, or alternate application-secret fallback.
+- The repository intentionally does not bundle AWS SDK clients or credentials. The host composition root owns SDK client construction, credential-chain selection, region, retries, network timeouts and IAM role assignment, then injects the narrow `AwsKmsSignOperation`. Use workload identity/instance/task roles; do not embed long-lived AWS credentials.

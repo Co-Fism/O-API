@@ -24,7 +24,10 @@ export interface ReliabilityIncident {
   resolvedAt: Date | null;
 }
 
+export type ReliabilityReadScope = { tenantId: string } | { global: true };
+
 export interface ReliabilityIncidentQuery {
+  scope: ReliabilityReadScope;
   status?: ReliabilityIncidentStatus;
   category?: ReliabilitySignal['category'];
   minimumSeverity?: ReliabilitySignal['severity'];
@@ -34,6 +37,7 @@ export interface ReliabilityIncidentQuery {
 
 export interface ReliabilitySignalQuery {
   incidentKey: string;
+  scope: ReliabilityReadScope;
   after?: Date;
   tenantId?: string;
   limit?: number;

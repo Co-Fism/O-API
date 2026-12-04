@@ -122,7 +122,7 @@ export class RedisStreamDomainEventConsumer {
   private readonly claimIdleMs: number;
   private readonly maxDeliveryAttempts: number;
   private readonly supportedEventNames: ReadonlySet<string>;
-  private readonly reliabilityRecorder?: MongoReliabilitySignalRecorder;
+  private readonly reliabilityRecorder: MongoReliabilitySignalRecorder | undefined;
   private running = false;
   private claimCursor = '0-0';
 

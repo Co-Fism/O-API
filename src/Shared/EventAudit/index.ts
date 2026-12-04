@@ -127,3 +127,10 @@ export {
 export {
   SharedMongoDomainEventInboxService,
 } from './Inbox/SharedMongoDomainEventInbox.service.js';
+
+export {
+  RedisStreamDomainEventConsumerWorker,
+  type RedisStreamDomainEventPoller,
+  type RedisStreamDomainEventConsumerWorkerFailure,
+  type RedisStreamDomainEventConsumerWorkerOptions,
+} from './Inbox/RedisStreamDomainEventConsumerWorker.js';

@@ -15,6 +15,15 @@ const definitions = [
     ],
   },
   {
+    collectionName: 'shared_reliability_alert_outbox',
+    indexes: [
+      [{ alertId: 1 }, { unique: true, name: 'uniq_shared_reliability_alert_id' }],
+      [{ status: 1, availableAt: 1, createdAt: 1 }, { name: 'shared_reliability_alert_pending_idx' }],
+      [{ status: 1, leaseUntil: 1, createdAt: 1 }, { name: 'shared_reliability_alert_lease_idx' }],
+      [{ tenantId: 1, status: 1, createdAt: -1 }, { name: 'shared_reliability_alert_tenant_idx', sparse: true }],
+    ],
+  },
+  {
     collectionName: 'shared_reliability_incident_actions',
     indexes: [
       [{ commandId: 1 }, { unique: true, name: 'uniq_shared_reliability_action_command' }],
@@ -60,12 +69,13 @@ try {
     }
   }
 
-  const [signalCount, incidentCount] = await Promise.all([
+  const [signalCount, incidentCount, alertCount] = await Promise.all([
     database.collection('shared_reliability_signals').countDocuments({}),
     database.collection('shared_reliability_incidents').countDocuments({}),
+    database.collection('shared_reliability_alert_outbox').countDocuments({}),
   ]);
   console.log('Shared Reliability collections and indexes are ready. No signal or incident data was copied, deleted or rewritten.');
-  console.log('Existing signal occurrences: ' + signalCount + '; incident projections: ' + incidentCount);
+  console.log('Existing signal occurrences: ' + signalCount + '; incident projections: ' + incidentCount + '; alert outbox records: ' + alertCount);
 } catch (error) {
   console.error('Shared Reliability migration failed:', error);
   process.exitCode = 1;

@@ -170,3 +170,16 @@ export {
   type ReliabilityIncidentCommand,
   type ReliabilityIncidentCommandAuthorizer,
 } from './Operations/ReliabilityIncidentControlService.js';
+
+export {
+  MongoReliabilityAlertOutbox,
+  type ReliabilityAlertMessage,
+  type ReliabilityAlertClaim,
+  type ReliabilityAlertOutboxOptions,
+} from './Persistence/MongoReliabilityAlertOutbox.js';
+
+export {
+  ReliabilityAlertDeliveryWorker,
+  type ReliabilityAlertSender,
+  type ReliabilityAlertDeliveryWorkerOptions,
+} from './Operations/ReliabilityAlertDeliveryWorker.js';

@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Connection } from 'mongoose';
+import { Injectable } from '@nestjs/common';
+import { InjectConnection } from '@nestjs/mongoose';
 import { createReliabilitySignal, type CreateReliabilitySignalInput, type ReliabilitySignal } from '../Contracts/ReliabilitySignal.js';
 import { MongoReliabilitySignalStore } from './MongoReliabilitySignalStore.js';
 
@@ -7,9 +9,10 @@ import { MongoReliabilitySignalStore } from './MongoReliabilitySignalStore.js';
  * Persists one operational fact before its caller acknowledges or discards
  * the source evidence. occurrenceKey must be stable across retries.
  */
+@Injectable()
 export class MongoReliabilitySignalRecorder {
   constructor(
-    private readonly connection: Connection,
+    @InjectConnection() private readonly connection: Connection,
     private readonly store: MongoReliabilitySignalStore,
   ) {}
 

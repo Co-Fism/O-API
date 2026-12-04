@@ -47,7 +47,7 @@ export class MongoDomainEventDispatcher {
   private readonly maxEventsPerBatch: number;
   private readonly retryPolicy: RetryPolicyOptions;
   private readonly random: () => number;
-  private readonly reliabilityRecorder?: MongoReliabilitySignalRecorder;
+  private readonly reliabilityRecorder: MongoReliabilitySignalRecorder | undefined;
 
   constructor(
     private readonly outbox: OutboxPersistencePort,

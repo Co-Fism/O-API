@@ -15,6 +15,10 @@ const definitions = [
     ],
   },
   {
+    collectionName: 'shared_reliability_alert_capacity',
+    indexes: [],
+  },
+  {
     collectionName: 'shared_reliability_alert_outbox',
     indexes: [
       [{ alertId: 1 }, { unique: true, name: 'uniq_shared_reliability_alert_id' }],
@@ -68,6 +72,14 @@ try {
       await collection.createIndex(keys, options);
     }
   }
+
+  const alertOutbox = database.collection('shared_reliability_alert_outbox');
+  const activeAlerts = await alertOutbox.countDocuments({ status: { $in: ['PENDING', 'PROCESSING'] } });
+  await database.collection('shared_reliability_alert_capacity').updateOne(
+    { _id: 'global' },
+    { $setOnInsert: { activeCount: activeAlerts, maximum: 100000 } },
+    { upsert: true },
+  );
 
   const [signalCount, incidentCount, alertCount] = await Promise.all([
     database.collection('shared_reliability_signals').countDocuments({}),

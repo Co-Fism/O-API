@@ -1,11 +1,13 @@
 import { KMSClient } from '@aws-sdk/client-kms';
 import { S3Client } from '@aws-sdk/client-s3';
+import { STSClient } from '@aws-sdk/client-sts';
 import type { AwsModuleOptions } from './AwsConfig.js';
 import { validateAwsModuleOptions } from './AwsConfig.js';
 
 export interface AwsClients {
   kms: KMSClient;
   s3: S3Client;
+  sts: STSClient;
 }
 
 /** Creates process-scoped SDK clients. AWS mode uses the SDK default credential provider chain
@@ -26,10 +28,12 @@ export function createAwsClients(input: AwsModuleOptions): AwsClients {
     ...common,
     ...(options.mode === 'localstack' ? { forcePathStyle: true } : {}),
   });
-  return { kms, s3 };
+  const sts = new STSClient(common);
+  return { kms, s3, sts };
 }
 
 export function destroyAwsClients(clients: AwsClients): void {
   clients.kms.destroy();
   clients.s3.destroy();
+  clients.sts.destroy();
 }

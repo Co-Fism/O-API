@@ -10,7 +10,7 @@ import { AwsS3MultipartService } from '../src/Shared/Aws/AwsS3MultipartService.t
 import { AwsModule } from '../src/Shared/Aws/Aws.module.ts';
 import { AwsTenantRoleCredentialProvider } from '../src/Shared/Aws/AwsTenantRoleCredentialProvider.ts';
 import { AwsTenantObjectStorageFactory } from '../src/Shared/Aws/AwsTenantObjectStorageFactory.ts';
-import { AWS_KMS_CLIENT, AWS_S3_CLIENT, AWS_STS_CLIENT } from '../src/Shared/Aws/Aws.tokens.ts';
+import { AWS_CLIENTS, AWS_KMS_CLIENT, AWS_S3_CLIENT, AWS_STS_CLIENT } from '../src/Shared/Aws/Aws.tokens.ts';
 
 test('AWS production configuration rejects custom endpoints and accepts role-based configuration', () => {
   const value = validateAwsModuleOptions({ mode: 'aws', region: 'eu-central-1' });
@@ -77,6 +77,7 @@ test('AWS module owns STS clients and exposes tenant facades only when fixed rol
   assert.equal(dynamic.exports.includes(AwsTenantRoleCredentialProvider), false);
   assert.ok(dynamic.exports.includes(AwsTenantObjectStorageFactory));
   assert.equal(dynamic.exports.includes(AWS_STS_CLIENT), false);
+  assert.equal(dynamic.exports.includes(AWS_CLIENTS), false);
   for (const token of [AWS_KMS_CLIENT, AWS_S3_CLIENT, AWS_STS_CLIENT]) {
     dynamic.providers.find(provider => provider.provide === token)?.useValue?.destroy();
   }

@@ -11,29 +11,35 @@ const BUCKET = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
  * addressing harder and keeps the storage API independent from authentication internals.
  */
 export class AwsTenantObjectStorageService {
-  private readonly prefix: string;
+  #prefix: string;
+  #bucket: string;
+  #objects: AwsS3Service;
+  #multipart: AwsS3MultipartService;
 
   constructor(
     identity: TrustedTenantIdentity,
-    private readonly bucket: string,
-    private readonly objects: AwsS3Service,
-    private readonly multipart: AwsS3MultipartService,
+    bucket: string,
+    objects: AwsS3Service,
+    multipart: AwsS3MultipartService,
   ) {
+    this.#bucket = bucket;
+    this.#objects = objects;
+    this.#multipart = multipart;
     if (!identity || identity.source !== 'verified-auth-context' || !TENANT_ID.test(identity.tenantId)) {
       throw new TypeError('AWS_TENANT_IDENTITY_UNTRUSTED');
     }
     if (typeof bucket !== 'string' || !BUCKET.test(bucket) || bucket.includes('..') || bucket.includes('.-') || bucket.includes('-.')) {
       throw new TypeError('AWS_S3_BUCKET_INVALID');
     }
-    this.prefix = 'tenants/' + identity.tenantId + '/';
+    this.#prefix = 'tenants/' + identity.tenantId + '/';
   }
 
   putObject(input: {
     key: string; body: Uint8Array; contentType: string; checksumSha256?: string;
     ifNoneMatch?: '*';
   }) {
-    return this.objects.putObject({
-      bucket: this.bucket,
+    return this.#objects.putObject({
+      bucket: this.#bucket,
       key: this.objectKey(input.key),
       body: input.body,
       contentType: input.contentType,
@@ -43,8 +49,8 @@ export class AwsTenantObjectStorageService {
   }
 
   getObject(input: { key: string; versionId?: string; maxBytes?: number }) {
-    return this.objects.getObject({
-      bucket: this.bucket,
+    return this.#objects.getObject({
+      bucket: this.#bucket,
       key: this.objectKey(input.key),
       ...(input.versionId ? { versionId: input.versionId } : {}),
       ...(input.maxBytes !== undefined ? { maxBytes: input.maxBytes } : {}),
@@ -52,39 +58,39 @@ export class AwsTenantObjectStorageService {
   }
 
   headObject(input: { key: string; versionId?: string }) {
-    return this.objects.headObject({
-      bucket: this.bucket,
+    return this.#objects.headObject({
+      bucket: this.#bucket,
       key: this.objectKey(input.key),
       ...(input.versionId ? { versionId: input.versionId } : {}),
     });
   }
 
   getRetention(input: { key: string; versionId?: string }) {
-    return this.objects.getRetention({
-      bucket: this.bucket,
+    return this.#objects.getRetention({
+      bucket: this.#bucket,
       key: this.objectKey(input.key),
       ...(input.versionId ? { versionId: input.versionId } : {}),
     });
   }
 
   uploadMultipart(input: Omit<AwsS3MultipartUploadInput, 'bucket' | 'key'> & { key: string }): Promise<AwsS3MultipartUploadResult> {
-    return this.multipart.upload({ ...input, bucket: this.bucket, key: this.objectKey(input.key) });
+    return this.#multipart.upload({ ...input, bucket: this.#bucket, key: this.objectKey(input.key) });
   }
 
   async listObjectVersions(input: {
     prefix?: string; keyMarker?: string; versionIdMarker?: string; maxKeys?: number;
   }) {
     const relativePrefix = input.prefix === undefined ? '' : this.relativePath(input.prefix, true);
-    const result = await this.objects.listObjectVersions({
-      bucket: this.bucket,
-      prefix: this.prefix + relativePrefix,
+    const result = await this.#objects.listObjectVersions({
+      bucket: this.#bucket,
+      prefix: this.#prefix + relativePrefix,
       ...(input.keyMarker ? { keyMarker: this.objectKey(input.keyMarker) } : {}),
       ...(input.versionIdMarker ? { versionIdMarker: input.versionIdMarker } : {}),
       ...(input.maxKeys !== undefined ? { maxKeys: input.maxKeys } : {}),
     });
     const strip = (key: string) => {
-      if (!key.startsWith(this.prefix)) throw new Error('AWS_TENANT_OBJECT_NAMESPACE_VIOLATION');
-      return key.slice(this.prefix.length);
+      if (!key.startsWith(this.#prefix)) throw new Error('AWS_TENANT_OBJECT_NAMESPACE_VIOLATION');
+      return key.slice(this.#prefix.length);
     };
     return {
       ...result,
@@ -96,7 +102,7 @@ export class AwsTenantObjectStorageService {
 
   private objectKey(value: string): string {
     const relative = this.relativePath(value, false);
-    const key = this.prefix + relative;
+    const key = this.#prefix + relative;
     if (key.length > 1024) throw new TypeError('AWS_S3_OBJECT_KEY_INVALID');
     return key;
   }

@@ -12,6 +12,9 @@ if [[ "${AWS_OPERATIONAL_ACCEPTANCE:-}" != "1" ]]; then
   echo "Refusing live AWS checks: set AWS_OPERATIONAL_ACCEPTANCE=1 after reviewing the target account and resources." >&2
   exit 2
 fi
+[[ "$AWS_REQUIRED_RETENTION_DAYS" =~ ^[0-9]{1,4}$ ]] || fail "AWS_REQUIRED_RETENTION_DAYS must be a positive integer"
+(( AWS_REQUIRED_RETENTION_DAYS >= 1 && AWS_REQUIRED_RETENTION_DAYS <= 3650 )) || fail "AWS_REQUIRED_RETENTION_DAYS is outside the supported range"
+
 for tool in aws jq; do
   command -v "$tool" >/dev/null 2>&1 || { echo "Missing required executable: $tool" >&2; exit 2; }
 done
@@ -58,8 +61,7 @@ ownership="$(aws s3api get-bucket-ownership-controls --bucket "$AWS_S3_BUCKET" -
 policy_status="$(aws s3api get-bucket-policy-status --bucket "$AWS_S3_BUCKET" --query PolicyStatus.IsPublic --output text)"
 [[ "$policy_status" == "False" || "$policy_status" == "false" ]] || fail "S3 bucket policy is public"
 bucket_policy="$(aws s3api get-bucket-policy --bucket "$AWS_S3_BUCKET" --query Policy --output text)"
-grep -q 'aws:SecureTransport' <<<"$bucket_policy" || fail "S3 bucket policy does not contain a TLS-only guard"
-grep -q '"Effect":"Deny"' <<<"$bucket_policy" || grep -q '"Effect": "Deny"' <<<"$bucket_policy" || fail "S3 bucket policy does not contain an explicit Deny"
+jq -e '[.Statement[] | select(.Effect == "Deny" and .Condition.Bool["aws:SecureTransport"] == "false")] | length >= 1' <<<"$bucket_policy" >/dev/null || fail "S3 bucket policy does not contain a TLS-only Deny"
 pass "S3 versioning, Compliance retention, SSE-KMS, public-access block, ownership and TLS policy verified"
 
 if [[ "${AWS_RUN_IAM_SIMULATION:-0}" == "1" ]]; then

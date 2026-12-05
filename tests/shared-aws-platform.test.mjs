@@ -8,9 +8,8 @@ import { AwsS3Service } from '../src/Shared/Aws/AwsS3Service.ts';
 import { AwsKmsService } from '../src/Shared/Aws/AwsKmsService.ts';
 import { AwsS3MultipartService } from '../src/Shared/Aws/AwsS3MultipartService.ts';
 import { AwsModule } from '../src/Shared/Aws/Aws.module.ts';
-import { AwsTenantRoleCredentialProvider } from '../src/Shared/Aws/AwsTenantRoleCredentialProvider.ts';
 import { AwsTenantObjectStorageFactory } from '../src/Shared/Aws/AwsTenantObjectStorageFactory.ts';
-import { AWS_CLIENTS, AWS_KMS_CLIENT, AWS_S3_CLIENT, AWS_STS_CLIENT } from '../src/Shared/Aws/Aws.tokens.ts';
+import { AWS_CLIENTS, AWS_KMS_CLIENT, AWS_S3_CLIENT, AWS_STS_CLIENT, AWS_TENANT_CREDENTIAL_PROVIDER } from '../src/Shared/Aws/Aws.tokens.ts';
 
 test('AWS production configuration rejects custom endpoints and accepts role-based configuration', () => {
   const value = validateAwsModuleOptions({ mode: 'aws', region: 'eu-central-1' });
@@ -72,9 +71,9 @@ test('AWS module owns STS clients and exposes tenant facades only when fixed rol
     tenantRoleArn: 'arn:aws:iam::123456789012:role/OApiTenantObjectAccess',
     tenantBucketName: 'o-api-tenant-data-bucket',
   }, () => ({ source: 'verified-auth-context', tenantId: 'tnt_abcdefgh12345678' }));
-  assert.ok(dynamic.providers.some(provider => provider.provide === AwsTenantRoleCredentialProvider));
+  assert.ok(dynamic.providers.some(provider => provider.provide === AWS_TENANT_CREDENTIAL_PROVIDER));
   assert.ok(dynamic.providers.some(provider => provider.provide === AwsTenantObjectStorageFactory));
-  assert.equal(dynamic.exports.includes(AwsTenantRoleCredentialProvider), false);
+  assert.equal(dynamic.exports.includes(AWS_TENANT_CREDENTIAL_PROVIDER), false);
   assert.ok(dynamic.exports.includes(AwsTenantObjectStorageFactory));
   assert.equal(dynamic.exports.includes(AWS_STS_CLIENT), false);
   assert.equal(dynamic.exports.includes(AWS_CLIENTS), false);

@@ -148,7 +148,7 @@ test('NestJS EventAudit -> Mongo transaction -> LocalStack KMS -> checkpoint out
     const faultTenantId = 'audit-s3-fault-' + faultSuffix;
     const faultBucket = 'o-api-audit-fault-' + faultSuffix.slice(0, 20);
     const faultMongoUrl = new URL(mongoUri);
-    faultMongoUrl.pathname = faultMongoUrl.pathname.replace(/\\/$/, '') + '_s3_fault_' + faultSuffix.slice(0, 8);
+    faultMongoUrl.pathname = (faultMongoUrl.pathname.endsWith('/') ? faultMongoUrl.pathname.slice(0, -1) : faultMongoUrl.pathname) + '_s3_fault_' + faultSuffix.slice(0, 8);
     class AuditS3FaultRootModule {}
     Module({
       imports: [

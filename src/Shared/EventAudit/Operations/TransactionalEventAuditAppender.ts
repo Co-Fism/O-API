@@ -4,7 +4,7 @@ import type { DomainEventEnvelope } from '../Contracts/DomainEventEnvelope.js';
 import type { DomainEventSchemaRegistry } from '../Registry/DomainEventSchemaRegistry.js';
 import type { AuditPersistencePort } from '../Persistence/AuditPersistencePort.js';
 import type { OutboxPersistencePort } from '../Persistence/OutboxPersistencePort.js';
-import { createAuditStreamId } from '../Persistence/MongoAppendOnlyAuditStore.js';
+import { createAuditStreamId } from '../Contracts/AuditStreamIdentity.js';
 
 export interface TransactionalEventAuditAppendResult {
   eventId: string;

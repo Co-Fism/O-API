@@ -57,6 +57,7 @@ test('multipart upload reconciles an existing object only when length, digest an
   const client = { send: async command => {
     if (command.constructor.name === 'HeadObjectCommand') return {
       ContentLength: bytes.byteLength,
+      ContentType: 'application/octet-stream',
       Metadata: { 'o-api-sha256': checksum, 'o-api-idempotency-key': 'upload-operation-0001' },
       VersionId: 'version-existing', ETag: '"existing"',
     };
@@ -92,6 +93,7 @@ test('multipart upload reconciles an ambiguous completion through exact metadata
         if (heads === 1) throw missing();
         return {
           ContentLength: bytes.byteLength,
+          ContentType: 'application/octet-stream',
           Metadata: { 'o-api-sha256': checksum, 'o-api-idempotency-key': 'upload-operation-0001' },
           VersionId: 'version-after-timeout', ETag: '"reconciled"',
         };
@@ -105,5 +107,17 @@ test('multipart upload reconciles an ambiguous completion through exact metadata
   assert.equal(heads, 2);
   assert.equal(result.idempotent, true);
   assert.equal(result.versionId, 'version-after-timeout');
+});
+
+test('multipart upload treats an existing object with a different content type as a conflict', async () => {
+  const client = { send: async command => {
+    if (command.constructor.name === 'HeadObjectCommand') return {
+      ContentLength: bytes.byteLength,
+      ContentType: 'application/pdf',
+      Metadata: { 'o-api-sha256': checksum, 'o-api-idempotency-key': 'upload-operation-0001' },
+    };
+    throw new Error('upload must not start on metadata conflict');
+  } };
+  await assert.rejects(new AwsS3MultipartService(client).upload(input()), error => error?.code === 'AWS_S3_MULTIPART_CONFLICT');
 });
 

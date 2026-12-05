@@ -113,7 +113,7 @@ test('terminal checkpoint replay requires authorization and atomically records i
     assert.equal(recoveryAudit.record.details.checkpointId, checkpointId);
     assert.equal(recoveryAudit.record.details.previousAttempts, 1);
     assert.equal(recoveryAudit.record.details.reasonCode, 'IAM_POLICY_CORRECTED');
-    assert.ok(recoveryAudit.record.occurredAt.getTime() > new Date('2000-01-01T00:00:00.000Z').getTime(),
+    assert.ok(new Date(recoveryAudit.record.occurredAt).getTime() > new Date('2000-01-01T00:00:00.000Z').getTime(),
       'caller-supplied timestamps must never backdate privileged recovery evidence');
     assert.equal(await auditRows.countDocuments({
       'record.action': 'audit.checkpoint.replay',

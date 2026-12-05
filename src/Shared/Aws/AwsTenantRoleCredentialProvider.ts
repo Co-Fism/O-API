@@ -90,8 +90,11 @@ interface CacheEntry {
  * obtain TrustedTenantIdentity from the verified host authentication boundary.
  */
 export class AwsTenantRoleCredentialProvider {
-  private readonly cache = new Map<string, CacheEntry>();
-  private readonly inFlight = new Map<string, Promise<AwsAssumedRoleCredentials>>();
+  #cache = new Map<string, CacheEntry>();
+  #inFlight = new Map<string, Promise<AwsAssumedRoleCredentials>>();
+  #options: AwsTenantRoleCredentialOptions;
+  #assumeRole: AwsAssumeRoleOperation;
+  #now: () => number;
   private readonly durationSeconds: number;
   private readonly refreshSkewMs: number;
   private readonly maxCacheEntries: number;
@@ -99,10 +102,13 @@ export class AwsTenantRoleCredentialProvider {
   private readonly assumeTimeoutMs: number;
 
   constructor(
-    private readonly options: AwsTenantRoleCredentialOptions,
-    private readonly assumeRole: AwsAssumeRoleOperation,
-    private readonly now: () => number = Date.now,
+    options: AwsTenantRoleCredentialOptions,
+    assumeRole: AwsAssumeRoleOperation,
+    now: () => number = Date.now,
   ) {
+    this.#options = options;
+    this.#assumeRole = assumeRole;
+    this.#now = now;
     if (!options || typeof options.roleArn !== 'string' ||
         !/^arn:[a-z0-9-]+:iam::\d{12}:role\/[A-Za-z0-9+=,.@_\/-]{1,512}$/.test(options.roleArn)) {
       throw new TypeError('AWS_TENANT_ROLE_ARN_INVALID');
@@ -136,50 +142,50 @@ export class AwsTenantRoleCredentialProvider {
   private async getCredentials(tenantId: string): Promise<{
     accessKeyId: string; secretAccessKey: string; sessionToken: string; expiration: Date;
   }> {
-    const cached = this.cache.get(tenantId);
-    if (cached && cached.credentials.Expiration.getTime() - this.now() > this.refreshSkewMs) {
+    const cached = this.#cache.get(tenantId);
+    if (cached && cached.credentials.Expiration.getTime() - this.#now() > this.refreshSkewMs) {
       // Refresh insertion order for bounded LRU eviction.
-      this.cache.delete(tenantId);
-      this.cache.set(tenantId, cached);
+      this.#cache.delete(tenantId);
+      this.#cache.set(tenantId, cached);
       return this.toProviderCredentials(cached.credentials);
     }
-    let pending = this.inFlight.get(tenantId);
+    let pending = this.#inFlight.get(tenantId);
     if (!pending) {
-      if (this.inFlight.size >= this.maxConcurrentAssumeRole) throw new Error('AWS_TENANT_ROLE_CAPACITY_EXCEEDED');
+      if (this.#inFlight.size >= this.maxConcurrentAssumeRole) throw new Error('AWS_TENANT_ROLE_CAPACITY_EXCEEDED');
       pending = this.assume(tenantId);
-      this.inFlight.set(tenantId, pending);
+      this.#inFlight.set(tenantId, pending);
     }
     try {
       const credentials = await pending;
       return this.toProviderCredentials(credentials);
     } finally {
-      if (this.inFlight.get(tenantId) === pending) this.inFlight.delete(tenantId);
+      if (this.#inFlight.get(tenantId) === pending) this.#inFlight.delete(tenantId);
     }
   }
 
   private async assume(tenantId: string): Promise<AwsAssumedRoleCredentials> {
     const digest = createHash('sha256').update(tenantId, 'utf8').digest('hex').slice(0, 24);
-    const credentials = await executeAwsRequest(signal => this.assumeRole({
-      RoleArn: this.options.roleArn,
+    const credentials = await executeAwsRequest(signal => this.#assumeRole({
+      RoleArn: this.#options.roleArn,
       RoleSessionName: 'oapi-tenant-' + digest,
       DurationSeconds: this.durationSeconds,
       Tags: [{ Key: 'tenantId', Value: tenantId }],
       TransitiveTagKeys: ['tenantId'],
-      ...(this.options.externalId ? { ExternalId: this.options.externalId } : {}),
+      ...(this.#options.externalId ? { ExternalId: this.#options.externalId } : {}),
     }, { abortSignal: signal }), this.assumeTimeoutMs, 'AWS_STS_ASSUME_ROLE_TIMEOUT');
     if (!credentials || typeof credentials.AccessKeyId !== 'string' || credentials.AccessKeyId.length < 8 ||
         typeof credentials.SecretAccessKey !== 'string' || credentials.SecretAccessKey.length < 16 ||
         typeof credentials.SessionToken !== 'string' || credentials.SessionToken.length < 16 ||
         !(credentials.Expiration instanceof Date) || !Number.isFinite(credentials.Expiration.getTime()) ||
-        credentials.Expiration.getTime() - this.now() <= this.refreshSkewMs) {
+        credentials.Expiration.getTime() - this.#now() <= this.refreshSkewMs) {
       throw new Error('AWS_TENANT_ROLE_CREDENTIALS_INVALID');
     }
-    this.cache.delete(tenantId);
-    this.cache.set(tenantId, { credentials });
-    while (this.cache.size > this.maxCacheEntries) {
-      const oldest = this.cache.keys().next().value;
+    this.#cache.delete(tenantId);
+    this.#cache.set(tenantId, { credentials });
+    while (this.#cache.size > this.maxCacheEntries) {
+      const oldest = this.#cache.keys().next().value;
       if (oldest === undefined) break;
-      this.cache.delete(oldest);
+      this.#cache.delete(oldest);
     }
     return credentials;
   }

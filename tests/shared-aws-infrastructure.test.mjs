@@ -42,6 +42,7 @@ test('AWS baseline creates a private, versioned, Compliance-locked SSE-KMS bucke
   assert.equal(bucket.PublicAccessBlockConfiguration.RestrictPublicBuckets, true);
   assert.equal(bucket.OwnershipControls.Rules[0].ObjectOwnership, 'BucketOwnerEnforced');
   assert.equal(bucket.BucketEncryption.ServerSideEncryptionConfiguration[0].ServerSideEncryptionByDefault.SSEAlgorithm, 'aws:kms');
+  assert.equal(bucket.BucketEncryption.ServerSideEncryptionConfiguration[0].BucketKeyEnabled, true);
   const tenantRole = template.Resources.TenantObjectAccessRole.Properties;
   const trust = tenantRole.AssumeRolePolicyDocument.Statement[0];
   assert.deepEqual(trust.Principal.AWS, { Ref: 'TenantIdentityBrokerRoleArn' });

@@ -27,15 +27,15 @@ export interface AwsAssumedRoleCredentials {
 /** Adapter contract implemented by the host composition with AWS STS AssumeRoleCommand. */
 export type AwsAssumeRoleOperation = (input: AwsAssumeRoleRequest, options: { abortSignal: AbortSignal }) => Promise<AwsAssumedRoleCredentials>;
 
-export interface AwsStsCommandClient {
-  send(command: unknown, options: { abortSignal: AbortSignal }): Promise<unknown>;
+export interface AwsStsCommandClient<TCommand> {
+  send(command: TCommand, options: { abortSignal: AbortSignal }): Promise<unknown>;
 }
-export type AwsAssumeRoleCommandFactory = (input: AwsAssumeRoleRequest) => unknown;
+export type AwsAssumeRoleCommandFactory<TCommand> = (input: AwsAssumeRoleRequest) => TCommand;
 
 /** Adapts the real AWS SDK STSClient + AssumeRoleCommand without coupling the shared facade to SDK command types. */
-export function createAwsStsAssumeRoleOperation(
-  client: AwsStsCommandClient,
-  commandFactory: AwsAssumeRoleCommandFactory,
+export function createAwsStsAssumeRoleOperation<TCommand>(
+  client: AwsStsCommandClient<TCommand>,
+  commandFactory: AwsAssumeRoleCommandFactory<TCommand>,
 ): AwsAssumeRoleOperation {
   if (!client || typeof client.send !== 'function' || typeof commandFactory !== 'function') {
     throw new TypeError('AWS_STS_ADAPTER_INVALID');

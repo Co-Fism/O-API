@@ -44,6 +44,7 @@ test('multipart upload aborts when the streamed bytes do not match the trusted d
     commands.push(command.constructor.name);
     if (command.constructor.name === 'HeadObjectCommand') throw missing();
     if (command.constructor.name === 'CreateMultipartUploadCommand') return { UploadId: 'upload-2' };
+    if (command.constructor.name === 'UploadPartCommand') return { ETag: '"part-1"' };
     if (command.constructor.name === 'AbortMultipartUploadCommand') return {};
     throw new Error('unexpected command: ' + command.constructor.name);
   } };

@@ -14,15 +14,15 @@ if [[ "${AWS_OPERATIONAL_ACCEPTANCE:-}" != "1" ]]; then
   echo "Refusing live AWS checks: set AWS_OPERATIONAL_ACCEPTANCE=1 after reviewing the target account and resources." >&2
   exit 2
 fi
+fail() { echo "FAIL: $1" >&2; exit 1; }
+pass() { printf 'PASS: %s\n' "$1"; }
+
 [[ "$AWS_REQUIRED_RETENTION_DAYS" =~ ^[0-9]{1,4}$ ]] || fail "AWS_REQUIRED_RETENTION_DAYS must be a positive integer"
 (( AWS_REQUIRED_RETENTION_DAYS >= 1 && AWS_REQUIRED_RETENTION_DAYS <= 3650 )) || fail "AWS_REQUIRED_RETENTION_DAYS is outside the supported range"
 
 for tool in aws jq; do
   command -v "$tool" >/dev/null 2>&1 || { echo "Missing required executable: $tool" >&2; exit 2; }
 done
-
-fail() { echo "FAIL: $1" >&2; exit 1; }
-pass() { printf 'PASS: %s\n' "$1"; }
 
 account_id="$(aws sts get-caller-identity --query Account --output text)"
 [[ "$account_id" =~ ^[0-9]{12}$ ]] || fail "AWS caller identity could not be verified"
@@ -80,11 +80,17 @@ jq -e --arg broker "$AWS_IDENTITY_BROKER_ROLE_ARN" '
 pass "Tenant STS trust is restricted to the configured identity broker and opaque tenantId session tag"
 
 if [[ "${AWS_RUN_IAM_SIMULATION:-0}" == "1" ]]; then
-  object_arn="arn:aws:s3:::$AWS_S3_BUCKET/tenants/acceptance-probe/object.bin"
-  simulation="$(aws iam simulate-principal-policy --policy-source-arn "$AWS_RUNTIME_ROLE_ARN" --action-names s3:PutObject s3:DeleteObject --resource-arns "$object_arn" --output json)"
-  jq -e '[.EvaluationResults[] | select(.EvalActionName == "s3:PutObject" and .EvalDecision == "allowed")] | length == 1' <<<"$simulation" >/dev/null || fail "Runtime role is not allowed to PutObject in the test namespace"
-  jq -e '[.EvaluationResults[] | select(.EvalActionName == "s3:DeleteObject" and .EvalDecision != "allowed")] | length == 1' <<<"$simulation" >/dev/null || fail "Runtime role unexpectedly has DeleteObject permission"
-  pass "IAM policy simulation confirms scoped write and denied delete"
+  object_arn="arn:aws:s3:::$AWS_S3_BUCKET/tenants/tnt_acceptanceprobe/object.bin"
+  simulation="$(aws iam simulate-principal-policy \
+    --policy-source-arn "$AWS_TENANT_OBJECT_ROLE_ARN" \
+    --action-names s3:PutObject s3:AbortMultipartUpload s3:DeleteObject \
+    --resource-arns "$object_arn" \
+    --context-entries ContextKeyName=aws:PrincipalTag/tenantId,ContextKeyValues=tnt_acceptanceprobe,ContextKeyType=string \
+    --output json)"
+  jq -e '[.EvaluationResults[] | select(.EvalActionName == "s3:PutObject" and .EvalDecision == "allowed")] | length == 1' <<<"$simulation" >/dev/null || fail "Tenant role is not allowed to PutObject in its tagged namespace"
+  jq -e '[.EvaluationResults[] | select(.EvalActionName == "s3:AbortMultipartUpload" and .EvalDecision == "allowed")] | length == 1' <<<"$simulation" >/dev/null || fail "Tenant role is not allowed to abort its own multipart uploads"
+  jq -e '[.EvaluationResults[] | select(.EvalActionName == "s3:DeleteObject" and .EvalDecision != "allowed")] | length == 1' <<<"$simulation" >/dev/null || fail "Tenant role unexpectedly has DeleteObject permission"
+  pass "IAM simulation confirms tagged tenant write, multipart abort and denied delete"
 fi
 
 echo "AWS operational acceptance preflight passed. This does not replace live fault-injection, backup/restore, regional DR, or security review."

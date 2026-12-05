@@ -139,7 +139,10 @@ export class AwsS3MultipartService {
           Bucket: input.bucket, Key: input.key, UploadId: uploadId,
         }), { abortSignal: signal })).catch(() => undefined);
       }
-      await iterator.return?.().catch(() => undefined);
+      try {
+        const closing = iterator.return?.();
+        if (closing) void Promise.resolve(closing).catch(() => undefined);
+      } catch { /* best-effort source cancellation; preserve the original upload failure */ }
       throw error;
     } finally {
       partBuffer.fill(0);

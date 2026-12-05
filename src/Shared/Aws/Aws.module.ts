@@ -13,7 +13,7 @@ import { AwsS3MultipartService } from './AwsS3MultipartService.js';
 import { AwsTenantRoleCredentialProvider, createAwsStsAssumeRoleOperation } from './AwsTenantRoleCredentialProvider.js';
 import { AwsTenantObjectStorageFactory } from './AwsTenantObjectStorageFactory.js';
 import type { TrustedTenantIdentity } from './AwsTenantRoleCredentialProvider.js';
-import { AWS_KMS_CLIENT, AWS_KMS_SERVICE, AWS_MODULE_OPTIONS, AWS_S3_CLIENT, AWS_S3_SERVICE, AWS_S3_MULTIPART_SERVICE, AWS_STS_CLIENT, AWS_TENANT_CREDENTIAL_PROVIDER } from './Aws.tokens.js';
+import { AWS_CLIENTS, AWS_KMS_CLIENT, AWS_KMS_SERVICE, AWS_MODULE_OPTIONS, AWS_S3_CLIENT, AWS_S3_SERVICE, AWS_S3_MULTIPART_SERVICE, AWS_STS_CLIENT, AWS_TENANT_CREDENTIAL_PROVIDER } from './Aws.tokens.js';
 class AwsClientLifecycle implements OnModuleDestroy {
   constructor(
     private readonly clients: ReturnType<typeof createAwsClients>,
@@ -37,6 +37,7 @@ export class AwsModule {
     const clients = createAwsClients(options);
     const providers: Provider[] = [
       { provide: AWS_MODULE_OPTIONS, useValue: options },
+      { provide: AWS_CLIENTS, useValue: clients },
       { provide: AWS_KMS_CLIENT, useValue: clients.kms },
       { provide: AWS_S3_CLIENT, useValue: clients.s3 },
       { provide: AWS_STS_CLIENT, useValue: clients.sts },

@@ -309,3 +309,137 @@ test('two independent consumer workers competing in one Redis group never apply 
     await connection.close().catch(() => undefined);
   }
 });
+
+
+test('MongoDB Inbox outage and quarantine storage outage preserve pending entries for recovery', {
+  timeout: 35_000,
+}, async () => {
+  assert.ok(mongoUri, 'SELLER_APPLICATION_TEST_MONGO_URI is required; no silent skip');
+  assert.ok(redisUrl, 'REDIS_URL is required; no silent skip');
+  const dbName = new URL(mongoUri).pathname.slice(1);
+  assert.match(dbName, /(^|_)test($|_)/i, 'refusing non-test database');
+  const connection = await mongoose.createConnection(mongoUri, {
+    serverSelectionTimeoutMS: 5000, maxPoolSize: 20,
+  }).asPromise();
+  const redis = await connectRedis();
+  const suffix = randomUUID();
+  const consumerName = 'outage-consumer-' + suffix;
+  const streamKey = 'oapi:test:outage-stream:' + suffix;
+  const quarantineKey = 'oapi:test:outage-quarantine:' + suffix;
+  const effects = connection.collection('shared_domain_event_consumer_outage_effects');
+  const inbox = new SharedMongoDomainEventInboxService(connection);
+  const registry = new DomainEventSchemaRegistry();
+  registry.register('Fault.MongoOutage', 1,
+    z.object({ effectKey: z.string().min(1) }).strict(),
+    { retentionPolicy: {
+      policyId: 'fault-outage-permanent', policyVersion: 1,
+      mode: 'PERMANENT', retentionScore: '100',
+    } });
+  let mongoUnavailable = true;
+  let quarantineUnavailable = true;
+  const originalConsume = inbox.consume.bind(inbox);
+  inbox.consume = async (...args) => {
+    if (mongoUnavailable) {
+      throw Object.assign(new Error('injected MongoDB Inbox persistence outage'), {
+        code: 'MONGO_UNAVAILABLE',
+      });
+    }
+    return originalConsume(...args);
+  };
+  const consumerRedis = {
+    async call(...args) {
+      if (quarantineUnavailable && args[0] === 'EVAL') {
+        throw Object.assign(new Error('injected quarantine storage outage'), {
+          code: 'REDIS_QUARANTINE_UNAVAILABLE',
+        });
+      }
+      return redis.call(...args);
+    },
+  };
+  const consumer = new RedisStreamDomainEventConsumer(consumerRedis, inbox, registry, {
+    async apply(event, session) {
+      await effects.insertOne({
+        _id: event.payload.effectKey,
+        eventId: event.eventId,
+      }, { session });
+    },
+  }, {
+    consumerName,
+    policy: policy(consumerName),
+    supportedEventNames: ['Fault.MongoOutage'],
+    streamKey,
+    quarantineStreamKey: quarantineKey,
+    consumerId: 'outage-worker-' + process.pid,
+    batchSize: 1,
+    concurrency: 1,
+    blockMs: 5,
+    claimIdleMs: 1000,
+    maxDeliveryAttempts: 3,
+  });
+
+  try {
+    await inbox.onModuleInit();
+    await activateSharedInboxConsumer(inbox, consumerName);
+    await consumer.ensureGroup();
+
+    const event = createDomainEventEnvelope({
+      module: 'SharedInfrastructure',
+      eventName: 'Fault.MongoOutage',
+      schemaVersion: 1,
+      tenantId: 'outage-tenant-' + suffix,
+      payload: { effectKey: 'outage-effect:' + suffix },
+    });
+    await redis.xadd(streamKey, '*', 'eventId', event.eventId, 'envelope', JSON.stringify(event));
+
+    const mongoFailure = await consumer.pollOnce();
+    assert.equal(mongoFailure.retrying, 1,
+      'MongoDB transaction failure must leave the Redis entry pending rather than acknowledging it');
+    assert.equal(Number((await redis.call('XPENDING', streamKey, consumerName))[0]), 1);
+    assert.equal(await effects.countDocuments({ _id: event.payload.effectKey }), 0);
+    assert.equal(await connection.collection('shared_domain_event_inbox')
+      .countDocuments({ consumerName, eventId: event.eventId }), 0);
+
+    mongoUnavailable = false;
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    const mongoRecovered = await consumer.pollOnce();
+    assert.equal(mongoRecovered.claimed, 1);
+    assert.equal(mongoRecovered.processed, 1);
+    assert.equal(await effects.countDocuments({ _id: event.payload.effectKey }), 1);
+
+    const poisonEntryId = await redis.xadd(streamKey, '*',
+      'eventId', 'malformed-' + suffix, 'envelope', '{invalid-json');
+    await assert.rejects(() => consumer.pollOnce(), /quarantine storage outage/);
+    assert.equal(Number((await redis.call('XPENDING', streamKey, consumerName))[0]), 1,
+      'failed quarantine persistence must not ACK or discard the poison entry');
+    assert.equal((await redis.xrange(quarantineKey, '-', '+')).length, 0);
+
+    quarantineUnavailable = false;
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    const quarantineRecovered = await consumer.pollOnce();
+    assert.equal(quarantineRecovered.claimed, 1);
+    assert.equal(quarantineRecovered.quarantined, 1);
+    const quarantineEntries = await redis.xrange(quarantineKey, '-', '+');
+    assert.equal(quarantineEntries.length, 1);
+    const quarantineFields = Object.fromEntries(Array.from(
+      { length: quarantineEntries[0][1].length / 2 },
+      (_, index) => [
+        quarantineEntries[0][1][index * 2],
+        quarantineEntries[0][1][index * 2 + 1],
+      ],
+    ));
+    assert.equal(quarantineFields.sourceEntryId, poisonEntryId);
+    assert.equal(quarantineFields.errorCode, 'INVALID_OR_UNREGISTERED_EVENT');
+    assert.equal(Number((await redis.call('XPENDING', streamKey, consumerName))[0]), 0,
+      'source entry is acknowledged only after quarantine persistence succeeds');
+  } finally {
+    await redis.del(streamKey, quarantineKey).catch(() => undefined);
+    await connection.collection('shared_domain_event_inbox').deleteMany({ consumerName }).catch(() => undefined);
+    await connection.collection('shared_event_inbox_cutover_state').deleteMany({ consumerName }).catch(() => undefined);
+    await connection.collection('shared_event_inbox_cutover_audit').deleteMany({ consumerName }).catch(() => undefined);
+    await connection.collection('shared_domain_event_inbox_admission').deleteMany({ consumerName }).catch(() => undefined);
+    await connection.collection('shared_domain_event_inbox_capacity').deleteMany({ consumerName }).catch(() => undefined);
+    await effects.deleteMany({ _id: { $regex: suffix } }).catch(() => undefined);
+    await redis.quit().catch(() => redis.disconnect());
+    await connection.close().catch(() => undefined);
+  }
+});

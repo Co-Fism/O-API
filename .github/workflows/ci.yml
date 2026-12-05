@@ -147,6 +147,10 @@ jobs:
         timeout-minutes: 3
         run: pnpm run test:shared-aws-tenant-credentials
 
+      - name: Validate AWS live-acceptance script syntax
+        timeout-minutes: 1
+        run: bash -n scripts/aws-operational-acceptance.sh
+
       - name: Test AWS deployment baseline and operational acceptance gates
         timeout-minutes: 2
         run: pnpm run test:shared-aws-infrastructure

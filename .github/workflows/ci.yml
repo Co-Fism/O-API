@@ -271,6 +271,10 @@ jobs:
         timeout-minutes: 5
         run: pnpm run test:monitoring-intelligence
 
+      - name: Test structured logging redaction and integrity
+        timeout-minutes: 2
+        run: pnpm run test:structured-logging
+
       - name: Test distributed monitoring lock
         timeout-minutes: 4
         run: pnpm run test:monitoring-lock

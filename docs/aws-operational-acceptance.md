@@ -160,7 +160,7 @@ Cross-region replication is prepared as an opt-in infrastructure capability. It 
 
 ### Disaster-recovery limitations
 
-This is a one-way, asynchronous recovery copy, not active-active storage and not automatic failover. Application cutover still requires an approved runbook to:
+This is a one-way, asynchronous recovery copy, not active-active storage and not automatic failover. Replication adds destination storage, KMS, request, replication-monitoring and inter-region transfer charges; keep it disabled until the account, budget, region pair and retention costs are approved. No replica stack or AWS resource is deployed by CI. Application cutover still requires an approved runbook to:
 - stop or fence source writers and establish a recovery point;
 - measure replication status and identify objects not yet replicated;
 - authorize destination-region runtime roles and KMS access;

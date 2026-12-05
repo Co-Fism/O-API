@@ -19,6 +19,7 @@ export interface AwsTenantObjectStorageFactoryOptions {
 export class AwsTenantObjectStorageFactory {
   #entries = new Map<string, AwsTenantObjectStorageService>();
   #closed = false;
+  #closePromise: Promise<void> | undefined;
   #maxTenantClients: number;
   #region: string;
   #bucket: string;
@@ -114,14 +115,11 @@ export class AwsTenantObjectStorageFactory {
     return true;
   }
 
-  close(): void {
-    if (this.#closed) return;
+  close(): Promise<void> {
+    if (this.#closePromise) return this.#closePromise;
     this.#closed = true;
-    for (const service of this.#entries.values()) service.close();
-  }
-
-  onModuleDestroy(): void {
-    this.close();
+    this.#closePromise = Promise.all([...this.#entries.values()].map(service => service.close())).then(() => undefined);
+    return this.#closePromise;
   }
 
   get cachedTenantCount(): number {

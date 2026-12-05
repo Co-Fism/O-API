@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${AWS_REGION:?AWS_REGION is required}"
+: "${AWS_S3_BUCKET:?AWS_S3_BUCKET is required}"
+: "${AWS_KMS_DATA_KEY_ARN:?AWS_KMS_DATA_KEY_ARN is required}"
+: "${AWS_KMS_SIGNING_KEY_ARN:?AWS_KMS_SIGNING_KEY_ARN is required}"
+: "${AWS_RUNTIME_ROLE_ARN:?AWS_RUNTIME_ROLE_ARN is required}"
+: "${AWS_REQUIRED_RETENTION_DAYS:?AWS_REQUIRED_RETENTION_DAYS is required}"
+
+if [[ "${AWS_OPERATIONAL_ACCEPTANCE:-}" != "1" ]]; then
+  echo "Refusing live AWS checks: set AWS_OPERATIONAL_ACCEPTANCE=1 after reviewing the target account and resources." >&2
+  exit 2
+fi
+for tool in aws jq; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "Missing required executable: $tool" >&2; exit 2; }
+done
+
+fail() { echo "FAIL: $1" >&2; exit 1; }
+pass() { printf 'PASS: %s\n' "$1"; }
+
+account_id="$(aws sts get-caller-identity --query Account --output text)"
+[[ "$account_id" =~ ^[0-9]{12}$ ]] || fail "AWS caller identity could not be verified"
+printf 'AWS account: %s\nRegion: %s\n' "$account_id" "$AWS_REGION"
+
+data_key="$(aws kms describe-key --key-id "$AWS_KMS_DATA_KEY_ARN" --query KeyMetadata --output json)"
+[[ "$(jq -r '.KeyState' <<<"$data_key")" == "Enabled" ]] || fail "Data key is not enabled"
+[[ "$(jq -r '.KeyUsage' <<<"$data_key")" == "ENCRYPT_DECRYPT" ]] || fail "Data key usage is not ENCRYPT_DECRYPT"
+[[ "$(jq -r '.KeySpec' <<<"$data_key")" == "SYMMETRIC_DEFAULT" ]] || fail "Data key spec is not SYMMETRIC_DEFAULT"
+rotation="$(aws kms get-key-rotation-status --key-id "$AWS_KMS_DATA_KEY_ARN" --query KeyRotationEnabled --output text)"
+[[ "$rotation" == "True" || "$rotation" == "true" ]] || fail "Automatic rotation is not enabled for the symmetric data key"
+pass "KMS data key enabled, symmetric and automatic rotation enabled"
+
+signing_key="$(aws kms describe-key --key-id "$AWS_KMS_SIGNING_KEY_ARN" --query KeyMetadata --output json)"
+[[ "$(jq -r '.KeyState' <<<"$signing_key")" == "Enabled" ]] || fail "Signing key is not enabled"
+[[ "$(jq -r '.KeyUsage' <<<"$signing_key")" == "SIGN_VERIFY" ]] || fail "Signing key usage is not SIGN_VERIFY"
+[[ "$(jq -r '.KeySpec' <<<"$signing_key")" == "ECC_NIST_P256" ]] || fail "Signing key spec is not ECC_NIST_P256"
+aws kms get-public-key --key-id "$AWS_KMS_SIGNING_KEY_ARN" >/dev/null
+pass "Asymmetric signing key metadata and public-key access verified"
+
+versioning="$(aws s3api get-bucket-versioning --bucket "$AWS_S3_BUCKET" --output json)"
+[[ "$(jq -r '.Status' <<<"$versioning")" == "Enabled" ]] || fail "S3 versioning is not enabled"
+lock="$(aws s3api get-object-lock-configuration --bucket "$AWS_S3_BUCKET" --output json)"
+[[ "$(jq -r '.ObjectLockConfiguration.ObjectLockEnabled' <<<"$lock")" == "Enabled" ]] || fail "S3 Object Lock is not enabled"
+[[ "$(jq -r '.ObjectLockConfiguration.Rule.DefaultRetention.Mode' <<<"$lock")" == "COMPLIANCE" ]] || fail "Default Object Lock mode is not COMPLIANCE"
+retention="$(jq -r '.ObjectLockConfiguration.Rule.DefaultRetention.Days // 0' <<<"$lock")"
+(( retention >= AWS_REQUIRED_RETENTION_DAYS )) || fail "S3 default Compliance retention is below the approved minimum"
+
+encryption="$(aws s3api get-bucket-encryption --bucket "$AWS_S3_BUCKET" --output json)"
+[[ "$(jq -r '.ServerSideEncryptionConfiguration.Rules[0].ApplyServerSideEncryptionByDefault.SSEAlgorithm' <<<"$encryption")" == "aws:kms" ]] || fail "S3 default encryption is not SSE-KMS"
+configured_key="$(jq -r '.ServerSideEncryptionConfiguration.Rules[0].ApplyServerSideEncryptionByDefault.KMSMasterKeyID' <<<"$encryption")"
+[[ "$configured_key" == "$AWS_KMS_DATA_KEY_ARN" ]] || fail "S3 default encryption references an unexpected KMS key"
+
+public_access="$(aws s3api get-public-access-block --bucket "$AWS_S3_BUCKET" --output json)"
+jq -e '.PublicAccessBlockConfiguration | .BlockPublicAcls == true and .IgnorePublicAcls == true and .BlockPublicPolicy == true and .RestrictPublicBuckets == true' <<<"$public_access" >/dev/null || fail "S3 public access block is incomplete"
+ownership="$(aws s3api get-bucket-ownership-controls --bucket "$AWS_S3_BUCKET" --output json)"
+[[ "$(jq -r '.OwnershipControls.Rules[0].ObjectOwnership' <<<"$ownership")" == "BucketOwnerEnforced" ]] || fail "S3 ownership is not BucketOwnerEnforced"
+policy_status="$(aws s3api get-bucket-policy-status --bucket "$AWS_S3_BUCKET" --query PolicyStatus.IsPublic --output text)"
+[[ "$policy_status" == "False" || "$policy_status" == "false" ]] || fail "S3 bucket policy is public"
+bucket_policy="$(aws s3api get-bucket-policy --bucket "$AWS_S3_BUCKET" --query Policy --output text)"
+grep -q 'aws:SecureTransport' <<<"$bucket_policy" || fail "S3 bucket policy does not contain a TLS-only guard"
+grep -q '"Effect":"Deny"' <<<"$bucket_policy" || grep -q '"Effect": "Deny"' <<<"$bucket_policy" || fail "S3 bucket policy does not contain an explicit Deny"
+pass "S3 versioning, Compliance retention, SSE-KMS, public-access block, ownership and TLS policy verified"
+
+if [[ "${AWS_RUN_IAM_SIMULATION:-0}" == "1" ]]; then
+  object_arn="arn:aws:s3:::$AWS_S3_BUCKET/tenants/acceptance-probe/object.bin"
+  simulation="$(aws iam simulate-principal-policy --policy-source-arn "$AWS_RUNTIME_ROLE_ARN" --action-names s3:PutObject s3:DeleteObject --resource-arns "$object_arn" --output json)"
+  jq -e '[.EvaluationResults[] | select(.EvalActionName == "s3:PutObject" and .EvalDecision == "allowed")] | length == 1' <<<"$simulation" >/dev/null || fail "Runtime role is not allowed to PutObject in the test namespace"
+  jq -e '[.EvaluationResults[] | select(.EvalActionName == "s3:DeleteObject" and .EvalDecision != "allowed")] | length == 1' <<<"$simulation" >/dev/null || fail "Runtime role unexpectedly has DeleteObject permission"
+  pass "IAM policy simulation confirms scoped write and denied delete"
+fi
+
+echo "AWS operational acceptance preflight passed. This does not replace live fault-injection, backup/restore, regional DR, or security review."

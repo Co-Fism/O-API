@@ -110,7 +110,9 @@
             }
           ]
         }
-      }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
     },
     "SigningKey": {
       "Type": "AWS::KMS::Key",
@@ -164,7 +166,9 @@
             }
           ]
         }
-      }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
     },
     "PrivateObjectBucket": {
       "Type": "AWS::S3::Bucket",
@@ -227,7 +231,9 @@
             }
           ]
         }
-      }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
     },
     "PrivateObjectBucketPolicy": {
       "Type": "AWS::S3::BucketPolicy",

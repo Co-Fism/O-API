@@ -6,6 +6,8 @@ set -euo pipefail
 : "${AWS_KMS_DATA_KEY_ARN:?AWS_KMS_DATA_KEY_ARN is required}"
 : "${AWS_KMS_SIGNING_KEY_ARN:?AWS_KMS_SIGNING_KEY_ARN is required}"
 : "${AWS_RUNTIME_ROLE_ARN:?AWS_RUNTIME_ROLE_ARN is required}"
+: "${AWS_TENANT_OBJECT_ROLE_ARN:?AWS_TENANT_OBJECT_ROLE_ARN is required}"
+: "${AWS_IDENTITY_BROKER_ROLE_ARN:?AWS_IDENTITY_BROKER_ROLE_ARN is required}"
 : "${AWS_REQUIRED_RETENTION_DAYS:?AWS_REQUIRED_RETENTION_DAYS is required}"
 
 if [[ "${AWS_OPERATIONAL_ACCEPTANCE:-}" != "1" ]]; then
@@ -63,6 +65,19 @@ policy_status="$(aws s3api get-bucket-policy-status --bucket "$AWS_S3_BUCKET" --
 bucket_policy="$(aws s3api get-bucket-policy --bucket "$AWS_S3_BUCKET" --query Policy --output text)"
 jq -e '[.Statement[] | select(.Effect == "Deny" and .Condition.Bool["aws:SecureTransport"] == "false")] | length >= 1' <<<"$bucket_policy" >/dev/null || fail "S3 bucket policy does not contain a TLS-only Deny"
 pass "S3 versioning, Compliance retention, SSE-KMS, public-access block, ownership and TLS policy verified"
+
+tenant_role_name="${AWS_TENANT_OBJECT_ROLE_ARN##*/}"
+trust_policy="$(aws iam get-role --role-name "$tenant_role_name" --query Role.AssumeRolePolicyDocument --output json)"
+jq -e --arg broker "$AWS_IDENTITY_BROKER_ROLE_ARN" '
+  [.Statement[] | select(
+    .Principal.AWS == $broker and
+    (([.Action] | flatten) | index("sts:AssumeRole")) != null and
+    (([.Action] | flatten) | index("sts:TagSession")) != null and
+    .Condition.StringLike["aws:RequestTag/tenantId"] == "tnt_*" and
+    .Condition["ForAllValues:StringEquals"]["aws:TagKeys"] == ["tenantId"]
+  )] | length == 1
+' <<<"$trust_policy" >/dev/null || fail "Tenant role trust does not restrict AssumeRole/TagSession to the configured broker and tenantId tag"
+pass "Tenant STS trust is restricted to the configured identity broker and opaque tenantId session tag"
 
 if [[ "${AWS_RUN_IAM_SIMULATION:-0}" == "1" ]]; then
   object_arn="arn:aws:s3:::$AWS_S3_BUCKET/tenants/acceptance-probe/object.bin"

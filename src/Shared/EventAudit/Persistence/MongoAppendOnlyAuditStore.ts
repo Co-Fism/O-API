@@ -3,6 +3,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import type { Connection, ClientSession } from 'mongoose';
 import { AuditRecordSchema, type AuditRecord } from '../Contracts/AuditRecord.js';
+import { createAuditStreamId } from '../Contracts/AuditStreamIdentity.js';
 import { HmacSha256AuditSigner, type AuditCryptoProvider, type AuditKeyProvider } from './AuditKeyProvider.js';
 import type { AuditPersistencePort, AuditStreamVerification, StoredAuditRecord } from './AuditPersistencePort.js';
 import { MongoReliabilitySignalRecorder } from './MongoReliabilitySignalRecorder.js';
@@ -21,13 +22,6 @@ function canonical(value: unknown): string {
   return '{' + Object.keys(object).sort().map(key => JSON.stringify(key) + ':' + canonical(object[key])).join(',') + '}';
 }
 
-
-export function createAuditStreamId(record: Pick<AuditRecord, 'module' | 'tenantId'>): string {
-  const scope = record.tenantId ? 'tenant/' + encodeURIComponent(record.tenantId) : 'global';
-  const streamId = scope + '/module/' + encodeURIComponent(record.module);
-  if (streamId.length > 191) throw new TypeError('AUDIT_STREAM_ID_TOO_LONG');
-  return streamId;
-}
 
 function hashRecord(record: AuditRecord): string {
   return createHash('sha256').update(canonical(record), 'utf8').digest('hex');

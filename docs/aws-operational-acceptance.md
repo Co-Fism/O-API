@@ -37,6 +37,8 @@ Review infra/aws/cloudformation/shared-aws-platform.json and all parameters befo
 
 After deployment, use the stack outputs TenantObjectAccessRoleArn and BucketName as the application configuration values tenantRoleArn and tenantBucketName. The module registers tenant credentials when tenantRoleArn is present and registers the tenant object-storage factory only when both values are present in AWS mode.
 
+The KMS keys and Object Lock bucket use Retain deletion/update-replacement policies. Deleting or replacing the CloudFormation stack therefore does not delete those data-protection resources; inventory and retire them through a separate reviewed process.
+
 The stack creates:
 - One symmetric KMS key for envelope encryption and S3 SSE-KMS, with automatic key rotation enabled.
 - One asymmetric ECC P-256 signing key. AWS automatic rotation does not apply to this asymmetric key; rotate it by a reviewed key-version rollover.

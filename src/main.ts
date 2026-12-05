@@ -76,9 +76,9 @@ async function bootstrap() {
     app.useGlobalFilters(new DomainExceptionFilter(structuredLogs));
     //swaggerConfig
      const swaggerConfig = new DocumentBuilder()
-        .setTitle('O-API')
-        .setDescription('O-API modular e-commerce backend API — active development, not production-ready.')
-        .setVersion('0.26.18')
+        .setTitle('Shop API')
+        .setDescription('E-Commerce API Documentation')
+        .setVersion('0.26.17')
         .addBearerAuth()
         .build();
     const document = SwaggerModule.createDocument(app, swaggerConfig);

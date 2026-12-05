@@ -2,7 +2,7 @@
 
 > **Development and testing only.** The existence of security controls, fault-injection tests, LocalStack coverage, or successful CI does not constitute production readiness, independent security certification, or approval to process real customer data.
 
-This document records the current engineering scope of the integration branch. It distinguishes implemented foundations from environment-specific acceptance that remains outstanding.
+This document records the current engineering scope of the main branch. It distinguishes implemented foundations from environment-specific acceptance that remains outstanding.
 
 ## 1. Enterprise Product System
 
@@ -57,4 +57,4 @@ Before any such step, require explicit approval, least-privilege identity review
 
 ## 7. Version status
 
-The package version remains the value in package.json (currently v0.26.17 on this branch). Any proposed milestone such as v0.30.0 is planning context only until package metadata, release notes, Git tag, and GitHub Release are intentionally updated together.
+Package metadata is currently `v0.26.18` (unreleased development version). This version update does not create a Git tag or GitHub Release. O-API remains an active development project; implemented foundations and passing tests do not establish production readiness.

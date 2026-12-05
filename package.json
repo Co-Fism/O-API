@@ -1,7 +1,7 @@
 {
   "name": "api",
-  "version": "0.26.18",
-  "description": "Modular SaaS-oriented e-commerce backend under active development, built with NestJS, TypeScript, MongoDB, Redis, and shared AWS infrastructure.",
+  "version": "0.26.17",
+  "description": "api a",
   "license": "ISC",
   "author": "",
   "type": "module",

@@ -1,7 +1,7 @@
 # Authentication System
-### Documentation snapshot: main (proposed v0.30.0 milestone)
+### Documentation snapshot: main — development package v0.26.18 (unreleased)
 
-> The currently published package version remains `v0.26.17`. The proposed milestone is not a release or tag.
+> O-API is under active development and is not approved for production use. This package version is unreleased; no Git tag or GitHub Release is implied.
 ### Co-Fism
 
 ## Overview

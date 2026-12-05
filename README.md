@@ -1,11 +1,11 @@
-# O-API — Modular SaaS-Oriented Backend
+# O-API (E-Commerce Backend)
 
 > [!WARNING]
-> **ACTIVE DEVELOPMENT — NOT PRODUCTION-READY.** O-API is an evolving backend project and is not a finished, hosted SaaS product. Its modules and shared infrastructure are at different maturity levels; successful local tests or CI do not establish production readiness. Do not use it for real customer, payment, or production workloads.
+> **DEVELOPMENT / TESTING ONLY — NOT APPROVED FOR PRODUCTION WORKLOADS.**
 >
-> AWS integration code, CloudFormation baselines, and LocalStack tests are present, but no real AWS resources or production workload identity are provisioned by this repository. Real AWS deployment, KMS/S3 acceptance, external checkpoint verification, disaster-recovery exercises, and consumer cutover each require separate approval and evidence.
+> The repository contains substantial security, reliability, AWS, and event/audit infrastructure, but successful local tests or CI do not establish production readiness. Real AWS provisioning, KMS/S3 deployment, production identity configuration, external checkpoint acceptance, disaster-recovery validation, and consumer cutover require separate explicit approval and operational evidence. Do not process real customer or payment data with this branch.
 
-<h2 align="center">Development Snapshot · v0.26.18 (Unreleased)</h2>
+<h2 align="center">Proposed v0.30.0 Milestone</h2>
 
 <div align="center">
 
@@ -27,13 +27,11 @@
 
 **WebSocket Enabled | Real-Time Communication | Distributed Monitoring | Load-Test Engineering**
 
-[![Version](https://img.shields.io/badge/version-v0.26.18--dev-orange?style=for-the-badge)](https://github.com/Co-Fism/O-API/tree/main)
+[![Version](https://img.shields.io/badge/version-v0.26.17-blue?style=for-the-badge)](https://github.com/Co-Fism/O-API/releases/tag/v0.26.17)
 [![Monitoring](https://img.shields.io/badge/Monitoring-Redis%20%2B%20Hash%20Chain-8A2BE2?style=for-the-badge)](docs/monitoring-api-load-test.md)
 [![Load Testing](https://img.shields.io/badge/Load%20Testing-Staged%20%7C%20P95%20%7C%20P99-orange?style=for-the-badge)](docs/monitoring-api-load-test.md)
 
-O-API is a modular e-commerce backend built with **NestJS**, **TypeScript**, **MongoDB**, and **Redis**, organized around **Domain-Driven Design (DDD)** and **Clean Architecture**. It is being developed as a reusable foundation for SaaS-style products and multi-product backends—not presented as a completed multi-tenant SaaS service.
-
-Its engineering direction emphasizes explicit module boundaries, bounded request and background-work capacity, durable event processing, and shared cloud infrastructure. The current implementation is still evolving; tenant lifecycle, billing/subscription management, complete consumer adoption, and production operations must not be assumed complete.
+A modular REST API for an e-commerce platform, built with **NestJS** and **TypeScript** using **Domain-Driven Design (DDD)** and **Clean Architecture** principles.
 
 ## Key Features
 
@@ -47,10 +45,8 @@ Its engineering direction emphasizes explicit module boundaries, bounded request
 - **Product Reviews & Ratings**: Reviews, ratings, image uploads, and Like/Dislike interactions with domain-level constraints.
 - **Support Ticket System**: Ticket management and real-time communication through Socket.IO.
 - **Event-Driven Architecture**: Domain events decouple modules and notification workflows.
-- **Concurrent workload controls**: Redis-backed temporary state, global HTTP throttling, bounded admission controls for selected workloads, and bounded background event dispatch. These controls improve overload handling but do not establish a universal high-concurrency capacity guarantee.
-- **AWS shared infrastructure**: provider-facing AWS facades for KMS signing/envelope encryption, integrity-checked S3 operations, bounded multipart uploads, and tenant-scoped STS credentials, with IAM/CloudFormation baselines. Real-account deployment remains a separate, unapproved stage.
-- **Security & Observability**: JWT authentication, validation, Pino logging, structured monitoring, and optional Sentry monitoring.
-- **Docker Ready for local development**: Docker Compose loads API environment variables from the root .env file.
+- **Security & Observability**: JWT authentication, validation, Redis-backed ephemeral state, Pino logging, and optional Sentry monitoring.
+- **Docker Ready**: Docker Compose loads API environment variables from the root .env file.
 
 
 ## Reliability & Performance Engineering (v0.26.17 baseline)
@@ -122,11 +118,11 @@ Malware scanning is injected through the `SellerDocumentMalwareScannerPort`; Cla
 
 ## Current architecture and engineering status (December 2026)
 
-The `main` branch now contains the following cross-cutting engineering foundations. Their presence does not mean every business module has adopted them or that the platform is production-ready:
+The repository has moved materially beyond the original e-commerce API and monitoring-only description. The current integration branch includes the following cross-cutting foundations:
 
 - **Seller Application:** domain-driven onboarding and verification workflows, business-type-specific document policy, malware scanning, private encrypted document storage, lifecycle auditing, bounded upload admission, and operational recovery paths.
 - **Shared EventAudit:** a standalone shared event/audit subsystem with versioned event contracts, transactional MongoDB outbox/inbox persistence, Redis Streams delivery, fenced leases, bounded retries, terminal failure handling, authorized/audited replay, append-only audit evidence, reliability signals, checkpoint delivery/recovery, and fault-injection coverage.
-- **Shared AWS platform (major infrastructure focus):** a provider-facing AWS module for KMS signing and envelope encryption, integrity-checked S3 object operations, bounded multipart uploads, tenant-scoped STS credential resolution, and reviewed IAM/CloudFormation baselines, with LocalStack integration coverage. The AWS boundary is designed to keep cloud credentials and provider-specific operations out of business modules.
+- **Shared AWS platform:** a provider-facing AWS module for KMS signing/envelope encryption, S3 integrity-checked object operations and multipart uploads, tenant-scoped STS credentials, IAM/CloudFormation baselines, and LocalStack integration coverage.
 - **Shared composition:** the EventAudit-to-AWS composition boundary is implemented without silently enabling real AWS access or automatically cutting business consumers over to the shared event pipeline.
 - **Monitoring and operational controls:** structured logging, reliability/incident operations, migration assessment scripts, and explicit acceptance gates.
 
@@ -135,19 +131,11 @@ The `main` branch now contains the following cross-cutting engineering foundatio
 - Shared EventAudit is merged into this branch, but business-consumer migration/cutover is a separate controlled phase. Do not infer that every module publishes or consumes through the shared infrastructure.
 - AWS code and LocalStack tests do not mean a real AWS account, IAM role, KMS key, S3 bucket, replica region, or production checkpoint anchor has been provisioned. Real-account testing and deployment remain disabled until separately approved.
 - The presence of replay, recovery, checkpoint, and incident controls does not remove the need for operator authorization, runbooks, alerting, and environment-specific acceptance.
-- The package metadata is now `v0.26.18`, an unreleased development version. No Git tag or GitHub Release is created by this documentation/version update.
+- Package version remains v0.26.17 unless package metadata and a release are deliberately changed. A proposed milestone is not a published release or Git tag.
 
-See [SaaS platform and concurrency overview](docs/saas-platform-overview.md), [Monitoring Intelligence](docs/monitoring-intelligence.md), [Experimental Systems and Operational Boundaries](Docs/EXPERIMENTAL-SYSTEMS.md), [Shared EventAudit architecture](docs/architecture/shared-event-audit-infrastructure.md), [Shared AWS platform](docs/shared-aws-platform.md), and [AWS operational acceptance](docs/aws-operational-acceptance.md).
+See [Monitoring Intelligence](docs/monitoring-intelligence.md), [Experimental Systems and Operational Boundaries](Docs/EXPERIMENTAL-SYSTEMS.md), [Shared EventAudit architecture](docs/architecture/shared-event-audit-infrastructure.md), [Shared AWS platform](docs/shared-aws-platform.md), and [AWS operational acceptance](docs/aws-operational-acceptance.md).
 
 ---
-
-## SaaS direction and current boundaries
-
-O-API is intended to provide shared backend foundations for multiple SaaS-oriented products: reusable domain modules, common security and observability, bounded asynchronous processing, and centralized AWS infrastructure. The AWS tenant-storage facade supports trusted tenant context and tenant-scoped STS sessions, but it is an infrastructure primitive—not a complete tenant-management, billing, subscription, or isolation certification system. See the [SaaS platform overview](docs/saas-platform-overview.md) for implemented foundations and remaining work.
-
-## Concurrent request handling and measured evidence
-
-The repository includes HTTP throttling, Redis-backed coordination/state, bounded capacity/admission controls for selected workloads, and a staged GET-only load-test runner. A recorded local Docker read-path run reached **254.63 successful RPS at 24 concurrent workers with 136.11 ms P95 latency** on the tested routes. This is a project-specific local observation, not a general benchmark, SLO, production capacity claim, or proof that all endpoints scale uniformly. The test guide documents its limits and safe execution.
 
 ## Architecture Overview
 

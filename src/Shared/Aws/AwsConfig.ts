@@ -5,6 +5,8 @@ export interface AwsModuleOptions {
   endpoint?: string;
   maxAttempts?: number;
   requestTimeoutMs?: number;
+  /** Destructive S3 operations are disabled unless a deployment explicitly opts in. */
+  allowDestructiveS3Operations?: boolean;
 }
 const LOCALSTACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', 'localstack']);
 function boundedInteger(value: number | undefined, fallback: number, min: number, max: number, code: string): number {
@@ -14,7 +16,7 @@ function boundedInteger(value: number | undefined, fallback: number, min: number
 }
 export function validateAwsModuleOptions(input: AwsModuleOptions): Readonly<Required<Omit<AwsModuleOptions, 'endpoint'>> & Pick<AwsModuleOptions, 'endpoint'>> {
   if (!input || (input.mode !== 'aws' && input.mode !== 'localstack') ||
-      typeof input.region !== 'string' || !/^[a-z]{2}(?:-gov)?-[a-z]+-\d$/.test(input.region)) throw new TypeError('AWS_CONFIGURATION_INVALID');
+      typeof input.region !== 'string' || !/^[a-z]{2}(?:-[a-z0-9]+)?-[a-z]+-\d$/.test(input.region)) throw new TypeError('AWS_CONFIGURATION_INVALID');
   const maxAttempts = boundedInteger(input.maxAttempts, 3, 1, 5, 'AWS_MAX_ATTEMPTS_INVALID');
   const requestTimeoutMs = boundedInteger(input.requestTimeoutMs, 5000, 100, 30000, 'AWS_REQUEST_TIMEOUT_INVALID');
   if (input.mode === 'aws' && input.endpoint !== undefined) throw new TypeError('AWS_CUSTOM_ENDPOINT_FORBIDDEN');
@@ -25,5 +27,12 @@ export function validateAwsModuleOptions(input: AwsModuleOptions): Readonly<Requ
     if (endpoint.protocol !== 'http:' || !LOCALSTACK_HOSTS.has(endpoint.hostname) || endpoint.port !== '4566' ||
         endpoint.username || endpoint.password || endpoint.search || endpoint.hash || endpoint.pathname !== '/') throw new TypeError('AWS_LOCALSTACK_ENDPOINT_NOT_ALLOWED');
   }
-  return Object.freeze({ mode: input.mode, region: input.region, maxAttempts, requestTimeoutMs, ...(input.endpoint ? { endpoint: input.endpoint } : {}) });
+  if (input.allowDestructiveS3Operations !== undefined && typeof input.allowDestructiveS3Operations !== 'boolean') {
+    throw new TypeError('AWS_DESTRUCTIVE_S3_OPTION_INVALID');
+  }
+  return Object.freeze({
+    mode: input.mode, region: input.region, maxAttempts, requestTimeoutMs,
+    allowDestructiveS3Operations: input.allowDestructiveS3Operations ?? false,
+    ...(input.endpoint ? { endpoint: input.endpoint } : {}),
+  });
 }

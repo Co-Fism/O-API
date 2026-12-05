@@ -1,8 +1,18 @@
 import { DescribeKeyCommand, GetPublicKeyCommand, SignCommand, VerifyCommand, type KMSClient } from '@aws-sdk/client-kms';
-import { AwsServiceError, withAwsErrorMapping } from './AwsServiceError.js';
+import { executeAwsRequest } from './AwsRequestExecutor.js';
 
-const KEY_ARN = /^arn:(aws|aws-us-gov|aws-cn):kms:[a-z0-9-]+:\d{12}:key\/[A-Za-z0-9-]+$/;
-const SIGNING_ALGORITHMS = new Set(['ECDSA_SHA_256', 'ECDSA_SHA_384', 'ECDSA_SHA_512', 'RSASSA_PSS_SHA_256', 'RSASSA_PSS_SHA_384', 'RSASSA_PSS_SHA_512', 'RSASSA_PKCS1_V1_5_SHA_256', 'RSASSA_PKCS1_V1_5_SHA_384', 'RSASSA_PKCS1_V1_5_SHA_512']);
+const KEY_ARN = /^arn:[a-z0-9-]+:kms:[a-z0-9-]+:\d{12}:key\/[A-Za-z0-9-]+$/;
+const DIGEST_LENGTH_BY_ALGORITHM: Readonly<Record<string, number>> = Object.freeze({
+  ECDSA_SHA_256: 32,
+  ECDSA_SHA_384: 48,
+  ECDSA_SHA_512: 64,
+  RSASSA_PSS_SHA_256: 32,
+  RSASSA_PSS_SHA_384: 48,
+  RSASSA_PSS_SHA_512: 64,
+  RSASSA_PKCS1_V1_5_SHA_256: 32,
+  RSASSA_PKCS1_V1_5_SHA_384: 48,
+  RSASSA_PKCS1_V1_5_SHA_512: 64,
+});
 export interface AwsKmsPublicKeyResult { keyId: string; keySpec: string; keyUsage: string; signingAlgorithms: readonly string[]; publicKey: Uint8Array; }
 
 export class AwsKmsService {
@@ -12,7 +22,7 @@ export class AwsKmsService {
 
   async sign(input: { keyId: string; digest: Uint8Array; signingAlgorithm: string }): Promise<{ keyId: string; signature: Uint8Array; signingAlgorithm: string }> {
     this.assertKeyId(input.keyId);
-    if (!(input.digest instanceof Uint8Array) || input.digest.byteLength !== 32 || !SIGNING_ALGORITHMS.has(input.signingAlgorithm)) throw new TypeError('AWS_KMS_SIGN_INPUT_INVALID');
+    this.assertDigest(input.digest, input.signingAlgorithm, 'AWS_KMS_SIGN_INPUT_INVALID');
     const result = await this.send(signal => this.client.send(new SignCommand({
       KeyId: input.keyId, Message: input.digest, MessageType: 'DIGEST', SigningAlgorithm: input.signingAlgorithm as never,
     }), { abortSignal: signal }));
@@ -23,8 +33,10 @@ export class AwsKmsService {
 
   async verify(input: { keyId: string; digest: Uint8Array; signature: Uint8Array; signingAlgorithm: string }): Promise<boolean> {
     this.assertKeyId(input.keyId);
-    if (!(input.digest instanceof Uint8Array) || input.digest.byteLength !== 32 || !(input.signature instanceof Uint8Array) ||
-        input.signature.byteLength < 64 || input.signature.byteLength > 1024 || !SIGNING_ALGORITHMS.has(input.signingAlgorithm)) throw new TypeError('AWS_KMS_VERIFY_INPUT_INVALID');
+    this.assertDigest(input.digest, input.signingAlgorithm, 'AWS_KMS_VERIFY_INPUT_INVALID');
+    if (!(input.signature instanceof Uint8Array) || input.signature.byteLength < 64 || input.signature.byteLength > 1024) {
+      throw new TypeError('AWS_KMS_VERIFY_INPUT_INVALID');
+    }
     const result = await this.send(signal => this.client.send(new VerifyCommand({
       KeyId: input.keyId, Message: input.digest, MessageType: 'DIGEST', Signature: input.signature,
       SigningAlgorithm: input.signingAlgorithm as never,
@@ -54,15 +66,12 @@ export class AwsKmsService {
     if (typeof value !== 'string' || !KEY_ARN.test(value)) throw new TypeError('AWS_KMS_KEY_ARN_INVALID');
   }
 
-  private async send<T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    return withAwsErrorMapping(async () => {
-      const controller = new AbortController();
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        return await Promise.race([operation(controller.signal), new Promise<never>((_, reject) => {
-          timer = setTimeout(() => { controller.abort(); reject(new AwsServiceError('AWS_KMS_REQUEST_TIMEOUT', 'TRANSIENT')); }, this.timeoutMs);
-        })]);
-      } finally { if (timer) clearTimeout(timer); }
-    });
+  private assertDigest(digest: Uint8Array, algorithm: string, code: string): void {
+    const expectedLength = DIGEST_LENGTH_BY_ALGORITHM[algorithm];
+    if (!(digest instanceof Uint8Array) || expectedLength === undefined || digest.byteLength !== expectedLength) throw new TypeError(code);
+  }
+
+  private send<T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    return executeAwsRequest(operation, this.timeoutMs, 'AWS_KMS_REQUEST_TIMEOUT');
   }
 }

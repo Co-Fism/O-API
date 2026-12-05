@@ -167,7 +167,13 @@ export class AwsS3MultipartService {
     contentLength?: number; metadata?: Record<string, string>; versionId?: string; etag?: string;
   } | null> {
     try {
-      return await this.send(signal => this.client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }), { abortSignal: signal }));
+      const result = await this.send(signal => this.client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }), { abortSignal: signal }));
+      return {
+        contentLength: result.ContentLength,
+        metadata: result.Metadata,
+        versionId: result.VersionId,
+        etag: result.ETag,
+      };
     } catch (error) {
       if (error instanceof AwsServiceError && error.kind === 'NOT_FOUND') return null;
       throw error;

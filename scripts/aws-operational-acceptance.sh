@@ -131,7 +131,23 @@ if [[ "${AWS_RUN_IAM_SIMULATION:-0}" == "1" ]]; then
   jq -e '[.EvaluationResults[] | select(.EvalActionName == "kms:ScheduleKeyDeletion" and .EvalDecision != "allowed")] | length == 1' <<<"$kms_simulation" >/dev/null || fail "Tenant role unexpectedly has KMS key-administration permission"
   jq -e '[.EvaluationResults[] | select(.EvalActionName == "kms:Encrypt" and .EvalDecision != "allowed")] | length == 1' <<<"$kms_simulation" >/dev/null || fail "Tenant role unexpectedly has direct KMS Encrypt permission"
   jq -e '[.EvaluationResults[] | select(.EvalActionName == "kms:GenerateDataKeyWithoutPlaintext" and .EvalDecision != "allowed")] | length == 1' <<<"$kms_simulation" >/dev/null || fail "Tenant role unexpectedly has direct non-S3 data-key permission"
-  pass "IAM simulation confirms tagged tenant write, multipart abort and denied delete"
+  kms_direct_simulation="$(aws iam simulate-principal-policy \
+    --policy-source-arn "$AWS_TENANT_OBJECT_ROLE_ARN" \
+    --action-names kms:GenerateDataKey kms:Decrypt \
+    --resource-arns "$AWS_KMS_DATA_KEY_ARN" \
+    --output json)"
+  jq -e '[.EvaluationResults[] | select((.EvalActionName == "kms:GenerateDataKey" or .EvalActionName == "kms:Decrypt") and .EvalDecision != "allowed")] | length == 2' <<<"$kms_direct_simulation" >/dev/null || fail "Tenant role can use the data key directly outside S3"
+  wrong_bucket_arn="arn:${partition}:s3:::o-api-tenant-context-probe"
+  kms_wrong_context="$(aws iam simulate-principal-policy \
+    --policy-source-arn "$AWS_TENANT_OBJECT_ROLE_ARN" \
+    --action-names kms:GenerateDataKey kms:Decrypt \
+    --resource-arns "$AWS_KMS_DATA_KEY_ARN" \
+    --context-entries \
+      ContextKeyName=kms:ViaService,ContextKeyValues="$kms_via_service",ContextKeyType=string \
+      ContextKeyName=kms:EncryptionContext:aws:s3:arn,ContextKeyValues="$wrong_bucket_arn",ContextKeyType=string \
+    --output json)"
+  jq -e '[.EvaluationResults[] | select((.EvalActionName == "kms:GenerateDataKey" or .EvalActionName == "kms:Decrypt") and .EvalDecision != "allowed")] | length == 2' <<<"$kms_wrong_context" >/dev/null || fail "Tenant role can use the data key with a different bucket encryption context"
+  pass "IAM simulation confirms tenant KMS access is restricted to the configured S3 bucket context"  pass "IAM simulation confirms tagged tenant write, multipart abort and denied delete"
 fi
 
 echo "AWS operational acceptance preflight passed. This does not replace live fault-injection, backup/restore, regional DR, or security review."

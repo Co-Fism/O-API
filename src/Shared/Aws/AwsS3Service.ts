@@ -9,11 +9,15 @@ const BUCKET = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
 const OBJECT_KEY_MAX = 1024;
 export interface AwsS3Object { body: Uint8Array; versionId: string | null; contentType: string | null; checksumSha256: string | null; checksumVerified: boolean; etag: string | null; }
 export class AwsS3Service {
+  #client: S3Client;
+  #allowDestructiveOperations: boolean;
   constructor(
-    private readonly client: S3Client,
+    client: S3Client,
     private readonly timeoutMs = 5000,
-    private readonly allowDestructiveOperations = false,
+    allowDestructiveOperations = false,
   ) {
+    this.#client = client;
+    this.#allowDestructiveOperations = allowDestructiveOperations;
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 30000) throw new TypeError('AWS_S3_TIMEOUT_INVALID');
   }
   private send<T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -21,14 +25,14 @@ export class AwsS3Service {
   }
   async assertBucketExists(bucket: string): Promise<void> {
     this.assertBucket(bucket);
-    await this.send(signal => this.client.send(new HeadBucketCommand({ Bucket: bucket }), { abortSignal: signal }));
+    await this.send(signal => this.#client.send(new HeadBucketCommand({ Bucket: bucket }), { abortSignal: signal }));
   }
   async getBucketReadiness(bucket: string): Promise<{ versioningEnabled: boolean; objectLockEnabled: boolean }> {
     this.assertBucket(bucket);
-    const versioning = await this.send(signal => this.client.send(new GetBucketVersioningCommand({ Bucket: bucket }), { abortSignal: signal }));
+    const versioning = await this.send(signal => this.#client.send(new GetBucketVersioningCommand({ Bucket: bucket }), { abortSignal: signal }));
     let objectLockEnabled = false;
     try {
-      const lock = await this.send(signal => this.client.send(new GetObjectLockConfigurationCommand({ Bucket: bucket }), { abortSignal: signal }));
+      const lock = await this.send(signal => this.#client.send(new GetObjectLockConfigurationCommand({ Bucket: bucket }), { abortSignal: signal }));
       objectLockEnabled = lock.ObjectLockConfiguration?.ObjectLockEnabled === 'Enabled';
     } catch (error) {
       if (!(error instanceof AwsServiceError) || error.kind !== 'NOT_FOUND' ||
@@ -48,7 +52,7 @@ export class AwsS3Service {
     }
     let result;
     try {
-      result = await this.send(signal => this.client.send(new PutObjectCommand({
+      result = await this.send(signal => this.#client.send(new PutObjectCommand({
         Bucket: input.bucket, Key: input.key, Body: input.body, ContentType: input.contentType,
         ChecksumSHA256: checksumSha256, ...(input.ifNoneMatch ? { IfNoneMatch: input.ifNoneMatch } : {}),
         ...(input.objectLockMode ? { ObjectLockMode: input.objectLockMode, ObjectLockRetainUntilDate: input.retainUntil } : {}),
@@ -74,7 +78,7 @@ export class AwsS3Service {
     this.assertBucket(input.bucket); this.assertKey(input.key);
     const maxBytes = input.maxBytes ?? 5 * 1024 * 1024;
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 20 * 1024 * 1024) throw new TypeError('AWS_S3_READ_LIMIT_INVALID');
-    const result = await this.send(signal => this.client.send(new GetObjectCommand({ Bucket: input.bucket, Key: input.key, ChecksumMode: 'ENABLED', ...(input.versionId ? { VersionId: input.versionId } : {}) }), { abortSignal: signal }));
+    const result = await this.send(signal => this.#client.send(new GetObjectCommand({ Bucket: input.bucket, Key: input.key, ChecksumMode: 'ENABLED', ...(input.versionId ? { VersionId: input.versionId } : {}) }), { abortSignal: signal }));
     if (!result.Body || !(Symbol.asyncIterator in Object(result.Body))) throw new Error('AWS_S3_OBJECT_BODY_INVALID');
     const body = result.Body as AsyncIterable<Uint8Array> & { destroy?: (error?: Error) => void };
     const chunks: Buffer[] = []; let total = 0; let streamTimedOut = false;
@@ -121,18 +125,18 @@ export class AwsS3Service {
   }
   async headObject(input: { bucket: string; key: string; versionId?: string }): Promise<{ versionId: string | null; contentLength: number | null; checksumSha256: string | null; etag: string | null }> {
     this.assertBucket(input.bucket); this.assertKey(input.key);
-    const result = await this.send(signal => this.client.send(new HeadObjectCommand({ Bucket: input.bucket, Key: input.key, ...(input.versionId ? { VersionId: input.versionId } : {}), ChecksumMode: 'ENABLED' }), { abortSignal: signal }));
+    const result = await this.send(signal => this.#client.send(new HeadObjectCommand({ Bucket: input.bucket, Key: input.key, ...(input.versionId ? { VersionId: input.versionId } : {}), ChecksumMode: 'ENABLED' }), { abortSignal: signal }));
     return { versionId: result.VersionId ?? null, contentLength: result.ContentLength ?? null, checksumSha256: result.ChecksumSHA256 ?? null, etag: result.ETag ?? null };
   }
   async getRetention(input: { bucket: string; key: string; versionId?: string }): Promise<{ mode: 'COMPLIANCE' | 'GOVERNANCE' | null; retainUntil: Date | null }> {
     this.assertBucket(input.bucket); this.assertKey(input.key);
-    const result = await this.send(signal => this.client.send(new GetObjectRetentionCommand({ Bucket: input.bucket, Key: input.key, ...(input.versionId ? { VersionId: input.versionId } : {}) }), { abortSignal: signal }));
+    const result = await this.send(signal => this.#client.send(new GetObjectRetentionCommand({ Bucket: input.bucket, Key: input.key, ...(input.versionId ? { VersionId: input.versionId } : {}) }), { abortSignal: signal }));
     return { mode: result.Retention?.Mode ?? null, retainUntil: result.Retention?.RetainUntilDate ?? null };
   }
   async listObjectVersions(input: { bucket: string; prefix: string; keyMarker?: string; versionIdMarker?: string; maxKeys?: number }): Promise<{ versions: readonly { key: string; versionId: string; isLatest: boolean }[]; deleteMarkers: readonly { key: string; versionId: string; isLatest: boolean }[]; isTruncated: boolean; nextKeyMarker: string | null; nextVersionIdMarker: string | null }> {
     this.assertBucket(input.bucket);
     if (typeof input.prefix !== 'string' || input.prefix.length > OBJECT_KEY_MAX || !Number.isSafeInteger(input.maxKeys ?? 1000) || (input.maxKeys ?? 1000) < 1 || (input.maxKeys ?? 1000) > 1000) throw new TypeError('AWS_S3_LIST_VERSIONS_INPUT_INVALID');
-    const result = await this.send(signal => this.client.send(new ListObjectVersionsCommand({ Bucket: input.bucket, Prefix: input.prefix, MaxKeys: input.maxKeys ?? 1000, ...(input.keyMarker ? { KeyMarker: input.keyMarker } : {}), ...(input.versionIdMarker ? { VersionIdMarker: input.versionIdMarker } : {}) }), { abortSignal: signal }));
+    const result = await this.send(signal => this.#client.send(new ListObjectVersionsCommand({ Bucket: input.bucket, Prefix: input.prefix, MaxKeys: input.maxKeys ?? 1000, ...(input.keyMarker ? { KeyMarker: input.keyMarker } : {}), ...(input.versionIdMarker ? { VersionIdMarker: input.versionIdMarker } : {}) }), { abortSignal: signal }));
     return {
       versions: (result.Versions ?? []).flatMap(item => item.Key && item.VersionId ? [{ key: item.Key, versionId: item.VersionId, isLatest: item.IsLatest === true }] : []),
       deleteMarkers: (result.DeleteMarkers ?? []).flatMap(item => item.Key && item.VersionId ? [{ key: item.Key, versionId: item.VersionId, isLatest: item.IsLatest === true }] : []),
@@ -140,9 +144,9 @@ export class AwsS3Service {
     };
   }
   async deleteObject(input: { bucket: string; key: string; versionId?: string }): Promise<void> {
-    if (!this.allowDestructiveOperations) throw new AwsServiceError('AWS_S3_DELETE_DISABLED', 'ACCESS_DENIED');
+    if (!this.#allowDestructiveOperations) throw new AwsServiceError('AWS_S3_DELETE_DISABLED', 'ACCESS_DENIED');
     this.assertBucket(input.bucket); this.assertKey(input.key);
-    await this.send(signal => this.client.send(new DeleteObjectCommand({ Bucket: input.bucket, Key: input.key, ...(input.versionId ? { VersionId: input.versionId } : {}) }), { abortSignal: signal }));
+    await this.send(signal => this.#client.send(new DeleteObjectCommand({ Bucket: input.bucket, Key: input.key, ...(input.versionId ? { VersionId: input.versionId } : {}) }), { abortSignal: signal }));
   }
   private assertBucket(bucket: string): void {
     if (typeof bucket !== 'string' || !BUCKET.test(bucket) || bucket.includes('..') || bucket.includes('.-') || bucket.includes('-.') ||

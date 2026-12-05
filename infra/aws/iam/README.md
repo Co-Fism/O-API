@@ -19,7 +19,7 @@ Replace `${KMS_KEY_ARN}` with one exact KMS key ARN and `${BUCKET_NAME}` with on
 
 The S3 policies use `aws:PrincipalTag/tenantId` in object resources and prefix conditions. They work only when each request uses an AWS principal/session carrying a trusted `tenantId` principal tag.
 
-That tag MUST be issued by a trusted identity boundary (for example, a controlled STS AssumeRole session-tag flow) after tenant authentication and authorization. Never derive it from an untrusted request header/body or allow tenant callers to choose their own session tags. The current Shared/Aws SDK module uses the workload's default credential provider chain and does not itself create per-tenant STS sessions. Until the host authentication boundary supplies that trusted isolation, these tenant policies must not be treated as an active tenant-isolation guarantee.
+That tag MUST be issued by a trusted identity boundary (for example, a controlled STS AssumeRole session-tag flow) after tenant authentication and authorization. Never derive it from an untrusted request header/body or allow tenant callers to choose their own session tags. The Shared/Aws module now creates a private STS client and per-tenant role sessions when a fixed tenantRoleArn is configured. The host authentication boundary must still pass only a verified tenant identity; the module does not authenticate users or decide tenant authorization. The tenant S3 factory is registered only when tenantRoleArn and tenantBucketName are both configured in AWS mode. Until the host supplies that trusted identity, these policies must not be treated as an active tenant-isolation guarantee.
 
 The templates intentionally omit role trust policies because the correct trust principal and session-tag permissions depend on the deployment identity provider (EKS, ECS, EC2, or a dedicated identity broker). The trust policy must restrict `sts:AssumeRole` and `sts:TagSession` to that trusted principal and constrain allowed tag keys/values.
 
@@ -40,5 +40,5 @@ The CloudFormation baseline in ../cloudformation/shared-aws-platform.json create
 
 The tenant role policy scopes S3 list/read/write operations to the matching principal-tag namespace and grants AbortMultipartUpload for the bounded multipart facade. It intentionally does not grant DeleteObject or DeleteObjectVersion. The data-key permissions are scoped to the dedicated symmetric KMS key. Review the generated CloudFormation change set and the broker's own sts:AssumeRole/sts:TagSession permissions before deployment.
 
-The STS credential provider in the shared code is an adapter port: the host composition supplies the AWS SDK AssumeRole operation after authentication. The shared AWS module does not infer tenant identity or expose a generic caller-controlled AssumeRole endpoint.
+The shared AWS module wires the AWS SDK AssumeRoleCommand internally and never accepts a caller-selected role ARN or tag list. The host supplies the verified tenant identity after authentication and authorization; it must never forward request-controlled tenantId values.
 

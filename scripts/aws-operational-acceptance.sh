@@ -122,7 +122,7 @@ if [[ "${AWS_RUN_LIVE_TENANT_STS:-0}" == "1" ]]; then
   [[ "$assumed_arn" == *":assumed-role/"*"/oapi-acceptance-probe" ]] || fail "Assumed credentials do not identify the tenant object role"
   AWS_ACCESS_KEY_ID="$assumed_access_key" AWS_SECRET_ACCESS_KEY="$assumed_secret_key" AWS_SESSION_TOKEN="$assumed_session_token" \
     aws s3api list-object-versions --bucket "$AWS_S3_BUCKET" --prefix "tenants/tnt_acceptanceprobe/" --max-keys 1 --output json >/dev/null
-  unset assumed_access_key assumed_secret_key assumed_session_token
+  unset assumed_role assumed_access_key assumed_secret_key assumed_session_token
   pass "Live STS AssumeRole and tenant-tagged S3 version listing succeeded without writing data"
 fi
 

@@ -90,6 +90,14 @@ export class RedisStreamDomainEventConsumerWorker {
     this.running = true;
     let consecutiveFailures = 0;
 
+    const report = (failure: RedisStreamDomainEventConsumerWorkerFailure): void => {
+      try {
+        this.options.onError?.(failure);
+      } catch {
+        // An observability callback must never terminate message recovery.
+      }
+    };
+
     try {
       while (!signal.aborted) {
         try {
@@ -98,22 +106,27 @@ export class RedisStreamDomainEventConsumerWorker {
         } catch (error) {
           consecutiveFailures = Math.min(consecutiveFailures + 1, 31);
           const failure = normalizeFailure(error, consecutiveFailures);
+
+          // Reliability persistence is best-effort from the supervisor's
+          // perspective: its outage must not turn a recoverable poll failure
+          // into a fatal worker exit. The source entry remains in the Redis PEL.
           if (this.options.reliabilityRecorder) {
-            await this.options.reliabilityRecorder.record({
-              category: 'WORKER',
-              severity: consecutiveFailures >= 10 ? 'CRITICAL' : consecutiveFailures >= 3 ? 'ERROR' : 'WARNING',
-              source: 'SharedEvent.RedisConsumerWorker',
-              errorCode: failure.errorCode,
-              subjectId: this.options.workerId ?? 'redis-stream-consumer',
-              occurredAt: new Date(),
-              details: { errorName: failure.errorName, consecutiveFailures },
-            }, randomUUID());
+            try {
+              await this.options.reliabilityRecorder.record({
+                category: 'WORKER',
+                severity: consecutiveFailures >= 10 ? 'CRITICAL' : consecutiveFailures >= 3 ? 'ERROR' : 'WARNING',
+                source: 'SharedEvent.RedisConsumerWorker',
+                errorCode: failure.errorCode,
+                subjectId: this.options.workerId ?? 'redis-stream-consumer',
+                occurredAt: new Date(),
+                details: { errorName: failure.errorName, consecutiveFailures },
+              }, randomUUID());
+            } catch (recorderError) {
+              report(normalizeFailure(recorderError, consecutiveFailures));
+            }
           }
-          try {
-            this.options.onError?.(failure);
-          } catch {
-            // An observability callback must never terminate message recovery.
-          }
+          report(failure);
+
           const ceiling = Math.min(
             this.maxErrorBackoffMs,
             this.baseErrorBackoffMs * (2 ** Math.min(consecutiveFailures - 1, 20)),

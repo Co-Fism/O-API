@@ -241,3 +241,5 @@ export {
 } from './Persistence/AwsSharedFacadeAdapters.js';
 
 export { SharedEventInboxModule } from './SharedEventInbox.module.js';
+
+export { SharedEventInboxWorkerRuntime, type SharedEventInboxWorker } from './Inbox/SharedEventInboxWorkerRuntime.js';

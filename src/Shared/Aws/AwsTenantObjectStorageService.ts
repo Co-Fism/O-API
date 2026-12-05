@@ -19,6 +19,8 @@ export class AwsTenantObjectStorageService {
   #closing = false;
   #destroyed = false;
   #onClose: (() => void) | undefined;
+  #closePromise: Promise<void>;
+  #resolveClose!: () => void;
 
   constructor(
     identity: TrustedTenantIdentity,
@@ -31,6 +33,7 @@ export class AwsTenantObjectStorageService {
     this.#objects = objects;
     this.#multipart = multipart;
     this.#onClose = onClose;
+    this.#closePromise = new Promise(resolve => { this.#resolveClose = resolve; });
     if (!identity || identity.source !== 'verified-auth-context' || !TENANT_ID.test(identity.tenantId)) {
       throw new TypeError('AWS_TENANT_IDENTITY_UNTRUSTED');
     }
@@ -43,9 +46,10 @@ export class AwsTenantObjectStorageService {
   get isIdle(): boolean { return this.#activeOperations === 0; }
   get isClosing(): boolean { return this.#closing; }
 
-  close(): void {
+  close(): Promise<void> {
     this.#closing = true;
     this.#tryDestroy();
+    return this.#closePromise;
   }
 
   putObject(input: {
@@ -130,7 +134,11 @@ export class AwsTenantObjectStorageService {
   #tryDestroy(): void {
     if (this.#closing && !this.#destroyed && this.#activeOperations === 0) {
       this.#destroyed = true;
-      this.#onClose?.();
+      try {
+        this.#onClose?.();
+      } finally {
+        this.#resolveClose();
+      }
     }
   }
 

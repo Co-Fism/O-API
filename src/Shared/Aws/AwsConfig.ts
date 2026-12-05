@@ -20,7 +20,7 @@ function boundedInteger(value: number | undefined, fallback: number, min: number
 }
 export function validateAwsModuleOptions(input: AwsModuleOptions): Readonly<Required<Omit<AwsModuleOptions, 'endpoint' | 'tenantRoleArn'>> & Pick<AwsModuleOptions, 'endpoint' | 'tenantRoleArn' | 'tenantBucketName'>> {
   if (!input || (input.mode !== 'aws' && input.mode !== 'localstack') ||
-      typeof input.region !== 'string' || !/^[a-z]{2}(?:-[a-z0-9]+)?-[a-z]+-\d$/.test(input.region)) throw new TypeError('AWS_CONFIGURATION_INVALID');
+      typeof input.region !== 'string' || !/^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]$/.test(input.region)) throw new TypeError('AWS_CONFIGURATION_INVALID');
   const maxAttempts = boundedInteger(input.maxAttempts, 3, 1, 5, 'AWS_MAX_ATTEMPTS_INVALID');
   const requestTimeoutMs = boundedInteger(input.requestTimeoutMs, 5000, 100, 30000, 'AWS_REQUEST_TIMEOUT_INVALID');
   if (input.mode === 'aws' && input.endpoint !== undefined) throw new TypeError('AWS_CUSTOM_ENDPOINT_FORBIDDEN');

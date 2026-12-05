@@ -6,7 +6,7 @@ import { AssumeRoleCommand } from '@aws-sdk/client-sts';
 import type { STSClient } from '@aws-sdk/client-sts';
 import type { AwsModuleOptions } from './AwsConfig.js';
 import { validateAwsModuleOptions } from './AwsConfig.js';
-import { createAwsClients, destroyAwsClients, type AwsClients } from './AwsClientFactory.js';
+import { createAwsClients, destroyAwsClients } from './AwsClientFactory.js';
 import { AwsKmsService } from './AwsKmsService.js';
 import { AwsS3Service } from './AwsS3Service.js';
 import { AwsS3MultipartService } from './AwsS3MultipartService.js';

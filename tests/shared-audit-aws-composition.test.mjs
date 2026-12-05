@@ -52,6 +52,7 @@ test('composition root wires one AWS module into the async EventAudit registrati
   assert.ok(auditModule);
   assert.ok(auditModule.imports?.some(item => item && typeof item === 'object' && item.module === AwsModule));
   assert.ok(auditModule.providers?.some(provider => provider && typeof provider === 'object' && provider.provide === AuditCheckpointDeliveryWorker));
+  assert.ok(dynamic.providers?.some(provider => provider === undefined) === false);
   const awsModule = auditModule.imports.find(item => item && typeof item === 'object' && item.module === AwsModule);
   for (const token of [AWS_KMS_CLIENT, AWS_S3_CLIENT, AWS_STS_CLIENT]) {
     awsModule.providers.find(provider => provider && typeof provider === 'object' && provider.provide === token)?.useValue?.destroy();

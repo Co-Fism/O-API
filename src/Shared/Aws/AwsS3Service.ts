@@ -67,7 +67,7 @@ export class AwsS3Service {
         if (reconciliationError instanceof AwsServiceError && reconciliationError.kind === 'NOT_FOUND') throw error;
         throw new AwsServiceError('AWS_S3_WRITE_OUTCOME_UNKNOWN', 'TRANSIENT');
       }
-      if (existing.checksumSha256 === checksumSha256 && existing.contentLength === input.body.byteLength) {
+      if (existing.checksumSha256 === checksumSha256 && existing.contentLength === input.body.byteLength && existing.contentType === input.contentType) {
         return { versionId: existing.versionId, etag: existing.etag, checksumSha256 };
       }
       throw new AwsServiceError('AWS_S3_CONDITIONAL_WRITE_CONFLICT', 'CONFLICT');
@@ -123,10 +123,10 @@ export class AwsS3Service {
     return { body: bodyBytes, versionId: result.VersionId ?? null, contentType: result.ContentType ?? null,
       checksumSha256: metadataChecksum ?? result.ChecksumSHA256 ?? null, checksumVerified, etag: result.ETag ?? null };
   }
-  async headObject(input: { bucket: string; key: string; versionId?: string }): Promise<{ versionId: string | null; contentLength: number | null; checksumSha256: string | null; etag: string | null }> {
+  async headObject(input: { bucket: string; key: string; versionId?: string }): Promise<{ versionId: string | null; contentLength: number | null; contentType: string | null; checksumSha256: string | null; etag: string | null }> {
     this.assertBucket(input.bucket); this.assertKey(input.key);
     const result = await this.send(signal => this.#client.send(new HeadObjectCommand({ Bucket: input.bucket, Key: input.key, ...(input.versionId ? { VersionId: input.versionId } : {}), ChecksumMode: 'ENABLED' }), { abortSignal: signal }));
-    return { versionId: result.VersionId ?? null, contentLength: result.ContentLength ?? null, checksumSha256: result.ChecksumSHA256 ?? null, etag: result.ETag ?? null };
+    return { versionId: result.VersionId ?? null, contentLength: result.ContentLength ?? null, contentType: result.ContentType ?? null, checksumSha256: result.ChecksumSHA256 ?? null, etag: result.ETag ?? null };
   }
   async getRetention(input: { bucket: string; key: string; versionId?: string }): Promise<{ mode: 'COMPLIANCE' | 'GOVERNANCE' | null; retainUntil: Date | null }> {
     this.assertBucket(input.bucket); this.assertKey(input.key);

@@ -100,7 +100,7 @@
                 },
                 "StringLike": {
                   "kms:ViaService": {
-                    "Fn::Sub": "s3.${AWS::Region}.amazonaws.com"
+                    "Fn::Sub": "s3.${AWS::Region}.${AWS::URLSuffix}"
                   },
                   "kms:EncryptionContext:aws:s3:arn": {
                     "Fn::Sub": "arn:${AWS::Partition}:s3:::${BucketName}"

@@ -117,14 +117,20 @@ if [[ "${AWS_RUN_IAM_SIMULATION:-0}" == "1" ]]; then
   jq -e '[.EvaluationResults[] | select(.EvalActionName == "s3:PutObject" and .EvalDecision == "allowed")] | length == 1' <<<"$simulation" >/dev/null || fail "Tenant role is not allowed to PutObject in its tagged namespace"
   jq -e '[.EvaluationResults[] | select(.EvalActionName == "s3:AbortMultipartUpload" and .EvalDecision == "allowed")] | length == 1' <<<"$simulation" >/dev/null || fail "Tenant role is not allowed to abort its own multipart uploads"
   jq -e '[.EvaluationResults[] | select(.EvalActionName == "s3:DeleteObject" and .EvalDecision != "allowed")] | length == 1' <<<"$simulation" >/dev/null || fail "Tenant role unexpectedly has DeleteObject permission"
+  kms_via_service="$(jq -r '.Statement[] | select(.Sid == "AllowS3ViaDedicatedBucket") | .Condition.StringLike["kms:ViaService"]' <<<"$data_key_policy")"
   kms_simulation="$(aws iam simulate-principal-policy \
     --policy-source-arn "$AWS_TENANT_OBJECT_ROLE_ARN" \
-    --action-names kms:GenerateDataKey kms:Decrypt kms:ScheduleKeyDeletion \
+    --action-names kms:GenerateDataKey kms:Decrypt kms:Encrypt kms:GenerateDataKeyWithoutPlaintext kms:ScheduleKeyDeletion \
     --resource-arns "$AWS_KMS_DATA_KEY_ARN" \
+    --context-entries \
+      ContextKeyName=kms:ViaService,ContextKeyValues="$kms_via_service",ContextKeyType=string \
+      ContextKeyName=kms:EncryptionContext:aws:s3:arn,ContextKeyValues="$expected_bucket_arn",ContextKeyType=string \
     --output json)"
   jq -e '[.EvaluationResults[] | select(.EvalActionName == "kms:GenerateDataKey" and .EvalDecision == "allowed")] | length == 1' <<<"$kms_simulation" >/dev/null || fail "Tenant role cannot generate data keys for the dedicated KMS key"
   jq -e '[.EvaluationResults[] | select(.EvalActionName == "kms:Decrypt" and .EvalDecision == "allowed")] | length == 1' <<<"$kms_simulation" >/dev/null || fail "Tenant role cannot decrypt with the dedicated KMS key"
   jq -e '[.EvaluationResults[] | select(.EvalActionName == "kms:ScheduleKeyDeletion" and .EvalDecision != "allowed")] | length == 1' <<<"$kms_simulation" >/dev/null || fail "Tenant role unexpectedly has KMS key-administration permission"
+  jq -e '[.EvaluationResults[] | select(.EvalActionName == "kms:Encrypt" and .EvalDecision != "allowed")] | length == 1' <<<"$kms_simulation" >/dev/null || fail "Tenant role unexpectedly has direct KMS Encrypt permission"
+  jq -e '[.EvaluationResults[] | select(.EvalActionName == "kms:GenerateDataKeyWithoutPlaintext" and .EvalDecision != "allowed")] | length == 1' <<<"$kms_simulation" >/dev/null || fail "Tenant role unexpectedly has direct non-S3 data-key permission"
   pass "IAM simulation confirms tagged tenant write, multipart abort and denied delete"
 fi
 

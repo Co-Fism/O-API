@@ -9,6 +9,7 @@ import { AwsKmsService } from './AwsKmsService.js';
 import { AwsS3Service } from './AwsS3Service.js';
 import { AwsS3MultipartService } from './AwsS3MultipartService.js';
 import { AwsTenantRoleCredentialProvider, createAwsStsAssumeRoleOperation } from './AwsTenantRoleCredentialProvider.js';
+import { AwsTenantObjectStorageFactory } from './AwsTenantObjectStorageFactory.js';
 import { AWS_KMS_CLIENT, AWS_KMS_SERVICE, AWS_MODULE_OPTIONS, AWS_S3_CLIENT, AWS_S3_SERVICE, AWS_S3_MULTIPART_SERVICE, AWS_STS_CLIENT, AWS_TENANT_CREDENTIAL_PROVIDER } from './Aws.tokens.js';
 class AwsClientLifecycle implements OnModuleDestroy {
   constructor(private readonly clients: AwsClients) {}
@@ -47,9 +48,22 @@ export class AwsModule {
       { provide: AwsTenantRoleCredentialProvider, useExisting: AWS_TENANT_CREDENTIAL_PROVIDER },
     ] : [];
     providers.push(...tenantProviders);
+    if (options.tenantRoleArn && options.tenantBucketName && options.mode === 'aws') {
+      providers.push({
+        provide: AwsTenantObjectStorageFactory,
+        useFactory: (credentials: AwsTenantRoleCredentialProvider) => new AwsTenantObjectStorageFactory({
+          region: options.region,
+          bucket: options.tenantBucketName!,
+          maxAttempts: options.maxAttempts,
+          requestTimeoutMs: options.requestTimeoutMs,
+        }, credentials),
+        inject: [AWS_TENANT_CREDENTIAL_PROVIDER],
+      });
+    }
     // SDK clients remain private implementation details; consumers receive guarded service facades only.
     const exports = [AWS_MODULE_OPTIONS, AWS_KMS_SERVICE, AWS_S3_SERVICE, AWS_S3_MULTIPART_SERVICE, AwsKmsService, AwsS3Service, AwsS3MultipartService];
     if (options.tenantRoleArn) exports.push(AWS_TENANT_CREDENTIAL_PROVIDER, AwsTenantRoleCredentialProvider);
+    if (options.tenantRoleArn && options.tenantBucketName && options.mode === 'aws') exports.push(AwsTenantObjectStorageFactory);
     return { module: AwsModule, providers, exports };
   }
 }

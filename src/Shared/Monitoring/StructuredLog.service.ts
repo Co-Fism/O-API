@@ -187,10 +187,11 @@ export class StructuredLogService {
         // kebab-case and case variants receive the same protection.
         const normalizedKey = key.replace(/[^a-z0-9]/gi, '').toLowerCase();
         const sensitiveKeys = new Set([
-            'authorization', 'cookie', 'setcookie', 'password', 'currentpassword',
-            'newpassword', 'passwordconfirmation', 'token', 'accesstoken',
-            'refreshtoken', 'idtoken', 'bearertoken', 'secret', 'clientsecret',
-            'clienttoken', 'apikey', 'privatekey', 'signingkey', 'encryptionkey',
+            'authorization', 'proxyauthorization', 'cookie', 'setcookie', 'password', 'currentpassword',
+            'newpassword', 'passwordconfirmation', 'token', 'accesstoken', 'awsaccesskeyid', 'accesskeyid',
+            'refreshtoken', 'idtoken', 'sessiontoken', 'securitytoken', 'bearertoken', 'secret',
+            'secretaccesskey', 'awssecretaccesskey', 'clientsecret', 'signingsecret',
+            'clienttoken', 'apikey', 'privatekey', 'signingkey', 'encryptionkey', 'keymaterial',
             'credential', 'credentials', 'otp', 'code', 'email', 'phone',
             'userid', 'actorid', 'targetuserid', 'sub', 'jti', 'body', 'query',
             'filter', 'payload', 'nationalid', 'taxid', 'storagekey',

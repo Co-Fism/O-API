@@ -559,6 +559,11 @@
                           "PrivateObjectBucket",
                           "Arn"
                         ]
+                      },
+                      "Condition": {
+                        "StringLike": {
+                          "s3:prefix": "tenants/*"
+                        }
                       }
                     },
                     {

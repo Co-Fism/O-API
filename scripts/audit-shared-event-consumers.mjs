@@ -89,5 +89,5 @@ async function collectSources(directory) {
 if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.url).pathname)) {
   const root = resolve(process.argv[2] ?? 'src');
   const inventory = buildSharedEventConsumerInventory(await collectSources(root));
-  process.stdout.write(JSON.stringify(inventory, null, 2) + '\\n');
+  process.stdout.write(JSON.stringify(inventory, null, 2) + '\n');
 }

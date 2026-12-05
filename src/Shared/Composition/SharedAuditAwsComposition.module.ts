@@ -62,7 +62,7 @@ class AuditCheckpointWorkerLifecycle implements OnModuleInit, OnModuleDestroy {
   private state: 'STARTING' | 'RUNNING' | 'STOPPING' | 'STOPPED' | 'FAILED' = 'STARTING';
   private failureCode: string | null = null;
 
-  getStatus(): Readonly<{ state: typeof this.state; failureCode: string | null }> {
+  getStatus(): Readonly<{ state: 'STARTING' | 'RUNNING' | 'STOPPING' | 'STOPPED' | 'FAILED'; failureCode: string | null }> {
     return Object.freeze({ state: this.state, failureCode: this.failureCode });
   }
 

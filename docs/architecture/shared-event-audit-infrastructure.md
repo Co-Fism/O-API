@@ -1,6 +1,8 @@
 # Shared Event & Audit Infrastructure
 
-Status: **Foundation in progress — not production-ready as a complete subsystem**
+> **O-API v0.32.0 development snapshot.** The shared foundation is substantially implemented and tested, but business-consumer migration and production operational acceptance remain incomplete.
+
+Status: **Implemented shared foundation — not production-ready as a complete subsystem**
 
 ## 1. Purpose and ownership
 
@@ -178,8 +180,9 @@ An attempt is never mutated into another attempt. Recovery appends a new attempt
 - [x] Add asynchronous AWS KMS ECDSA signing adapter and legacy HMAC verification compatibility.
 - [x] Add AWS S3 Object Lock Compliance checkpoint storage adapter and conditional idempotent writes.
 - [x] Add MongoDB-transactional checkpoint outbox and lease/fencing delivery worker.
-- [x] Add a bounded independent S3 ListObjectVersions/GetObjectVersion verifier with delete-marker, version, sequence, hash-chain, signature, checksum and Compliance-retention checks plus database-head comparison. Live AWS wiring and smoke tests remain deployment gates.
-- [ ] Provision AWS KMS/S3 resources, IAM policies, application wiring and live AWS smoke tests.
+- [x] Add a bounded independent S3 ListObjectVersions/GetObjectVersion verifier with delete-marker, version, sequence, hash-chain, signature, checksum and Compliance-retention checks plus database-head comparison.
+- [x] Add the opt-in AWS SDK composition bridge that supplies the shared KMS/S3 facades to EventAudit.
+- [ ] Provision AWS KMS/S3 resources and IAM roles in a real account, then perform live AWS smoke and failure-recovery tests.
 - [ ] Add checkpoint-lag admission gate for sensitive mutations and database-role provisioning.
 - [ ] Define and test fail-closed/best-effort policy for every mutation class; add authorized read/export controls.
 - **Gate:** tampering is detected; key rotation preserves historical verification; audit failure policy is explicit for each mutation class; external checkpoint and least-privilege DB boundary are rehearsed.
@@ -249,7 +252,22 @@ The policy must be selected by the event owner at schema registration, not infer
 
 ## 10. Current implementation boundary
 
-Phase 0 contracts, Phase 1 persistence, and the initial Phase 2 dispatcher/retry engine are present on this branch. The Mongo adapter requires the business mutation and outbox append to share one active MongoDB transaction/session. Claim + attempt creation and delivery completion + Outbox state transition are also transactional. Existing Seller Application embedded outbox remains unchanged and is not dual-published or migrated. The dispatcher is not yet automatically wired into application lifecycle, and a production transport adapter, end-to-end broker crash-window proof, Mongo outage/reconnection tests, operational metrics and deployment runbook remain outstanding. The shared Inbox adapter and policy controls now exist, but legacy receipt reconciliation and per-consumer cutover are still gated; the existing Inbox collection remains active. A green CI run is necessary but does not alone establish production readiness.
+The current `main` branch contains substantially more than the initial outbox/dispatcher proposal:
+
+- Versioned event contracts and schema registration with bounded, validated envelopes.
+- MongoDB transactional outbox and inbox adapters, including identity-conflict handling and idempotent consumer receipts.
+- Redis Streams transport, bounded dispatcher/consumer work, leases/fencing, bounded retry, terminal failure disposition, and explicit replay/recovery operations.
+- Append-only audit persistence with canonical hashing, HMAC integrity, transactional append semantics, and bounded verification.
+- Checkpoint outbox/delivery/recovery components and AWS KMS/S3 adapter composition.
+- Fault-injection and integration coverage across MongoDB, Redis, concurrency, replay, checkpoint delivery, and AWS adapter failure paths.
+
+The root application registers `SharedEventInboxModule`. The AWS-backed composition is provided by `SharedAuditAwsCompositionModule` and is loaded only when `AUDIT_AWS_ENABLED=true`; its supervised checkpoint worker starts as part of that opt-in composition. The generic AWS module remains independent of EventAudit.
+
+**Business adoption remains gated.** Seller Application still uses its own embedded domain-event/notification outboxes. The presence of the shared inbox and event kernel does not mean all producers and consumers have migrated. Consumer inventory, transactional producer adoption, worker deployment, per-consumer lag/retention policy, and controlled cutover remain separate tasks.
+
+**Delivery semantics:** Redis Streams and MongoDB cannot share one atomic transaction. Delivery is at-least-once; stable event identity, inbox idempotency, fencing, and recovery handle duplicates. Exactly-once transport is not claimed.
+
+**Production boundary:** CI and LocalStack validate code-level behavior, not real AWS IAM evaluation, deployed KMS/S3 posture, external checkpoint freshness/admission, production MongoDB least privilege, regional disaster recovery, or full operational readiness.
 
 ## 11. Phase 4 — Shared append-only Audit Engine
 
@@ -301,41 +319,28 @@ The local Compose Redis configuration uses AOF \`appendfsync always\`, so the se
 No consumer-group, pending-entry recovery, per-consumer lag, or stream archival policy is enabled by this publisher. Those are mandatory gates before production consumers are attached. Stream trimming or TTL must not be introduced until all consumer completion and replay horizons are proven.
 
 
-## 12. Phase 5.5 — AWS-backed Audit protection (in progress)
+## 12. Phase 5.5 — AWS-backed Audit protection (implementation present; live acceptance pending)
 
 The AWS-backed implementation currently includes:
 
-- `AwsKmsAuditCryptoProvider`: asymmetric `ECC_NIST_P256` / `SIGN_VERIFY` signing through AWS KMS `Sign` with `ECDSA_SHA_256`. The adapter pins public-key material and KMS metadata, verifies locally, checks the returned key ARN/algorithm, and applies an abortable signing timeout. No local secret fallback exists.
-- `CompositeAuditCryptoProvider`: permits historical HMAC verification while new records use KMS. Signature algorithm metadata is stored with new Audit records; legacy records without that field retain their original signed-byte representation.
-- `AwsS3ImmutableAuditCheckpointStore`: deterministic stream/sequence object keys, SHA-256 stream identifier pseudonymization, conditional `If-None-Match: *`, explicit Compliance retention and checksum. Ambiguous retries are accepted only after exact body, version and retention verification.
-- `MongoAuditCheckpointOutbox`: checkpoint intent is enqueued in the same MongoDB transaction as the Audit record and stream head. Active capacity is bounded to 100,000 by default and guarded by a consistency-checked ledger.
-- `AuditCheckpointDeliveryWorker`: bounded claims, lease/fencing, at-least-once delivery, capped full-jitter retry and DEAD state. The host starts it under its own supervised lifecycle; module registration does not silently start a worker.
-
-The outbox guarantees a durable checkpoint intent, not an already completed S3 write at business-transaction commit. Production must define a maximum checkpoint lag and fail-closed admission policy for sensitive mutation classes. A DEAD checkpoint is a critical integrity incident.
+- `AwsKmsAuditCryptoProvider`: KMS asymmetric signing and verification with pinned key metadata and no local secret fallback for new KMS-signed records.
+- `CompositeAuditCryptoProvider`: controlled historical HMAC verification while new records use the configured KMS provider.
+- `AwsS3ImmutableAuditCheckpointStore`: deterministic checkpoint object keys, conditional writes, SHA-256 integrity checks, and explicit Compliance retention metadata.
+- `MongoAuditCheckpointOutbox`: durable checkpoint intent persisted with the audit transaction and bounded active capacity.
+- `AuditCheckpointDeliveryWorker`: bounded claims, lease/fencing, at-least-once delivery, capped retry, and terminal DEAD disposition.
+- S3 checkpoint verification adapters for bounded version-history inspection, object/checksum/hash-chain/signature/retention validation, and comparison against the expected stream head.
+- `SharedAuditAwsCompositionModule`: AWS SDK composition that injects the shared KMS/S3 facades into EventAudit. Root activation remains opt-in through `AUDIT_AWS_ENABLED=true`.
 
 Still outstanding before production acceptance:
 
-1. Provision the asymmetric KMS key and Object Lock bucket in AWS; use workload identity and least-privilege roles, preferably with the checkpoint bucket in a separate security account.
-2. Add the live AWS SDK composition adapter and verify bucket versioning/Object Lock configuration at runtime.
-3. Add independent S3 latest-checkpoint discovery and verification against MongoDB stream heads, including rollback, missing checkpoint, hash mismatch and retention tampering.
-4. Add a checkpoint-lag health/admission gate and connect DEAD/lag states to Reliability Signals, metrics and alerts.
-5. Add real AWS smoke tests and heavy fault-injection for KMS timeout/outage, S3 timeout/conditional conflicts, worker crash after S3 success, MongoDB outage and prolonged recovery.
-6. Provision DB least-privilege roles and rehearse key rotation, key disablement and historical verification.
+1. Provision the approved KMS keys, Object Lock bucket, workload roles, and database identities in a real AWS account.
+2. Validate actual AWS IAM/KMS/S3 behavior, retention enforcement, workload identity, key rollover, and denied operations using least-privilege runtime roles.
+3. Define and enforce checkpoint freshness/lag admission policy for sensitive business mutations; a durable checkpoint outbox does not mean the external S3 checkpoint has already been delivered at commit time.
+4. Provision separate least-privilege API, worker, verifier, and migration database roles; verify append-only protections against database-level principals.
+5. Exercise real AWS KMS/S3 outages, ambiguous writes, worker crashes, prolonged recovery, and cross-region recovery using approved test resources.
+6. Connect checkpoint lag/DEAD states to owned alerts, incident runbooks, and environment-specific recovery procedures.
 
-No business module has been connected to this infrastructure.
-
-
-### Phase 5.5 — AWS integrity verification and resilience (in progress)
-- [x] Add independent S3 Object Lock version-history verification with bounded pagination and bounded checkpoint reads.
-- [x] Detect Delete Markers, duplicate object versions, missing sequence numbers, stale/non-latest versions and malformed checkpoint objects.
-- [x] Verify canonical checkpoint bytes, SHA-256 object checksum, stream identity, previous-hash continuity, KMS/HMAC signature and Compliance retention metadata.
-- [x] Compare the latest external checkpoint against a caller-supplied MongoDB stream head to detect database rollback, missing external anchors and hash divergence.
-- [ ] Wire the verifier to real AWS SDK v3 ListObjectVersions/GetObject/GetObjectRetention operations under a separately scoped read-only IAM role.
-- [ ] Provision and rehearse AWS KMS/S3 resources, IAM policies, key rotation and live AWS failure scenarios.
-- [ ] Add checkpoint-lag admission policy for sensitive mutation classes; fail closed when the configured anchoring freshness/continuity requirement is not met.
-- [ ] Remove application roles' ability to update/delete Audit records; provision separate API, Worker, verifier and migration database roles.
-- [ ] Exercise KMS outage, S3 outage, ambiguous PutObject response, S3 pagination interruption, delete-marker injection, MongoDB rollback and recovery with real fault injection.
-- **Gate:** no production writer is enabled until the host wiring, IAM boundary, external verifier, checkpoint freshness policy and failure-mode behavior are independently exercised.
+LocalStack and CI are necessary development evidence, not live AWS acceptance. No real-account deployment or production readiness is claimed.
 
 ## 7. Security audit hardening and event adoption boundary
 
@@ -359,7 +364,7 @@ The appender validates the registered event schema and requires exact agreement 
 - `verifyStream` reports tampering, sequence gaps and invalid signatures. A bounded verification page is not proof of whole-stream integrity; callers must require `complete: true` for a full-stream acceptance decision.
 - AWS KMS signing and S3 Object Lock checkpoint adapters remain optional infrastructure boundaries. The transactional appender does not activate them or make an AWS call.
 - Existing Seller Application lifecycle audit middleware/service is still a legacy, separate HMAC-backed path. Its HTTP audit write is currently best-effort and is not atomically coupled to the shared event outbox. Do not claim parity or switch producers until a dedicated migration proves transaction-bound coverage, failure semantics, read authorization and rollback behavior.
-- No business module is wired to the new appender by this change. Adoption must be performed module-by-module behind explicit feature gates, beginning with Seller Application only after its existing embedded outbox and lifecycle audit parity is demonstrated.
+- No business module has completed migration to the new transactional appender. Adoption must be performed module-by-module behind explicit feature gates; Seller Application migration must preserve its existing embedded outbox semantics and prove transaction-bound event/audit parity, failure behavior, and rollback before cutover.
 
 ### Acceptance tests added
 

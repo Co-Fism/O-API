@@ -1,7 +1,7 @@
 {
   "name": "api",
-  "version": "0.26.17",
-  "description": "api a",
+  "version": "0.32.0",
+  "description": "Modular commerce backend with Seller Application, Enterprise Product System, and shared AWS/event infrastructure foundations.",
   "license": "ISC",
   "author": "",
   "type": "module",

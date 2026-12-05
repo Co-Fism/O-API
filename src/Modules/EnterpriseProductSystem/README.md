@@ -1,31 +1,45 @@
-# Enterprise Product System
+# Enterprise Product System (EPS)
 
-Enterprise Product System is the product-centric commerce boundary. MasterProduct is the canonical catalog identity; seller submissions are proposals, not published catalog records.
+EPS is the product-centric commerce boundary in O-API. It separates canonical product identity and public storefront data from seller-owned operational offers.
 
-## Core rules
+> **Implementation status:** the current NestJS module composition registers `MasterProductModule` and `SellerModule`. The other bounded contexts listed below are documented design boundaries, not complete/wired API workflows. EPS is an architectural foundation; it is not yet a full replacement for the legacy Product module.
 
-- Public catalog reads resolve through approved MasterProduct records.
-- Sellers submit product data with a deliberately smaller input contract. Submitted data is untrusted proposal data and never mutates MasterProduct directly.
-- Matching an existing MasterProduct requires an explicit approval decision with actor, source, confidence/evidence, reason and audit history.
-- A genuinely new product is created by an authorized catalog operator (human admin/developer or an approved automation actor) after content and SEO generation/review.
-- Product edits follow the same submission, matching and approval lifecycle as initial creation.
-- Operational offer changes (price, stock and fulfillment data) are separate from identity/content changes and will have their own policy.
-- Seller identity/security data remains in User. Public storefront/profile data belongs to Seller and references User by userId.
-- Seller offers are owned by sellerId and point to MasterProduct. Price and stock are offer-level facts.
+## Implemented and wired contexts
 
-## Bounded contexts
+### MasterProduct
 
-- `MasterProduct/`: canonical catalog identity and public content; the center of the system.
-- `ProductSubmission/`: seller-originated create/edit proposals and immutable revisions.
-- `ProductMatching/`: candidate discovery and approval-gated association.
-- `ProductApproval/`: decisions, reviewer provenance and audit trail.
-- `Seller/`: public storefront profile, linked to User by userId.
-- `SellerProduct/`: seller's approved listing/offer, keyed by sellerId and masterProductId.
-- `ProductAttributes/`: category-driven attribute definitions and typed values.
-- `ProductContent/`: content generation, SEO policy and editorial review.
+The canonical identity for a catalog product. Its current module includes domain entities/value objects, MongoDB schema/repositories, application services, controllers, status management, identifiers, and tags.
 
-## Migration note
+Public catalog identity is intended to resolve through approved MasterProduct records. A seller's proposal must not directly mutate canonical product identity.
 
-The legacy Product module is still consumed by Cart, Order, Reviews and the application root. It must not be physically removed until those contracts are migrated to this system. Existing stock, price, image and domain-event behavior is being inventoried before replacement. The previous EnterpriseProduct implementation is retained as a migration source until MasterProduct is relocated and its imports/module wiring are verified.
+### Seller
 
-This branch is an architectural foundation, not a claim that the workflows are production-complete.
+Owns public storefront/profile data and references the account in User by `userId`. Current services support storefront creation, owner-scoped access and updates, public listing/search, status and verification controls, and seller tags.
+
+Seller account identity and authentication remain in User. Seller storefront data belongs to EPS.
+
+## Documented bounded contexts — not yet fully implemented
+
+- `ProductSubmission/`: seller-originated product creation/edit proposals and immutable revisions. The current directory has a domain entity and design README, but no complete registered application workflow.
+- `ProductMatching/`: candidate discovery and evidence-based matching. A match is not a final association.
+- `ProductApproval/`: explicit decisions with actor, evidence, reason, and audit provenance.
+- `ProductAttributes/`: category-driven typed attribute definitions and validation.
+- `ProductContent/`: canonical content and SEO generation/review policies.
+- `SellerProduct/`: seller-owned approved offers linked by `sellerId + masterProductId`; price and stock belong to the offer, not canonical identity.
+
+These boundaries define the intended direction. Do not describe them as currently delivered APIs until their domain, application, infrastructure, module wiring, and tests are present.
+
+## Core domain rules
+
+- MasterProduct is the canonical catalog identity.
+- Seller-provided product data is untrusted proposal material; it must not directly mutate MasterProduct.
+- Matching an existing product requires an explicit approval decision with actor, evidence, reason, and audit history.
+- A genuinely new canonical product requires an authorized catalog operator and the applicable content/review policy.
+- Product identity/content changes are separate from seller operational offer changes such as price, stock, and fulfillment.
+- Seller account identity/security remains in User; public storefront/profile data is owned by EPS and references User by `userId`.
+
+## Legacy migration boundary
+
+The legacy `Product` module remains active and is still consumed by Cart, Order, Reviews, and the root application. It must not be physically removed until those contracts are migrated and the existing stock, price, image, and domain-event behavior has been reconciled.
+
+EPS is currently additive. Its presence does not imply that legacy catalog reads/writes have been cut over.

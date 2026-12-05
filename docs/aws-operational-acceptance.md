@@ -1,5 +1,7 @@
 # AWS Platform: deployment and operational acceptance
 
+> **O-API v0.32.0 development snapshot.** AWS integration code, IAM/CloudFormation baselines, and LocalStack tests exist, but this repository has not provisioned or accepted a real AWS account. No real KMS key, S3 bucket, IAM role, Object Lock retention, or regional replica is claimed as deployed.
+
 This runbook is the controlled path from the LocalStack-tested AWS platform to a real AWS account. A successful CI run is not an operational acceptance result.
 
 ## Scope and safety

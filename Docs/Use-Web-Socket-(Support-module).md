@@ -1,8 +1,8 @@
 # Support Module API Documentation
 
-### Documentation snapshot: main (proposed v0.30.0 milestone)
+### Documentation snapshot: main — v0.32.0 development snapshot
 
-> The currently published package version remains `v0.26.17`. The proposed milestone is not a release or tag.
+> Package and Swagger metadata target `v0.32.0` for this active-development snapshot. This is not a Git tag or GitHub Release; O-API is not production-ready.
 
 Documentation for using the Support Module in the O-API project with Swagger UI, Postman, and Socket.IO.
 

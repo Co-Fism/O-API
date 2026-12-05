@@ -1,5 +1,7 @@
 # Seller Application
 
+> **O-API v0.32.0 development snapshot.** This workflow is implemented inside `UserModule`; it is not a separately deployed microservice and is not, by itself, a production-readiness claim. Review the environment, key-custody, persistent-volume, provider, and MongoDB privilege requirements below before deployment.
+
 A three-stage workflow for promoting an authenticated USER/CUSTOMER into SELLER.
 
 1. Applicant: draft, private documents, contact OTP, submit.

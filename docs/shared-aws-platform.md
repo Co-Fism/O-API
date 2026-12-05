@@ -42,7 +42,7 @@ Provisioning permissions belong to a separate deployment identity, not the API r
 - Enable access logging or CloudTrail data events according to the deployment's audit requirements.
 - Keep bucket administration and object deletion separate from runtime roles. Compliance retention cannot be shortened by an ordinary writer.
 
-## Operational behavior and limits
+## KMS capabilities\n\nThe shared KMS facade supports asymmetric signing/verification and public-key metadata, symmetric Encrypt/Decrypt, and GenerateDataKey / GenerateDataKeyWithoutPlaintext for envelope-encryption workflows. Encryption context is bounded and normalized before requests. Plaintext data keys are returned only to the caller; callers must keep them in memory only as long as required and overwrite their byte buffers when finished. KMS key creation, key-policy mutation, disabling, and deletion are intentionally provisioning/administrative operations and are not exposed by the runtime facade.\n\n## Operational behavior and limits
 
 - SDK clients use the default credential chain in AWS mode; static credentials are not accepted by this module.
 - Requests use bounded SDK retries and an abortable request deadline. Retryability is normalized into safe error categories; provider messages are not returned to callers.

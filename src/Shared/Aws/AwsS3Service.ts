@@ -54,22 +54,28 @@ export class AwsS3Service {
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 20 * 1024 * 1024) throw new TypeError('AWS_S3_READ_LIMIT_INVALID');
     const result = await this.send(signal => this.client.send(new GetObjectCommand({ Bucket: input.bucket, Key: input.key, ...(input.versionId ? { VersionId: input.versionId } : {}) }), { abortSignal: signal }));
     if (!result.Body || !(Symbol.asyncIterator in Object(result.Body))) throw new Error('AWS_S3_OBJECT_BODY_INVALID');
-    const chunks: Buffer[] = []; let total = 0;
+    const body = result.Body as AsyncIterable<Uint8Array> & { destroy?: (error?: Error) => void };
+    const chunks: Buffer[] = []; let total = 0; let streamTimedOut = false;
+    const streamTimer = setTimeout(() => {
+      streamTimedOut = true;
+      body.destroy?.(new AwsServiceError('AWS_S3_STREAM_TIMEOUT', 'TRANSIENT'));
+    }, this.timeoutMs);
     try {
-      for await (const chunk of result.Body as AsyncIterable<Uint8Array>) {
+      for await (const chunk of body) {
         if (!(chunk instanceof Uint8Array)) throw new Error('AWS_S3_OBJECT_CHUNK_INVALID');
         total += chunk.byteLength;
         if (total > maxBytes) {
-          const body = result.Body as AsyncIterable<Uint8Array> & { destroy?: (error?: Error) => void };
           body.destroy?.();
           throw new Error('AWS_S3_OBJECT_TOO_LARGE');
         }
         chunks.push(Buffer.from(chunk));
       }
     } catch (error) {
-      const body = result.Body as AsyncIterable<Uint8Array> & { destroy?: (error?: Error) => void };
       body.destroy?.();
+      if (streamTimedOut) throw new AwsServiceError('AWS_S3_STREAM_TIMEOUT', 'TRANSIENT');
       throw error;
+    } finally {
+      clearTimeout(streamTimer);
     }
     return { body: Buffer.concat(chunks, total), versionId: result.VersionId ?? null, contentType: result.ContentType ?? null, checksumSha256: result.ChecksumSHA256 ?? null, etag: result.ETag ?? null };
   }

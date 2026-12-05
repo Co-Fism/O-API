@@ -85,3 +85,26 @@ test('S3 bucket and object key validation rejects ambiguous or unsafe names', as
   await assert.rejects(service.headObject({ bucket: 'tenant-data-bucket', key: 'tenant-a/../secret' }), /AWS_S3_OBJECT_KEY_INVALID/);
   await assert.rejects(service.headObject({ bucket: 'tenant-data-bucket', key: 'tenant-a/hidden\u0000key' }), /AWS_S3_OBJECT_KEY_INVALID/);
 });
+
+test('S3 object streaming has an independent bounded deadline and aborts the body', async () => {
+  let rejectPending;
+  let destroyed = false;
+  const body = {
+    [Symbol.asyncIterator]() {
+      return {
+        next: () => new Promise((_, reject) => { rejectPending = reject; }),
+        return: async () => ({ done: true }),
+      };
+    },
+    destroy(error) { destroyed = true; rejectPending?.(error); },
+  };
+  const client = { send: async () => ({ Body: body }) };
+  const service = new AwsS3Service(client, 100);
+  await assert.rejects(service.getObject({ bucket: 'tenant-data-bucket', key: 'tenant-a/slow.bin', maxBytes: 1024 }), error => {
+    assert.ok(error instanceof AwsServiceError);
+    assert.equal(error.code, 'AWS_S3_STREAM_TIMEOUT');
+    assert.equal(error.retryable, true);
+    return true;
+  });
+  assert.equal(destroyed, true);
+});

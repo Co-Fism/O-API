@@ -42,7 +42,7 @@ test('LocalStack KMS and S3 integration: sign/verify, versioned object round-tri
     const plaintext = new TextEncoder().encode('sensitive-localstack-payload');
     const encrypted = await kms.encrypt({ keyId: encryptionKeyArn, plaintext, encryptionContext });
     const decrypted = await kms.decrypt({ keyId: encryptionKeyArn, ciphertext: encrypted.ciphertext, encryptionContext });
-    assert.deepEqual(Buffer.from(decrypted.plaintext), Buffer.from(plaintext));
+    assert.deepEqual(Buffer.from(decrypted.plaintext), Buffer.from(plaintext));\n    decrypted.plaintext.fill(0);\n    plaintext.fill(0);
     const dataKey = await kms.generateDataKey({ keyId: encryptionKeyArn, keySpec: 'AES_256', encryptionContext });
     assert.equal(dataKey.plaintext.byteLength, 32);
     dataKey.plaintext.fill(0);

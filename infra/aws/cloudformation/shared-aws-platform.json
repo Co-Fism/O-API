@@ -335,7 +335,8 @@
                     "s3:GetObjectVersion",
                     "s3:GetObjectRetention",
                     "s3:PutObject",
-                    "s3:AbortMultipartUpload"
+                    "s3:AbortMultipartUpload",
+                    "s3:PutObjectRetention"
                   ],
                   "Resource": {
                     "Fn::Sub": "${PrivateObjectBucket.Arn}/tenants/${!aws:PrincipalTag/tenantId}/*"

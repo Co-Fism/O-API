@@ -82,3 +82,28 @@ test('multipart upload rejects invalid stream bounds and caller-controlled unsaf
   await assert.rejects(service.upload(input({ expectedLength: 0 })), /AWS_S3_MULTIPART_LENGTH_INVALID/);
   await assert.rejects(service.upload(input({ idempotencyKey: '../../tenant' })), /AWS_S3_MULTIPART_IDEMPOTENCY_KEY_INVALID/);
 });
+
+test('multipart upload reconciles an ambiguous completion through exact metadata and length', async () => {
+  let heads = 0;
+  const client = { send: async command => {
+    switch (command.constructor.name) {
+      case 'HeadObjectCommand':
+        heads += 1;
+        if (heads === 1) throw missing();
+        return {
+          ContentLength: bytes.byteLength,
+          Metadata: { 'o-api-sha256': checksum, 'o-api-idempotency-key': 'upload-operation-0001' },
+          VersionId: 'version-after-timeout', ETag: '"reconciled"',
+        };
+      case 'CreateMultipartUploadCommand': return { UploadId: 'upload-ambiguous' };
+      case 'UploadPartCommand': return { ETag: '"part-1"' };
+      case 'CompleteMultipartUploadCommand': throw Object.assign(new Error('socket closed after server commit'), { name: 'TimeoutError' });
+      default: throw new Error('unexpected command: ' + command.constructor.name);
+    }
+  } };
+  const result = await new AwsS3MultipartService(client).upload(input());
+  assert.equal(heads, 2);
+  assert.equal(result.idempotent, true);
+  assert.equal(result.versionId, 'version-after-timeout');
+});
+

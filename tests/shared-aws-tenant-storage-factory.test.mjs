@@ -52,6 +52,7 @@ test('tenant storage factory validates resolver output and enforces its client c
   const untrustedFactory = factory(1, () => ({ source: 'request-body', tenantId: tenantA.tenantId }));
   assert.throws(() => untrustedFactory.forCurrentTenant(), /AWS_TENANT_IDENTITY_UNTRUSTED/);
   const storageFactory = factory(1);
+  storageFactory.forCurrentTenant();
   assert.throws(() => new AwsTenantObjectStorageFactory({
     region: 'eu-central-1', bucket: 'o-api-tenant-data-bucket', maxAttempts: 3, requestTimeoutMs: 1000, maxTenantClients: 0,
   }, new AwsTenantRoleCredentialProvider({ roleArn }, async () => ({

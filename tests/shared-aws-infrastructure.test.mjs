@@ -55,7 +55,7 @@ test('AWS baseline creates a private, versioned, Compliance-locked SSE-KMS bucke
   assert.equal(tenantKms.Condition.StringEquals['kms:ViaService']['Fn::Sub'], 's3.${AWS::Region}.${AWS::URLSuffix}');
   assert.equal(tenantKms.Condition.StringEquals['kms:EncryptionContext:aws:s3:arn']['Fn::Sub'], 'arn:${AWS::Partition}:s3:::${BucketName}');
   const tenantPolicyText = JSON.stringify(tenantPolicy);
-  assert.match(tenantPolicyText, /aws:PrincipalTag\\/tenantId/);
+  assert.ok(tenantPolicyText.includes('aws:PrincipalTag/tenantId'));
   assert.match(tenantPolicyText, /s3:AbortMultipartUpload/);
   assert.doesNotMatch(tenantPolicyText, /s3:DeleteObject/);
   assert.doesNotMatch(tenantPolicyText, /s3:DeleteObjectVersion/);

@@ -43,7 +43,7 @@ test('tenant storage factory caches per-tenant clients and evicts only idle entr
   assert.equal(storageFactory.cachedTenantCount, 0);
   const b2 = storageFactory.forCurrentTenant();
   assert.notEqual(b, b2);
-  storageFactory.close();
+  await storageFactory.close();
   assert.equal(b2.isClosing, true);
   assert.throws(() => storageFactory.forCurrentTenant(), /AWS_TENANT_STORAGE_FACTORY_CLOSED/);
 });

@@ -139,6 +139,10 @@ jobs:
           AWS_REGION: us-east-1
         run: pnpm run test:shared-aws-localstack
 
+      - name: Test AWS IAM policy templates
+        timeout-minutes: 2
+        run: pnpm run test:shared-aws-iam-policy
+
       - name: Test shared Outbox across MongoDB primary failover
         timeout-minutes: 2
         run: pnpm exec tsx --test tests/shared-event-audit-mongo-failover.integration.test.mjs

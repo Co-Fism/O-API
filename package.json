@@ -30,7 +30,8 @@
     "migrate:shared-audit": "node scripts/migrate-shared-audit.mjs",
     "migrate:shared-reliability": "node scripts/migrate-shared-reliability.mjs",
     "worker:shared-event-dispatcher": "node scripts/run-shared-event-dispatcher.mjs",
-    "test:shared-aws-localstack": "tsx --test tests/shared-aws-localstack.integration.test.mjs"
+    "test:shared-aws-localstack": "tsx --test tests/shared-aws-localstack.integration.test.mjs",
+    "test:shared-aws-iam-policy": "node --test tests/shared-aws-iam-policy.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-kms": "^3.1185.0",

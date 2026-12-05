@@ -1,0 +1,15 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "VerifyWithDedicatedRuntimeKey",
+      "Effect": "Allow",
+      "Action": [
+        "kms:Verify",
+        "kms:GetPublicKey",
+        "kms:DescribeKey"
+      ],
+      "Resource": "${KMS_KEY_ARN}"
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "WriteOnlyInsideTrustedTenantNamespace",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:PutObjectRetention"
+      ],
+      "Resource": "arn:aws:s3:::${BUCKET_NAME}/tenants/${aws:PrincipalTag/tenantId}/*",
+      "Condition": {
+        "Null": {
+          "aws:PrincipalTag/tenantId": "false"
+        }
+      }
+    }
+  ]
+}

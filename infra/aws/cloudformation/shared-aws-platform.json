@@ -538,101 +538,109 @@
             }
           ]
         },
-        "Policies": [
-          {
-            "PolicyName": "ReplicateTenantObjectsAcrossRegions",
-            "PolicyDocument": {
-              "Version": "2012-10-17",
-              "Statement": [
-                {
-                  "Sid": "ReadSourceReplicationConfiguration",
-                  "Effect": "Allow",
-                  "Action": [
-                    "s3:GetReplicationConfiguration",
-                    "s3:ListBucket"
-                  ],
-                  "Resource": {
-                    "Fn::GetAtt": [
-                      "PrivateObjectBucket",
-                      "Arn"
-                    ]
-                  }
-                },
-                {
-                  "Sid": "ReadSourceObjectVersionsAndRetention",
-                  "Effect": "Allow",
-                  "Action": [
-                    "s3:GetObjectVersionForReplication",
-                    "s3:GetObjectVersionTagging",
-                    "s3:GetObjectVersionAcl",
-                    "s3:GetObjectRetention",
-                    "s3:GetObjectLegalHold"
-                  ],
-                  "Resource": {
-                    "Fn::Sub": "${PrivateObjectBucket.Arn}/tenants/*"
-                  }
-                },
-                {
-                  "Sid": "WriteReplicaVersions",
-                  "Effect": "Allow",
-                  "Action": [
-                    "s3:ReplicateObject",
-                    "s3:ReplicateTags"
-                  ],
-                  "Resource": {
-                    "Fn::Sub": "${ReplicationDestinationBucketArn}/*"
-                  }
-                },
-                {
-                  "Sid": "DecryptSourceObjectsForReplication",
-                  "Effect": "Allow",
-                  "Action": [
-                    "kms:Decrypt",
-                    "kms:DescribeKey"
-                  ],
-                  "Resource": {
-                    "Fn::GetAtt": [
-                      "DataEncryptionKey",
-                      "Arn"
-                    ]
-                  },
-                  "Condition": {
-                    "StringEquals": {
-                      "kms:ViaService": {
-                        "Fn::Sub": "s3.${AWS::Region}.${AWS::URLSuffix}"
+        "Policies": {
+          "Fn::If": [
+            "EnableCrossRegionReplication",
+            [
+              {
+                "PolicyName": "ReplicateTenantObjectsAcrossRegions",
+                "PolicyDocument": {
+                  "Version": "2012-10-17",
+                  "Statement": [
+                    {
+                      "Sid": "ReadSourceReplicationConfiguration",
+                      "Effect": "Allow",
+                      "Action": [
+                        "s3:GetReplicationConfiguration",
+                        "s3:ListBucket"
+                      ],
+                      "Resource": {
+                        "Fn::GetAtt": [
+                          "PrivateObjectBucket",
+                          "Arn"
+                        ]
+                      }
+                    },
+                    {
+                      "Sid": "ReadSourceObjectVersionsAndRetention",
+                      "Effect": "Allow",
+                      "Action": [
+                        "s3:GetObjectVersionForReplication",
+                        "s3:GetObjectVersionTagging",
+                        "s3:GetObjectVersionAcl",
+                        "s3:GetObjectRetention",
+                        "s3:GetObjectLegalHold"
+                      ],
+                      "Resource": {
+                        "Fn::Sub": "${PrivateObjectBucket.Arn}/tenants/*"
+                      }
+                    },
+                    {
+                      "Sid": "WriteReplicaVersions",
+                      "Effect": "Allow",
+                      "Action": [
+                        "s3:ReplicateObject",
+                        "s3:ReplicateTags"
+                      ],
+                      "Resource": {
+                        "Fn::Sub": "${ReplicationDestinationBucketArn}/*"
+                      }
+                    },
+                    {
+                      "Sid": "DecryptSourceObjectsForReplication",
+                      "Effect": "Allow",
+                      "Action": [
+                        "kms:Decrypt",
+                        "kms:DescribeKey"
+                      ],
+                      "Resource": {
+                        "Fn::GetAtt": [
+                          "DataEncryptionKey",
+                          "Arn"
+                        ]
                       },
-                      "kms:EncryptionContext:aws:s3:arn": {
-                        "Fn::Sub": "arn:${AWS::Partition}:s3:::${BucketName}"
+                      "Condition": {
+                        "StringEquals": {
+                          "kms:ViaService": {
+                            "Fn::Sub": "s3.${AWS::Region}.${AWS::URLSuffix}"
+                          },
+                          "kms:EncryptionContext:aws:s3:arn": {
+                            "Fn::Sub": "arn:${AWS::Partition}:s3:::${BucketName}"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "Sid": "EncryptReplicaObjects",
+                      "Effect": "Allow",
+                      "Action": [
+                        "kms:Encrypt",
+                        "kms:GenerateDataKey",
+                        "kms:DescribeKey"
+                      ],
+                      "Resource": {
+                        "Ref": "ReplicationDestinationKmsKeyArn"
+                      },
+                      "Condition": {
+                        "StringEquals": {
+                          "kms:ViaService": {
+                            "Fn::Sub": "s3.${ReplicationDestinationRegion}.${AWS::URLSuffix}"
+                          },
+                          "kms:EncryptionContext:aws:s3:arn": {
+                            "Ref": "ReplicationDestinationBucketArn"
+                          }
+                        }
                       }
                     }
-                  }
-                },
-                {
-                  "Sid": "EncryptReplicaObjects",
-                  "Effect": "Allow",
-                  "Action": [
-                    "kms:Encrypt",
-                    "kms:GenerateDataKey",
-                    "kms:DescribeKey"
-                  ],
-                  "Resource": {
-                    "Ref": "ReplicationDestinationKmsKeyArn"
-                  },
-                  "Condition": {
-                    "StringEquals": {
-                      "kms:ViaService": {
-                        "Fn::Sub": "s3.${ReplicationDestinationRegion}.${AWS::URLSuffix}"
-                      },
-                      "kms:EncryptionContext:aws:s3:arn": {
-                        "Ref": "ReplicationDestinationBucketArn"
-                      }
-                    }
-                  }
+                  ]
                 }
-              ]
+              }
+            ],
+            {
+              "Ref": "AWS::NoValue"
             }
-          }
-        ]
+          ]
+        }
       }
     }
   },

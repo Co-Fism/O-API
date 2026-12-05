@@ -106,6 +106,26 @@ jq -e --arg broker "$AWS_IDENTITY_BROKER_ROLE_ARN" '
 ' <<<"$trust_policy" >/dev/null || fail "Tenant role trust does not restrict AssumeRole/TagSession to the configured broker and tenantId tag"
 pass "Tenant STS trust is restricted to the configured identity broker and opaque tenantId session tag"
 
+if [[ "${AWS_RUN_LIVE_TENANT_STS:-0}" == "1" ]]; then
+  assumed_role="$(aws sts assume-role \
+    --role-arn "$AWS_TENANT_OBJECT_ROLE_ARN" \
+    --role-session-name oapi-acceptance-probe \
+    --duration-seconds 900 \
+    --tags Key=tenantId,Value=tnt_acceptanceprobe \
+    --transitive-tag-keys tenantId \
+    --output json)"
+  assumed_access_key="$(jq -r '.Credentials.AccessKeyId' <<<"$assumed_role")"
+  assumed_secret_key="$(jq -r '.Credentials.SecretAccessKey' <<<"$assumed_role")"
+  assumed_session_token="$(jq -r '.Credentials.SessionToken' <<<"$assumed_role")"
+  [[ -n "$assumed_access_key" && -n "$assumed_secret_key" && -n "$assumed_session_token" ]] || fail "STS AssumeRole did not return temporary credentials"
+  assumed_arn="$(AWS_ACCESS_KEY_ID="$assumed_access_key" AWS_SECRET_ACCESS_KEY="$assumed_secret_key" AWS_SESSION_TOKEN="$assumed_session_token" aws sts get-caller-identity --query Arn --output text)"
+  [[ "$assumed_arn" == *":assumed-role/"*"/oapi-acceptance-probe" ]] || fail "Assumed credentials do not identify the tenant object role"
+  AWS_ACCESS_KEY_ID="$assumed_access_key" AWS_SECRET_ACCESS_KEY="$assumed_secret_key" AWS_SESSION_TOKEN="$assumed_session_token" \
+    aws s3api list-object-versions --bucket "$AWS_S3_BUCKET" --prefix "tenants/tnt_acceptanceprobe/" --max-keys 1 --output json >/dev/null
+  unset assumed_access_key assumed_secret_key assumed_session_token
+  pass "Live STS AssumeRole and tenant-tagged S3 version listing succeeded without writing data"
+fi
+
 if [[ "${AWS_RUN_IAM_SIMULATION:-0}" == "1" ]]; then
   object_arn="arn:${partition}:s3:::$AWS_S3_BUCKET/tenants/tnt_acceptanceprobe/object.bin"
   simulation="$(aws iam simulate-principal-policy \

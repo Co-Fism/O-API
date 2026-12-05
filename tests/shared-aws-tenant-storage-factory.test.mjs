@@ -26,6 +26,7 @@ function factory(maxTenantClients = 1, resolveIdentity = () => tenantA) {
 test('tenant storage factory caches per-tenant clients and evicts only idle entries', async () => {
   let currentIdentity = tenantA;
   const storageFactory = factory(1, () => currentIdentity);
+  assert.equal(typeof storageFactory.forTenant, 'undefined', 'public factory must not accept caller-selected tenant IDs');
   const a1 = storageFactory.forCurrentTenant();
   const a2 = storageFactory.forCurrentTenant();
   assert.equal(a1, a2);

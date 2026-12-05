@@ -15,6 +15,7 @@ on:
       - Module/AdvancedUserModule
       - Module/EnterpriseProductSystem
       - Monitoring/HardeningPhaseOne
+      - feature/shared-event-audit-infrastructure
       - Bots/MI-Intelligence
   pull_request:
     branches:
@@ -22,6 +23,7 @@ on:
       - UpMaster
       - Module/AdvancedUserModule
       - Module/EnterpriseProductSystem
+      - feature/shared-event-audit-infrastructure
   workflow_dispatch:
 
 jobs:

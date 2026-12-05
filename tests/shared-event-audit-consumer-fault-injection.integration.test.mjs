@@ -208,6 +208,8 @@ test('consumer process death after MongoDB commit but before XACK recovers as du
     await receipts.deleteMany({ consumerName }).catch(() => undefined);
     await connection.collection('shared_event_inbox_cutover_state').deleteMany({ consumerName }).catch(() => undefined);
     await connection.collection('shared_event_inbox_cutover_audit').deleteMany({ consumerName }).catch(() => undefined);
+    await connection.collection('shared_event_inbox_cutover_state').deleteMany({ consumerName }).catch(() => undefined);
+    await connection.collection('shared_event_inbox_cutover_audit').deleteMany({ consumerName }).catch(() => undefined);
     await connection.collection('shared_domain_event_inbox_admission').deleteMany({ consumerName }).catch(() => undefined);
     await connection.collection('shared_domain_event_inbox_capacity').deleteMany({ consumerName }).catch(() => undefined);
     await effects.deleteMany({ _id: effectKey }).catch(() => undefined);

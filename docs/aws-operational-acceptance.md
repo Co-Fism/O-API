@@ -110,6 +110,17 @@ Optional IAM simulation requires the caller to have iam:SimulatePrincipalPolicy:
 
     AWS_OPERATIONAL_ACCEPTANCE=1 AWS_RUN_IAM_SIMULATION=1       bash scripts/aws-operational-acceptance.sh
 
+Optional read-only cross-region preflight checks require the destination bucket and regional key to exist and the source replication configuration to be enabled. Set the three destination identifiers and run:
+
+    AWS_OPERATIONAL_ACCEPTANCE=1 \
+    AWS_RUN_CROSS_REGION_DR_CHECK=1 \
+    AWS_DR_REPLICA_REGION="$AWS_DR_REPLICA_REGION" \
+    AWS_DR_REPLICA_BUCKET="$AWS_DR_REPLICA_BUCKET" \
+    AWS_DR_REPLICA_KMS_KEY_ARN="$AWS_DR_REPLICA_KMS_KEY_ARN" \
+    bash scripts/aws-operational-acceptance.sh
+
+The cross-region preflight is read-only. It verifies that the destination region differs from the source, the bucket and KMS key are in the configured destination region, destination versioning/Object Lock/SSE-KMS/public-access/ownership controls are present, the retention matches the approved value, and the source rule has the expected tenant prefix, destination key, delete-marker policy and replication metrics.
+
 The preflight checks caller account, KMS key states/usages and symmetric-key rotation, S3 versioning, Object Lock Compliance retention, SSE-KMS key selection, Block Public Access, bucket ownership, non-public bucket policy, TLS denial, and the tenant role's broker/tag trust. Optional `AWS_RUN_LIVE_TENANT_STS=1` assumes the tenant role with the opaque `tenantId` tag and performs a read-only `ListObjectVersions` probe; run it only with credentials for the configured identity-broker role. It writes no data. Optional `AWS_RUN_IAM_SIMULATION=1` checks tagged tenant object write/multipart abort, denied object delete, allowed data-key generation/decryption only through the exact S3 bucket-key encryption context, and denied direct KMS use without S3, wrong-bucket encryption context, direct encryption and key administration.
 
 ## 7. Acceptance still required after preflight

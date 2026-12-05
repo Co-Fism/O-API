@@ -90,6 +90,7 @@ jq -e '[.Statement[] | select(.Effect == "Deny" and .Condition.Bool["aws:SecureT
 jq -e --arg key "$AWS_KMS_DATA_KEY_ARN" '
   ([.Statement[] | select(.Sid == "DenyNonKmsEncryption" and .Condition.StringNotEquals["s3:x-amz-server-side-encryption"] == "aws:kms" and .Condition.Null["s3:x-amz-server-side-encryption"] == "false")] | length == 1) and
   ([.Statement[] | select(.Sid == "DenyWrongKmsKey" and .Condition.StringNotEquals["s3:x-amz-server-side-encryption-aws-kms-key-id"] == $key)] | length == 1) and
+  ([.Statement[] | select(.Sid == "DenyKmsWithoutKeyId" and .Condition.StringEquals["s3:x-amz-server-side-encryption"] == "aws:kms" and .Condition.Null["s3:x-amz-server-side-encryption-aws-kms-key-id"] == "true")] | length == 1) and
   ([.Statement[] | select(.Sid == "DenySseCustomerEncryption" and .Condition.Null["s3:x-amz-server-side-encryption-customer-algorithm"] == "false")] | length == 1)
 ' <<<"$bucket_policy" >/dev/null || fail "S3 bucket policy does not prevent SSE-KMS downgrade, wrong KMS key or SSE-C"
 pass "S3 versioning, Compliance retention, SSE-KMS, public-access block, ownership and TLS policy verified"

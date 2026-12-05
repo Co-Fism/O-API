@@ -22,7 +22,7 @@ test('AWS production configuration rejects custom endpoints and accepts role-bas
 
 test('tenant STS role configuration accepts only a fixed IAM role ARN', () => {
   const roleArn = 'arn:aws:iam::123456789012:role/OApiTenantObjectAccess';
-  const value = validateAwsModuleOptions({ mode: 'aws', region: 'eu-central-1', tenantRoleArn: roleArn });
+  const value = validateAwsModuleOptions({ mode: 'aws', region: 'eu-central-1', tenantRoleArn: roleArn, tenantBucketName: 'o-api-tenant-data-bucket' });
   assert.equal(value.tenantRoleArn, roleArn);
   for (const invalid of [
     'arn:aws:iam::123456789012:role/*',
@@ -52,10 +52,10 @@ test('AWS module owns STS clients and exposes tenant facades only when fixed rol
     region: 'eu-central-1',
     tenantRoleArn: 'arn:aws:iam::123456789012:role/OApiTenantObjectAccess',
     tenantBucketName: 'o-api-tenant-data-bucket',
-  });
+  }, () => ({ source: 'verified-auth-context', tenantId: 'tnt_abcdefgh12345678' }));
   assert.ok(dynamic.providers.some(provider => provider.provide === AwsTenantRoleCredentialProvider));
   assert.ok(dynamic.providers.some(provider => provider.provide === AwsTenantObjectStorageFactory));
-  assert.ok(dynamic.exports.includes(AwsTenantRoleCredentialProvider));
+  assert.equal(dynamic.exports.includes(AwsTenantRoleCredentialProvider), false);
   assert.ok(dynamic.exports.includes(AwsTenantObjectStorageFactory));
   assert.equal(dynamic.exports.includes(AWS_STS_CLIENT), false);
   for (const token of [AWS_KMS_CLIENT, AWS_S3_CLIENT, AWS_STS_CLIENT]) {

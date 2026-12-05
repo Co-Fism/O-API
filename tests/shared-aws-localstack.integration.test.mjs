@@ -4,7 +4,7 @@ import {
   CreateKeyCommand, ScheduleKeyDeletionCommand,
 } from '@aws-sdk/client-kms';
 import {
-  CreateBucketCommand, DeleteBucketCommand, DeleteObjectCommand, PutBucketVersioningCommand,
+  CreateBucketCommand, DeleteBucketCommand, DeleteObjectCommand, ListObjectVersionsCommand, PutBucketVersioningCommand,
 } from '@aws-sdk/client-s3';
 import { createAwsClients, destroyAwsClients } from '../src/Shared/Aws/AwsClientFactory.ts';
 import { AwsKmsService } from '../src/Shared/Aws/AwsKmsService.ts';
@@ -65,10 +65,15 @@ test('LocalStack KMS and S3 integration: sign/verify, versioned object round-tri
     assert.equal(versions.versions.length, 1);
     assert.equal(versions.versions[0].versionId, stored.versionId);
 
-    await assert.rejects(s3.deleteObject({ bucket, key: 'integration/round-trip.txt', versionId: stored.versionId }), /AWS_S3_DELETE_DISABLED/);
+    await assert.rejects(s3.deleteObject({ bucket, key: 'integration/round-trip.txt', versionId: stored.versionId }), error => error?.code === 'AWS_S3_DELETE_DISABLED');
   } finally {
     if (objectCreated) {
-      await clients.s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: 'integration/round-trip.txt' })).catch(() => undefined);
+      const versions = await clients.s3.send(new ListObjectVersionsCommand({ Bucket: bucket })).catch(() => null);
+      for (const item of [...(versions?.Versions ?? []), ...(versions?.DeleteMarkers ?? [])]) {
+        if (item.Key && item.VersionId) {
+          await clients.s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: item.Key, VersionId: item.VersionId })).catch(() => undefined);
+        }
+      }
     }
     await clients.s3.send(new DeleteBucketCommand({ Bucket: bucket })).catch(() => undefined);
     if (keyArn) {

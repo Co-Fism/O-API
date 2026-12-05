@@ -186,3 +186,45 @@ test('dispatcher does not transition Outbox state when critical reliability reco
   assert.equal(outbox.state.rescheduled.length, 0);
   assert.equal(outbox.state.failed.length, 0);
 });
+
+
+test('batch drains sibling workers before propagating a persistence failure', async () => {
+  const first = makeClaim();
+  const second = makeClaim();
+  first.event.eventId = 'event-blocked-publish';
+  second.event.eventId = 'event-failing-ack';
+  const outbox = makeOutbox([first, second]);
+  let releaseBlockedPublish;
+  let blockedPublishStarted = false;
+  let batchSettled = false;
+  const blockedPublish = new Promise(resolve => { releaseBlockedPublish = resolve; });
+
+  outbox.acknowledge = async claim => {
+    if (claim.event.eventId === 'event-failing-ack') {
+      throw new Error('MONGO_ACK_UNAVAILABLE');
+    }
+    return true;
+  };
+
+  const dispatcher = new MongoDomainEventDispatcher(outbox, {
+    async publish(event) {
+      if (event.eventId === 'event-blocked-publish') {
+        blockedPublishStarted = true;
+        await blockedPublish;
+      }
+    },
+  }, { concurrency: 2, maxEventsPerBatch: 2 });
+
+  const batch = dispatcher.runBatch().finally(() => { batchSettled = true; });
+  for (let attempt = 0; attempt < 20 && !blockedPublishStarted; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 1));
+  }
+  assert.equal(blockedPublishStarted, true, 'one sibling must remain in-flight while the other fails');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(batchSettled, false,
+    'runBatch must not reject while a sibling publish is still in-flight');
+
+  releaseBlockedPublish();
+  await assert.rejects(batch, /MONGO_ACK_UNAVAILABLE/);
+  assert.equal(batchSettled, true);
+});

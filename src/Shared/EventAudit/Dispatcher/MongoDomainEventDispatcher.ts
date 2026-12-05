@@ -92,7 +92,16 @@ export class MongoDomainEventDispatcher {
         outcomes.push(outcome);
       }
     };
-    await Promise.all(Array.from({ length: this.concurrency }, () => worker()));
+    // Drain every worker before surfacing a persistence/publisher failure.
+    // Promise.all rejects as soon as the first worker fails while sibling
+    // workers keep running in the background. The supervisor could then start
+    // another batch on top of still-active work, exceeding the configured
+    // concurrency and making shutdown/recovery boundaries ambiguous.
+    const settled = await Promise.allSettled(
+      Array.from({ length: this.concurrency }, () => worker()),
+    );
+    const failure = settled.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+    if (failure) throw failure.reason;
     return outcomes;
   }
 

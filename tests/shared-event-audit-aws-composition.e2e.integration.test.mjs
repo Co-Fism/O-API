@@ -142,6 +142,16 @@ test('NestJS EventAudit -> Mongo transaction -> LocalStack KMS -> checkpoint out
       'S3 verifier must independently read the retained version and verify its KMS signature',
     );
 
+    const second = await append(streamRecord('audit.e2e.second', 2));
+    assert.equal(second.sequence, 2);
+    await waitUntilPublished(2);
+    const secondVerification = await verifier.verifyStream(streamId, {
+      sequence: second.sequence, recordHash: second.recordHash,
+    });
+    assert.equal(secondVerification.valid, true);
+    assert.equal(secondVerification.complete, true);
+    assert.equal(secondVerification.latestSequence, 2);
+
     // Exercise a real S3 resource outage. A separate Mongo database gives this
     // worker an isolated outbox, so the healthy worker cannot consume its row.
     const faultSuffix = randomUUID().replaceAll('-', '');

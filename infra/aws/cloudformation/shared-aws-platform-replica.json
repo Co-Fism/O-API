@@ -179,6 +179,59 @@
               }
             },
             {
+              "Sid": "DenyNonKmsEncryption",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:PutObject",
+              "Resource": {
+                "Fn::Sub": "${ReplicaBucket.Arn}/*"
+              },
+              "Condition": {
+                "StringNotEquals": {
+                  "s3:x-amz-server-side-encryption": "aws:kms"
+                },
+                "Null": {
+                  "s3:x-amz-server-side-encryption": "false"
+                }
+              }
+            },
+            {
+              "Sid": "DenyWrongKmsKey",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:PutObject",
+              "Resource": {
+                "Fn::Sub": "${ReplicaBucket.Arn}/*"
+              },
+              "Condition": {
+                "StringNotEquals": {
+                  "s3:x-amz-server-side-encryption-aws-kms-key-id": {
+                    "Fn::GetAtt": [
+                      "ReplicaEncryptionKey",
+                      "Arn"
+                    ]
+                  }
+                },
+                "Null": {
+                  "s3:x-amz-server-side-encryption-aws-kms-key-id": "false"
+                }
+              }
+            },
+            {
+              "Sid": "DenySseCustomerEncryption",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:PutObject",
+              "Resource": {
+                "Fn::Sub": "${ReplicaBucket.Arn}/*"
+              },
+              "Condition": {
+                "Null": {
+                  "s3:x-amz-server-side-encryption-customer-algorithm": "false"
+                }
+              }
+            },
+            {
               "Sid": "AllowSourceReplicationRole",
               "Effect": "Allow",
               "Principal": {

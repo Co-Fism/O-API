@@ -106,7 +106,7 @@ export function createAwsS3AuditCheckpointAdapters(
         retainUntil: input.ObjectLockRetainUntilDate,
         checksumSha256: input.ChecksumSHA256,
       });
-      return { VersionId: result.versionId ?? undefined };
+      return result.versionId ? { VersionId: result.versionId } : {};
     } catch (error) {
       return asPreconditionFailure(error);
     }

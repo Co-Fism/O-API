@@ -74,4 +74,6 @@ test('live AWS acceptance is opt-in and fails closed without explicit operator a
   assert.match(script, /DenyWrongKmsKey/);
   assert.match(script, /DenySseCustomerEncryption/);
   assert.match(script, /BucketKeyEnabled/);
+  assert.match(script, /AllowS3ViaDedicatedBucket/);
+  assert.match(script, /kms:ViaService/);
 });

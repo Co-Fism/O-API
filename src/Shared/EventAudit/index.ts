@@ -239,5 +239,3 @@ export {
   type AwsKmsAuditProviderOptions,
   type AwsS3AuditCheckpointOptions,
 } from './Persistence/AwsSharedFacadeAdapters.js';
-
-export { SharedEventInboxModule } from './SharedEventInbox.module.js';

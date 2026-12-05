@@ -26,3 +26,13 @@ Before cutover:
 Never let one logical consumer process the same event through both legacy and shared Inbox collections. PERMANENT receipts are required for financial or irreversible effects unless an independent permanent business uniqueness constraint provides the same replay protection. TTL receipts are safe only when their retention exceeds the maximum automatic redelivery/manual replay window by at least 60 seconds. TTL consumers must provide occurredAt; the Inbox rejects stale deliveries outside that window and timestamps/expiry are calculated from MongoDB server time.
 
 Admission quotas and lifetime capacity counters are transactionally charged with the receipt and local effect. A rejected event leaves no receipt and no consumed quota/capacity. The consumer-wide limit prevents tenant-ID rotation from bypassing the total storage budget; tenant limits prevent one authenticated tenant from monopolizing the consumer's budget. PERMANENT receipts consume lifetime capacity permanently. Eligible TTL purge decrements counters atomically; if capacity is exhausted, new unique events are rejected rather than deleting idempotency evidence.
+
+## Read-only per-consumer migration assessment
+
+After provisioning the indexes, inspect consumer-by-consumer receipt state without changing data:
+
+```sh
+MONGO_URI="mongodb://.../database?replicaSet=rs0" pnpm run audit:shared-event-inbox-migration
+```
+
+The assessment reports legacy/shared receipt counts, overlapping event IDs and the unique Inbox index readiness. It refuses non-test databases unless `ALLOW_PRODUCTION_READ_ONLY_AUDIT=true` is explicitly set. Its statuses are diagnostic only: even a consumer with no legacy receipts still requires an operator-confirmed quiescence window and a tested rollback plan before cutover. An overlap is never auto-resolved. The assessment is read-only and does not copy, rewrite or delete receipts.

@@ -180,8 +180,9 @@ An attempt is never mutated into another attempt. Recovery appends a new attempt
 - [x] Add asynchronous AWS KMS ECDSA signing adapter and legacy HMAC verification compatibility.
 - [x] Add AWS S3 Object Lock Compliance checkpoint storage adapter and conditional idempotent writes.
 - [x] Add MongoDB-transactional checkpoint outbox and lease/fencing delivery worker.
-- [x] Add a bounded independent S3 ListObjectVersions/GetObjectVersion verifier with delete-marker, version, sequence, hash-chain, signature, checksum and Compliance-retention checks plus database-head comparison. Live AWS wiring and smoke tests remain deployment gates.
-- [ ] Provision AWS KMS/S3 resources, IAM policies, application wiring and live AWS smoke tests.
+- [x] Add a bounded independent S3 ListObjectVersions/GetObjectVersion verifier with delete-marker, version, sequence, hash-chain, signature, checksum and Compliance-retention checks plus database-head comparison.
+- [x] Add the opt-in AWS SDK composition bridge that supplies the shared KMS/S3 facades to EventAudit.
+- [ ] Provision AWS KMS/S3 resources and IAM roles in a real account, then perform live AWS smoke and failure-recovery tests.
 - [ ] Add checkpoint-lag admission gate for sensitive mutations and database-role provisioning.
 - [ ] Define and test fail-closed/best-effort policy for every mutation class; add authorized read/export controls.
 - **Gate:** tampering is detected; key rotation preserves historical verification; audit failure policy is explicit for each mutation class; external checkpoint and least-privilege DB boundary are rehearsed.
@@ -363,7 +364,7 @@ The appender validates the registered event schema and requires exact agreement 
 - `verifyStream` reports tampering, sequence gaps and invalid signatures. A bounded verification page is not proof of whole-stream integrity; callers must require `complete: true` for a full-stream acceptance decision.
 - AWS KMS signing and S3 Object Lock checkpoint adapters remain optional infrastructure boundaries. The transactional appender does not activate them or make an AWS call.
 - Existing Seller Application lifecycle audit middleware/service is still a legacy, separate HMAC-backed path. Its HTTP audit write is currently best-effort and is not atomically coupled to the shared event outbox. Do not claim parity or switch producers until a dedicated migration proves transaction-bound coverage, failure semantics, read authorization and rollback behavior.
-- No business module is wired to the new appender by this change. Adoption must be performed module-by-module behind explicit feature gates, beginning with Seller Application only after its existing embedded outbox and lifecycle audit parity is demonstrated.
+- No business module has completed migration to the new transactional appender. Adoption must be performed module-by-module behind explicit feature gates; Seller Application migration must preserve its existing embedded outbox semantics and prove transaction-bound event/audit parity, failure behavior, and rollback before cutover.
 
 ### Acceptance tests added
 

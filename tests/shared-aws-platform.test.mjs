@@ -42,6 +42,7 @@ test('tenant storage bucket configuration requires a fixed tenant role and valid
   assert.equal(value.tenantRoleArn, roleArn);
   assert.equal(value.tenantBucketName, 'o-api-tenant-data-bucket');
   assert.throws(() => validateAwsModuleOptions({ mode: 'aws', region: 'eu-central-1', tenantBucketName: 'o-api-tenant-data-bucket' }), /AWS_TENANT_BUCKET_REQUIRES_ROLE/);
+  assert.throws(() => validateAwsModuleOptions({ mode: 'aws', region: 'eu-central-1', tenantRoleArn: roleArn }), /AWS_TENANT_ROLE_REQUIRES_BUCKET/);
   assert.throws(() => validateAwsModuleOptions({ mode: 'aws', region: 'eu-central-1', tenantRoleArn: roleArn, tenantBucketName: '127.0.0.1' }), /AWS_TENANT_BUCKET_INVALID/);
   assert.throws(() => validateAwsModuleOptions({ mode: 'localstack', region: 'us-east-1', endpoint: 'http://localhost:4566', tenantRoleArn: roleArn, tenantBucketName: 'o-api-tenant-data-bucket' }), /AWS_TENANT_BUCKET_AWS_MODE_REQUIRED/);
 });

@@ -53,7 +53,7 @@ export class AwsS3MultipartService {
     const partSize = input.partSizeBytes ?? DEFAULT_PART_SIZE;
     const existing = await this.head(input.bucket, input.key);
     if (existing) {
-      if (existing.contentLength === input.expectedLength &&
+      if (existing.contentLength === input.expectedLength && existing.contentType === input.contentType &&
           existing.metadata?.['o-api-sha256'] === input.checksumSha256 &&
           existing.metadata?.['o-api-idempotency-key'] === input.idempotencyKey) {
         return { versionId: existing.versionId ?? null, etag: existing.etag ?? null, checksumSha256: input.checksumSha256, idempotent: true };
@@ -177,7 +177,7 @@ export class AwsS3MultipartService {
   }
 
   private async head(bucket: string, key: string): Promise<{
-    contentLength?: number; metadata?: Record<string, string>; versionId?: string; etag?: string;
+    contentLength?: number; contentType?: string; metadata?: Record<string, string>; versionId?: string; etag?: string;
   } | null> {
     try {
       const result = await this.send(signal => this.#client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }), { abortSignal: signal }));

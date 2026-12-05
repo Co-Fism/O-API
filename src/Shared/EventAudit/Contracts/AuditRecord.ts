@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { deepFreezeJson, JsonValueSchema } from './JsonValue.js';
 
-const sensitiveKey = /password|secret|token|otp|storage.?key|content.?hash|file.?name|original.?name|national.?id|phone|email|address/i;
+const sensitiveKey = /password|secret|token|otp|api.?key|private.?key|access.?key|session.?key|authorization|cookie|credential|bearer|storage.?key|content.?hash|file.?name|original.?name|national.?id|phone|email|address/i;
 
 export const AuditRecordSchema = z.object({
   auditId: z.string().uuid(),

@@ -36,7 +36,9 @@ export interface AwsS3MultipartUploadResult {
  * so ambiguous CompleteMultipartUpload outcomes can be reconciled without buffering the file.
  */
 export class AwsS3MultipartService {
-  constructor(private readonly client: S3Client, private readonly timeoutMs = 30_000) {
+  #client: S3Client;
+  constructor(client: S3Client, private readonly timeoutMs = 30_000) {
+    this.#client = client;
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 30_000) {
       throw new TypeError('AWS_S3_MULTIPART_TIMEOUT_INVALID');
     }
@@ -59,7 +61,7 @@ export class AwsS3MultipartService {
       throw new AwsServiceError('AWS_S3_MULTIPART_CONFLICT', 'CONFLICT');
     }
 
-    const created = await this.send(signal => this.client.send(new CreateMultipartUploadCommand({
+    const created = await this.send(signal => this.#client.send(new CreateMultipartUploadCommand({
       Bucket: input.bucket,
       Key: input.key,
       ContentType: input.contentType,
@@ -115,7 +117,7 @@ export class AwsS3MultipartService {
 
       completionAttempted = true;
       try {
-        const result = await this.send(signal => this.client.send(new CompleteMultipartUploadCommand({
+        const result = await this.send(signal => this.#client.send(new CompleteMultipartUploadCommand({
           Bucket: input.bucket,
           Key: input.key,
           UploadId: uploadId,
@@ -146,7 +148,7 @@ export class AwsS3MultipartService {
       }
     } catch (error) {
       if (!completionAttempted) {
-        await this.send(signal => this.client.send(new AbortMultipartUploadCommand({
+        await this.send(signal => this.#client.send(new AbortMultipartUploadCommand({
           Bucket: input.bucket, Key: input.key, UploadId: uploadId,
         }), { abortSignal: signal })).catch(() => undefined);
       }
@@ -165,7 +167,7 @@ export class AwsS3MultipartService {
     completed: { ETag: string; PartNumber: number }[],
   ): Promise<void> {
     if (partNumber > MAX_PARTS) throw new TypeError('AWS_S3_MULTIPART_PART_COUNT_INVALID');
-    const result = await this.send(signal => this.client.send(new UploadPartCommand({
+    const result = await this.send(signal => this.#client.send(new UploadPartCommand({
       Bucket: bucket, Key: key, UploadId: uploadId, PartNumber: partNumber, Body: body,
     }), { abortSignal: signal }));
     if (typeof result.ETag !== 'string' || result.ETag.length < 1 || result.ETag.length > 256) {
@@ -178,7 +180,7 @@ export class AwsS3MultipartService {
     contentLength?: number; metadata?: Record<string, string>; versionId?: string; etag?: string;
   } | null> {
     try {
-      const result = await this.send(signal => this.client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }), { abortSignal: signal }));
+      const result = await this.send(signal => this.#client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }), { abortSignal: signal }));
       return {
         contentLength: result.ContentLength,
         metadata: result.Metadata,

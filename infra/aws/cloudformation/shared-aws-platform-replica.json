@@ -22,7 +22,6 @@
     },
     "RetentionDays": {
       "Type": "Number",
-      "Default": 365,
       "MinValue": 1,
       "MaxValue": 3650,
       "Description": "Destination Compliance retention; coordinate with source retention policy."

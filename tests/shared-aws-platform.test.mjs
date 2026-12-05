@@ -296,3 +296,40 @@ test('S3 rejects a multipart object whose stored whole-object digest metadata do
   });
 });
 
+
+
+test('LocalStack is rejected whenever the process is running in production', () => {
+  const previous = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  try {
+    assert.throws(
+      () => validateAwsModuleOptions({ mode: 'localstack', region: 'us-east-1', endpoint: 'http://localhost:4566' }),
+      /AWS_LOCALSTACK_PRODUCTION_FORBIDDEN/,
+    );
+    // Production AWS remains valid and cannot inherit a LocalStack endpoint.
+    const production = validateAwsModuleOptions({ mode: 'aws', region: 'eu-central-1' });
+    assert.equal(production.mode, 'aws');
+    assert.equal('endpoint' in production, false);
+  } finally {
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  }
+});
+
+test('LocalStack configuration never accepts production endpoint overrides', () => {
+  const previous = process.env.NODE_ENV;
+  delete process.env.NODE_ENV;
+  try {
+    assert.throws(
+      () => validateAwsModuleOptions({ mode: 'localstack', region: 'us-east-1', endpoint: 'https://localhost:4566' }),
+      /AWS_LOCALSTACK_ENDPOINT_NOT_ALLOWED/,
+    );
+    assert.throws(
+      () => validateAwsModuleOptions({ mode: 'aws', region: 'eu-central-1', endpoint: 'http://localstack:4566' }),
+      /AWS_CUSTOM_ENDPOINT_FORBIDDEN/,
+    );
+  } finally {
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  }
+});

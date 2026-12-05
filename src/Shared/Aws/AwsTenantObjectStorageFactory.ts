@@ -109,8 +109,11 @@ export class AwsTenantObjectStorageFactory {
     if (this.#closed) throw new Error('AWS_TENANT_STORAGE_FACTORY_CLOSED');
     const identity = this.#resolveIdentity();
     const service = this.#entries.get(identity.tenantId);
-    if (service) await service.close();
-    await this.#credentials.clearTenant(identity);
+    try {
+      if (service) await service.close();
+    } finally {
+      await this.#credentials.clearTenant(identity);
+    }
     return service !== undefined;
   }
 

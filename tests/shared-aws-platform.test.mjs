@@ -48,6 +48,12 @@ test('tenant storage bucket configuration requires a fixed tenant role and valid
 });
 
 test('AWS module owns STS clients and exposes tenant facades only when fixed role and bucket are configured', () => {
+  const tenantConfig = {
+    mode: 'aws', region: 'eu-central-1',
+    tenantRoleArn: 'arn:aws:iam::123456789012:role/OApiTenantObjectAccess',
+    tenantBucketName: 'o-api-tenant-data-bucket',
+  };
+  assert.throws(() => AwsModule.register(tenantConfig), /AWS_TENANT_IDENTITY_RESOLVER_REQUIRED/);
   const dynamic = AwsModule.register({
     mode: 'aws',
     region: 'eu-central-1',

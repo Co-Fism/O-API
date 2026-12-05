@@ -104,3 +104,24 @@ test('STS adapter maps the AWS SDK AssumeRole response and forwards abort cancel
   assert.equal(receivedSignal, signal);
   assert.equal(result.AccessKeyId, 'ASIA12345678a');
 });
+
+test('tenant credential provider drains in-flight AssumeRole and clears cached credentials on shutdown', async () => {
+  let releaseAssume;
+  const blocked = new Promise(resolve => { releaseAssume = resolve; });
+  const provider = new AwsTenantRoleCredentialProvider({ roleArn }, async () => {
+    await blocked;
+    return {
+      AccessKeyId: 'ASIA12345678tenant',
+      SecretAccessKey: 'secret-access-key-long-enough',
+      SessionToken: 'session-token-long-enough-for-sts',
+      Expiration: new Date(Date.now() + 15 * 60_000),
+    };
+  });
+  const pending = provider.forTenant(tenantA)();
+  const clearing = provider.clear();
+  assert.throws(() => provider.forTenant(tenantA), /AWS_TENANT_CREDENTIAL_PROVIDER_CLOSED/);
+  releaseAssume();
+  await pending;
+  await clearing;
+});
+

@@ -177,3 +177,37 @@ test('S3 verifies a returned full-object checksum before exposing object bytes',
     return true;
   });
 });
+
+test('S3 verifies the trusted whole-object digest stored by multipart uploads even when AWS checksum is composite', async () => {
+  const body = Buffer.from('multipart-trusted-body');
+  const checksum = createHash('sha256').update(body).digest('base64');
+  const service = new AwsS3Service({
+    send: async () => ({
+      Body: (async function* () { yield body; })(),
+      ChecksumSHA256: 'composite-checksum-not-used-for-whole-object-validation',
+      ChecksumType: 'COMPOSITE',
+      Metadata: { 'o-api-sha256': checksum },
+    }),
+  });
+  const result = await service.getObject({ bucket: 'tenant-data-bucket', key: 'tenant-a/multipart.bin' });
+  assert.equal(result.checksumVerified, true);
+  assert.equal(result.checksumSha256, checksum);
+  assert.deepEqual(Buffer.from(result.body), body);
+});
+
+test('S3 rejects a multipart object whose stored whole-object digest metadata does not match its bytes', async () => {
+  const body = Buffer.from('multipart-body');
+  const service = new AwsS3Service({
+    send: async () => ({
+      Body: (async function* () { yield body; })(),
+      ChecksumType: 'COMPOSITE',
+      Metadata: { 'o-api-sha256': Buffer.alloc(32).toString('base64') },
+    }),
+  });
+  await assert.rejects(service.getObject({ bucket: 'tenant-data-bucket', key: 'tenant-a/multipart.bin' }), error => {
+    assert.ok(error instanceof AwsServiceError);
+    assert.equal(error.code, 'AWS_S3_CHECKSUM_MISMATCH');
+    return true;
+  });
+});
+

@@ -7,7 +7,7 @@ import { SharedEventInboxWorkerRuntime } from '../Inbox/SharedEventInboxWorkerRu
 @Injectable()
 export class SharedEventAuditOperationsService {
   constructor(
-    private readonly alerts: MongoReliabilityAlertOutbox,
+    @Inject(MongoReliabilityAlertOutbox) private readonly alerts: MongoReliabilityAlertOutbox,
     @Optional() @Inject(SharedEventInboxWorkerRuntime)
     private readonly workers?: SharedEventInboxWorkerRuntime,
     @Optional() @Inject(MongoAuditCheckpointOutbox)

@@ -5,6 +5,15 @@ import { readFileSync } from 'node:fs';
 const template = JSON.parse(readFileSync(new URL('../infra/aws/cloudformation/shared-aws-platform.json', import.meta.url), 'utf8'));
 const replicaTemplate = JSON.parse(readFileSync(new URL('../infra/aws/cloudformation/shared-aws-platform-replica.json', import.meta.url), 'utf8'));
 
+test('Compliance retention must be an explicit deployment decision with no implicit default', () => {
+  assert.equal(template.Parameters.RetentionDays.Default, undefined);
+  assert.equal(replicaTemplate.Parameters.RetentionDays.Default, undefined);
+  assert.equal(template.Parameters.RetentionDays.MinValue, 1);
+  assert.equal(replicaTemplate.Parameters.RetentionDays.MinValue, 1);
+  assert.equal(template.Parameters.RetentionDays.MaxValue, 3650);
+  assert.equal(replicaTemplate.Parameters.RetentionDays.MaxValue, 3650);
+});
+
 test('AWS baseline provisions separate asymmetric signing and symmetric data-encryption keys', () => {
   const resources = template.Resources;
   assert.equal(resources.DataEncryptionKey.Type, 'AWS::KMS::Key');

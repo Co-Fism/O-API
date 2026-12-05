@@ -104,6 +104,7 @@ export class SharedAuditAwsCompositionModule {
           keyProvider: crypto,
           options: {
             checkpointPublisher: adapters.store,
+            checkpointVerifier: adapters.verifier,
             checkpointWorkerOptions: { workerId: options.audit.workerId },
           },
         };

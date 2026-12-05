@@ -6,6 +6,7 @@ import { AUDIT_KEY_PROVIDER } from './Persistence/AuditKeyProvider.js';
 import { MongoAppendOnlyAuditStore } from './Persistence/MongoAppendOnlyAuditStore.js';
 import { MongoAuditCheckpointOutbox, type MongoAuditCheckpointOutboxOptions } from './Persistence/MongoAuditCheckpointOutbox.js';
 import { AuditCheckpointDeliveryWorker, type AuditCheckpointDeliveryWorkerOptions, type AuditCheckpointPublisher } from './Operations/AuditCheckpointDeliveryWorker.js';
+import { AwsS3AuditCheckpointVerifier } from './Persistence/AwsS3AuditCheckpointVerifier.js';
 import { MongoReliabilitySignalStore } from './Persistence/MongoReliabilitySignalStore.js';
 import { MongoReliabilitySignalRecorder } from './Persistence/MongoReliabilitySignalRecorder.js';
 import { MongoReliabilityAlertOutbox } from './Persistence/MongoReliabilityAlertOutbox.js';
@@ -14,6 +15,8 @@ import { MongoReliabilityReadAuditStore } from './Persistence/MongoReliabilityRe
 export interface SharedAuditModuleOptions {
   /** Supplying a publisher enables transactional checkpoint enqueue and exposes the delivery worker. */
   checkpointPublisher?: AuditCheckpointPublisher;
+  /** Independent read/verification path for immutable external checkpoints. */
+  checkpointVerifier?: AwsS3AuditCheckpointVerifier;
   checkpointWorkerOptions?: AuditCheckpointDeliveryWorkerOptions;
   checkpointOutboxOptions?: MongoAuditCheckpointOutboxOptions;
 }
@@ -33,13 +36,13 @@ const SHARED_AUDIT_REGISTRATION = Symbol.for('O_API_SHARED_AUDIT_REGISTRATION');
 
 /**
  * EventAudit owns audit semantics and persistence. Infrastructure providers are
- * supplied by the application composition root; this module never imports AWS.
+ * supplied by the application composition root; this module never imports AWS SDK clients.
  */
 @Module({})
 export class SharedAuditModule {
   static register(keyProvider: AuditKeyProvider | AuditCryptoProvider, options: SharedAuditModuleOptions = {}): DynamicModule {
-    if (options.checkpointPublisher && !options.checkpointWorkerOptions) {
-      throw new TypeError('AUDIT_CHECKPOINT_WORKER_OPTIONS_REQUIRED');
+    if (options.checkpointPublisher && (!options.checkpointWorkerOptions || !options.checkpointVerifier)) {
+      throw new TypeError('AUDIT_CHECKPOINT_WORKER_AND_VERIFIER_OPTIONS_REQUIRED');
     }
     return this.create({
       provide: SHARED_AUDIT_REGISTRATION,
@@ -103,7 +106,16 @@ export class SharedAuditModule {
         },
         inject: [MongoAuditCheckpointOutbox, SHARED_AUDIT_REGISTRATION],
       });
-      exports.push(MongoAuditCheckpointOutbox, AuditCheckpointDeliveryWorker);
+      providers.push({
+        provide: AwsS3AuditCheckpointVerifier,
+        useFactory: (registration: SharedAuditModuleRegistration) => {
+          const verifier = registration.options?.checkpointVerifier;
+          if (!verifier) throw new TypeError('AUDIT_CHECKPOINT_VERIFIER_REQUIRED');
+          return verifier;
+        },
+        inject: [SHARED_AUDIT_REGISTRATION],
+      });
+      exports.push(MongoAuditCheckpointOutbox, AuditCheckpointDeliveryWorker, AwsS3AuditCheckpointVerifier);
     }
 
     return { module: SharedAuditModule, imports, providers, exports };

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { SharedAuditAwsCompositionModule, parseSharedAuditAwsEnvironment } from '../src/Shared/Composition/SharedAuditAwsComposition.module.ts';
 import { SharedAuditModule } from '../src/Shared/EventAudit/SharedAudit.module.ts';
 import { AuditCheckpointDeliveryWorker } from '../src/Shared/EventAudit/Operations/AuditCheckpointDeliveryWorker.ts';
+import { AwsS3AuditCheckpointVerifier } from '../src/Shared/EventAudit/Persistence/AwsS3AuditCheckpointVerifier.ts';
 import { AwsModule } from '../src/Shared/Aws/Aws.module.ts';
 import { AwsKmsService } from '../src/Shared/Aws/AwsKmsService.ts';
 import { AwsS3Service } from '../src/Shared/Aws/AwsS3Service.ts';
@@ -40,7 +41,7 @@ test('audit AWS environment parsing is opt-in and requires an explicit provider 
   }), /AWS_LOCALSTACK_PRODUCTION_FORBIDDEN/);
 });
 
-test('composition root wires one AWS module into the async EventAudit registration', () => {
+test('composition root wires one AWS module and exposes the independent checkpoint verifier', () => {
   const dynamic = SharedAuditAwsCompositionModule.register({
     aws: { mode: 'localstack', region: 'us-east-1', endpoint: 'http://localhost:4566' },
     audit: {
@@ -52,6 +53,7 @@ test('composition root wires one AWS module into the async EventAudit registrati
   assert.ok(auditModule);
   assert.ok(auditModule.imports?.some(item => item && typeof item === 'object' && item.module === AwsModule));
   assert.ok(auditModule.providers?.some(provider => provider && typeof provider === 'object' && provider.provide === AuditCheckpointDeliveryWorker));
+  assert.ok(auditModule.providers?.some(provider => provider && typeof provider === 'object' && provider.provide === AwsS3AuditCheckpointVerifier));
   assert.ok(dynamic.providers?.some(provider => provider === undefined) === false);
   const awsModule = auditModule.imports.find(item => item && typeof item === 'object' && item.module === AwsModule);
   for (const token of [AWS_KMS_CLIENT, AWS_S3_CLIENT, AWS_STS_CLIENT]) {

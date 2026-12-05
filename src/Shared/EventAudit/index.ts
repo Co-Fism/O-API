@@ -14,6 +14,8 @@ export {
   type OperationAttempt,
 } from './Contracts/OperationAttempt.js';
 
+export { createAuditStreamId } from './Contracts/AuditStreamIdentity.js';
+
 export {
   createAuditRecord,
   AuditRecordSchema,
@@ -229,3 +231,5 @@ export {
   type AwsS3ListCheckpointVersionsOperation,
   type AwsS3ReadCheckpointVersionOperation,
 } from './Persistence/AwsS3AuditCheckpointVerifier.js';
+
+export { TransactionalEventAuditAppender, type TransactionalEventAuditAppendResult } from './Operations/TransactionalEventAuditAppender.js';

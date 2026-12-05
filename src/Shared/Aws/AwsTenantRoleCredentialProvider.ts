@@ -141,6 +141,14 @@ export class AwsTenantRoleCredentialProvider {
     return () => this.getCredentials(tenantId);
   }
 
+  async clearTenant(identity: TrustedTenantIdentity): Promise<void> {
+    if (this.#closed) return;
+    this.assertTrustedIdentity(identity);
+    const pending = this.#inFlight.get(identity.tenantId);
+    if (pending) await Promise.allSettled([pending]);
+    this.#cache.delete(identity.tenantId);
+  }
+
   async clear(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;

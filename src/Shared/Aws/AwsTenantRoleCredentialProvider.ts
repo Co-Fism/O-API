@@ -26,6 +26,43 @@ export interface AwsAssumedRoleCredentials {
 
 /** Adapter contract implemented by the host composition with AWS STS AssumeRoleCommand. */
 export type AwsAssumeRoleOperation = (input: AwsAssumeRoleRequest, options: { abortSignal: AbortSignal }) => Promise<AwsAssumedRoleCredentials>;
+
+export interface AwsStsCommandClient {
+  send(command: unknown, options: { abortSignal: AbortSignal }): Promise<unknown>;
+}
+export type AwsAssumeRoleCommandFactory = (input: AwsAssumeRoleRequest) => unknown;
+
+/** Adapts the real AWS SDK STSClient + AssumeRoleCommand without coupling the shared facade to SDK command types. */
+export function createAwsStsAssumeRoleOperation(
+  client: AwsStsCommandClient,
+  commandFactory: AwsAssumeRoleCommandFactory,
+): AwsAssumeRoleOperation {
+  if (!client || typeof client.send !== 'function' || typeof commandFactory !== 'function') {
+    throw new TypeError('AWS_STS_ADAPTER_INVALID');
+  }
+  return async (input, options) => {
+    const response = await client.send(commandFactory(input), options) as {
+      Credentials?: {
+        AccessKeyId?: unknown;
+        SecretAccessKey?: unknown;
+        SessionToken?: unknown;
+        Expiration?: unknown;
+      };
+    };
+    const credentials = response?.Credentials;
+    if (!credentials || typeof credentials.AccessKeyId !== 'string' ||
+        typeof credentials.SecretAccessKey !== 'string' || typeof credentials.SessionToken !== 'string' ||
+        !(credentials.Expiration instanceof Date)) {
+      throw new Error('AWS_STS_ASSUME_ROLE_RESPONSE_INVALID');
+    }
+    return {
+      AccessKeyId: credentials.AccessKeyId,
+      SecretAccessKey: credentials.SecretAccessKey,
+      SessionToken: credentials.SessionToken,
+      Expiration: credentials.Expiration,
+    };
+  };
+}
 export type AwsCredentialProvider = () => Promise<{
   accessKeyId: string;
   secretAccessKey: string;

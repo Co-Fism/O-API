@@ -113,7 +113,10 @@ export class AwsS3ImmutableAuditCheckpointStore {
       throw new Error('AWS_S3_AUDIT_BUCKET_NOT_IMMUTABLE');
     }
 
-    const retainedUntil = new Date(input.appendedAt.getTime() + this.options.retentionDays * 86_400_000);
+    // S3 Object Lock timestamps have second precision. Round upward (never downward)
+    // so the checkpoint's promised retention is not shortened by provider serialization.
+    const retentionDeadline = input.appendedAt.getTime() + this.options.retentionDays * 86_400_000;
+    const retainedUntil = new Date(Math.ceil(retentionDeadline / 1000) * 1000);
     if (!Number.isFinite(retainedUntil.getTime()) || retainedUntil <= input.appendedAt || retainedUntil <= new Date()) {
       throw new Error('AUDIT_CHECKPOINT_RETENTION_DATE_INVALID');
     }

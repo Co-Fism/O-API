@@ -3,7 +3,9 @@
 > **Development status: active development · v0.32.0 development snapshot.** O-API is an evolving backend project, not a finished hosted SaaS product and not approved for production workloads. Module maturity differs; passing CI or local integration tests is not production certification.
 
 <div align="center">
-
+  
+[![My Skills](https://skillicons.dev/icons?i=ts,nodejs,express,nestjs,mongodb,docker,redis,githubactions,aws,sentry&theme=dark)](https://skillicons.dev)
+  
 ![Version](https://img.shields.io/badge/version-v0.32.0--dev-orange?style=for-the-badge)
 ![NestJS](https://img.shields.io/badge/NestJS-TypeScript-red?style=for-the-badge&logo=nestjs)
 ![MongoDB](https://img.shields.io/badge/MongoDB-Mongoose-green?style=for-the-badge&logo=mongodb)

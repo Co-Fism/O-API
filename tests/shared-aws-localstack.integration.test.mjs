@@ -122,6 +122,9 @@ test('LocalStack KMS and S3 integration: sign/verify, versioned object round-tri
     const multipartHead = await clients.s3.send(new HeadObjectCommand({ Bucket: bucket, Key: 'integration/multipart.bin' }));
     assert.equal(multipartHead.ContentLength, multipartBody.byteLength);
     assert.equal(multipartHead.Metadata?.['o-api-sha256'], multipartChecksum);
+    const multipartLoaded = await s3.getObject({ bucket, key: 'integration/multipart.bin', versionId: multipartStored.versionId, maxBytes: 6 * 1024 * 1024 });
+    assert.equal(multipartLoaded.checksumVerified, true);
+    assert.equal(multipartLoaded.checksumSha256, multipartChecksum);
     const multipartRepeated = await multipartService.upload({
       ...multipartInput,
       body: (async function* () { yield multipartBody; })(),

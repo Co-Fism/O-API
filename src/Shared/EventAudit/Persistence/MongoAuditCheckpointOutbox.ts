@@ -224,11 +224,12 @@ export class MongoAuditCheckpointOutbox {
     }
   }
 
-  async markFailed(claim: AuditCheckpointClaim, errorCode: string, retryAt: Date): Promise<'RETRY' | 'DEAD' | 'STALE'> {
-    if (!/^[A-Z0-9_.-]{1,100}$/.test(errorCode) || !(retryAt instanceof Date) || !Number.isFinite(retryAt.getTime())) {
+  async markFailed(claim: AuditCheckpointClaim, errorCode: string, retryAt: Date, terminal = false): Promise<'RETRY' | 'DEAD' | 'STALE'> {
+    if (!/^[A-Z0-9_.-]{1,100}$/.test(errorCode) || !(retryAt instanceof Date) || !Number.isFinite(retryAt.getTime()) ||
+        typeof terminal !== 'boolean') {
       throw new TypeError('AUDIT_CHECKPOINT_FAILURE_INPUT_INVALID');
     }
-    const dead = claim.attempts >= this.maxAttempts;
+    const dead = terminal || claim.attempts >= this.maxAttempts;
     const session = await this.connection.startSession();
     try {
       let outcome: 'RETRY' | 'DEAD' | 'STALE' = 'STALE';

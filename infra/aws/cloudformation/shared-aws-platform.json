@@ -268,7 +268,9 @@
             }
           ]
         }
-      }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
     },
     "TenantObjectAccessRole": {
       "Type": "AWS::IAM::Role",

@@ -5,6 +5,8 @@ export interface AwsModuleOptions {
   endpoint?: string;
   /** Fixed role assumed only for host-verified tenant contexts. */
   tenantRoleArn?: string;
+  /** Dedicated private bucket used by the tenant-scoped storage factory. */
+  tenantBucketName?: string;
   maxAttempts?: number;
   requestTimeoutMs?: number;
   /** Destructive S3 operations are disabled unless a deployment explicitly opts in. */
@@ -16,7 +18,7 @@ function boundedInteger(value: number | undefined, fallback: number, min: number
   if (!Number.isSafeInteger(result) || result < min || result > max) throw new TypeError(code);
   return result;
 }
-export function validateAwsModuleOptions(input: AwsModuleOptions): Readonly<Required<Omit<AwsModuleOptions, 'endpoint' | 'tenantRoleArn'>> & Pick<AwsModuleOptions, 'endpoint' | 'tenantRoleArn'>> {
+export function validateAwsModuleOptions(input: AwsModuleOptions): Readonly<Required<Omit<AwsModuleOptions, 'endpoint' | 'tenantRoleArn'>> & Pick<AwsModuleOptions, 'endpoint' | 'tenantRoleArn' | 'tenantBucketName'>> {
   if (!input || (input.mode !== 'aws' && input.mode !== 'localstack') ||
       typeof input.region !== 'string' || !/^[a-z]{2}(?:-[a-z0-9]+)?-[a-z]+-\d$/.test(input.region)) throw new TypeError('AWS_CONFIGURATION_INVALID');
   const maxAttempts = boundedInteger(input.maxAttempts, 3, 1, 5, 'AWS_MAX_ATTEMPTS_INVALID');
@@ -32,6 +34,13 @@ export function validateAwsModuleOptions(input: AwsModuleOptions): Readonly<Requ
   if (input.tenantRoleArn !== undefined && (typeof input.tenantRoleArn !== 'string' || !/^arn:[a-z0-9-]+:iam::\d{12}:role\/[A-Za-z0-9+=,.@_-]+(?:\/[A-Za-z0-9+=,.@_-]+)*$/.test(input.tenantRoleArn))) {
     throw new TypeError('AWS_TENANT_ROLE_ARN_INVALID');
   }
+  if (input.tenantBucketName !== undefined && (
+      typeof input.tenantBucketName !== 'string' ||
+      !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(input.tenantBucketName) ||
+      input.tenantBucketName.includes('..') || input.tenantBucketName.includes('.-') ||
+      input.tenantBucketName.includes('-.') || /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(input.tenantBucketName)
+  )) throw new TypeError('AWS_TENANT_BUCKET_INVALID');
+  if (input.tenantBucketName && !input.tenantRoleArn) throw new TypeError('AWS_TENANT_BUCKET_REQUIRES_ROLE');
   if (input.allowDestructiveS3Operations !== undefined && typeof input.allowDestructiveS3Operations !== 'boolean') {
     throw new TypeError('AWS_DESTRUCTIVE_S3_OPTION_INVALID');
   }
@@ -40,5 +49,6 @@ export function validateAwsModuleOptions(input: AwsModuleOptions): Readonly<Requ
     allowDestructiveS3Operations: input.allowDestructiveS3Operations ?? false,
     ...(input.endpoint ? { endpoint: input.endpoint } : {}),
     ...(input.tenantRoleArn ? { tenantRoleArn: input.tenantRoleArn } : {}),
+    ...(input.tenantBucketName ? { tenantBucketName: input.tenantBucketName } : {}),
   });
 }

@@ -40,6 +40,7 @@
     "test:shared-aws-tenant-storage-factory": "tsx --test tests/shared-aws-tenant-storage-factory.test.mjs",
     "test:shared-aws-dr": "node --test tests/shared-aws-dr.test.mjs",
     "test:shared-event-audit-aws-e2e": "tsx --test tests/shared-event-audit-aws-composition.e2e.integration.test.mjs",
+    "test:shared-event-audit-aws-matrix": "tsx --test tests/shared-event-audit-aws-matrix.integration.test.mjs",
     "audit:shared-event-inbox-migration": "node scripts/audit-shared-event-inbox-migration.mjs",
     "audit:shared-event-consumers": "node scripts/audit-shared-event-consumers.mjs",
     "test:shared-event-consumer-inventory": "node --test tests/shared-event-consumer-inventory.test.mjs"

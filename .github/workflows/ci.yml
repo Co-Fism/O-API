@@ -148,6 +148,13 @@ jobs:
           AWS_REGION: us-east-1
         run: pnpm run test:shared-event-audit-aws-e2e
 
+      - name: Run independent AWS, EventAudit and cross-plane fault matrix
+        timeout-minutes: 10
+        env:
+          AWS_LOCALSTACK_ENDPOINT: http://127.0.0.1:4566
+          AWS_REGION: us-east-1
+        run: pnpm run test:shared-event-audit-aws-matrix
+
       - name: Test bounded AWS S3 multipart uploads
         timeout-minutes: 3
         run: pnpm run test:shared-aws-multipart

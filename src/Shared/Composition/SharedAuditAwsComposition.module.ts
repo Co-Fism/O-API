@@ -123,7 +123,18 @@ export class SharedAuditAwsCompositionModule {
           options: {
             checkpointPublisher: adapters.store,
             checkpointVerifier: adapters.verifier,
-            checkpointWorkerOptions: { workerId: options.audit.workerId },
+            checkpointWorkerOptions: {
+              workerId: options.audit.workerId,
+              onFailure: failure => {
+                const event = {
+                  event: 'shared_audit_checkpoint_delivery_failure',
+                  checkpointId: failure.checkpointId,
+                  errorCode: failure.errorCode,
+                  attempt: failure.attempt,
+                };
+                new Logger('SharedAuditCheckpointDelivery').warn(JSON.stringify(event));
+              },
+            },
           },
         };
       },

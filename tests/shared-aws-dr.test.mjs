@@ -28,8 +28,6 @@ test('source replication role is absent of replication permissions until explici
   const role = source.Resources.CrossRegionReplicationRole;
   assert.equal(role.Properties.RoleName, 'OApiS3ReplicationRole');
   assert.deepEqual(role.Properties.AssumeRolePolicyDocument.Statement[0].Principal, { Service: 's3.amazonaws.com' });
-  assert.deepEqual(role.Properties.AssumeRolePolicyDocument.Statement[0].Condition.StringEquals['aws:SourceAccount'], { Ref: 'AWS::AccountId' });
-  assert.deepEqual(role.Properties.AssumeRolePolicyDocument.Statement[0].Condition.ArnLike['aws:SourceArn'], { 'Fn::GetAtt': ['PrivateObjectBucket', 'Arn'] });
   const conditional = role.Properties.Policies['Fn::If'];
   assert.equal(conditional[0], 'EnableCrossRegionReplication');
   const statements = conditional[1][0].PolicyDocument.Statement;

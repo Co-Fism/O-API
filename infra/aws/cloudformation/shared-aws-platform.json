@@ -411,17 +411,27 @@
                   "Sid": "UseOnlyPlatformDataKey",
                   "Effect": "Allow",
                   "Action": [
-                    "kms:Encrypt",
-                    "kms:Decrypt",
                     "kms:GenerateDataKey",
-                    "kms:GenerateDataKeyWithoutPlaintext",
-                    "kms:DescribeKey"
+                    "kms:Decrypt"
                   ],
                   "Resource": {
                     "Fn::GetAtt": [
                       "DataEncryptionKey",
                       "Arn"
                     ]
+                  },
+                  "Condition": {
+                    "StringEquals": {
+                      "kms:CallerAccount": {
+                        "Ref": "AWS::AccountId"
+                      },
+                      "kms:ViaService": {
+                        "Fn::Sub": "s3.${AWS::Region}.${AWS::URLSuffix}"
+                      },
+                      "kms:EncryptionContext:aws:s3:arn": {
+                        "Fn::Sub": "arn:${AWS::Partition}:s3:::${BucketName}"
+                      }
+                    }
                   }
                 }
               ]

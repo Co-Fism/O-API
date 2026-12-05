@@ -25,6 +25,10 @@ const storage = () => new AwsTenantObjectStorageService(identity, 'o-api-tenant-
 
 test('tenant storage facade prefixes every object operation and strips prefixes from list results', async () => {
   const facade = storage();
+  assert.equal(Object.hasOwn(facade, 'objects'), false);
+  assert.equal(Object.hasOwn(facade, 'multipart'), false);
+  assert.equal(Object.hasOwn(facade, 'bucket'), false);
+  assert.equal(typeof facade.deleteObject, 'undefined');
   await facade.putObject({ key: 'documents/id.bin', body: new Uint8Array([1]), contentType: 'application/octet-stream', objectLockMode: 'GOVERNANCE', retainUntil: new Date(0) });
   await facade.getObject({ key: 'documents/id.bin' });
   await facade.headObject({ key: 'documents/id.bin' });

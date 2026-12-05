@@ -4,6 +4,7 @@ import { AwsModule, type AwsModuleOptions, AwsKmsService, AwsS3Service } from '.
 import { createAwsKmsAuditCryptoProvider, createAwsS3AuditCheckpointAdapters } from '../EventAudit/index.js';
 import { SharedAuditModule } from '../EventAudit/SharedAudit.module.js';
 import { AuditCheckpointDeliveryWorker } from '../EventAudit/Operations/AuditCheckpointDeliveryWorker.js';
+import { MongoAuditCheckpointOutbox } from '../EventAudit/Persistence/MongoAuditCheckpointOutbox.js';
 
 export interface SharedAuditAwsCompositionOptions {
   aws: AwsModuleOptions;
@@ -24,7 +25,7 @@ export function parseSharedAuditAwsEnvironment(env: NodeJS.ProcessEnv = process.
     if (!value) throw new TypeError(`AUDIT_AWS_CONFIGURATION_MISSING_${name}`);
     return value;
   };
-  const mode = required('AUDIT_AWS_MODE');
+  const mode = env.AUDIT_AWS_MODE?.trim() || (env.NODE_ENV === 'production' ? 'aws' : 'localstack');
   if (mode !== 'aws' && mode !== 'localstack') throw new TypeError('AUDIT_AWS_MODE_INVALID');
   const region = required('AWS_REGION');
   const activeKeyArn = required('AUDIT_AWS_KMS_ACTIVE_KEY_ARN');
@@ -58,9 +59,13 @@ class AuditCheckpointWorkerLifecycle implements OnModuleInit, OnModuleDestroy {
   private readonly controller = new AbortController();
   private runPromise?: Promise<void>;
 
-  constructor(private readonly worker: AuditCheckpointDeliveryWorker) {}
+  constructor(
+    private readonly outbox: MongoAuditCheckpointOutbox,
+    private readonly worker: AuditCheckpointDeliveryWorker,
+  ) {}
 
-  onModuleInit(): void {
+  async onModuleInit(): Promise<void> {
+    await this.outbox.ensureIndexes();
     this.runPromise = this.worker.run(this.controller.signal).catch(error => {
       const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
         ? error.code : 'AUDIT_CHECKPOINT_WORKER_TERMINATED';

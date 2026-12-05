@@ -38,10 +38,13 @@ const SHARED_AUDIT_REGISTRATION = Symbol.for('O_API_SHARED_AUDIT_REGISTRATION');
 @Module({})
 export class SharedAuditModule {
   static register(keyProvider: AuditKeyProvider | AuditCryptoProvider, options: SharedAuditModuleOptions = {}): DynamicModule {
+    if (options.checkpointPublisher && !options.checkpointWorkerOptions) {
+      throw new TypeError('AUDIT_CHECKPOINT_WORKER_OPTIONS_REQUIRED');
+    }
     return this.create({
       provide: SHARED_AUDIT_REGISTRATION,
       useValue: { keyProvider, options } satisfies SharedAuditModuleRegistration,
-    });
+    }, [], Boolean(options.checkpointPublisher));
   }
 
   static registerAsync(options: SharedAuditModuleAsyncOptions): DynamicModule {
@@ -50,10 +53,10 @@ export class SharedAuditModule {
       provide: SHARED_AUDIT_REGISTRATION,
       useFactory: options.useFactory,
       inject: options.inject ?? [],
-    }, options.imports ?? []);
+    }, options.imports ?? [], true);
   }
 
-  private static create(registrationProvider: Provider, imports: DynamicModule['imports'] = []): DynamicModule {
+  private static create(registrationProvider: Provider, imports: DynamicModule['imports'] = [], includeCheckpointWorker = false): DynamicModule {
     const providers: Provider[] = [
       registrationProvider,
       {
@@ -80,26 +83,28 @@ export class SharedAuditModule {
       MongoReliabilityAlertOutbox, MongoReliabilityReadAuditStore,
     ];
 
-    providers.push({
-      provide: MongoAuditCheckpointOutbox,
-      useFactory: (connection: import('mongoose').Connection, registration: SharedAuditModuleRegistration) => {
-        if (!registration.options?.checkpointPublisher) throw new Error('AUDIT_CHECKPOINT_PUBLISHER_REQUIRED');
-        return new MongoAuditCheckpointOutbox(connection, registration.options.checkpointOutboxOptions);
-      },
-      inject: [getConnectionToken(), SHARED_AUDIT_REGISTRATION],
-    });
-    providers.push({
-      provide: AuditCheckpointDeliveryWorker,
-      useFactory: (outbox: MongoAuditCheckpointOutbox, registration: SharedAuditModuleRegistration) => {
-        const options = registration.options;
-        if (!options?.checkpointPublisher || !options.checkpointWorkerOptions) {
-          throw new TypeError('AUDIT_CHECKPOINT_WORKER_CONFIGURATION_REQUIRED');
-        }
-        return new AuditCheckpointDeliveryWorker(outbox, options.checkpointPublisher, options.checkpointWorkerOptions);
-      },
-      inject: [MongoAuditCheckpointOutbox, SHARED_AUDIT_REGISTRATION],
-    });
-    exports.push(MongoAuditCheckpointOutbox, AuditCheckpointDeliveryWorker);
+    if (includeCheckpointWorker) {
+      providers.push({
+        provide: MongoAuditCheckpointOutbox,
+        useFactory: (connection: import('mongoose').Connection, registration: SharedAuditModuleRegistration) => {
+          if (!registration.options?.checkpointPublisher) throw new Error('AUDIT_CHECKPOINT_PUBLISHER_REQUIRED');
+          return new MongoAuditCheckpointOutbox(connection, registration.options.checkpointOutboxOptions);
+        },
+        inject: [getConnectionToken(), SHARED_AUDIT_REGISTRATION],
+      });
+      providers.push({
+        provide: AuditCheckpointDeliveryWorker,
+        useFactory: (outbox: MongoAuditCheckpointOutbox, registration: SharedAuditModuleRegistration) => {
+          const registrationOptions = registration.options;
+          if (!registrationOptions?.checkpointPublisher || !registrationOptions.checkpointWorkerOptions) {
+            throw new TypeError('AUDIT_CHECKPOINT_WORKER_CONFIGURATION_REQUIRED');
+          }
+          return new AuditCheckpointDeliveryWorker(outbox, registrationOptions.checkpointPublisher, registrationOptions.checkpointWorkerOptions);
+        },
+        inject: [MongoAuditCheckpointOutbox, SHARED_AUDIT_REGISTRATION],
+      });
+      exports.push(MongoAuditCheckpointOutbox, AuditCheckpointDeliveryWorker);
+    }
 
     return { module: SharedAuditModule, imports, providers, exports };
   }

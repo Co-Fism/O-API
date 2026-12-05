@@ -232,3 +232,10 @@ export {
 } from './Persistence/AwsS3AuditCheckpointVerifier.js';
 
 export { TransactionalEventAuditAppender, type TransactionalEventAuditAppendResult } from './Operations/TransactionalEventAuditAppender.js';
+
+export {
+  createAwsKmsAuditCryptoProvider,
+  createAwsS3AuditCheckpointAdapters,
+  type AwsKmsAuditProviderOptions,
+  type AwsS3AuditCheckpointOptions,
+} from './Persistence/AwsSharedFacadeAdapters.js';

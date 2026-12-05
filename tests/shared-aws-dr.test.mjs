@@ -70,3 +70,14 @@ test('destination bucket policy is TLS-only and grants replication without objec
   assert.ok(statements.some(statement => statement.Sid === 'DenyWrongKmsKey'));
   assert.ok(statements.some(statement => statement.Sid === 'DenySseCustomerEncryption'));
 });
+
+test('live cross-region checks are opt-in, read-only and region-bound', () => {
+  const script = readFileSync(new URL('../scripts/aws-operational-acceptance.sh', import.meta.url), 'utf8');
+  assert.match(script, /AWS_RUN_CROSS_REGION_DR_CHECK/);
+  assert.match(script, /AWS_DR_REPLICA_REGION/);
+  assert.match(script, /AWS_DR_REPLICA_BUCKET/);
+  assert.match(script, /AWS_DR_REPLICA_KMS_KEY_ARN/);
+  assert.match(script, /Replica region must differ from the source region/);
+  assert.match(script, /get-bucket-replication/);
+  assert.match(script, /get-object-lock-configuration/);
+});

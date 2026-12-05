@@ -718,23 +718,6 @@
               {
                 "Fn::Equals": [
                   {
-                    "Ref": "ReplicationDestinationRegion"
-                  },
-                  {
-                    "Ref": "AWS::Region"
-                  }
-                ]
-              }
-            ]
-          },
-          "AssertDescription": "Cross-region replication destination must be in a different AWS region."
-        },
-        {
-          "Assert": {
-            "Fn::Not": [
-              {
-                "Fn::Equals": [
-                  {
                     "Ref": "ReplicationDestinationBucketArn"
                   },
                   ""

@@ -63,3 +63,17 @@ test('tenant STS provider enforces duration, cache and external-id bounds', () =
   assert.throws(() => new AwsTenantRoleCredentialProvider({ roleArn, maxCacheEntries: 0 }, async () => credentials()), /AWS_TENANT_ROLE_OPTIONS_INVALID/);
   assert.throws(() => new AwsTenantRoleCredentialProvider({ roleArn, externalId: '\\n' }, async () => credentials()), /AWS_TENANT_ROLE_EXTERNAL_ID_INVALID/);
 });
+
+
+test('tenant STS provider bounds concurrent role assumptions', async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const provider = new AwsTenantRoleCredentialProvider({ roleArn, maxConcurrentAssumeRole: 1 }, async () => {
+    await gate;
+    return credentials();
+  });
+  const pending = provider.forTenant(tenantA)();
+  await assert.rejects(provider.forTenant(tenantB)(), /AWS_TENANT_ROLE_CAPACITY_EXCEEDED/);
+  release();
+  await pending;
+});

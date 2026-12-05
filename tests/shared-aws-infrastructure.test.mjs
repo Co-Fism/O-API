@@ -29,6 +29,18 @@ test('AWS baseline creates a private, versioned, Compliance-locked SSE-KMS bucke
   assert.equal(bucket.PublicAccessBlockConfiguration.RestrictPublicBuckets, true);
   assert.equal(bucket.OwnershipControls.Rules[0].ObjectOwnership, 'BucketOwnerEnforced');
   assert.equal(bucket.BucketEncryption.ServerSideEncryptionConfiguration[0].ServerSideEncryptionByDefault.SSEAlgorithm, 'aws:kms');
+  const tenantRole = template.Resources.TenantObjectAccessRole.Properties;
+  const trust = tenantRole.AssumeRolePolicyDocument.Statement[0];
+  assert.deepEqual(trust.Principal.AWS, { Ref: 'TenantIdentityBrokerRoleArn' });
+  assert.deepEqual(trust.Action, ['sts:AssumeRole', 'sts:TagSession']);
+  assert.deepEqual(trust.Condition['ForAllValues:StringEquals']['aws:TagKeys'], ['tenantId']);
+  assert.equal(trust.Condition.StringLike['aws:RequestTag/tenantId'], 'tnt_*');
+  const tenantPolicy = tenantRole.Policies[0].PolicyDocument;
+  const tenantPolicyText = JSON.stringify(tenantPolicy);
+  assert.match(tenantPolicyText, /aws:PrincipalTag\\/tenantId/);
+  assert.match(tenantPolicyText, /s3:AbortMultipartUpload/);
+  assert.doesNotMatch(tenantPolicyText, /s3:DeleteObject/);
+  assert.doesNotMatch(tenantPolicyText, /s3:DeleteObjectVersion/);
   const policy = template.Resources.PrivateObjectBucketPolicy.Properties.PolicyDocument;
   assert.ok(policy.Statement.some(statement => statement.Effect === 'Deny' && statement.Condition?.Bool?.['aws:SecureTransport'] === 'false'));
 });

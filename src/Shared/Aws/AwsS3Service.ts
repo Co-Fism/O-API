@@ -102,8 +102,14 @@ export class AwsS3Service {
     }
     const bodyBytes = Buffer.concat(chunks, total);
     let checksumVerified = false;
-    if (result.ChecksumSHA256 && result.ChecksumType !== 'COMPOSITE') {
-      const expected = Buffer.from(result.ChecksumSHA256, 'base64');
+    const metadataChecksum = result.Metadata?.['o-api-sha256'] ?? null;
+    const fullObjectChecksum = metadataChecksum ??
+      (result.ChecksumSHA256 && result.ChecksumType !== 'COMPOSITE' ? result.ChecksumSHA256 : null);
+    if (fullObjectChecksum !== null) {
+      if (!/^[A-Za-z0-9+/]{43}=$/.test(fullObjectChecksum)) {
+        throw new AwsServiceError('AWS_S3_CHECKSUM_METADATA_INVALID', 'INVALID_REQUEST');
+      }
+      const expected = Buffer.from(fullObjectChecksum, 'base64');
       const actual = createHash('sha256').update(bodyBytes).digest();
       if (expected.byteLength !== actual.byteLength || !timingSafeEqual(expected, actual)) {
         throw new AwsServiceError('AWS_S3_CHECKSUM_MISMATCH', 'INVALID_REQUEST');
@@ -111,7 +117,7 @@ export class AwsS3Service {
       checksumVerified = true;
     }
     return { body: bodyBytes, versionId: result.VersionId ?? null, contentType: result.ContentType ?? null,
-      checksumSha256: result.ChecksumSHA256 ?? null, checksumVerified, etag: result.ETag ?? null };
+      checksumSha256: metadataChecksum ?? result.ChecksumSHA256 ?? null, checksumVerified, etag: result.ETag ?? null };
   }
   async headObject(input: { bucket: string; key: string; versionId?: string }): Promise<{ versionId: string | null; contentLength: number | null; checksumSha256: string | null; etag: string | null }> {
     this.assertBucket(input.bucket); this.assertKey(input.key);

@@ -74,3 +74,12 @@ infra/aws/cloudformation/shared-aws-platform.json is the reviewed starting templ
 
 See [AWS deployment and operational acceptance](aws-operational-acceptance.md) for deployment inputs, role boundaries, the opt-in live-account preflight, and the remaining real AWS acceptance evidence. The preflight is not a substitute for IAM Access Analyzer, real failure injection, backup/restore, or regional DR exercises. None of those live-account gates is claimed as completed by LocalStack or CI.
 
+
+
+## Optional cross-region recovery copy
+
+The source CloudFormation baseline supports opt-in S3 cross-region replication. It is disabled by default. Deploy the source stack once to create its fixed, initially unprivileged replication role; deploy `shared-aws-platform-replica.json` in a distinct destination region; then explicitly enable replication on the source stack with the destination bucket and regional KMS key ARNs.
+
+Only SSE-KMS encrypted objects under `tenants/` are replicated. The destination has its own KMS key, versioning, Object Lock Compliance, private access controls and TLS-only bucket policy. Replication Time Control and 15-minute metrics are configured. Delete-marker replication and delete permissions are intentionally absent so source deletion cannot erase the recovery copy.
+
+This is an asynchronous one-way recovery copy, not automatic failover or active-active storage. No RPO/RTO is claimed until a real AWS recovery exercise is completed. Follow [the deployment and operational acceptance runbook](aws-operational-acceptance.md#8-optional-cross-region-recovery-copy) before enabling it.

@@ -88,13 +88,13 @@ test('NestJS EventAudit -> Mongo transaction -> LocalStack KMS -> checkpoint out
     })(AuditE2eRootModule);
 
     app = await NestFactory.createApplicationContext(AuditE2eRootModule, { logger: false });
-    connection = app.get(getConnectionToken());
+    connection = app.get(getConnectionToken(), { strict: false });
     records = connection.collection('shared_audit_records');
     heads = connection.collection('shared_audit_stream_heads');
     outboxRows = connection.collection('shared_audit_checkpoint_outbox');
 
-    const store = app.get(MongoAppendOnlyAuditStore);
-    const outbox = app.get(MongoAuditCheckpointOutbox);
+    const store = app.get(MongoAppendOnlyAuditStore, { strict: false });
+    const outbox = app.get(MongoAuditCheckpointOutbox, { strict: false });
     const verifier = app.get(AwsS3AuditCheckpointVerifier, { strict: false });
     const kms = app.get(AwsKmsService, { strict: false });
     const s3 = app.get(AwsS3Service, { strict: false });
@@ -179,7 +179,7 @@ test('NestJS EventAudit -> Mongo transaction -> LocalStack KMS -> checkpoint out
     try {
       await assert.rejects(() => thirdSession.withTransaction(async () => {
         await store.append(thirdRecord, streamId, thirdSession);
-      }), 'KMS signing with a disabled key must fail the append transaction');
+      }), /./, 'KMS signing with a disabled key must fail the append transaction');
     } finally {
       await thirdSession.endSession();
       await clients.kms.send(new EnableKeyCommand({ KeyId: keyArn }));

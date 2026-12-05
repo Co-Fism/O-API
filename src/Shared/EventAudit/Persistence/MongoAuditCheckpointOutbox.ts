@@ -10,6 +10,7 @@ type StoredCheckpoint = AuditCheckpointInput & {
   contentHash: string;
   status: CheckpointStatus;
   attempts: number;
+  replayCount: number;
   fence: number;
   availableAt: Date;
   leaseUntil: Date | null;
@@ -122,6 +123,7 @@ export class MongoAuditCheckpointOutbox {
       contentHash: hash,
       status: 'PENDING',
       attempts: 0,
+      replayCount: 0,
       fence: 0,
       availableAt: input.appendedAt,
       leaseUntil: null,
@@ -256,6 +258,48 @@ export class MongoAuditCheckpointOutbox {
     } finally {
       await session.endSession();
     }
+  }
+
+
+  /**
+   * Requeues one terminal checkpoint under the caller's Mongo transaction.
+   * The recovery service must authorize the operator and append its audit fact
+   * in this same transaction before exposing this operation.
+   */
+  async replayDead(input: {
+    checkpointId: string;
+    expectedErrorCode: string;
+    expectedAttempts: number;
+    now?: Date;
+  }, session: ClientSession): Promise<{ previousAttempts: number; replayCount: number }> {
+    const now = input.now ?? new Date();
+    if (!session || !session.inTransaction() ||
+        !/^[a-f0-9]{64}$/.test(input.checkpointId) ||
+        !/^[A-Z0-9_.-]{1,100}$/.test(input.expectedErrorCode) ||
+        !Number.isSafeInteger(input.expectedAttempts) || input.expectedAttempts < 1 || input.expectedAttempts > 100 ||
+        !(now instanceof Date) || !Number.isFinite(now.getTime())) {
+      throw new TypeError('AUDIT_CHECKPOINT_REPLAY_INPUT_INVALID');
+    }
+    const row = await this.collection.findOneAndUpdate({
+      checkpointId: input.checkpointId,
+      status: 'DEAD',
+      lastErrorCode: input.expectedErrorCode,
+      attempts: input.expectedAttempts,
+    } as never, {
+      $set: {
+        status: 'PENDING', attempts: 0, availableAt: now,
+        leaseUntil: null, leaseToken: null, workerId: null,
+      },
+      $inc: { replayCount: 1 },
+    } as never, { returnDocument: 'after', session }) as unknown as StoredCheckpoint | null;
+    if (!row) throw new Error('AUDIT_CHECKPOINT_REPLAY_STATE_CONFLICT');
+    const capacityUpdate = await this.capacity.updateOne(
+      { _id: 'global', activeCount: { $lt: this.maxActive } } as never,
+      { $inc: { activeCount: 1 } } as never,
+      { session },
+    );
+    if (capacityUpdate.matchedCount !== 1) throw new Error('AUDIT_CHECKPOINT_OUTBOX_CAPACITY_EXCEEDED');
+    return { previousAttempts: input.expectedAttempts, replayCount: row.replayCount };
   }
 
   async countByStatus(): Promise<Record<CheckpointStatus, number>> {

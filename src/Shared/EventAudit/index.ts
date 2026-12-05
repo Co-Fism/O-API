@@ -243,3 +243,5 @@ export {
 export { SharedEventInboxModule } from './SharedEventInbox.module.js';
 
 export { SharedEventInboxWorkerRuntime, type SharedEventInboxWorker } from './Inbox/SharedEventInboxWorkerRuntime.js';
+
+export { AuditCheckpointRecoveryService, type AuditCheckpointRecoveryAuthorizer, type AuditCheckpointReplayCommand } from './Operations/AuditCheckpointRecoveryService.js';

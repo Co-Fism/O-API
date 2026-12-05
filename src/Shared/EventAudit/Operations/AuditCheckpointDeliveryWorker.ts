@@ -53,7 +53,8 @@ function errorFacts(error: unknown): { code: string; kind: string | null; status
  */
 export function classifyAuditCheckpointFailure(error: unknown): AuditCheckpointFailureDisposition {
   const { code, kind, status, name } = errorFacts(error);
-  if (kind === 'ACCESS_DENIED' || kind === 'INVALID_REQUEST' || kind === 'CONFLICT') return 'DEAD';
+  if (kind === 'ACCESS_DENIED' || kind === 'INVALID_REQUEST') return 'DEAD';
+  if (kind === 'CONFLICT') return code === 'AWS_S3_CONDITIONAL_WRITE_CONFLICT' || code === 'AUDIT_CHECKPOINT_IMMUTABLE_KEY_CONFLICT' ? 'DEAD' : 'RETRY';
   if (kind === 'NOT_FOUND') return code === 'NOSUCHBUCKET' ? 'RETRY' : 'DEAD';
   if (kind === 'THROTTLED' || kind === 'TRANSIENT') return 'RETRY';
 

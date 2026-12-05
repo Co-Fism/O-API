@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { CreateMultipartUploadCommand, UploadPartCommand, CompleteMultipartUploadCommand, AbortMultipartUploadCommand, HeadObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import { executeAwsRequest } from './AwsRequestExecutor.js';
 import { AwsServiceError } from './AwsServiceError.js';
@@ -77,6 +78,7 @@ export class AwsS3MultipartService {
     const completedParts: { ETag: string; PartNumber: number }[] = [];
     let buffered = 0;
     let total = 0;
+    const digest = createHash('sha256');
     let completionAttempted = false;
     try {
       while (true) {
@@ -88,7 +90,9 @@ export class AwsS3MultipartService {
           const remaining = input.expectedLength - total;
           if (remaining <= 0) throw new TypeError('AWS_S3_MULTIPART_LENGTH_EXCEEDED');
           const copied = Math.min(partSize - buffered, next.value.byteLength - offset, remaining);
-          partBuffer.set(next.value.subarray(offset, offset + copied), buffered);
+          const slice = next.value.subarray(offset, offset + copied);
+          digest.update(slice);
+          partBuffer.set(slice, buffered);
           buffered += copied;
           offset += copied;
           total += copied;
@@ -101,6 +105,11 @@ export class AwsS3MultipartService {
       }
 
       if (total !== input.expectedLength) throw new TypeError('AWS_S3_MULTIPART_LENGTH_MISMATCH');
+      const actualDigest = digest.digest();
+      const expectedDigest = Buffer.from(input.checksumSha256, 'base64');
+      if (actualDigest.byteLength !== expectedDigest.byteLength || !timingSafeEqual(actualDigest, expectedDigest)) {
+        throw new TypeError('AWS_S3_MULTIPART_CHECKSUM_MISMATCH');
+      }
       if (buffered > 0) await this.uploadPart(input.bucket, input.key, uploadId, completedParts.length + 1, partBuffer.subarray(0, buffered), completedParts);
       if (completedParts.length < 1 || completedParts.length > MAX_PARTS) throw new TypeError('AWS_S3_MULTIPART_PART_COUNT_INVALID');
 

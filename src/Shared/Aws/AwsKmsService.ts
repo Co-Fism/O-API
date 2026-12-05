@@ -135,10 +135,13 @@ export class AwsKmsService {
 
   private validateEncryptionContext(context?: Readonly<Record<string, string>>): Record<string, string> | undefined {
     if (context === undefined) return undefined;
-    if (!context || typeof context !== 'object' || Array.isArray(context)) throw new TypeError('AWS_KMS_ENCRYPTION_CONTEXT_INVALID');
+    if (!context || typeof context !== 'object' || Array.isArray(context) ||
+        (Object.getPrototypeOf(context) !== Object.prototype && Object.getPrototypeOf(context) !== null)) {
+      throw new TypeError('AWS_KMS_ENCRYPTION_CONTEXT_INVALID');
+    }
     const entries = Object.entries(context);
     if (entries.length < 1 || entries.length > 32) throw new TypeError('AWS_KMS_ENCRYPTION_CONTEXT_INVALID');
-    const normalized: Record<string, string> = {};
+    const normalized = Object.create(null) as Record<string, string>;
     let totalBytes = 0;
     for (const [key, value] of entries.sort(([left], [right]) => left.localeCompare(right))) {
       if (typeof value !== 'string' || Buffer.byteLength(key, 'utf8') < 1 || Buffer.byteLength(key, 'utf8') > 256 ||

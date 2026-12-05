@@ -24,8 +24,8 @@ export function normalizeAwsError(error: unknown): AwsServiceError {
     typeof value.Code === 'string' ? value.Code : typeof value.code === 'string' ? value.code : 'AWS_UNKNOWN_ERROR';
   const status = typeof value.$metadata?.httpStatusCode === 'number' ? value.$metadata.httpStatusCode : null;
   const code = /^[A-Za-z0-9_.-]{1,100}$/.test(rawCode) ? rawCode : 'AWS_UNKNOWN_ERROR';
-  if (status === 429 || code === 'ThrottlingException' || code === 'TooManyRequestsException') return new AwsServiceError(code, 'THROTTLED', status);
-  if (status !== null && status >= 500 || ['TimeoutError', 'NetworkingError', 'ECONNRESET', 'ECONNREFUSED', 'ServiceUnavailable'].includes(code)) return new AwsServiceError(code, 'TRANSIENT', status);
+  if (status === 429 || ['ThrottlingException', 'TooManyRequestsException', 'SlowDown', 'RequestLimitExceeded'].includes(code)) return new AwsServiceError(code, 'THROTTLED', status);
+  if (status === 408 || (status !== null && status >= 500) || ['TimeoutError', 'RequestTimeout', 'NetworkingError', 'ECONNRESET', 'ECONNREFUSED', 'ServiceUnavailable'].includes(code)) return new AwsServiceError(code, 'TRANSIENT', status);
   if (status === 403 || ['AccessDenied', 'AccessDeniedException', 'InvalidAccessKeyId'].includes(code)) return new AwsServiceError(code, 'ACCESS_DENIED', status);
   if (status === 404 || ['NotFound', 'NoSuchKey', 'NoSuchBucket', 'ResourceNotFoundException'].includes(code)) return new AwsServiceError(code, 'NOT_FOUND', status);
   if (status === 409 || ['ConflictException', 'ConditionalRequestConflict', 'PreconditionFailed'].includes(code)) return new AwsServiceError(code, 'CONFLICT', status);

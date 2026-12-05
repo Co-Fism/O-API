@@ -2,7 +2,7 @@ import {
   DeleteObjectCommand, GetObjectLockConfigurationCommand, GetBucketVersioningCommand, GetObjectCommand,
   GetObjectRetentionCommand, HeadBucketCommand, HeadObjectCommand, ListObjectVersionsCommand, PutObjectCommand, type S3Client,
 } from '@aws-sdk/client-s3';
-import { AwsServiceError } from './AwsServiceError.js';
+import { AwsServiceError, normalizeAwsError } from './AwsServiceError.js';
 import { executeAwsRequest } from './AwsRequestExecutor.js';
 const BUCKET = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
 const OBJECT_KEY_MAX = 1024;
@@ -62,18 +62,19 @@ export class AwsS3Service {
     }, this.timeoutMs);
     try {
       for await (const chunk of body) {
-        if (!(chunk instanceof Uint8Array)) throw new Error('AWS_S3_OBJECT_CHUNK_INVALID');
+        if (!(chunk instanceof Uint8Array)) throw new TypeError('AWS_S3_OBJECT_CHUNK_INVALID');
         total += chunk.byteLength;
         if (total > maxBytes) {
           body.destroy?.();
-          throw new Error('AWS_S3_OBJECT_TOO_LARGE');
+          throw new TypeError('AWS_S3_OBJECT_TOO_LARGE');
         }
         chunks.push(Buffer.from(chunk));
       }
     } catch (error) {
       body.destroy?.();
       if (streamTimedOut) throw new AwsServiceError('AWS_S3_STREAM_TIMEOUT', 'TRANSIENT');
-      throw error;
+      if (error instanceof AwsServiceError || error instanceof TypeError) throw error;
+      throw normalizeAwsError(error);
     } finally {
       clearTimeout(streamTimer);
     }

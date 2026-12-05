@@ -27,6 +27,15 @@ test('AWS IAM templates are valid, resource-scoped and do not grant wildcard act
   }
 });
 
+test('S3 tenant writer permits only the multipart abort capability needed by the bounded upload facade', () => {
+  const writer = policies['s3-tenant-object-writer.policy.json'];
+  const actions = writer.Statement.flatMap(statement => Array.isArray(statement.Action) ? statement.Action : [statement.Action]);
+  assert.ok(actions.includes('s3:PutObject'));
+  assert.ok(actions.includes('s3:AbortMultipartUpload'));
+  assert.ok(!actions.includes('s3:DeleteObject'));
+  assert.ok(!actions.includes('s3:DeleteObjectVersion'));
+});
+
 test('SaaS S3 runtime policies require a trusted tenant principal tag and never grant delete', () => {
   const writer = policies['s3-tenant-object-writer.policy.json'];
   const reader = policies['s3-tenant-object-reader.policy.json'];

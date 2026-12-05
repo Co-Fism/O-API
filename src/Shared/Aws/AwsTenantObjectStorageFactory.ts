@@ -118,7 +118,8 @@ export class AwsTenantObjectStorageFactory {
   close(): Promise<void> {
     if (this.#closePromise) return this.#closePromise;
     this.#closed = true;
-    this.#closePromise = Promise.all([...this.#entries.values()].map(service => service.close())).then(() => undefined);
+    this.#closePromise = Promise.all([...this.#entries.values()].map(service => service.close()))
+      .then(() => this.#credentials.clear());
     return this.#closePromise;
   }
 

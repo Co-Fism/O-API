@@ -11,6 +11,7 @@ import { AwsKmsService } from '../src/Shared/Aws/AwsKmsService.ts';
 import { AwsS3Service } from '../src/Shared/Aws/AwsS3Service.ts';
 import { AwsS3MultipartService } from '../src/Shared/Aws/AwsS3MultipartService.ts';
 import { createHash } from 'node:crypto';
+import { GetCallerIdentityCommand } from '@aws-sdk/client-sts';
 
 const endpoint = process.env.AWS_LOCALSTACK_ENDPOINT;
 const region = process.env.AWS_REGION ?? 'us-east-1';
@@ -20,6 +21,9 @@ test('LocalStack KMS and S3 integration: sign/verify, versioned object round-tri
   const clients = createAwsClients({ mode: 'localstack', region, endpoint, requestTimeoutMs: 10000 });
   const kms = new AwsKmsService(clients.kms, 10000);
   const s3 = new AwsS3Service(clients.s3, 10000);
+  const stsIdentity = await clients.sts.send(new GetCallerIdentityCommand({}));
+  assert.ok(stsIdentity.Account);
+  assert.match(stsIdentity.Arn ?? '', /^arn:aws:iam::[0-9]{12}:/);
   const bucket = `o-api-aws-platform-${process.pid}-${Date.now()}`;
   let keyArn;
   let encryptionKeyArn;

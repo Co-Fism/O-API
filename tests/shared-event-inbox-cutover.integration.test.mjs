@@ -73,6 +73,7 @@ test('Inbox cutover gate serializes Legacy/Shared execution and transitions with
     const transition = gate.transition({ consumerName: consumer, expectedMode: 'SHARED',
       expectedGeneration: 2, nextMode: 'QUIESCED', actor: 'integration-test',
       reason: 'prove in-flight fencing', reconciliationEvidence: 'fixture:drain' });
+    await new Promise(resolve => setTimeout(resolve, 50));
     release();
     await Promise.all([inFlight, transition]);
     await session.endSession();

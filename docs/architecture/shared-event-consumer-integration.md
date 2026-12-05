@@ -29,3 +29,23 @@ Never use a generic permissive policy for financial, irreversible, security-sens
 
 ## Module onboarding checklist
 A future module should only own its event schemas, consumerName, policy and domain handler. It must not add a new Inbox implementation, alter shared indexes, own Redis stream ACK logic, or depend on AWS. Shared infrastructure owns those concerns centrally.
+
+
+## Hard cutover fencing
+
+Both `MongoDomainEventInboxService` (Legacy) and
+`SharedMongoDomainEventInboxService` (Shared) enforce
+`InboxConsumerCutoverGate` within the same MongoDB transaction as receipt
+creation and local effects. The shared state row is the serialization point:
+each consume conditionally increments its fence only while its mode matches;
+each transition uses a mode+generation compare-and-swap on that same row.
+This is intentional write contention per consumer, not a process-local mutex,
+so it applies across replicas and restarts. A missing state row defaults to
+Legacy and cannot activate Shared processing.
+
+The gate is not a substitute for operational quiescence of upstream event
+production or external side effects. Handlers must still keep external work
+behind a separate transactional outbox. A transition to QUIESCED waits for
+transactions that already acquired the fence to finish or abort, then blocks
+new Legacy and Shared transactions. Rollback must pass through QUIESCED and
+must use fresh reconciliation evidence.

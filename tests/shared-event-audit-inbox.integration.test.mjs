@@ -320,8 +320,8 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
     await receipts.deleteMany({ consumerName: { $in: consumers } }).catch(() => undefined);
     await admission.deleteMany({ consumerName: { $in: consumers } }).catch(() => undefined);
     await capacity.deleteMany({ consumerName: { $in: consumers } }).catch(() => undefined);
-    await mongoose.connection.collection('shared_event_inbox_cutover_state').deleteMany({ consumerName: { $in: [...consumers, 'inbox-tenant-required-' ] } }).catch(() => undefined);
-    await mongoose.connection.collection('shared_event_inbox_cutover_audit').deleteMany({ consumerName: { $in: consumers } }).catch(() => undefined);
+    await mongoose.connection.collection('shared_event_inbox_cutover_state').deleteMany({ $or: [ { consumerName: { $in: consumers } }, { consumerName: { $regex: /^inbox-tenant-required-/ } } ] }).catch(() => undefined);
+    await mongoose.connection.collection('shared_event_inbox_cutover_audit').deleteMany({ $or: [ { consumerName: { $in: consumers } }, { consumerName: { $regex: /^inbox-tenant-required-/ } } ] }).catch(() => undefined);
     await effects.deleteMany({ _id: { $in: effectIds } }).catch(() => undefined);
     await mongoose.disconnect();
   }

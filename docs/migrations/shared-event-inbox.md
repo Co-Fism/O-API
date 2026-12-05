@@ -36,3 +36,33 @@ MONGO_URI="mongodb://.../database?replicaSet=rs0" pnpm run audit:shared-event-in
 ```
 
 The assessment reports legacy/shared receipt counts, overlapping event IDs and the unique Inbox index readiness. It refuses non-test databases unless `ALLOW_PRODUCTION_READ_ONLY_AUDIT=true` is explicitly set. Its statuses are diagnostic only: even a consumer with no legacy receipts still requires an operator-confirmed quiescence window and a tested rollback plan before cutover. An overlap is never auto-resolved. The assessment is read-only and does not copy, rewrite or delete receipts.
+
+
+## Per-consumer hard cutover gate
+
+The Legacy and Shared Inbox implementations now share a MongoDB-backed
+`shared_event_inbox_cutover_state` record keyed by stable `consumerName`.
+A missing record is interpreted as `LEGACY`; Shared processing is therefore
+closed by default. Both processing paths increment the same state document
+inside their business transaction. A mode transition updates that same
+document with compare-and-swap on both mode and generation. MongoDB write
+conflicts serialize a transition against in-flight consumes: an accepted
+transition cannot overtake a consume transaction that already acquired the
+fence, and a consume cannot commit after a conflicting mode change.
+
+Allowed transitions are deliberately narrow:
+
+- `LEGACY -> QUIESCED -> SHARED` for migration.
+- `SHARED -> QUIESCED -> LEGACY` for controlled rollback.
+
+Each transition requires an actor, reason, and reconciliation evidence and
+appends an immutable generation record to `shared_event_inbox_cutover_audit`
+in the same transaction. Stale generations fail closed. Do not switch a
+consumer directly between modes. `QUIESCED` blocks both processors.
+
+Use the Shared Inbox composition service's `transitionConsumerCutover` and
+`getConsumerCutoverState` methods for operator-controlled transitions. Before
+entering `SHARED`, stop intake, drain active handlers, run the per-consumer
+read-only migration assessment, reconcile receipt identity, and record the
+evidence identifier. Legacy receipts without payload remain Legacy history;
+the gate does not synthesize Shared fingerprints or copy them automatically.

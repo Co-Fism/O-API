@@ -48,17 +48,20 @@
     "ReplicationDestinationRegion": {
       "Type": "String",
       "Default": "",
-      "Description": "Different AWS region hosting the replica bucket and replica KMS key."
+      "Description": "Different AWS region hosting the replica bucket and replica KMS key.",
+      "AllowedPattern": "^$|^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]$"
     },
     "ReplicationDestinationBucketArn": {
       "Type": "String",
       "Default": "",
-      "Description": "Replica bucket ARN created by shared-aws-platform-replica.json."
+      "Description": "Replica bucket ARN created by shared-aws-platform-replica.json.",
+      "AllowedPattern": "^$|^arn:[a-z0-9-]+:s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
     },
     "ReplicationDestinationKmsKeyArn": {
       "Type": "String",
       "Default": "",
-      "Description": "Replica-region symmetric KMS key ARN."
+      "Description": "Replica-region symmetric KMS key ARN.",
+      "AllowedPattern": "^$|^arn:[a-z0-9-]+:kms:[a-z0-9-]+:[0-9]{12}:key/[A-Fa-f0-9-]+$"
     }
   },
   "Resources": {
@@ -695,6 +698,82 @@
           "Ref": "EnableCrossRegionReplication"
         },
         "true"
+      ]
+    }
+  },
+  "Rules": {
+    "RequireCompleteCrossRegionReplicationInputs": {
+      "RuleCondition": {
+        "Fn::Equals": [
+          {
+            "Ref": "EnableCrossRegionReplication"
+          },
+          "true"
+        ]
+      },
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "ReplicationDestinationRegion"
+                  },
+                  {
+                    "Ref": "AWS::Region"
+                  }
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "Cross-region replication destination must be in a different AWS region."
+        },
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "ReplicationDestinationBucketArn"
+                  },
+                  ""
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "Replica bucket ARN is required when cross-region replication is enabled."
+        },
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "ReplicationDestinationKmsKeyArn"
+                  },
+                  ""
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "Replica KMS key ARN is required when cross-region replication is enabled."
+        },
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "ReplicationDestinationRegion"
+                  },
+                  ""
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "Replica region is required when cross-region replication is enabled."
+        }
       ]
     }
   }

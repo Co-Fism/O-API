@@ -15,8 +15,17 @@ import { AwsTenantObjectStorageFactory } from './AwsTenantObjectStorageFactory.j
 import type { TrustedTenantIdentity } from './AwsTenantRoleCredentialProvider.js';
 import { AWS_KMS_CLIENT, AWS_KMS_SERVICE, AWS_MODULE_OPTIONS, AWS_S3_CLIENT, AWS_S3_SERVICE, AWS_S3_MULTIPART_SERVICE, AWS_STS_CLIENT, AWS_TENANT_CREDENTIAL_PROVIDER } from './Aws.tokens.js';
 class AwsClientLifecycle implements OnModuleDestroy {
-  constructor(private readonly clients: AwsClients) {}
-  onModuleDestroy(): void { destroyAwsClients(this.clients); }
+  constructor(
+    private readonly clients: ReturnType<typeof createAwsClients>,
+    private readonly tenantStorageFactory?: AwsTenantObjectStorageFactory,
+  ) {}
+  async onModuleDestroy(): Promise<void> {
+    try {
+      await this.tenantStorageFactory?.close();
+    } finally {
+      destroyAwsClients(this.clients);
+    }
+  }
 }
 @Module({})
 export class AwsModule {

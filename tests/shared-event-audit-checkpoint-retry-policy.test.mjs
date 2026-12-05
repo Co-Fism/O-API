@@ -9,6 +9,8 @@ const cases = [
   ['AWS AccessDeniedException', { code: 'AccessDeniedException', kind: 'ACCESS_DENIED', httpStatusCode: 403 }, 'DEAD'],
   ['invalid request', { code: 'InvalidRequest', kind: 'INVALID_REQUEST', httpStatusCode: 400 }, 'DEAD'],
   ['immutable checkpoint conflict', new Error('AUDIT_CHECKPOINT_IMMUTABLE_KEY_CONFLICT'), 'DEAD'],
+  ['bucket immutability configuration failure', new Error('AWS_S3_AUDIT_BUCKET_NOT_IMMUTABLE'), 'DEAD'],
+  ['unclassified AWS conflict remains bounded', { code: 'ConflictException', kind: 'CONFLICT', httpStatusCode: 409 }, 'RETRY'],
   ['missing bucket during provisioning', { code: 'NoSuchBucket', kind: 'NOT_FOUND', httpStatusCode: 404 }, 'RETRY'],
   ['missing object', { code: 'NoSuchKey', kind: 'NOT_FOUND', httpStatusCode: 404 }, 'DEAD'],
   ['throttling', { code: 'ThrottlingException', kind: 'THROTTLED', httpStatusCode: 429 }, 'RETRY'],

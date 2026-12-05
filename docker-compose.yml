@@ -5,7 +5,7 @@ services:
     ports:
       - "127.0.0.1:4566:4566"
     environment:
-      SERVICES: kms,s3
+      SERVICES: kms,s3,sts
       AWS_DEFAULT_REGION: us-east-1
       DEBUG: "0"
     healthcheck:

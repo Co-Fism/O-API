@@ -80,7 +80,7 @@ async function collectSources(directory) {
     const absolute = join(directory, entry.name);
     if (entry.isDirectory()) result.push(...await collectSources(absolute));
     else if (entry.isFile() && /\.tsx?$/.test(entry.name) && !/\.d\.ts$/.test(entry.name)) {
-      result.push({ path: relative(process.cwd(), absolute).replaceAll('\\\\', '/'), content: await readFile(absolute, 'utf8') });
+      result.push({ path: relative(process.cwd(), absolute).replaceAll('\\', '/'), content: await readFile(absolute, 'utf8') });
     }
   }
   return result;

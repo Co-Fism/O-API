@@ -124,6 +124,8 @@ export class AwsS3MultipartService {
         }), { abortSignal: signal }));
         return { versionId: result.VersionId ?? null, etag: result.ETag ?? null, checksumSha256: input.checksumSha256, idempotent: false };
       } catch (error) {
+        if (error instanceof AwsServiceError &&
+            (error.kind === 'ACCESS_DENIED' || error.kind === 'INVALID_REQUEST')) throw error;
         let reconciled: Awaited<ReturnType<AwsS3MultipartService['head']>>;
         try {
           reconciled = await this.head(input.bucket, input.key);

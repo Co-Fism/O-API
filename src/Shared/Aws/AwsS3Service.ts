@@ -1,5 +1,5 @@
 import {
-  DeleteObjectCommand, GetBucketObjectLockConfigurationCommand, GetBucketVersioningCommand, GetObjectCommand,
+  DeleteObjectCommand, GetObjectLockConfigurationCommand, GetBucketVersioningCommand, GetObjectCommand,
   GetObjectRetentionCommand, HeadBucketCommand, HeadObjectCommand, ListObjectVersionsCommand, PutObjectCommand, type S3Client,
 } from '@aws-sdk/client-s3';
 import { withAwsErrorMapping } from './AwsServiceError.js';
@@ -13,7 +13,7 @@ export class AwsS3Service {
     this.assertBucket(bucket);
     const [versioning, lock] = await Promise.all([
       withAwsErrorMapping(() => this.client.send(new GetBucketVersioningCommand({ Bucket: bucket }))),
-      withAwsErrorMapping(() => this.client.send(new GetBucketObjectLockConfigurationCommand({ Bucket: bucket }))),
+      withAwsErrorMapping(() => this.client.send(new GetObjectLockConfigurationCommand({ Bucket: bucket }))),
     ]);
     return { versioningEnabled: versioning.Status === 'Enabled', objectLockEnabled: lock.ObjectLockConfiguration?.ObjectLockEnabled === 'Enabled' };
   }

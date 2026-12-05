@@ -149,6 +149,7 @@ export class AwsTenantRoleCredentialProvider {
     this.assertTrustedIdentity(identity);
     const pending = this.#inFlight.get(identity.tenantId);
     if (pending) await Promise.allSettled([pending]);
+    this.#inFlight.delete(identity.tenantId);
     this.#cache.delete(identity.tenantId);
   }
 

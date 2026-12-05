@@ -7,6 +7,7 @@ const files = [
   'kms-signing-runtime.policy.json',
   'kms-verification-runtime.policy.json',
   'kms-envelope-encryption-runtime.policy.json',
+  'kms-tenant-s3-runtime.policy.json',
   's3-tenant-object-writer.policy.json',
   's3-tenant-object-reader.policy.json',
   's3-bucket-administrator.policy.json',

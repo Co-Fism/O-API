@@ -40,7 +40,6 @@ export class AwsModule {
       { provide: AWS_KMS_CLIENT, useValue: clients.kms },
       { provide: AWS_S3_CLIENT, useValue: clients.s3 },
       { provide: AWS_STS_CLIENT, useValue: clients.sts },
-      { provide: AwsClientLifecycle, useFactory: () => new AwsClientLifecycle(clients) },
       { provide: AWS_KMS_SERVICE, useFactory: (client: KMSClient) => new AwsKmsService(client, options.requestTimeoutMs), inject: [AWS_KMS_CLIENT] },
       { provide: AWS_S3_SERVICE, useFactory: (client: S3Client) => new AwsS3Service(client, options.requestTimeoutMs, options.allowDestructiveS3Operations), inject: [AWS_S3_CLIENT] },
       { provide: AWS_S3_MULTIPART_SERVICE, useFactory: (client: S3Client) => new AwsS3MultipartService(client, options.requestTimeoutMs), inject: [AWS_S3_CLIENT] },

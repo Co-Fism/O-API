@@ -26,6 +26,7 @@ export class AwsModule {
       { provide: AwsKmsService, useExisting: AWS_KMS_SERVICE },
       { provide: AwsS3Service, useExisting: AWS_S3_SERVICE },
     ];
-    return { module: AwsModule, providers, exports: [AWS_MODULE_OPTIONS, AWS_KMS_CLIENT, AWS_S3_CLIENT, AWS_KMS_SERVICE, AWS_S3_SERVICE, AwsKmsService, AwsS3Service] };
+    // SDK clients remain private implementation details; consumers receive guarded service facades only.
+    return { module: AwsModule, providers, exports: [AWS_MODULE_OPTIONS, AWS_KMS_SERVICE, AWS_S3_SERVICE, AwsKmsService, AwsS3Service] };
   }
 }

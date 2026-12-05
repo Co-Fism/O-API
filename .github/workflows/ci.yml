@@ -41,6 +41,19 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
+      localstack:
+        image: localstack/localstack:4.8.1
+        ports:
+          - 4566:4566
+        env:
+          SERVICES: kms,s3
+          AWS_DEFAULT_REGION: us-east-1
+          DEBUG: "0"
+        options: >-
+          --health-cmd "curl -fsS http://localhost:4566/_localstack/health >/dev/null || exit 1"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 30
 
     steps:
       - name: Checkout repository
@@ -118,6 +131,13 @@ jobs:
       - name: Test Shared Event and Audit contracts
         timeout-minutes: 3
         run: pnpm run test:shared-event-audit
+
+      - name: Test AWS KMS and S3 against LocalStack
+        timeout-minutes: 5
+        env:
+          AWS_LOCALSTACK_ENDPOINT: http://127.0.0.1:4566
+          AWS_REGION: us-east-1
+        run: pnpm run test:shared-aws-localstack
 
       - name: Test shared Outbox across MongoDB primary failover
         timeout-minutes: 2

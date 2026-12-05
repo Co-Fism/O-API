@@ -1,4 +1,21 @@
 services:
+  localstack:
+    image: localstack/localstack:4.8.1
+    container_name: shop-localstack
+    ports:
+      - "127.0.0.1:4566:4566"
+    environment:
+      SERVICES: kms,s3
+      AWS_DEFAULT_REGION: us-east-1
+      DEBUG: "0"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:4566/_localstack/health >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    profiles:
+      - aws-localstack
+
   mongodb:
     image: mongo:7
     container_name: shop-mongodb

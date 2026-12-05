@@ -107,7 +107,7 @@ jq -e --arg broker "$AWS_IDENTITY_BROKER_ROLE_ARN" '
 pass "Tenant STS trust is restricted to the configured identity broker and opaque tenantId session tag"
 
 if [[ "${AWS_RUN_IAM_SIMULATION:-0}" == "1" ]]; then
-  object_arn="arn:aws:s3:::$AWS_S3_BUCKET/tenants/tnt_acceptanceprobe/object.bin"
+  object_arn="arn:${partition}:s3:::$AWS_S3_BUCKET/tenants/tnt_acceptanceprobe/object.bin"
   simulation="$(aws iam simulate-principal-policy \
     --policy-source-arn "$AWS_TENANT_OBJECT_ROLE_ARN" \
     --action-names s3:PutObject s3:AbortMultipartUpload s3:DeleteObject \
@@ -147,7 +147,8 @@ if [[ "${AWS_RUN_IAM_SIMULATION:-0}" == "1" ]]; then
       ContextKeyName=kms:EncryptionContext:aws:s3:arn,ContextKeyValues="$wrong_bucket_arn",ContextKeyType=string \
     --output json)"
   jq -e '[.EvaluationResults[] | select((.EvalActionName == "kms:GenerateDataKey" or .EvalActionName == "kms:Decrypt") and .EvalDecision != "allowed")] | length == 2' <<<"$kms_wrong_context" >/dev/null || fail "Tenant role can use the data key with a different bucket encryption context"
-  pass "IAM simulation confirms tenant KMS access is restricted to the configured S3 bucket context"  pass "IAM simulation confirms tagged tenant write, multipart abort and denied delete"
+  pass "IAM simulation confirms tenant KMS access is restricted to the configured S3 bucket context"
+  pass "IAM simulation confirms tagged tenant write, multipart abort and denied delete"
 fi
 
 echo "AWS operational acceptance preflight passed. This does not replace live fault-injection, backup/restore, regional DR, or security review."

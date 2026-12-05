@@ -25,8 +25,13 @@ export class AwsTenantObjectStorageFactory {
   #maxAttempts: number;
   #requestTimeoutMs: number;
   #credentials: AwsTenantRoleCredentialProvider;
+  #resolveIdentity: () => TrustedTenantIdentity;
 
-  constructor(options: AwsTenantObjectStorageFactoryOptions, credentials: AwsTenantRoleCredentialProvider) {
+  constructor(
+    options: AwsTenantObjectStorageFactoryOptions,
+    credentials: AwsTenantRoleCredentialProvider,
+    resolveIdentity: () => TrustedTenantIdentity,
+  ) {
     if (!options || typeof options.region !== 'string' || !/^[a-z]{2}(?:-[a-z0-9]+)?-[a-z]+-\d$/.test(options.region)) {
       throw new TypeError('AWS_CONFIGURATION_INVALID');
     }
@@ -42,15 +47,18 @@ export class AwsTenantObjectStorageFactory {
       throw new TypeError('AWS_TENANT_STORAGE_CACHE_LIMIT_INVALID');
     }
     if (!(credentials instanceof AwsTenantRoleCredentialProvider)) throw new TypeError('AWS_TENANT_CREDENTIAL_PROVIDER_REQUIRED');
+    if (typeof resolveIdentity !== 'function') throw new TypeError('AWS_TENANT_IDENTITY_RESOLVER_REQUIRED');
     this.#region = options.region;
     this.#bucket = options.bucket;
     this.#maxAttempts = options.maxAttempts;
     this.#requestTimeoutMs = options.requestTimeoutMs;
     this.#credentials = credentials;
+    this.#resolveIdentity = resolveIdentity;
   }
 
-  forTenant(identity: TrustedTenantIdentity): AwsTenantObjectStorageService {
+  forCurrentTenant(): AwsTenantObjectStorageService {
     if (this.#closed) throw new Error('AWS_TENANT_STORAGE_FACTORY_CLOSED');
+    const identity = this.#resolveIdentity();
     const credentialProvider = this.#credentials.forTenant(identity);
     const tenantId = identity.tenantId;
     const cached = this.#entries.get(tenantId);
@@ -96,7 +104,8 @@ export class AwsTenantObjectStorageFactory {
     return service;
   }
 
-  release(identity: TrustedTenantIdentity): boolean {
+  releaseCurrentTenant(): boolean {
+    const identity = this.#resolveIdentity();
     this.#credentials.forTenant(identity);
     const service = this.#entries.get(identity.tenantId);
     if (!service) return false;

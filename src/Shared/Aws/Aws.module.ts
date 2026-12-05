@@ -60,7 +60,6 @@ export class AwsModule {
         ),
         inject: [AWS_STS_CLIENT],
       },
-      { provide: AwsTenantRoleCredentialProvider, useExisting: AWS_TENANT_CREDENTIAL_PROVIDER },
     ] : [];
     providers.push(...tenantProviders);
     if (options.tenantRoleArn && options.tenantBucketName && options.mode === 'aws') {

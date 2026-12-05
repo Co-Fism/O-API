@@ -8,6 +8,8 @@ const replica = JSON.parse(readFileSync(new URL('../infra/aws/cloudformation/sha
 test('cross-region replication is opt-in and only replicates tenant object versions', () => {
   assert.equal(source.Parameters.EnableCrossRegionReplication.Default, 'false');
   assert.deepEqual(source.Conditions.EnableCrossRegionReplication['Fn::Equals'], [{ Ref: 'EnableCrossRegionReplication' }, 'true']);
+  assert.equal(source.Rules.RequireCompleteCrossRegionReplicationInputs.RuleCondition['Fn::Equals'][1], 'true');
+  assert.equal(source.Rules.RequireCompleteCrossRegionReplicationInputs.Assertions.length, 3);
   const replication = source.Resources.PrivateObjectBucket.Properties.ReplicationConfiguration['Fn::If'];
   assert.equal(replication[0], 'EnableCrossRegionReplication');
   const config = replication[1];

@@ -215,8 +215,8 @@ export class StructuredLogService {
     ): Promise<void> {
         // Caller-provided data must never override canonical audit metadata.
         const record = this.sanitize({
-            ...this.requestContext.get(),
             ...data,
+            ...this.requestContext.get(),
             time: new Date().toISOString(),
             category: category.toUpperCase(),
             event,

@@ -18,6 +18,8 @@ test('tenant STS provider uses only configured role and emits a single trusted t
     requests.push(request);
     return credentials();
   });
+  assert.equal(Object.hasOwn(provider, 'cache'), false, 'temporary AWS credentials must not be exposed as ordinary object properties');
+  assert.equal(Object.hasOwn(provider, 'assumeRole'), false);
   await provider.forTenant(tenantA)();
   assert.equal(requests.length, 1);
   assert.equal(requests[0].RoleArn, roleArn);

@@ -7,7 +7,7 @@ import mongoose from 'mongoose';
 const mongoUri = process.env.SELLER_APPLICATION_TEST_MONGO_URI;
 
 test('read-only Inbox migration assessment identifies legacy, overlap and shared-only consumers without mutation', { skip: !mongoUri, timeout: 30000 }, async () => {
-  const databaseName = new URL(mongoUri).pathname.replace(/^\\//, '');
+  const databaseName = new URL(mongoUri).pathname.slice(1);
   assert.match(databaseName, /(^|_)test($|_)/i, 'refusing non-test database');
   await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000, maxPoolSize: 10 });
   const database = mongoose.connection.db;

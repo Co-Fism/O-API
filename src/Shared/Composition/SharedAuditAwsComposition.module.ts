@@ -59,6 +59,12 @@ class AuditCheckpointWorkerLifecycle implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AuditCheckpointWorkerLifecycle.name);
   private readonly controller = new AbortController();
   private runPromise?: Promise<void>;
+  private state: 'STARTING' | 'RUNNING' | 'STOPPING' | 'STOPPED' | 'FAILED' = 'STARTING';
+  private failureCode: string | null = null;
+
+  getStatus(): Readonly<{ state: typeof this.state; failureCode: string | null }> {
+    return Object.freeze({ state: this.state, failureCode: this.failureCode });
+  }
 
   constructor(
     @Inject(MongoAuditCheckpointOutbox) private readonly outbox: MongoAuditCheckpointOutbox,
@@ -67,16 +73,27 @@ class AuditCheckpointWorkerLifecycle implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit(): Promise<void> {
     await this.outbox.ensureIndexes();
-    this.runPromise = this.worker.run(this.controller.signal).catch(error => {
-      const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
-        ? error.code : 'AUDIT_CHECKPOINT_WORKER_TERMINATED';
-      this.logger.error(`Audit checkpoint worker stopped unexpectedly: ${code}`);
+    this.state = 'RUNNING';
+    this.runPromise = this.worker.run(this.controller.signal).then(() => {
+      if (!this.controller.signal.aborted) {
+        this.state = 'FAILED';
+        this.failureCode = 'AUDIT_CHECKPOINT_WORKER_EXITED_UNEXPECTEDLY';
+        this.logger.error(this.failureCode);
+      }
+    }).catch(error => {
+      this.state = 'FAILED';
+      const candidate = error && typeof error === 'object' && 'code' in error ? (error as { code?: unknown }).code : undefined;
+      this.failureCode = typeof candidate === 'string' && /^[A-Z0-9_.-]{1,100}$/.test(candidate)
+        ? candidate : 'AUDIT_CHECKPOINT_WORKER_TERMINATED';
+      this.logger.error(`Audit checkpoint worker failed: ${this.failureCode}`);
     });
   }
 
   async onModuleDestroy(): Promise<void> {
+    this.state = 'STOPPING';
     this.controller.abort();
     await this.runPromise;
+    if (this.state !== 'FAILED') this.state = 'STOPPED';
   }
 }
 

@@ -262,4 +262,19 @@ export class MongoAuditCheckpointOutbox {
     const counts = await Promise.all(statuses.map(status => this.collection.countDocuments({ status })));
     return Object.fromEntries(statuses.map((status, index) => [status, counts[index] ?? 0])) as Record<CheckpointStatus, number>;
   }
+
+  async getOperationalStatus(): Promise<{ counts: Record<CheckpointStatus, number>; activeCount: number; maximum: number; actualActive: number; capacityConsistent: boolean }> {
+    const [counts, ledger] = await Promise.all([
+      this.countByStatus(),
+      this.capacity.findOne({ _id: 'global' } as never) as Promise<{ activeCount: number; maximum: number } | null>,
+    ]);
+    const actualActive = counts.PENDING + counts.PROCESSING;
+    const activeCount = ledger?.activeCount ?? -1;
+    const maximum = ledger?.maximum ?? -1;
+    return {
+      counts, activeCount, maximum, actualActive,
+      capacityConsistent: Boolean(ledger) && activeCount === actualActive &&
+        maximum === this.maxActive && activeCount >= 0 && activeCount <= maximum,
+    };
+  }
 }

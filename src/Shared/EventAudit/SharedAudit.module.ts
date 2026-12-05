@@ -11,6 +11,7 @@ import { MongoReliabilitySignalStore } from './Persistence/MongoReliabilitySigna
 import { MongoReliabilitySignalRecorder } from './Persistence/MongoReliabilitySignalRecorder.js';
 import { MongoReliabilityAlertOutbox } from './Persistence/MongoReliabilityAlertOutbox.js';
 import { MongoReliabilityReadAuditStore } from './Persistence/MongoReliabilityReadAuditStore.js';
+import { SharedEventAuditOperationsService } from './Operations/SharedEventAuditOperationsService.js';
 
 export interface SharedAuditModuleOptions {
   /** Supplying a publisher enables transactional checkpoint enqueue and exposes the delivery worker. */
@@ -80,10 +81,11 @@ export class SharedAuditModule {
         inject: [getConnectionToken()],
       },
       MongoAppendOnlyAuditStore,
+      SharedEventAuditOperationsService,
     ];
     const exports: DynamicModule['exports'] = [
       MongoAppendOnlyAuditStore, MongoReliabilitySignalStore, MongoReliabilitySignalRecorder,
-      MongoReliabilityAlertOutbox, MongoReliabilityReadAuditStore,
+      MongoReliabilityAlertOutbox, MongoReliabilityReadAuditStore, SharedEventAuditOperationsService,
     ];
 
     if (includeCheckpointWorker) {

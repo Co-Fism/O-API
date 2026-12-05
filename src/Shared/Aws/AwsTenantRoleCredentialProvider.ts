@@ -138,7 +138,10 @@ export class AwsTenantRoleCredentialProvider {
     if (this.#closed) throw new Error('AWS_TENANT_CREDENTIAL_PROVIDER_CLOSED');
     this.assertTrustedIdentity(identity);
     const tenantId = identity.tenantId;
-    return () => this.getCredentials(tenantId);
+    return () => {
+      if (this.#closed) throw new Error('AWS_TENANT_CREDENTIAL_PROVIDER_CLOSED');
+      return this.getCredentials(tenantId);
+    };
   }
 
   async clearTenant(identity: TrustedTenantIdentity): Promise<void> {
@@ -160,6 +163,7 @@ export class AwsTenantRoleCredentialProvider {
   private async getCredentials(tenantId: string): Promise<{
     accessKeyId: string; secretAccessKey: string; sessionToken: string; expiration: Date;
   }> {
+    if (this.#closed) throw new Error('AWS_TENANT_CREDENTIAL_PROVIDER_CLOSED');
     const cached = this.#cache.get(tenantId);
     if (cached && cached.credentials.Expiration.getTime() - this.#now() > this.refreshSkewMs) {
       // Refresh insertion order for bounded LRU eviction.

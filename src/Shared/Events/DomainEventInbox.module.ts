@@ -3,8 +3,6 @@ import { MongoDomainEventInboxService } from './MongoDomainEventInbox.service.js
 import { MONGO_DOMAIN_EVENT_INBOX } from './inbox.tokens.js';
 import { SharedEventInboxModule } from '../EventAudit/SharedEventInbox.module.js';
 
-export { MONGO_DOMAIN_EVENT_INBOX } from './inbox.tokens.js';
-
 @Global()
 @Module({
   imports: [SharedEventInboxModule],

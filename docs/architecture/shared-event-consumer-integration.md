@@ -11,7 +11,7 @@ The Shared EventAudit Inbox is a domain-neutral infrastructure contract. Domain 
 - Delivery is at-least-once. Do not claim exactly-once transport. Exactly-once business effects require the Inbox transaction and idempotent external-effect outboxes.
 
 ## Module integration
-Import DomainEventInboxModule from Shared infrastructure (it is global in the application composition). Inject SharedMongoDomainEventInboxService or use RedisStreamDomainEventConsumer with an explicit DomainEventSchemaRegistry, handler and policy. Do not inject MongoDB collections directly into domain modules.
+Import SharedEventInboxModule directly from Shared/EventAudit when a domain module needs only the new infrastructure. DomainEventInboxModule remains a compatibility composition that also exports the legacy Inbox token/service. Inject SharedMongoDomainEventInboxService or use RedisStreamDomainEventConsumer with an explicit DomainEventSchemaRegistry, handler and policy. Do not inject MongoDB collections directly into domain modules.
 
 Every consumer must register a stable consumerName and explicit supported event names; a versioned Inbox policy (tenant requirement, envelope bound, admission limits, lifetime capacity and retention/replay window); versioned event payload schemas; a handler that uses the supplied MongoDB session; a distinct Redis group per logical consumer (replicas share that group); and reliability recording plus supervised worker lifecycle with graceful shutdown.
 

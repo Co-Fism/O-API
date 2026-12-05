@@ -30,6 +30,17 @@ test('tenant STS role configuration accepts only a fixed IAM role ARN', () => {
   }
 });
 
+test('tenant storage bucket configuration requires a fixed tenant role and valid private bucket name', () => {
+  const roleArn = 'arn:aws:iam::123456789012:role/OApiTenantObjectAccess';
+  const value = validateAwsModuleOptions({
+    mode: 'aws', region: 'eu-central-1', tenantRoleArn: roleArn, tenantBucketName: 'o-api-tenant-data-bucket',
+  });
+  assert.equal(value.tenantRoleArn, roleArn);
+  assert.equal(value.tenantBucketName, 'o-api-tenant-data-bucket');
+  assert.throws(() => validateAwsModuleOptions({ mode: 'aws', region: 'eu-central-1', tenantBucketName: 'o-api-tenant-data-bucket' }), /AWS_TENANT_BUCKET_REQUIRES_ROLE/);
+  assert.throws(() => validateAwsModuleOptions({ mode: 'aws', region: 'eu-central-1', tenantRoleArn: roleArn, tenantBucketName: '127.0.0.1' }), /AWS_TENANT_BUCKET_INVALID/);
+});
+
 test('AWS partition region validation supports commercial, GovCloud and China partitions', () => {
   for (const region of ['eu-central-1', 'us-gov-west-1', 'cn-north-1', 'us-iso-east-1']) {
     assert.equal(validateAwsModuleOptions({ mode: 'aws', region }).region, region);

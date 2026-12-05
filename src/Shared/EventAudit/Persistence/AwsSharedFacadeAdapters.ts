@@ -3,19 +3,19 @@ import type { AwsS3Service } from '../../Aws/AwsS3Service.js';
 import {
   AwsKmsAuditCryptoProvider,
   type AwsKmsPublicKey,
-} from '../AwsKmsAuditCryptoProvider.js';
+} from './AwsKmsAuditCryptoProvider.js';
 import {
   AwsS3ImmutableAuditCheckpointStore,
   type AwsS3AssertBucketReady,
   type AwsS3GetCheckpointOperation,
   type AwsS3PutCheckpointOperation,
-} from '../AwsS3ImmutableAuditCheckpointStore.js';
+} from './AwsS3ImmutableAuditCheckpointStore.js';
 import {
   AwsS3AuditCheckpointVerifier,
   type AwsS3ListCheckpointVersionsOperation,
   type AwsS3ReadCheckpointVersionOperation,
-} from '../AwsS3AuditCheckpointVerifier.js';
-import type { AuditCryptoProvider } from '../AuditKeyProvider.js';
+} from './AwsS3AuditCheckpointVerifier.js';
+import type { AuditCryptoProvider } from './AuditKeyProvider.js';
 
 export interface AwsKmsAuditProviderOptions {
   activeKeyArn: string;
@@ -60,7 +60,7 @@ export async function createAwsKmsAuditCryptoProvider(
         SigningAlgorithm: result.signingAlgorithm,
       };
     },
-    { timeoutMs: options.timeoutMs },
+    { ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}) },
   );
 }
 
@@ -134,8 +134,8 @@ export function createAwsS3AuditCheckpointAdapters(
     const page = await s3.listObjectVersions({
       bucket: input.Bucket,
       prefix: input.Prefix,
-      keyMarker: input.KeyMarker,
-      versionIdMarker: input.VersionIdMarker,
+      ...(input.KeyMarker ? { keyMarker: input.KeyMarker } : {}),
+      ...(input.VersionIdMarker ? { versionIdMarker: input.VersionIdMarker } : {}),
       maxKeys: input.MaxKeys,
     });
     return {

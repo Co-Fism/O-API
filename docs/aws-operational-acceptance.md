@@ -66,7 +66,7 @@ Use AwsS3MultipartService for large objects; keep AwsS3Service.putObject for sma
 - 5 MiB minimum part size, 8 MiB default, 64 MiB maximum, at most 10,000 parts, and a 5 GiB facade limit.
 - Sequential part upload (one in-flight part) to keep memory and concurrency bounded.
 - The caller supplies expected length, a trusted base64 SHA-256 digest, and a stable operation id. The service independently hashes the stream and rejects length/digest mismatch before completion.
-- Object metadata stores the digest and operation id. Existing objects are accepted as idempotent only when both metadata values and length match; otherwise the operation conflicts.
+- Object metadata stores the digest and operation id. Existing objects are idempotent only when content type, length, whole-object SHA-256 and operation ID all match; any mismatch is a conflict.
 - Failed pre-completion uploads attempt AbortMultipartUpload. Ambiguous completion is reconciled by HeadObject; if the outcome cannot be proven, the service returns an explicit unknown outcome rather than claiming failure or success.
 - IAM needs s3:AbortMultipartUpload in addition to scoped s3:PutObject. It does not need object delete permission.
 
@@ -78,8 +78,8 @@ No AWS account or paid resource is needed for these checks:
 
     pnpm run test:shared-aws-multipart
     pnpm run test:shared-aws-tenant-credentials
-pnpm run test:shared-aws-tenant-storage
-pnpm run test:shared-aws-tenant-storage-factory
+    pnpm run test:shared-aws-tenant-storage
+    pnpm run test:shared-aws-tenant-storage-factory
     pnpm run test:shared-aws-infrastructure
     pnpm run test:shared-aws-iam-policy
     pnpm run test:shared-aws-localstack

@@ -18,7 +18,7 @@ function boundedInteger(value: number | undefined, fallback: number, min: number
   if (!Number.isSafeInteger(result) || result < min || result > max) throw new TypeError(code);
   return result;
 }
-export function validateAwsModuleOptions(input: AwsModuleOptions): Readonly<Required<Omit<AwsModuleOptions, 'endpoint' | 'tenantRoleArn'>> & Pick<AwsModuleOptions, 'endpoint' | 'tenantRoleArn' | 'tenantBucketName'>> {
+export function validateAwsModuleOptions(input: AwsModuleOptions): Readonly<Required<Omit<AwsModuleOptions, 'endpoint' | 'tenantRoleArn' | 'tenantBucketName'>> & Pick<AwsModuleOptions, 'endpoint' | 'tenantRoleArn' | 'tenantBucketName'>> {
   if (!input || (input.mode !== 'aws' && input.mode !== 'localstack') ||
       typeof input.region !== 'string' || !/^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]$/.test(input.region)) throw new TypeError('AWS_CONFIGURATION_INVALID');
   const maxAttempts = boundedInteger(input.maxAttempts, 3, 1, 5, 'AWS_MAX_ATTEMPTS_INVALID');

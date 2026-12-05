@@ -6,3 +6,4 @@ export const AWS_S3_SERVICE = Symbol.for('O_API_AWS_S3_SERVICE');
 export const AWS_S3_MULTIPART_SERVICE = Symbol.for('O_API_AWS_S3_MULTIPART_SERVICE');
 export const AWS_STS_CLIENT = Symbol.for('O_API_AWS_STS_CLIENT');
 export const AWS_TENANT_CREDENTIAL_PROVIDER = Symbol.for('O_API_AWS_TENANT_CREDENTIAL_PROVIDER');
+export const AWS_CLIENTS = Symbol.for('O_API_AWS_CLIENTS');

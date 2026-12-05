@@ -138,7 +138,7 @@ export class AwsS3MultipartService {
           }
           throw new AwsServiceError('AWS_S3_MULTIPART_OUTCOME_UNKNOWN', 'TRANSIENT');
         }
-        if (reconciled && reconciled.contentLength === input.expectedLength &&
+        if (reconciled && reconciled.contentLength === input.expectedLength && reconciled.contentType === input.contentType &&
             reconciled.metadata?.['o-api-sha256'] === input.checksumSha256 &&
             reconciled.metadata?.['o-api-idempotency-key'] === input.idempotencyKey) {
           return { versionId: reconciled.versionId ?? null, etag: reconciled.etag ?? null, checksumSha256: input.checksumSha256, idempotent: true };
@@ -183,6 +183,7 @@ export class AwsS3MultipartService {
       const result = await this.send(signal => this.#client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }), { abortSignal: signal }));
       return {
         contentLength: result.ContentLength,
+        contentType: result.ContentType,
         metadata: result.Metadata,
         versionId: result.VersionId,
         etag: result.ETag,

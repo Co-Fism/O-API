@@ -27,6 +27,17 @@ test('AWS IAM templates are valid, resource-scoped and do not grant wildcard act
   }
 });
 
+test('tenant S3 KMS policy permits only GenerateDataKey and Decrypt through the exact bucket-key context', () => {
+  const policy = policies['kms-tenant-s3-runtime.policy.json'];
+  const statement = policy.Statement[0];
+  assert.deepEqual(statement.Action, ['kms:GenerateDataKey', 'kms:Decrypt']);
+  assert.equal(statement.Resource, '${DATA_KEY_ARN}');
+  assert.equal(statement.Condition.StringEquals['kms:ViaService'], 's3.${AWS_REGION}.${AWS_URL_SUFFIX}');
+  assert.equal(statement.Condition.StringEquals['kms:EncryptionContext:aws:s3:arn'], 'arn:${AWS_PARTITION}:s3:::${BUCKET_NAME}');
+  assert.ok(!statement.Action.includes('kms:Encrypt'));
+  assert.ok(!statement.Action.includes('kms:ScheduleKeyDeletion'));
+});
+
 test('S3 tenant writer permits only the multipart abort capability needed by the bounded upload facade', () => {
   const writer = policies['s3-tenant-object-writer.policy.json'];
   const actions = writer.Statement.flatMap(statement => Array.isArray(statement.Action) ? statement.Action : [statement.Action]);

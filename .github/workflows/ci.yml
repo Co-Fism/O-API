@@ -139,6 +139,10 @@ jobs:
           AWS_REGION: us-east-1
         run: pnpm run test:shared-aws-localstack
 
+      - name: Test bounded AWS S3 multipart uploads
+        timeout-minutes: 3
+        run: pnpm run test:shared-aws-multipart
+
       - name: Test AWS IAM policy templates
         timeout-minutes: 2
         run: pnpm run test:shared-aws-iam-policy

@@ -30,7 +30,7 @@ export class AwsTenantObjectStorageService {
 
   putObject(input: {
     key: string; body: Uint8Array; contentType: string; checksumSha256?: string;
-    ifNoneMatch?: '*'; objectLockMode?: 'COMPLIANCE' | 'GOVERNANCE'; retainUntil?: Date;
+    ifNoneMatch?: '*';
   }) {
     return this.objects.putObject({ ...input, bucket: this.bucket, key: this.objectKey(input.key) });
   }

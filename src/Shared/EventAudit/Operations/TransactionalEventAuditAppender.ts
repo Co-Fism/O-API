@@ -1,5 +1,5 @@
 import type { ClientSession } from 'mongoose';
-import type { AuditRecord } from '../Contracts/AuditRecord.js';
+import { AuditRecordSchema, type AuditRecord } from '../Contracts/AuditRecord.js';
 import type { DomainEventEnvelope } from '../Contracts/DomainEventEnvelope.js';
 import type { DomainEventSchemaRegistry } from '../Registry/DomainEventSchemaRegistry.js';
 import type { AuditPersistencePort } from '../Persistence/AuditPersistencePort.js';
@@ -37,10 +37,11 @@ export class TransactionalEventAuditAppender {
     }
 
     const event = this.registry.parse(eventInput) as DomainEventEnvelope;
-    if (auditRecord.module !== event.module ||
-        auditRecord.operationId !== event.operationId ||
-        auditRecord.correlationId !== event.correlationId ||
-        (auditRecord.tenantId ?? null) !== (event.tenantId ?? null)) {
+    const validatedAuditRecord = AuditRecordSchema.parse(auditRecord) as AuditRecord;
+    if (validatedAuditRecord.module !== event.module ||
+        validatedAuditRecord.operationId !== event.operationId ||
+        validatedAuditRecord.correlationId !== event.correlationId ||
+        (validatedAuditRecord.tenantId ?? null) !== (event.tenantId ?? null)) {
       throw new Error('SHARED_EVENT_AUDIT_CONTEXT_MISMATCH');
     }
 
@@ -49,16 +50,16 @@ export class TransactionalEventAuditAppender {
       event.schemaVersion,
       new Date(event.occurredAt),
     );
-    const streamId = createAuditStreamId(auditRecord);
+    const streamId = createAuditStreamId(validatedAuditRecord);
 
     // Both ports receive the exact same session. No network publication occurs
     // here; the outbox dispatcher and checkpoint worker run after commit.
     await this.outbox.append(event, retention, session);
-    await this.audit.append(auditRecord, streamId, session);
+    await this.audit.append(validatedAuditRecord, streamId, session);
 
     return {
       eventId: event.eventId,
-      auditId: auditRecord.auditId,
+      auditId: validatedAuditRecord.auditId,
       streamId,
     };
   }

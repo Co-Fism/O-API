@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const template = JSON.parse(readFileSync(new URL('../infra/aws/cloudformation/shared-aws-platform.json', import.meta.url), 'utf8'));
+const replicaTemplate = JSON.parse(readFileSync(new URL('../infra/aws/cloudformation/shared-aws-platform-replica.json', import.meta.url), 'utf8'));
 
 test('AWS baseline provisions separate asymmetric signing and symmetric data-encryption keys', () => {
   const resources = template.Resources;
@@ -27,6 +28,15 @@ test('AWS baseline creates a private, versioned, Compliance-locked SSE-KMS bucke
   assert.ok(bucketPolicySids.has('DenyInsecureTransport'));
   assert.ok(bucketPolicySids.has('DenyNonKmsEncryption'));
   assert.ok(bucketPolicySids.has('DenyWrongKmsKey'));
+  assert.ok(bucketPolicySids.has('DenyKmsWithoutKeyId'));
+  const missingKeyId = bucketPolicy.find(statement => statement.Sid === 'DenyKmsWithoutKeyId');
+  assert.equal(missingKeyId.Condition.StringEquals['s3:x-amz-server-side-encryption'], 'aws:kms');
+  assert.equal(missingKeyId.Condition.Null['s3:x-amz-server-side-encryption-aws-kms-key-id'], 'true');
+  const replicaPolicy = replicaTemplate.Resources.ReplicaBucketPolicy.Properties.PolicyDocument.Statement;
+  const replicaMissingKeyId = replicaPolicy.find(statement => statement.Sid === 'DenyKmsWithoutKeyId');
+  assert.ok(replicaMissingKeyId);
+  assert.equal(replicaMissingKeyId.Condition.StringEquals['s3:x-amz-server-side-encryption'], 'aws:kms');
+  assert.equal(replicaMissingKeyId.Condition.Null['s3:x-amz-server-side-encryption-aws-kms-key-id'], 'true');
   assert.ok(bucketPolicySids.has('DenySseCustomerEncryption'));
   const nonKms = bucketPolicy.find(statement => statement.Sid === 'DenyNonKmsEncryption');
   assert.equal(nonKms.Condition.StringNotEquals['s3:x-amz-server-side-encryption'], 'aws:kms');

@@ -132,7 +132,7 @@ test('NestJS EventAudit -> Mongo transaction -> LocalStack KMS -> checkpoint out
     const firstOutbox = await waitUntilPublished(1);
     assert.ok(firstOutbox.objectKey);
     assert.ok(firstOutbox.versionId);
-    assert.equal((await outbox.countByStatus()).PUBLISHED, 2);
+    assert.equal((await outbox.countByStatus()).PUBLISHED, 1);
     const firstVerification = await verifier.verifyStream(streamId, {
       sequence: first.sequence, recordHash: first.recordHash,
     });

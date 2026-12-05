@@ -110,7 +110,7 @@ Optional IAM simulation requires the caller to have iam:SimulatePrincipalPolicy:
 
     AWS_OPERATIONAL_ACCEPTANCE=1 AWS_RUN_IAM_SIMULATION=1       bash scripts/aws-operational-acceptance.sh
 
-The preflight checks caller account, KMS key states/usages and symmetric-key rotation, S3 versioning, Object Lock Compliance retention, SSE-KMS key selection, Block Public Access, bucket ownership, non-public bucket policy, TLS denial, and the tenant role's broker/tag trust. Optional simulation checks tagged tenant object write/multipart abort, denied object delete, allowed data-key generation/decryption, and denied KMS key administration.
+The preflight checks caller account, KMS key states/usages and symmetric-key rotation, S3 versioning, Object Lock Compliance retention, SSE-KMS key selection, Block Public Access, bucket ownership, non-public bucket policy, TLS denial, and the tenant role's broker/tag trust. Optional simulation checks tagged tenant object write/multipart abort, denied object delete, allowed data-key generation/decryption only through the exact S3 bucket-key encryption context, and denied direct KMS encryption/key administration.
 
 ## 7. Acceptance still required after preflight
 

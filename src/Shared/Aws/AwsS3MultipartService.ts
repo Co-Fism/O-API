@@ -124,7 +124,16 @@ export class AwsS3MultipartService {
         }), { abortSignal: signal }));
         return { versionId: result.VersionId ?? null, etag: result.ETag ?? null, checksumSha256: input.checksumSha256, idempotent: false };
       } catch (error) {
-        const reconciled = await this.head(input.bucket, input.key).catch(() => null);
+        let reconciled: Awaited<ReturnType<AwsS3MultipartService['head']>>;
+        try {
+          reconciled = await this.head(input.bucket, input.key);
+        } catch (reconciliationError) {
+          if (reconciliationError instanceof AwsServiceError &&
+              (reconciliationError.kind === 'ACCESS_DENIED' || reconciliationError.kind === 'INVALID_REQUEST')) {
+            throw reconciliationError;
+          }
+          throw new AwsServiceError('AWS_S3_MULTIPART_OUTCOME_UNKNOWN', 'TRANSIENT');
+        }
         if (reconciled && reconciled.contentLength === input.expectedLength &&
             reconciled.metadata?.['o-api-sha256'] === input.checksumSha256 &&
             reconciled.metadata?.['o-api-idempotency-key'] === input.idempotencyKey) {

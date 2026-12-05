@@ -1,9 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import process from 'node:process';
-import * as tsModule from 'typescript';
-
-const ts = tsModule.default ?? tsModule;
+import ts from '@typescript/typescript6';
 
 function literalString(node) {
   return ts.isStringLiteralLike(node) || ts.isNoSubstitutionTemplateLiteral(node)

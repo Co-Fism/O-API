@@ -1,0 +1,65 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { AwsTenantRoleCredentialProvider } from '../src/Shared/Aws/AwsTenantRoleCredentialProvider.ts';
+
+const roleArn = 'arn:aws:iam::123456789012:role/OApiTenantObjectAccess';
+const tenantA = { source: 'verified-auth-context', tenantId: 'tnt_abcdefgh12345678' };
+const tenantB = { source: 'verified-auth-context', tenantId: 'tnt_ijklmnop12345678' };
+const credentials = (expiration = new Date(Date.now() + 15 * 60_000), suffix = 'a') => ({
+  AccessKeyId: 'ASIA12345678' + suffix,
+  SecretAccessKey: 'secret-access-key-value-' + suffix,
+  SessionToken: 'session-token-value-long-enough-' + suffix,
+  Expiration: expiration,
+});
+
+test('tenant STS provider uses only configured role and emits a single trusted tenant session tag', async () => {
+  const requests = [];
+  const provider = new AwsTenantRoleCredentialProvider({ roleArn }, async request => {
+    requests.push(request);
+    return credentials();
+  });
+  await provider.forTenant(tenantA)();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].RoleArn, roleArn);
+  assert.equal(requests[0].Tags.length, 1);
+  assert.deepEqual(requests[0].Tags[0], { Key: 'tenantId', Value: tenantA.tenantId });
+  assert.deepEqual(requests[0].TransitiveTagKeys, ['tenantId']);
+  assert.match(requests[0].RoleSessionName, /^oapi-tenant-[a-f0-9]{24}$/);
+  assert.doesNotMatch(requests[0].RoleSessionName, new RegExp(tenantA.tenantId));
+});
+
+test('tenant STS provider isolates credentials and coalesces concurrent refreshes', async () => {
+  const requests = [];
+  let calls = 0;
+  const provider = new AwsTenantRoleCredentialProvider({ roleArn, maxCacheEntries: 2 }, async request => {
+    requests.push(request);
+    calls += 1;
+    await new Promise(resolve => setTimeout(resolve, 5));
+    return credentials(new Date(Date.now() + 15 * 60_000), String(calls));
+  });
+  const [a1, a2] = await Promise.all([provider.forTenant(tenantA)(), provider.forTenant(tenantA)()]);
+  const b = await provider.forTenant(tenantB)();
+  assert.equal(calls, 2);
+  assert.equal(a1.accessKeyId, a2.accessKeyId);
+  assert.notEqual(a1.accessKeyId, b.accessKeyId);
+  assert.deepEqual(requests.map(request => request.Tags[0].Value).sort(), [tenantA.tenantId, tenantB.tenantId].sort());
+});
+
+test('tenant STS provider rejects untrusted identity, role override attempts and invalid credentials', async () => {
+  let calls = 0;
+  const provider = new AwsTenantRoleCredentialProvider({ roleArn }, async () => {
+    calls += 1;
+    return credentials(new Date(Date.now() + 1_000));
+  });
+  assert.throws(() => provider.forTenant({ source: 'request-body', tenantId: tenantA.tenantId }), /AWS_TENANT_IDENTITY_UNTRUSTED/);
+  assert.throws(() => provider.forTenant({ source: 'verified-auth-context', tenantId: '../tenant' }), /AWS_TENANT_IDENTITY_UNTRUSTED/);
+  assert.throws(() => new AwsTenantRoleCredentialProvider({ roleArn: 'arn:aws:iam::123456789012:role/*' }, async () => credentials()), /AWS_TENANT_ROLE_ARN_INVALID/);
+  await assert.rejects(provider.forTenant(tenantA)(), /AWS_TENANT_ROLE_CREDENTIALS_INVALID/);
+  assert.equal(calls, 1);
+});
+
+test('tenant STS provider enforces duration, cache and external-id bounds', () => {
+  assert.throws(() => new AwsTenantRoleCredentialProvider({ roleArn, durationSeconds: 600 }, async () => credentials()), /AWS_TENANT_ROLE_OPTIONS_INVALID/);
+  assert.throws(() => new AwsTenantRoleCredentialProvider({ roleArn, maxCacheEntries: 0 }, async () => credentials()), /AWS_TENANT_ROLE_OPTIONS_INVALID/);
+  assert.throws(() => new AwsTenantRoleCredentialProvider({ roleArn, externalId: '\\n' }, async () => credentials()), /AWS_TENANT_ROLE_EXTERNAL_ID_INVALID/);
+});

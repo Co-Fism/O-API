@@ -45,6 +45,7 @@ test('S3 tenant writer permits only the multipart abort capability needed by the
   assert.ok(actions.includes('s3:AbortMultipartUpload'));
   assert.ok(!actions.includes('s3:DeleteObject'));
   assert.ok(!actions.includes('s3:DeleteObjectVersion'));
+  assert.ok(!actions.includes('s3:PutObjectRetention'));
 });
 
 test('SaaS S3 runtime policies require a trusted tenant principal tag and never grant delete', () => {

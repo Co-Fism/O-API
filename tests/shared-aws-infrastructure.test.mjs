@@ -18,6 +18,10 @@ test('AWS baseline provisions separate asymmetric signing and symmetric data-enc
 });
 
 test('AWS baseline creates a private, versioned, Compliance-locked SSE-KMS bucket', () => {
+  for (const resource of ['DataEncryptionKey', 'SigningKey', 'PrivateObjectBucket']) {
+    assert.equal(template.Resources[resource].DeletionPolicy, 'Retain');
+    assert.equal(template.Resources[resource].UpdateReplacePolicy, 'Retain');
+  }
   const bucket = template.Resources.PrivateObjectBucket.Properties;
   assert.equal(bucket.ObjectLockEnabled, true);
   assert.equal(bucket.ObjectLockConfiguration.ObjectLockEnabled, 'Enabled');

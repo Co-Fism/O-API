@@ -35,6 +35,30 @@
       "Type": "String",
       "AllowedPattern": "^arn:[a-z0-9-]+:iam::[0-9]{12}:role/.+$",
       "Description": "Exact trusted host identity-broker role allowed to assume the tenant-scoped storage role and issue opaque tenantId session tags."
+    },
+    "EnableCrossRegionReplication": {
+      "Type": "String",
+      "Default": "false",
+      "AllowedValues": [
+        "true",
+        "false"
+      ],
+      "Description": "Opt-in S3 CRR. Deploy the destination stack and verify its KMS key before setting true."
+    },
+    "ReplicationDestinationRegion": {
+      "Type": "String",
+      "Default": "",
+      "Description": "Different AWS region hosting the replica bucket and replica KMS key."
+    },
+    "ReplicationDestinationBucketArn": {
+      "Type": "String",
+      "Default": "",
+      "Description": "Replica bucket ARN created by shared-aws-platform-replica.json."
+    },
+    "ReplicationDestinationKmsKeyArn": {
+      "Type": "String",
+      "Default": "",
+      "Description": "Replica-region symmetric KMS key ARN."
     }
   },
   "Resources": {
@@ -228,6 +252,63 @@
               "AbortIncompleteMultipartUpload": {
                 "DaysAfterInitiation": 7
               }
+            }
+          ]
+        },
+        "ReplicationConfiguration": {
+          "Fn::If": [
+            "EnableCrossRegionReplication",
+            {
+              "Role": {
+                "Fn::GetAtt": [
+                  "CrossRegionReplicationRole",
+                  "Arn"
+                ]
+              },
+              "Rules": [
+                {
+                  "Id": "TenantObjectsCrossRegionReplica",
+                  "Status": "Enabled",
+                  "Priority": 1,
+                  "Filter": {
+                    "Prefix": "tenants/"
+                  },
+                  "DeleteMarkerReplication": {
+                    "Status": "Disabled"
+                  },
+                  "SourceSelectionCriteria": {
+                    "SseKmsEncryptedObjects": {
+                      "Status": "Enabled"
+                    }
+                  },
+                  "Destination": {
+                    "Bucket": {
+                      "Ref": "ReplicationDestinationBucketArn"
+                    },
+                    "EncryptionConfiguration": {
+                      "ReplicaKmsKeyID": {
+                        "Ref": "ReplicationDestinationKmsKeyArn"
+                      }
+                    },
+                    "StorageClass": "STANDARD",
+                    "ReplicationTime": {
+                      "Status": "Enabled",
+                      "Time": {
+                        "Minutes": 15
+                      }
+                    },
+                    "Metrics": {
+                      "Status": "Enabled",
+                      "EventThreshold": {
+                        "Minutes": 15
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "Ref": "AWS::NoValue"
             }
           ]
         }
@@ -439,6 +520,120 @@
           }
         ]
       }
+    },
+    "CrossRegionReplicationRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": "OApiS3ReplicationRole",
+        "Description": "Least-privilege S3 replication role for the O-API shared object bucket.",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "s3.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "ReplicateTenantObjectsAcrossRegions",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "ReadSourceReplicationConfiguration",
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:GetReplicationConfiguration",
+                    "s3:ListBucket"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "PrivateObjectBucket",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
+                  "Sid": "ReadSourceObjectVersionsAndRetention",
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:GetObjectVersionForReplication",
+                    "s3:GetObjectVersionTagging",
+                    "s3:GetObjectVersionAcl",
+                    "s3:GetObjectRetention",
+                    "s3:GetObjectLegalHold"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "${PrivateObjectBucket.Arn}/tenants/*"
+                  }
+                },
+                {
+                  "Sid": "WriteReplicaVersions",
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:ReplicateObject",
+                    "s3:ReplicateTags"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "${ReplicationDestinationBucketArn}/*"
+                  }
+                },
+                {
+                  "Sid": "DecryptSourceObjectsForReplication",
+                  "Effect": "Allow",
+                  "Action": [
+                    "kms:Decrypt",
+                    "kms:DescribeKey"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "DataEncryptionKey",
+                      "Arn"
+                    ]
+                  },
+                  "Condition": {
+                    "StringEquals": {
+                      "kms:ViaService": {
+                        "Fn::Sub": "s3.${AWS::Region}.${AWS::URLSuffix}"
+                      },
+                      "kms:EncryptionContext:aws:s3:arn": {
+                        "Fn::Sub": "arn:${AWS::Partition}:s3:::${BucketName}"
+                      }
+                    }
+                  }
+                },
+                {
+                  "Sid": "EncryptReplicaObjects",
+                  "Effect": "Allow",
+                  "Action": [
+                    "kms:Encrypt",
+                    "kms:GenerateDataKey",
+                    "kms:DescribeKey"
+                  ],
+                  "Resource": {
+                    "Ref": "ReplicationDestinationKmsKeyArn"
+                  },
+                  "Condition": {
+                    "StringEquals": {
+                      "kms:ViaService": {
+                        "Fn::Sub": "s3.${ReplicationDestinationRegion}.${AWS::URLSuffix}"
+                      },
+                      "kms:EncryptionContext:aws:s3:arn": {
+                        "Ref": "ReplicationDestinationBucketArn"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
     }
   },
   "Outputs": {
@@ -478,6 +673,16 @@
           "Arn"
         ]
       }
+    }
+  },
+  "Conditions": {
+    "EnableCrossRegionReplication": {
+      "Fn::Equals": [
+        {
+          "Ref": "EnableCrossRegionReplication"
+        },
+        "true"
+      ]
     }
   }
 }

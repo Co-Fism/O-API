@@ -41,6 +41,7 @@ export function validateAwsModuleOptions(input: AwsModuleOptions): Readonly<Requ
       input.tenantBucketName.includes('-.') || /^[0-9]{1,3}([.][0-9]{1,3}){3}$/.test(input.tenantBucketName)
   )) throw new TypeError('AWS_TENANT_BUCKET_INVALID');
   if (input.tenantBucketName && !input.tenantRoleArn) throw new TypeError('AWS_TENANT_BUCKET_REQUIRES_ROLE');
+  if (input.tenantRoleArn && !input.tenantBucketName) throw new TypeError('AWS_TENANT_ROLE_REQUIRES_BUCKET');
   if (input.tenantBucketName && input.mode !== 'aws') throw new TypeError('AWS_TENANT_BUCKET_AWS_MODE_REQUIRED');
   if (input.allowDestructiveS3Operations !== undefined && typeof input.allowDestructiveS3Operations !== 'boolean') {
     throw new TypeError('AWS_DESTRUCTIVE_S3_OPTION_INVALID');

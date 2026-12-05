@@ -5,6 +5,10 @@ import { AwsServiceError, normalizeAwsError } from '../src/Shared/Aws/AwsService
 import { executeAwsRequest } from '../src/Shared/Aws/AwsRequestExecutor.ts';
 import { createHash } from 'node:crypto';
 import { AwsS3Service } from '../src/Shared/Aws/AwsS3Service.ts';
+import { AwsModule } from '../src/Shared/Aws/Aws.module.ts';
+import { AwsTenantRoleCredentialProvider } from '../src/Shared/Aws/AwsTenantRoleCredentialProvider.ts';
+import { AwsTenantObjectStorageFactory } from '../src/Shared/Aws/AwsTenantObjectStorageFactory.ts';
+import { AWS_KMS_CLIENT, AWS_S3_CLIENT, AWS_STS_CLIENT } from '../src/Shared/Aws/Aws.tokens.ts';
 
 test('AWS production configuration rejects custom endpoints and accepts role-based configuration', () => {
   const value = validateAwsModuleOptions({ mode: 'aws', region: 'eu-central-1' });
@@ -39,6 +43,23 @@ test('tenant storage bucket configuration requires a fixed tenant role and valid
   assert.equal(value.tenantBucketName, 'o-api-tenant-data-bucket');
   assert.throws(() => validateAwsModuleOptions({ mode: 'aws', region: 'eu-central-1', tenantBucketName: 'o-api-tenant-data-bucket' }), /AWS_TENANT_BUCKET_REQUIRES_ROLE/);
   assert.throws(() => validateAwsModuleOptions({ mode: 'aws', region: 'eu-central-1', tenantRoleArn: roleArn, tenantBucketName: '127.0.0.1' }), /AWS_TENANT_BUCKET_INVALID/);
+});
+
+test('AWS module owns STS clients and exposes tenant facades only when fixed role and bucket are configured', () => {
+  const dynamic = AwsModule.register({
+    mode: 'aws',
+    region: 'eu-central-1',
+    tenantRoleArn: 'arn:aws:iam::123456789012:role/OApiTenantObjectAccess',
+    tenantBucketName: 'o-api-tenant-data-bucket',
+  });
+  assert.ok(dynamic.providers.some(provider => provider.provide === AwsTenantRoleCredentialProvider));
+  assert.ok(dynamic.providers.some(provider => provider.provide === AwsTenantObjectStorageFactory));
+  assert.ok(dynamic.exports.includes(AwsTenantRoleCredentialProvider));
+  assert.ok(dynamic.exports.includes(AwsTenantObjectStorageFactory));
+  assert.equal(dynamic.exports.includes(AWS_STS_CLIENT), false);
+  for (const token of [AWS_KMS_CLIENT, AWS_S3_CLIENT, AWS_STS_CLIENT]) {
+    dynamic.providers.find(provider => provider.provide === token)?.useValue?.destroy();
+  }
 });
 
 test('AWS partition region validation supports commercial, GovCloud and China partitions', () => {

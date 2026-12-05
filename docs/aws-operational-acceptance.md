@@ -124,3 +124,37 @@ A passing preflight is necessary but insufficient. Record evidence for each of t
 7. Review Object Lock Compliance duration and deletion/legal-hold procedures with the responsible data owner.
 
 No real-account acceptance, fault-injection, backup/restore, or regional DR result is claimed until those activities have actually been run and recorded.
+
+
+## 8. Optional cross-region recovery copy
+
+Cross-region replication is prepared as an opt-in infrastructure capability. It is **not enabled by default**, does not run in LocalStack CI, and does not by itself provide automatic application failover.
+
+### Deployment order
+
+1. Deploy/update the source-region `shared-aws-platform.json` stack with `EnableCrossRegionReplication=false`. This creates the source bucket, source KMS key, and the fixed `OApiS3ReplicationRole` with no replication permissions attached.
+2. In the destination region, deploy `infra/aws/cloudformation/shared-aws-platform-replica.json` with a unique `ReplicaBucketName`, the source `SourceAccountId`, and the approved `RetentionDays`. The source replication role must already exist because the destination KMS key policy names that exact role.
+3. Review the destination stack outputs and confirm the destination bucket has versioning, Object Lock Compliance, SSE-KMS, Block Public Access, BucketOwnerEnforced ownership, and TLS-only access.
+4. Update the source stack with `EnableCrossRegionReplication=true`, `ReplicationDestinationRegion`, `ReplicationDestinationBucketArn`, and `ReplicationDestinationKmsKeyArn`. The destination region must differ from the source region. This attaches the scoped replication policy to the source role and enables S3 Replication Time Control and replication metrics.
+5. Verify the source bucket replication configuration and CloudWatch replication metrics before relying on the replica. Record the source/destination regions, bucket ARNs, KMS key ARNs, retention duration, and the change approval.
+
+### Replication and recovery semantics
+
+- Only `tenants/` objects encrypted with SSE-KMS are selected.
+- The destination uses its own regional symmetric KMS key; the source replication role can decrypt only through source-region S3 and encrypt only through destination-region S3 with the exact bucket encryption context.
+- Object versions and Object Lock retention/legal-hold metadata are replicated. The destination bucket is independently versioned and Object-Lock-enabled with Compliance default retention.
+- Delete-marker replication is disabled intentionally. A source-side delete does not remove the recovery copy. Do not add delete replication without a separately approved retention and recovery design.
+- The replication role has no object delete or replication-delete permission. Its policy is attached only when replication is explicitly enabled.
+- S3 Replication Time Control and its 15-minute metrics threshold provide observability; they are not a promise that every object is immediately available in the destination. Monitor failed, pending, and threshold-breached replication events and alert on sustained lag.
+
+### Disaster-recovery limitations
+
+This is a one-way, asynchronous recovery copy, not active-active storage and not automatic failover. Application cutover still requires an approved runbook to:
+- stop or fence source writers and establish a recovery point;
+- measure replication status and identify objects not yet replicated;
+- authorize destination-region runtime roles and KMS access;
+- switch application configuration/traffic to the destination bucket and region;
+- validate read/write behavior and audit evidence before reopening writes;
+- define a separate reverse-replication/reconciliation plan before returning to the source region.
+
+Do not claim an RPO/RTO until a real-account exercise measures it. Test object version recovery, KMS access, retention/legal-hold behavior, incomplete multipart cleanup, IAM isolation, and application cutover with real AWS resources. The CloudFormation templates and deterministic contract tests validate configuration intent only; they do not prove AWS replication behavior or regional disaster recovery.

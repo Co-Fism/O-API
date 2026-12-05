@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+: "${AWS_EXPECTED_ACCOUNT_ID:?AWS_EXPECTED_ACCOUNT_ID is required; set the exact 12-digit target account ID}"
 : "${AWS_REGION:?AWS_REGION is required}"
 : "${AWS_S3_BUCKET:?AWS_S3_BUCKET is required}"
 : "${AWS_KMS_DATA_KEY_ARN:?AWS_KMS_DATA_KEY_ARN is required}"
@@ -19,6 +20,8 @@ fi
 fail() { echo "FAIL: $1" >&2; exit 1; }
 pass() { printf 'PASS: %s\n' "$1"; }
 
+[[ "$AWS_EXPECTED_ACCOUNT_ID" =~ ^[0-9]{12}$ ]] || fail "AWS_EXPECTED_ACCOUNT_ID must be exactly 12 digits"
+[[ "$AWS_REGION" =~ ^[a-z]{2}(-[a-z0-9]+)+-[0-9]+$ ]] || fail "AWS_REGION format is invalid"
 [[ "$AWS_REQUIRED_RETENTION_DAYS" =~ ^[0-9]{1,4}$ ]] || fail "AWS_REQUIRED_RETENTION_DAYS must be a positive integer"
 (( AWS_REQUIRED_RETENTION_DAYS >= 1 && AWS_REQUIRED_RETENTION_DAYS <= 3650 )) || fail "AWS_REQUIRED_RETENTION_DAYS is outside the supported range"
 
@@ -28,6 +31,7 @@ done
 
 account_id="$(aws sts get-caller-identity --query Account --output text)"
 [[ "$account_id" =~ ^[0-9]{12}$ ]] || fail "AWS caller identity could not be verified"
+[[ "$account_id" == "$AWS_EXPECTED_ACCOUNT_ID" ]] || fail "AWS caller account does not match AWS_EXPECTED_ACCOUNT_ID; refusing to inspect the wrong account"
 printf 'AWS account: %s\nRegion: %s\n' "$account_id" "$AWS_REGION"
 IFS=: read -r _ key_partition key_service key_region key_account _ <<<"$AWS_KMS_DATA_KEY_ARN"
 [[ "$key_service" == "kms" && "$key_region" == "$AWS_REGION" && "$key_account" =~ ^[0-9]{12}$ ]] || fail "Data key ARN partition, service, account or region is invalid"

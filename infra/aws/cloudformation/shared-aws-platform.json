@@ -103,7 +103,7 @@
                     "Fn::Sub": "s3.${AWS::Region}.amazonaws.com"
                   },
                   "kms:EncryptionContext:aws:s3:arn": {
-                    "Fn::Sub": "arn:${AWS::Partition}:s3:::${BucketName}/*"
+                    "Fn::Sub": "arn:${AWS::Partition}:s3:::${BucketName}"
                   }
                 }
               }
@@ -320,7 +320,7 @@
                   },
                   "Condition": {
                     "StringLike": {
-                      "s3:prefix": "tenants/${!aws:PrincipalTag/tenantId}/*"
+                      "s3:prefix": "tenants/${aws:PrincipalTag/tenantId}/*"
                     },
                     "Null": {
                       "aws:PrincipalTag/tenantId": "false"

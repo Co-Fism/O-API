@@ -15,6 +15,16 @@ const envSchema = z.object({
         message: 'JWT_SECRET must be at least 32 characters long for security',
     }),
     JWT_EXPIRES_IN: z.string().default('1d'),
+    AUDIT_AWS_ENABLED: booleanFromEnv.default(false),
+    AUDIT_AWS_MODE: z.enum(['aws', 'localstack']).default('localstack'),
+    AWS_REGION: z.string().regex(/^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]$/).optional(),
+    AWS_ENDPOINT: z.string().url().optional(),
+    AUDIT_AWS_KMS_ACTIVE_KEY_ARN: z.string().regex(/^arn:[a-z0-9-]+:kms:[a-z0-9-]+:\\d{12}:key\\/[A-Za-z0-9-]+$/).optional(),
+    AUDIT_AWS_KMS_VERIFICATION_KEY_ARNS: z.string().min(1).optional(),
+    AUDIT_AWS_S3_BUCKET: z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/).optional(),
+    AUDIT_AWS_S3_RETENTION_DAYS: z.coerce.number().int().min(1).max(36500).default(3650),
+    AUDIT_AWS_S3_PREFIX: z.string().min(1).max(151).default('audit-checkpoints/v1'),
+    AUDIT_CHECKPOINT_WORKER_ID: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$/).optional(),
     THROTTLE_DISABLE_FOR_LOADTEST: booleanFromEnv.default(false),
     SENTRY_DSN: z.string().optional(),
     SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).optional(),
@@ -64,6 +74,25 @@ const envSchema = z.object({
     SMTP_GREETING_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
     SMTP_SOCKET_TIMEOUT_MS: z.coerce.number().int().positive().default(20000),
 }).superRefine((config, ctx) => {
+    if (config.AUDIT_AWS_ENABLED) {
+        for (const key of ['AWS_REGION', 'AUDIT_AWS_KMS_ACTIVE_KEY_ARN', 'AUDIT_AWS_KMS_VERIFICATION_KEY_ARNS', 'AUDIT_AWS_S3_BUCKET'] as const) {
+            if (!config[key]) ctx.addIssue({ code: 'custom', path: [key], message: `${key} is required when AUDIT_AWS_ENABLED=true.` });
+        }
+        const verificationKeys = (config.AUDIT_AWS_KMS_VERIFICATION_KEY_ARNS ?? '').split(',').map(value => value.trim()).filter(Boolean);
+        if (config.AUDIT_AWS_KMS_ACTIVE_KEY_ARN && !verificationKeys.includes(config.AUDIT_AWS_KMS_ACTIVE_KEY_ARN)) {
+            ctx.addIssue({ code: 'custom', path: ['AUDIT_AWS_KMS_VERIFICATION_KEY_ARNS'], message: 'The active KMS key must be included in the verification key list.' });
+        }
+        if (config.AUDIT_AWS_MODE === 'localstack' && !config.AWS_ENDPOINT) {
+            ctx.addIssue({ code: 'custom', path: ['AWS_ENDPOINT'], message: 'AWS_ENDPOINT is required for explicit LocalStack mode.' });
+        }
+        if (config.AUDIT_AWS_MODE === 'aws' && config.AWS_ENDPOINT) {
+            ctx.addIssue({ code: 'custom', path: ['AWS_ENDPOINT'], message: 'AWS_ENDPOINT is forbidden in real AWS mode.' });
+        }
+        if (config.NODE_ENV === 'production' && config.AUDIT_AWS_MODE !== 'aws') {
+            ctx.addIssue({ code: 'custom', path: ['AUDIT_AWS_MODE'], message: 'Production audit storage must use real AWS; LocalStack is forbidden.' });
+        }
+    }
+
     if (config.MI_AI_ENABLED && (!config.MI_AI_BASE_URL || !config.MI_AI_API_KEY || !config.MI_AI_MODEL)) {
         ctx.addIssue({ code: 'custom', path: ['MI_AI_ENABLED'], message: 'MI_AI_BASE_URL, MI_AI_API_KEY and MI_AI_MODEL are required when MI_AI_ENABLED=true.' });
     }

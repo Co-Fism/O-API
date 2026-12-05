@@ -377,3 +377,28 @@ The AWS-backed EventAudit persistence adapters are transport/domain adapters onl
 - Business modules and EventAudit adapters must not import AWS SDK clients or instantiate credentials. LocalStack and AWS runtime selection remains exclusively owned by `Shared/Aws`.
 
 The facade bridge contract tests are included in `pnpm run test:shared-event-audit`. They validate mapping with facade doubles; they are not the LocalStack end-to-end acceptance test. Real AWS IAM, Object Lock Compliance and production identity acceptance remain separate operational gates.
+
+
+## Runtime composition in the NestJS application
+
+The application root conditionally registers `SharedAuditAwsCompositionModule` when
+`AUDIT_AWS_ENABLED=true`. This composition module registers one `AwsModule` instance,
+then supplies its exported `AwsKmsService` and `AwsS3Service` facades to
+`SharedAuditModule.registerAsync`. The EventAudit module itself has no AWS import and
+continues to own signing policy, checkpoint format, immutable-write semantics, and
+verification rules.
+
+The KMS public keys are loaded during module initialization. The configured active key
+must also be present in the verification-key list so historical signatures remain
+verifiable during key rotation. The S3 checkpoint publisher is built from the shared
+facade adapters. A lifecycle provider starts the bounded checkpoint outbox worker on
+module initialization and aborts/awaits it during application shutdown.
+
+The integration is opt-in because this repository does not contain real KMS key ARNs
+or a provisioned checkpoint bucket. Set `AUDIT_AWS_ENABLED=true` only after the
+selected provider is ready. Local development may explicitly select
+`AUDIT_AWS_MODE=localstack` with `AWS_ENDPOINT=http://localhost:4566`; production
+must select `AUDIT_AWS_MODE=aws` and cannot use a custom endpoint. AWS mode relies
+on the SDK default credential chain (prefer workload identity/IAM roles); no static
+AWS access keys are introduced. Missing required integration configuration fails
+environment validation rather than silently falling back.

@@ -46,7 +46,7 @@ export class AwsTenantObjectStorageFactory {
     if (!Number.isSafeInteger(this.#maxTenantClients) || this.#maxTenantClients < 1 || this.#maxTenantClients > 10_000) {
       throw new TypeError('AWS_TENANT_STORAGE_CACHE_LIMIT_INVALID');
     }
-    if (!(credentials instanceof AwsTenantRoleCredentialProvider)) throw new TypeError('AWS_TENANT_CREDENTIAL_PROVIDER_REQUIRED');
+    if (!credentials || typeof credentials.forTenant !== 'function') throw new TypeError('AWS_TENANT_CREDENTIAL_PROVIDER_REQUIRED');
     if (typeof resolveIdentity !== 'function') throw new TypeError('AWS_TENANT_IDENTITY_RESOLVER_REQUIRED');
     this.#region = options.region;
     this.#bucket = options.bucket;

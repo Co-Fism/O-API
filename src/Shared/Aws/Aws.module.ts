@@ -67,7 +67,7 @@ export class AwsModule {
       });
     }
     // SDK clients remain private implementation details; consumers receive guarded service facades only.
-    const lifecycleInject = [AWS_CLIENTS];
+    const lifecycleInject: (symbol | typeof AwsTenantObjectStorageFactory)[] = [AWS_CLIENTS];
     if (options.tenantRoleArn && options.tenantBucketName && options.mode === 'aws') lifecycleInject.push(AwsTenantObjectStorageFactory);
     providers.push({
       provide: AwsClientLifecycle,

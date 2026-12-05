@@ -16,14 +16,16 @@ const DIGEST_LENGTH_BY_ALGORITHM: Readonly<Record<string, number>> = Object.free
 export interface AwsKmsPublicKeyResult { keyId: string; keySpec: string; keyUsage: string; signingAlgorithms: readonly string[]; publicKey: Uint8Array; }
 
 export class AwsKmsService {
-  constructor(private readonly client: KMSClient, private readonly timeoutMs = 5000) {
+  #client: KMSClient;
+  constructor(client: KMSClient, private readonly timeoutMs = 5000) {
+    this.#client = client;
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 30000) throw new TypeError('AWS_KMS_TIMEOUT_INVALID');
   }
 
   async sign(input: { keyId: string; digest: Uint8Array; signingAlgorithm: string }): Promise<{ keyId: string; signature: Uint8Array; signingAlgorithm: string }> {
     this.assertKeyId(input.keyId);
     this.assertDigest(input.digest, input.signingAlgorithm, 'AWS_KMS_SIGN_INPUT_INVALID');
-    const result = await this.send(signal => this.client.send(new SignCommand({
+    const result = await this.send(signal => this.#client.send(new SignCommand({
       KeyId: input.keyId, Message: input.digest, MessageType: 'DIGEST', SigningAlgorithm: input.signingAlgorithm as never,
     }), { abortSignal: signal }));
     if (result.KeyId !== input.keyId || !(result.Signature instanceof Uint8Array) || result.Signature.byteLength < 64 ||
@@ -37,7 +39,7 @@ export class AwsKmsService {
     if (!(input.signature instanceof Uint8Array) || input.signature.byteLength < 64 || input.signature.byteLength > 1024) {
       throw new TypeError('AWS_KMS_VERIFY_INPUT_INVALID');
     }
-    const result = await this.send(signal => this.client.send(new VerifyCommand({
+    const result = await this.send(signal => this.#client.send(new VerifyCommand({
       KeyId: input.keyId, Message: input.digest, MessageType: 'DIGEST', Signature: input.signature,
       SigningAlgorithm: input.signingAlgorithm as never,
     }), { abortSignal: signal }));
@@ -52,7 +54,7 @@ export class AwsKmsService {
       throw new TypeError('AWS_KMS_ENCRYPT_INPUT_INVALID');
     }
     const encryptionContext = this.validateEncryptionContext(input.encryptionContext);
-    const result = await this.send(signal => this.client.send(new EncryptCommand({
+    const result = await this.send(signal => this.#client.send(new EncryptCommand({
       KeyId: input.keyId, Plaintext: input.plaintext,
       ...(encryptionContext ? { EncryptionContext: encryptionContext } : {}),
     }), { abortSignal: signal }));
@@ -69,7 +71,7 @@ export class AwsKmsService {
       throw new TypeError('AWS_KMS_DECRYPT_INPUT_INVALID');
     }
     const encryptionContext = this.validateEncryptionContext(input.encryptionContext);
-    const result = await this.send(signal => this.client.send(new DecryptCommand({
+    const result = await this.send(signal => this.#client.send(new DecryptCommand({
       KeyId: input.keyId, CiphertextBlob: input.ciphertext,
       ...(encryptionContext ? { EncryptionContext: encryptionContext } : {}),
     }), { abortSignal: signal }));
@@ -83,7 +85,7 @@ export class AwsKmsService {
     this.assertKeyId(input.keyId);
     if (input.keySpec !== 'AES_128' && input.keySpec !== 'AES_256') throw new TypeError('AWS_KMS_DATA_KEY_SPEC_INVALID');
     const encryptionContext = this.validateEncryptionContext(input.encryptionContext);
-    const result = await this.send(signal => this.client.send(new GenerateDataKeyCommand({
+    const result = await this.send(signal => this.#client.send(new GenerateDataKeyCommand({
       KeyId: input.keyId, KeySpec: input.keySpec,
       ...(encryptionContext ? { EncryptionContext: encryptionContext } : {}),
     }), { abortSignal: signal }));
@@ -100,7 +102,7 @@ export class AwsKmsService {
     this.assertKeyId(input.keyId);
     if (input.keySpec !== 'AES_128' && input.keySpec !== 'AES_256') throw new TypeError('AWS_KMS_DATA_KEY_SPEC_INVALID');
     const encryptionContext = this.validateEncryptionContext(input.encryptionContext);
-    const result = await this.send(signal => this.client.send(new GenerateDataKeyWithoutPlaintextCommand({
+    const result = await this.send(signal => this.#client.send(new GenerateDataKeyWithoutPlaintextCommand({
       KeyId: input.keyId, KeySpec: input.keySpec,
       ...(encryptionContext ? { EncryptionContext: encryptionContext } : {}),
     }), { abortSignal: signal }));
@@ -113,7 +115,7 @@ export class AwsKmsService {
 
   async getPublicKey(keyId: string): Promise<AwsKmsPublicKeyResult> {
     this.assertKeyId(keyId);
-    const result = await this.send(signal => this.client.send(new GetPublicKeyCommand({ KeyId: keyId }), { abortSignal: signal }));
+    const result = await this.send(signal => this.#client.send(new GetPublicKeyCommand({ KeyId: keyId }), { abortSignal: signal }));
     if (result.KeyId !== keyId || !(result.PublicKey instanceof Uint8Array) || typeof result.KeySpec !== 'string' ||
         typeof result.KeyUsage !== 'string' || !Array.isArray(result.SigningAlgorithms)) throw new Error('AWS_KMS_PUBLIC_KEY_RESPONSE_INVALID');
     return { keyId, keySpec: result.KeySpec, keyUsage: result.KeyUsage, signingAlgorithms: result.SigningAlgorithms, publicKey: result.PublicKey };
@@ -121,7 +123,7 @@ export class AwsKmsService {
 
   async describeKey(keyId: string): Promise<{ keyId: string; arn: string; enabled: boolean; keyState: string; keyUsage: string; keySpec: string }> {
     this.assertKeyId(keyId);
-    const result = await this.send(signal => this.client.send(new DescribeKeyCommand({ KeyId: keyId }), { abortSignal: signal }));
+    const result = await this.send(signal => this.#client.send(new DescribeKeyCommand({ KeyId: keyId }), { abortSignal: signal }));
     const key = result.KeyMetadata;
     if (!key || key.Arn !== keyId || !key.KeyId || typeof key.Enabled !== 'boolean' || typeof key.KeyState !== 'string' ||
         typeof key.KeyUsage !== 'string' || typeof key.KeySpec !== 'string') throw new Error('AWS_KMS_KEY_METADATA_INVALID');

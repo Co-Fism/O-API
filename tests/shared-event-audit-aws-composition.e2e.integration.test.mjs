@@ -247,6 +247,10 @@ test('NestJS EventAudit -> Mongo transaction -> LocalStack KMS -> checkpoint out
     const tampered = await store.verifyStream(streamId);
     assert.equal(tampered.valid, false);
     assert.equal(tampered.reason, 'RECORD_HASH_MISMATCH');
+    const integritySignal = await connection.collection('shared_reliability_signals').findOne({
+      source: 'SharedEvent.AppendOnlyAudit', errorCode: 'RECORD_HASH_MISMATCH',
+    });
+    assert.ok(integritySignal, 'tamper detection must persist a durable critical reliability signal');
     await records.updateOne({ streamId, sequence: 1 }, {
       $set: { 'record.details.revision': original.record.details.revision },
     });

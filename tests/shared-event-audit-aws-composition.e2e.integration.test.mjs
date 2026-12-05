@@ -266,7 +266,7 @@ test('NestJS EventAudit -> Mongo transaction -> LocalStack KMS -> checkpoint out
     // LocalStack service is ephemeral per CI job, so its isolated test bucket is
     // intentionally left to container teardown instead of weakening retention.
     assert.ok((await s3.getBucketReadiness(bucket)).objectLockEnabled);
-    assert.equal((await outbox.countByStatus()).PUBLISHED, 1);
+    assert.equal((await outbox.countByStatus()).PUBLISHED, 2);
     assert.equal((await faultOutbox.countByStatus()).PUBLISHED, 1);
   } finally {
     if (faultApp) {

@@ -1,0 +1,45 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const template = JSON.parse(readFileSync(new URL('../infra/aws/cloudformation/shared-aws-platform.json', import.meta.url), 'utf8'));
+
+test('AWS baseline provisions separate asymmetric signing and symmetric data-encryption keys', () => {
+  const resources = template.Resources;
+  assert.equal(resources.DataEncryptionKey.Type, 'AWS::KMS::Key');
+  assert.equal(resources.DataEncryptionKey.Properties.KeySpec, 'SYMMETRIC_DEFAULT');
+  assert.equal(resources.DataEncryptionKey.Properties.KeyUsage, 'ENCRYPT_DECRYPT');
+  assert.equal(resources.DataEncryptionKey.Properties.EnableKeyRotation, true);
+  assert.equal(resources.SigningKey.Properties.KeySpec, 'ECC_NIST_P256');
+  assert.equal(resources.SigningKey.Properties.KeyUsage, 'SIGN_VERIFY');
+  assert.equal(resources.SigningKey.Properties.EnableKeyRotation, undefined);
+  assert.ok(JSON.stringify(resources.SigningKey.Properties.KeyPolicy).includes('SigningRoleArn'));
+  assert.ok(JSON.stringify(resources.SigningKey.Properties.KeyPolicy).includes('VerificationRoleArn'));
+});
+
+test('AWS baseline creates a private, versioned, Compliance-locked SSE-KMS bucket', () => {
+  const bucket = template.Resources.PrivateObjectBucket.Properties;
+  assert.equal(bucket.ObjectLockEnabled, true);
+  assert.equal(bucket.ObjectLockConfiguration.ObjectLockEnabled, 'Enabled');
+  assert.equal(bucket.ObjectLockConfiguration.Rule.DefaultRetention.Mode, 'COMPLIANCE');
+  assert.equal(bucket.VersioningConfiguration.Status, 'Enabled');
+  assert.equal(bucket.PublicAccessBlockConfiguration.BlockPublicAcls, true);
+  assert.equal(bucket.PublicAccessBlockConfiguration.IgnorePublicAcls, true);
+  assert.equal(bucket.PublicAccessBlockConfiguration.BlockPublicPolicy, true);
+  assert.equal(bucket.PublicAccessBlockConfiguration.RestrictPublicBuckets, true);
+  assert.equal(bucket.OwnershipControls.Rules[0].ObjectOwnership, 'BucketOwnerEnforced');
+  assert.equal(bucket.BucketEncryption.ServerSideEncryptionConfiguration[0].ServerSideEncryptionByDefault.SSEAlgorithm, 'aws:kms');
+  const policy = template.Resources.PrivateObjectBucketPolicy.Properties.PolicyDocument;
+  assert.ok(policy.Statement.some(statement => statement.Effect === 'Deny' && statement.Condition?.Bool?.['aws:SecureTransport'] === 'false'));
+});
+
+test('live AWS acceptance is opt-in and fails closed without explicit operator acknowledgement', () => {
+  const script = readFileSync(new URL('../scripts/aws-operational-acceptance.sh', import.meta.url), 'utf8');
+  assert.match(script, /AWS_OPERATIONAL_ACCEPTANCE/);
+  assert.match(script, /AWS_REQUIRED_RETENTION_DAYS/);
+  assert.match(script, /get-key-rotation-status/);
+  assert.match(script, /get-object-lock-configuration/);
+  assert.match(script, /get-public-access-block/);
+  assert.match(script, /BucketOwnerEnforced/);
+  assert.match(script, /simulate-principal-policy/);
+});

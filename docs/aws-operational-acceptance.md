@@ -29,11 +29,22 @@ Do not put access keys, session tokens, private keys, or customer data in Git, C
 
 ## 2. Provision the baseline stack
 
-Review infra/aws/cloudformation/shared-aws-platform.json and all parameters before deployment. Then run from an authenticated deployment workstation or controlled deployment role:
+**Do not run this section during the current preparation phase.** No AWS account connection or deployment is authorized yet.
 
+When deployment is separately approved, use an authenticated deployment workstation or controlled deployment role. Require an explicit expected account ID, verify the caller identity in the same shell, and validate the template before creating a change set:
+
+    set -euo pipefail
+    : "${AWS_EXPECTED_ACCOUNT_ID:?Set the exact 12-digit target account ID}"
+    [[ "$AWS_EXPECTED_ACCOUNT_ID" =~ ^[0-9]{12}$ ]]
+    actual_account="$(aws sts get-caller-identity --query Account --output text)"
+    [[ "$actual_account" == "$AWS_EXPECTED_ACCOUNT_ID" ]]
     aws cloudformation validate-template --template-body file://infra/aws/cloudformation/shared-aws-platform.json
 
-    aws cloudformation deploy       --template-file infra/aws/cloudformation/shared-aws-platform.json       --stack-name o-api-shared-aws-platform       --capabilities CAPABILITY_IAM       --parameter-overrides         BucketName="$AWS_S3_BUCKET"         RuntimeRoleArn="$AWS_RUNTIME_ROLE_ARN"         SigningRoleArn="$AWS_KMS_SIGNING_ROLE_ARN"         VerificationRoleArn="$AWS_KMS_VERIFICATION_ROLE_ARN"         TenantIdentityBrokerRoleArn="$AWS_IDENTITY_BROKER_ROLE_ARN"         RetentionDays="$AWS_REQUIRED_RETENTION_DAYS"
+Create a **non-executing** change set first; do not use a direct deploy command:
+
+    aws cloudformation deploy --no-execute-changeset --template-file infra/aws/cloudformation/shared-aws-platform.json --stack-name o-api-shared-aws-platform --capabilities CAPABILITY_IAM --parameter-overrides BucketName="$AWS_S3_BUCKET" RuntimeRoleArn="$AWS_RUNTIME_ROLE_ARN" SigningRoleArn="$AWS_KMS_SIGNING_ROLE_ARN" VerificationRoleArn="$AWS_KMS_VERIFICATION_ROLE_ARN" TenantIdentityBrokerRoleArn="$AWS_IDENTITY_BROKER_ROLE_ARN" RetentionDays="$AWS_REQUIRED_RETENTION_DAYS"
+
+Review the generated change set, including every replacement, deletion, IAM change, KMS key, bucket and retention setting. Execute it only in a separately approved step after confirming the account and region again. `RetentionDays` has no template default: the operator must deliberately supply the approved value. Compliance retention cannot be shortened after objects are protected.
 
 After deployment, use the stack outputs TenantObjectAccessRoleArn and BucketName as the application configuration values tenantRoleArn and tenantBucketName. The module registers tenant credentials when tenantRoleArn is present and registers the tenant object-storage factory only when both values are present in AWS mode.
 
@@ -72,7 +83,13 @@ Use AwsS3MultipartService for large objects; keep AwsS3Service.putObject for sma
 
 For files larger than 5 GiB, parallel part uploads, resumable upload sessions, or browser presigned uploads, define a separate contract and quota/admission policy first. Do not increase these bounds casually.
 
-## 5. Local deterministic tests
+## 5. Zero-cost preparation path for a new account
+
+The current target is a new AWS account with a zero-spend preference. Keep all validation local: run the Node contract suites and LocalStack integration in CI. Do not create KMS keys, S3 buckets, IAM roles, CloudFormation stacks, budgets, replication, or backup resources as part of this preparation. LocalStack is a local emulator and its success is not evidence of AWS billing, IAM, or Object Lock behavior.
+
+A guaranteed zero-cost real-AWS test of this baseline is not available: the platform provisions two customer-managed KMS keys, and S3/Object Lock plus requests and storage may incur charges. Credits, if later available, are not the same as a zero-cost guarantee. Before any paid-plan upgrade or live resource creation, explicitly review current AWS pricing, set a low account spend limit and billing alerts, and obtain separate approval. Do not use the Compliance-locked baseline as a disposable test stack.
+
+## 6. Local deterministic tests
 
 No AWS account or paid resource is needed for these checks:
 
@@ -86,7 +103,7 @@ No AWS account or paid resource is needed for these checks:
 
 CI runs the unit/contract tests and LocalStack KMS/S3 integration. These tests do not prove AWS IAM evaluation, KMS key policy correctness, Compliance retention enforcement, account quotas, regional outages, or recovery from a real network partition.
 
-## 6. Real-account operational acceptance
+## 7. Real-account operational acceptance
 
 Only run the preflight after the stack is deployed and the operator has verified the account and resources. The script requires the exact expected 12-digit account ID and stops before resource inspection if STS reports a different account. The script refuses to run unless AWS_OPERATIONAL_ACCEPTANCE=1 is explicitly set.
 
@@ -124,7 +141,7 @@ The cross-region preflight is read-only. It verifies that the destination region
 
 The preflight checks caller account, KMS key states/usages and symmetric-key rotation, S3 versioning, Object Lock Compliance retention, SSE-KMS key selection, Block Public Access, bucket ownership, non-public bucket policy, TLS denial, and the tenant role's broker/tag trust. Optional `AWS_RUN_LIVE_TENANT_STS=1` assumes the tenant role with the opaque `tenantId` tag and performs a read-only `ListObjectVersions` probe; run it only with credentials for the configured identity-broker role. It writes no data. Optional `AWS_RUN_IAM_SIMULATION=1` checks tagged tenant object write/multipart abort, denied object delete, allowed data-key generation/decryption only through the exact S3 bucket-key encryption context, and denied direct KMS use without S3, wrong-bucket encryption context, direct encryption and key administration.
 
-## 7. Acceptance still required after preflight
+## 8. Acceptance still required after preflight
 
 A passing preflight is necessary but insufficient. Record evidence for each of these separately:
 1. Exercise real KMS Sign/Verify, Encrypt/Decrypt, GenerateDataKey and key disable/re-enable behavior with the exact runtime roles.
@@ -138,7 +155,7 @@ A passing preflight is necessary but insufficient. Record evidence for each of t
 No real-account acceptance, fault-injection, backup/restore, or regional DR result is claimed until those activities have actually been run and recorded.
 
 
-## 8. Optional cross-region recovery copy
+## 9. Optional cross-region recovery copy
 
 Cross-region replication is prepared as an opt-in infrastructure capability. It is **not enabled by default**, does not run in LocalStack CI, and does not by itself provide automatic application failover.
 

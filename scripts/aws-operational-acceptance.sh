@@ -39,6 +39,18 @@ rotation="$(aws kms get-key-rotation-status --key-id "$AWS_KMS_DATA_KEY_ARN" --q
 pass "KMS data key enabled, symmetric and automatic rotation enabled"
 data_key_policy="$(aws kms get-key-policy --key-id "$AWS_KMS_DATA_KEY_ARN" --policy-name default --query Policy --output text)"
 jq -e --arg runtime "$AWS_RUNTIME_ROLE_ARN" '[.Statement[] | select(.Principal.AWS == $runtime)] | length >= 1' <<<"$data_key_policy" >/dev/null || fail "Data key policy does not explicitly scope the configured runtime role"
+partition="${AWS_KMS_DATA_KEY_ARN#arn:}"
+partition="${partition%%:*}"
+expected_bucket_arn="arn:${partition}:s3:::${AWS_S3_BUCKET}"
+jq -e --arg bucket "$expected_bucket_arn" --arg region "$AWS_REGION" --arg account "$account_id" '
+  [.Statement[] | select(
+    .Sid == "AllowS3ViaDedicatedBucket" and
+    .Condition.StringEquals["kms:CallerAccount"] == $account and
+    .Condition.StringLike["kms:EncryptionContext:aws:s3:arn"] == $bucket and
+    (.Condition.StringLike["kms:ViaService"] | startswith("s3." + $region + "."))
+  )] | length == 1
+' <<<"$data_key_policy" >/dev/null || fail "Data key policy does not bind S3 use to this account, region and exact bucket-key context"
+
 
 signing_key="$(aws kms describe-key --key-id "$AWS_KMS_SIGNING_KEY_ARN" --query KeyMetadata --output json)"
 [[ "$(jq -r '.KeyState' <<<"$signing_key")" == "Enabled" ]] || fail "Signing key is not enabled"

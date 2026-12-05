@@ -167,6 +167,10 @@ jobs:
         timeout-minutes: 2
         run: pnpm run test:shared-aws-iam-policy
 
+      - name: Test cross-region AWS replication guardrails
+        timeout-minutes: 2
+        run: pnpm run test:shared-aws-dr
+
       - name: Test shared Outbox across MongoDB primary failover
         timeout-minutes: 2
         run: pnpm exec tsx --test tests/shared-event-audit-mongo-failover.integration.test.mjs

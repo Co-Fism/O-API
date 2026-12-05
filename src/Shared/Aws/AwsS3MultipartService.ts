@@ -177,7 +177,7 @@ export class AwsS3MultipartService {
   }
 
   private async head(bucket: string, key: string): Promise<{
-    contentLength?: number; contentType?: string; metadata?: Record<string, string>; versionId?: string; etag?: string;
+    contentLength?: number | undefined; contentType?: string | undefined; metadata?: Record<string, string> | undefined; versionId?: string | undefined; etag?: string | undefined;
   } | null> {
     try {
       const result = await this.send(signal => this.#client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }), { abortSignal: signal }));

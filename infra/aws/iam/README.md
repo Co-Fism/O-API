@@ -33,3 +33,12 @@ Before attaching policies:
 5. Keep bucket administration and break-glass access separate from application workloads.
 
 No runtime policy grants `s3:DeleteObject`, `s3:DeleteObjectVersion`, KMS key administration, or wildcard resources.
+
+## Tenant ABAC role and multipart permissions
+
+The CloudFormation baseline in ../cloudformation/shared-aws-platform.json creates a tenant-scoped role trusted by one configured host identity-broker role. The trust policy allows only the tenantId session tag and requires the opaque tnt_* value namespace. The identity broker must authenticate and authorize the tenant before calling STS AssumeRole; it must not accept tenantId, role ARN, or tag values from caller-controlled headers or bodies.
+
+The tenant role policy scopes S3 list/read/write operations to the matching principal-tag namespace and grants AbortMultipartUpload for the bounded multipart facade. It intentionally does not grant DeleteObject or DeleteObjectVersion. The data-key permissions are scoped to the dedicated symmetric KMS key. Review the generated CloudFormation change set and the broker's own sts:AssumeRole/sts:TagSession permissions before deployment.
+
+The STS credential provider in the shared code is an adapter port: the host composition supplies the AWS SDK AssumeRole operation after authentication. The shared AWS module does not infer tenant identity or expose a generic caller-controlled AssumeRole endpoint.
+

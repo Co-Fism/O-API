@@ -172,4 +172,49 @@ if [[ "${AWS_RUN_IAM_SIMULATION:-0}" == "1" ]]; then
   pass "IAM simulation confirms tagged tenant write, multipart abort and denied delete"
 fi
 
+
+if [[ "${AWS_RUN_CROSS_REGION_DR_CHECK:-0}" == "1" ]]; then
+  : "${AWS_DR_REPLICA_REGION:?AWS_DR_REPLICA_REGION is required}"
+  : "${AWS_DR_REPLICA_BUCKET:?AWS_DR_REPLICA_BUCKET is required}"
+  : "${AWS_DR_REPLICA_KMS_KEY_ARN:?AWS_DR_REPLICA_KMS_KEY_ARN is required}"
+  [[ "$AWS_DR_REPLICA_REGION" != "$AWS_REGION" ]] || fail "Replica region must differ from the source region"
+  IFS=: read -r _ replica_partition replica_service replica_key_region replica_account _ <<<"$AWS_DR_REPLICA_KMS_KEY_ARN"
+  [[ "$replica_partition" == "$partition" && "$replica_service" == "kms" && "$replica_key_region" == "$AWS_DR_REPLICA_REGION" && "$replica_account" =~ ^[0-9]{12}$ ]] || fail "Replica KMS key ARN does not match the configured destination region"
+  replica_location="$(aws s3api get-bucket-location --bucket "$AWS_DR_REPLICA_BUCKET" --query LocationConstraint --output text)"
+  [[ "$replica_location" != "None" ]] || replica_location="us-east-1"
+  [[ "$replica_location" == "$AWS_DR_REPLICA_REGION" ]] || fail "Replica bucket is not in AWS_DR_REPLICA_REGION"
+  replica_versioning="$(aws s3api get-bucket-versioning --bucket "$AWS_DR_REPLICA_BUCKET" --output json)"
+  [[ "$(jq -r '.Status' <<<"$replica_versioning")" == "Enabled" ]] || fail "Replica bucket versioning is not enabled"
+  replica_lock="$(aws s3api get-object-lock-configuration --bucket "$AWS_DR_REPLICA_BUCKET" --output json)"
+  [[ "$(jq -r '.ObjectLockConfiguration.ObjectLockEnabled' <<<"$replica_lock")" == "Enabled" ]] || fail "Replica bucket Object Lock is not enabled"
+  [[ "$(jq -r '.ObjectLockConfiguration.Rule.DefaultRetention.Mode' <<<"$replica_lock")" == "COMPLIANCE" ]] || fail "Replica bucket default retention is not COMPLIANCE"
+  [[ "$(jq -r '.ObjectLockConfiguration.Rule.DefaultRetention.Days' <<<"$replica_lock")" == "$AWS_REQUIRED_RETENTION_DAYS" ]] || fail "Replica bucket retention does not match the approved source retention"
+  replica_encryption="$(aws s3api get-bucket-encryption --bucket "$AWS_DR_REPLICA_BUCKET" --output json)"
+  [[ "$(jq -r '.ServerSideEncryptionConfiguration[0].ServerSideEncryptionByDefault.SSEAlgorithm' <<<"$replica_encryption")" == "aws:kms" ]] || fail "Replica bucket does not default to SSE-KMS"
+  [[ "$(jq -r '.ServerSideEncryptionConfiguration[0].ServerSideEncryptionByDefault.KMSMasterKeyID' <<<"$replica_encryption")" == "$AWS_DR_REPLICA_KMS_KEY_ARN" ]] || fail "Replica bucket does not use the configured regional KMS key"
+  replica_key="$(aws kms describe-key --key-id "$AWS_DR_REPLICA_KMS_KEY_ARN" --query KeyMetadata --output json)"
+  [[ "$(jq -r '.KeyState' <<<"$replica_key")" == "Enabled" && "$(jq -r '.KeyUsage' <<<"$replica_key")" == "ENCRYPT_DECRYPT" ]] || fail "Replica KMS key is not enabled for encryption"
+  [[ "$(aws kms get-key-rotation-status --key-id "$AWS_DR_REPLICA_KMS_KEY_ARN" --query KeyRotationEnabled --output text)" == "True" ]] || fail "Replica KMS key automatic rotation is not enabled"
+  replica_access="$(aws s3api get-public-access-block --bucket "$AWS_DR_REPLICA_BUCKET" --output json)"
+  jq -e '.PublicAccessBlockConfiguration | .BlockPublicAcls == true and .IgnorePublicAcls == true and .BlockPublicPolicy == true and .RestrictPublicBuckets == true' <<<"$replica_access" >/dev/null || fail "Replica bucket public access block is incomplete"
+  replica_ownership="$(aws s3api get-bucket-ownership-controls --bucket "$AWS_DR_REPLICA_BUCKET" --output json)"
+  jq -e '.OwnershipControls.Rules | any(.ObjectOwnership == "BucketOwnerEnforced")' <<<"$replica_ownership" >/dev/null || fail "Replica bucket ownership is not BucketOwnerEnforced"
+  replica_policy_status="$(aws s3api get-bucket-policy-status --bucket "$AWS_DR_REPLICA_BUCKET" --output json)"
+  [[ "$(jq -r '.PolicyStatus.IsPublic' <<<"$replica_policy_status")" == "false" ]] || fail "Replica bucket policy is public"
+  replication="$(aws s3api get-bucket-replication --bucket "$AWS_S3_BUCKET" --output json)"
+  jq -e --arg bucket "arn:$partition:s3:::$AWS_DR_REPLICA_BUCKET" --arg key "$AWS_DR_REPLICA_KMS_KEY_ARN" '
+    [.ReplicationConfiguration.Rules[] | select(
+      .ID == "TenantObjectsCrossRegionReplica" and .Status == "Enabled" and
+      .Filter.Prefix == "tenants/" and
+      .DeleteMarkerReplication.Status == "Disabled" and
+      .Destination.Bucket == $bucket and
+      .Destination.EncryptionConfiguration.ReplicaKmsKeyID == $key and
+      .Destination.ReplicationTime.Status == "Enabled" and
+      .Destination.ReplicationTime.Time.Minutes == 15 and
+      .Destination.Metrics.Status == "Enabled"
+    )] | length == 1
+  ' <<<"$replication" >/dev/null || fail "Source replication configuration does not match the reviewed destination, encryption, tenant prefix and RTC policy"
+  pass "Cross-region replica region, KMS, versioning, Compliance retention, encryption, privacy and source replication configuration verified"
+fi
+
 echo "AWS operational acceptance preflight passed. This does not replace live fault-injection, backup/restore, regional DR, or security review."

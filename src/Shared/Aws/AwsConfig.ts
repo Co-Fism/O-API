@@ -3,6 +3,8 @@ export interface AwsModuleOptions {
   mode: AwsRuntimeMode;
   region: string;
   endpoint?: string;
+  /** Fixed role assumed only for host-verified tenant contexts. */
+  tenantRoleArn?: string;
   maxAttempts?: number;
   requestTimeoutMs?: number;
   /** Destructive S3 operations are disabled unless a deployment explicitly opts in. */
@@ -14,7 +16,7 @@ function boundedInteger(value: number | undefined, fallback: number, min: number
   if (!Number.isSafeInteger(result) || result < min || result > max) throw new TypeError(code);
   return result;
 }
-export function validateAwsModuleOptions(input: AwsModuleOptions): Readonly<Required<Omit<AwsModuleOptions, 'endpoint'>> & Pick<AwsModuleOptions, 'endpoint'>> {
+export function validateAwsModuleOptions(input: AwsModuleOptions): Readonly<Required<Omit<AwsModuleOptions, 'endpoint' | 'tenantRoleArn'>> & Pick<AwsModuleOptions, 'endpoint' | 'tenantRoleArn'>> {
   if (!input || (input.mode !== 'aws' && input.mode !== 'localstack') ||
       typeof input.region !== 'string' || !/^[a-z]{2}(?:-[a-z0-9]+)?-[a-z]+-\d$/.test(input.region)) throw new TypeError('AWS_CONFIGURATION_INVALID');
   const maxAttempts = boundedInteger(input.maxAttempts, 3, 1, 5, 'AWS_MAX_ATTEMPTS_INVALID');
@@ -27,6 +29,9 @@ export function validateAwsModuleOptions(input: AwsModuleOptions): Readonly<Requ
     if (endpoint.protocol !== 'http:' || !LOCALSTACK_HOSTS.has(endpoint.hostname) || endpoint.port !== '4566' ||
         endpoint.username || endpoint.password || endpoint.search || endpoint.hash || endpoint.pathname !== '/') throw new TypeError('AWS_LOCALSTACK_ENDPOINT_NOT_ALLOWED');
   }
+  if (input.tenantRoleArn !== undefined && (typeof input.tenantRoleArn !== 'string' || !/^arn:[a-z0-9-]+:iam::\\d{12}:role\\/[A-Za-z0-9+=,.@_\\/-]{1,512}$/.test(input.tenantRoleArn))) {
+    throw new TypeError('AWS_TENANT_ROLE_ARN_INVALID');
+  }
   if (input.allowDestructiveS3Operations !== undefined && typeof input.allowDestructiveS3Operations !== 'boolean') {
     throw new TypeError('AWS_DESTRUCTIVE_S3_OPTION_INVALID');
   }
@@ -34,5 +39,6 @@ export function validateAwsModuleOptions(input: AwsModuleOptions): Readonly<Requ
     mode: input.mode, region: input.region, maxAttempts, requestTimeoutMs,
     allowDestructiveS3Operations: input.allowDestructiveS3Operations ?? false,
     ...(input.endpoint ? { endpoint: input.endpoint } : {}),
+    ...(input.tenantRoleArn ? { tenantRoleArn: input.tenantRoleArn } : {}),
   });
 }

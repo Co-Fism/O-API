@@ -336,3 +336,31 @@ No business module has been connected to this infrastructure.
 - [ ] Remove application roles' ability to update/delete Audit records; provision separate API, Worker, verifier and migration database roles.
 - [ ] Exercise KMS outage, S3 outage, ambiguous PutObject response, S3 pagination interruption, delete-marker injection, MongoDB rollback and recovery with real fault injection.
 - **Gate:** no production writer is enabled until the host wiring, IAM boundary, external verifier, checkpoint freshness policy and failure-mode behavior are independently exercised.
+
+## 7. Security audit hardening and event adoption boundary
+
+### Transactional event + audit append
+
+`TransactionalEventAuditAppender` is the prepared producer boundary for modules adopting the shared kernel. A producer must:
+
+1. Start the business MongoDB transaction.
+2. Apply the aggregate mutation using that transaction's `ClientSession`.
+3. Build a versioned event from an allowlisted domain-fact payload.
+4. Build a typed audit record from trusted actor/context data.
+5. Call `TransactionalEventAuditAppender.append(event, auditRecord, session)` before commit.
+6. Commit once; only post-commit workers may publish the event or external checkpoint.
+
+The appender validates the registered event schema and requires exact agreement on module, tenant, operation and correlation identities. It passes the same active session to both the shared event outbox and append-only audit store. It does not start/commit transactions and does not perform network I/O. If either append fails, the caller must abort the enclosing transaction. Event delivery and external audit checkpointing remain asynchronous and at-least-once.
+
+### Security boundaries
+
+- Audit detail objects reject normalized credential-bearing keys including API/private/access/session keys, authorization, cookies, credentials, bearer tokens, secrets, OTPs and personal contact/document identifiers. This is a key-name guard, not semantic DLP: producers must still use per-event allowlists and must never place secrets or personal data inside arbitrary string values.
+- Audit stream identity is derived only from the validated module and trusted tenant scope; it is not accepted from event payloads.
+- `verifyStream` reports tampering, sequence gaps and invalid signatures. A bounded verification page is not proof of whole-stream integrity; callers must require `complete: true` for a full-stream acceptance decision.
+- AWS KMS signing and S3 Object Lock checkpoint adapters remain optional infrastructure boundaries. The transactional appender does not activate them or make an AWS call.
+- Existing Seller Application lifecycle audit middleware/service is still a legacy, separate HMAC-backed path. Its HTTP audit write is currently best-effort and is not atomically coupled to the shared event outbox. Do not claim parity or switch producers until a dedicated migration proves transaction-bound coverage, failure semantics, read authorization and rollback behavior.
+- No business module is wired to the new appender by this change. Adoption must be performed module-by-module behind explicit feature gates, beginning with Seller Application only after its existing embedded outbox and lifecycle audit parity is demonstrated.
+
+### Acceptance tests added
+
+The focused contract tests cover identity mismatch rejection, reuse of the exact caller-owned transaction session, refusal outside a transaction, and normalized secret-key rejection. They do not substitute for MongoDB replica-set integration tests or live KMS/S3 acceptance.

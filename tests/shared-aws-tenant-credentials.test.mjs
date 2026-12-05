@@ -63,7 +63,7 @@ test('tenant STS provider rejects untrusted identity, role override attempts and
 test('tenant STS provider enforces duration, cache and external-id bounds', () => {
   assert.throws(() => new AwsTenantRoleCredentialProvider({ roleArn, durationSeconds: 600 }, async () => credentials()), /AWS_TENANT_ROLE_OPTIONS_INVALID/);
   assert.throws(() => new AwsTenantRoleCredentialProvider({ roleArn, maxCacheEntries: 0 }, async () => credentials()), /AWS_TENANT_ROLE_OPTIONS_INVALID/);
-  assert.throws(() => new AwsTenantRoleCredentialProvider({ roleArn, externalId: '\\n' }, async () => credentials()), /AWS_TENANT_ROLE_EXTERNAL_ID_INVALID/);
+  assert.throws(() => new AwsTenantRoleCredentialProvider({ roleArn, externalId: '\n' }, async () => credentials()), /AWS_TENANT_ROLE_EXTERNAL_ID_INVALID/);
 });
 
 

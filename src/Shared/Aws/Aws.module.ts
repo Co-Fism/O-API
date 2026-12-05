@@ -53,8 +53,8 @@ export class AwsModule {
         provide: AWS_TENANT_CREDENTIAL_PROVIDER,
         useFactory: (client: STSClient) => new AwsTenantRoleCredentialProvider(
           { roleArn: options.tenantRoleArn! },
-          createAwsStsAssumeRoleOperation(
-            { send: (command, requestOptions) => client.send(command, requestOptions) },
+          createAwsStsAssumeRoleOperation<AssumeRoleCommand>(
+            { send: (command: AssumeRoleCommand, requestOptions) => client.send(command, requestOptions) },
             input => new AssumeRoleCommand(input),
           ),
         ),

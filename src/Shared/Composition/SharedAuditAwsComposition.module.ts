@@ -1,4 +1,4 @@
-import { DynamicModule, Injectable, Logger, Module, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { DynamicModule, Inject, Injectable, Logger, Module, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { hostname } from 'node:os';
 import { AwsModule, type AwsModuleOptions, AwsKmsService, AwsS3Service } from '../Aws/index.js';
 import { createAwsKmsAuditCryptoProvider, createAwsS3AuditCheckpointAdapters } from '../EventAudit/index.js';
@@ -61,8 +61,8 @@ class AuditCheckpointWorkerLifecycle implements OnModuleInit, OnModuleDestroy {
   private runPromise?: Promise<void>;
 
   constructor(
-    private readonly outbox: MongoAuditCheckpointOutbox,
-    private readonly worker: AuditCheckpointDeliveryWorker,
+    @Inject(MongoAuditCheckpointOutbox) private readonly outbox: MongoAuditCheckpointOutbox,
+    @Inject(AuditCheckpointDeliveryWorker) private readonly worker: AuditCheckpointDeliveryWorker,
   ) {}
 
   async onModuleInit(): Promise<void> {

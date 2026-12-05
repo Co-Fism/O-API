@@ -23,6 +23,7 @@ test('EventAudit KMS adapter delegates signing and public-key loading to Shared/
     async sign(input) {
       assert.equal(input.keyId, keyArn);
       assert.equal(input.signingAlgorithm, 'ECDSA_SHA_256');
+      assert.deepEqual(Buffer.from(input.digest), createHash('sha256').update(Buffer.from('shared-facade-test')).digest());
       const signature = cryptoSign('sha256', Buffer.from('shared-facade-test'), pair.privateKey);
       return { keyId: input.keyId, signature, signingAlgorithm: input.signingAlgorithm };
     },

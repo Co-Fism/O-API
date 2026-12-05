@@ -50,6 +50,10 @@ test('AWS baseline creates a private, versioned, Compliance-locked SSE-KMS bucke
   assert.deepEqual(trust.Condition['ForAllValues:StringEquals']['aws:TagKeys'], ['tenantId']);
   assert.equal(trust.Condition.StringLike['aws:RequestTag/tenantId'], 'tnt_*');
   const tenantPolicy = tenantRole.Policies[0].PolicyDocument;
+  const tenantKms = tenantPolicy.Statement.find(statement => statement.Sid === 'UseOnlyPlatformDataKey');
+  assert.deepEqual(tenantKms.Action, ['kms:GenerateDataKey', 'kms:Decrypt']);
+  assert.equal(tenantKms.Condition.StringEquals['kms:ViaService']['Fn::Sub'], 's3.${AWS::Region}.${AWS::URLSuffix}');
+  assert.equal(tenantKms.Condition.StringEquals['kms:EncryptionContext:aws:s3:arn']['Fn::Sub'], 'arn:${AWS::Partition}:s3:::${BucketName}');
   const tenantPolicyText = JSON.stringify(tenantPolicy);
   assert.match(tenantPolicyText, /aws:PrincipalTag\\/tenantId/);
   assert.match(tenantPolicyText, /s3:AbortMultipartUpload/);

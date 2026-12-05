@@ -15,16 +15,22 @@ export class AwsTenantObjectStorageService {
   #bucket: string;
   #objects: AwsS3Service;
   #multipart: AwsS3MultipartService;
+  #activeOperations = 0;
+  #closing = false;
+  #destroyed = false;
+  #onClose: (() => void) | undefined;
 
   constructor(
     identity: TrustedTenantIdentity,
     bucket: string,
     objects: AwsS3Service,
     multipart: AwsS3MultipartService,
+    onClose?: () => void,
   ) {
     this.#bucket = bucket;
     this.#objects = objects;
     this.#multipart = multipart;
+    this.#onClose = onClose;
     if (!identity || identity.source !== 'verified-auth-context' || !TENANT_ID.test(identity.tenantId)) {
       throw new TypeError('AWS_TENANT_IDENTITY_UNTRUSTED');
     }
@@ -34,52 +40,61 @@ export class AwsTenantObjectStorageService {
     this.#prefix = 'tenants/' + identity.tenantId + '/';
   }
 
+  get isIdle(): boolean { return this.#activeOperations === 0; }
+  get isClosing(): boolean { return this.#closing; }
+
+  close(): void {
+    this.#closing = true;
+    this.#tryDestroy();
+  }
+
   putObject(input: {
     key: string; body: Uint8Array; contentType: string; checksumSha256?: string;
     ifNoneMatch?: '*';
   }) {
-    return this.#objects.putObject({
+    return this.#run(() => this.#objects.putObject({
       bucket: this.#bucket,
       key: this.objectKey(input.key),
       body: input.body,
       contentType: input.contentType,
       ...(input.checksumSha256 ? { checksumSha256: input.checksumSha256 } : {}),
       ...(input.ifNoneMatch ? { ifNoneMatch: input.ifNoneMatch } : {}),
-    });
+    }));
   }
 
   getObject(input: { key: string; versionId?: string; maxBytes?: number }) {
-    return this.#objects.getObject({
+    return this.#run(() => this.#objects.getObject({
       bucket: this.#bucket,
       key: this.objectKey(input.key),
       ...(input.versionId ? { versionId: input.versionId } : {}),
       ...(input.maxBytes !== undefined ? { maxBytes: input.maxBytes } : {}),
-    });
+    }));
   }
 
   headObject(input: { key: string; versionId?: string }) {
-    return this.#objects.headObject({
+    return this.#run(() => this.#objects.headObject({
       bucket: this.#bucket,
       key: this.objectKey(input.key),
       ...(input.versionId ? { versionId: input.versionId } : {}),
-    });
+    }));
   }
 
   getRetention(input: { key: string; versionId?: string }) {
-    return this.#objects.getRetention({
+    return this.#run(() => this.#objects.getRetention({
       bucket: this.#bucket,
       key: this.objectKey(input.key),
       ...(input.versionId ? { versionId: input.versionId } : {}),
-    });
+    }));
   }
 
   uploadMultipart(input: Omit<AwsS3MultipartUploadInput, 'bucket' | 'key'> & { key: string }): Promise<AwsS3MultipartUploadResult> {
-    return this.#multipart.upload({ ...input, bucket: this.#bucket, key: this.objectKey(input.key) });
+    return this.#run(() => this.#multipart.upload({ ...input, bucket: this.#bucket, key: this.objectKey(input.key) }));
   }
 
-  async listObjectVersions(input: {
+  listObjectVersions(input: {
     prefix?: string; keyMarker?: string; versionIdMarker?: string; maxKeys?: number;
   }) {
+    return this.#run(async () => {
     const relativePrefix = input.prefix === undefined ? '' : this.relativePath(input.prefix, true);
     const result = await this.#objects.listObjectVersions({
       bucket: this.#bucket,
@@ -98,6 +113,25 @@ export class AwsTenantObjectStorageService {
       deleteMarkers: result.deleteMarkers.map(item => ({ ...item, key: strip(item.key) })),
       nextKeyMarker: result.nextKeyMarker ? strip(result.nextKeyMarker) : null,
     };
+    });
+  }
+
+  async #run<T>(operation: () => Promise<T>): Promise<T> {
+    if (this.#closing) throw new Error('AWS_TENANT_STORAGE_CLOSED');
+    this.#activeOperations += 1;
+    try {
+      return await operation();
+    } finally {
+      this.#activeOperations -= 1;
+      this.#tryDestroy();
+    }
+  }
+
+  #tryDestroy(): void {
+    if (this.#closing && !this.#destroyed && this.#activeOperations === 0) {
+      this.#destroyed = true;
+      this.#onClose?.();
+    }
   }
 
   private objectKey(value: string): string {

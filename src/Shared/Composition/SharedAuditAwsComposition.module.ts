@@ -131,6 +131,7 @@ export class SharedAuditAwsCompositionModule {
                   checkpointId: failure.checkpointId,
                   errorCode: failure.errorCode,
                   attempt: failure.attempt,
+                  disposition: failure.disposition,
                 };
                 new Logger('SharedAuditCheckpointDelivery').warn(JSON.stringify(event));
               },

@@ -90,13 +90,17 @@ class EnvironmentAwareThrottlerGuard extends ThrottlerGuard {
         // logger
         LoggerModule.forRoot({
             pinoHttp: {
-                transport: {
-                    target: 'pino-pretty',
-                    options: {
-                        colorize: true,
-                        translateTime: 'SYS:standard',
+                // Production logs stay machine-readable JSON for log collectors.
+                // Human-readable formatting is development-only.
+                ...(process.env.NODE_ENV !== 'production' ? {
+                    transport: {
+                        target: 'pino-pretty',
+                        options: {
+                            colorize: true,
+                            translateTime: 'SYS:standard',
+                        },
                     },
-                },
+                } : {}),
                 level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
                 // Use a server-generated ID so clients cannot spoof request correlation.
                 genReqId: (req, res) => {

@@ -61,7 +61,7 @@ export class AwsModule {
       });
     }
     // SDK clients remain private implementation details; consumers receive guarded service facades only.
-    const exports = [AWS_MODULE_OPTIONS, AWS_KMS_SERVICE, AWS_S3_SERVICE, AWS_S3_MULTIPART_SERVICE, AwsKmsService, AwsS3Service, AwsS3MultipartService];
+    const exports: NonNullable<DynamicModule['exports']> = [AWS_MODULE_OPTIONS, AWS_KMS_SERVICE, AWS_S3_SERVICE, AWS_S3_MULTIPART_SERVICE, AwsKmsService, AwsS3Service, AwsS3MultipartService];
     if (options.tenantRoleArn) exports.push(AWS_TENANT_CREDENTIAL_PROVIDER, AwsTenantRoleCredentialProvider);
     if (options.tenantRoleArn && options.tenantBucketName && options.mode === 'aws') exports.push(AwsTenantObjectStorageFactory);
     return { module: AwsModule, providers, exports };

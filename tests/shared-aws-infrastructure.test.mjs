@@ -22,6 +22,15 @@ test('AWS baseline creates a private, versioned, Compliance-locked SSE-KMS bucke
     assert.equal(template.Resources[resource].DeletionPolicy, 'Retain');
     assert.equal(template.Resources[resource].UpdateReplacePolicy, 'Retain');
   }
+  const bucketPolicy = template.Resources.PrivateObjectBucketPolicy.Properties.PolicyDocument.Statement;
+  const bucketPolicySids = new Set(bucketPolicy.map(statement => statement.Sid));
+  assert.ok(bucketPolicySids.has('DenyInsecureTransport'));
+  assert.ok(bucketPolicySids.has('DenyNonKmsEncryption'));
+  assert.ok(bucketPolicySids.has('DenyWrongKmsKey'));
+  assert.ok(bucketPolicySids.has('DenySseCustomerEncryption'));
+  const nonKms = bucketPolicy.find(statement => statement.Sid === 'DenyNonKmsEncryption');
+  assert.equal(nonKms.Condition.StringNotEquals['s3:x-amz-server-side-encryption'], 'aws:kms');
+  assert.equal(nonKms.Condition.Null['s3:x-amz-server-side-encryption'], 'false');
   const bucket = template.Resources.PrivateObjectBucket.Properties;
   assert.equal(bucket.ObjectLockEnabled, true);
   assert.equal(bucket.ObjectLockConfiguration.ObjectLockEnabled, 'Enabled');

@@ -64,6 +64,7 @@ encryption="$(aws s3api get-bucket-encryption --bucket "$AWS_S3_BUCKET" --output
 [[ "$(jq -r '.ServerSideEncryptionConfiguration.Rules[0].ApplyServerSideEncryptionByDefault.SSEAlgorithm' <<<"$encryption")" == "aws:kms" ]] || fail "S3 default encryption is not SSE-KMS"
 configured_key="$(jq -r '.ServerSideEncryptionConfiguration.Rules[0].ApplyServerSideEncryptionByDefault.KMSMasterKeyID' <<<"$encryption")"
 [[ "$configured_key" == "$AWS_KMS_DATA_KEY_ARN" ]] || fail "S3 default encryption references an unexpected KMS key"
+[[ "$(jq -r '.ServerSideEncryptionConfiguration.Rules[0].BucketKeyEnabled' <<<"$encryption")" == "true" ]] || fail "S3 Bucket Keys are not enabled"
 
 public_access="$(aws s3api get-public-access-block --bucket "$AWS_S3_BUCKET" --output json)"
 jq -e '.PublicAccessBlockConfiguration | .BlockPublicAcls == true and .IgnorePublicAcls == true and .BlockPublicPolicy == true and .RestrictPublicBuckets == true' <<<"$public_access" >/dev/null || fail "S3 public access block is incomplete"

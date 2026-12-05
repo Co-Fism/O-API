@@ -32,19 +32,39 @@ export class AwsTenantObjectStorageService {
     key: string; body: Uint8Array; contentType: string; checksumSha256?: string;
     ifNoneMatch?: '*';
   }) {
-    return this.objects.putObject({ ...input, bucket: this.bucket, key: this.objectKey(input.key) });
+    return this.objects.putObject({
+      bucket: this.bucket,
+      key: this.objectKey(input.key),
+      body: input.body,
+      contentType: input.contentType,
+      ...(input.checksumSha256 ? { checksumSha256: input.checksumSha256 } : {}),
+      ...(input.ifNoneMatch ? { ifNoneMatch: input.ifNoneMatch } : {}),
+    });
   }
 
   getObject(input: { key: string; versionId?: string; maxBytes?: number }) {
-    return this.objects.getObject({ ...input, bucket: this.bucket, key: this.objectKey(input.key) });
+    return this.objects.getObject({
+      bucket: this.bucket,
+      key: this.objectKey(input.key),
+      ...(input.versionId ? { versionId: input.versionId } : {}),
+      ...(input.maxBytes !== undefined ? { maxBytes: input.maxBytes } : {}),
+    });
   }
 
   headObject(input: { key: string; versionId?: string }) {
-    return this.objects.headObject({ ...input, bucket: this.bucket, key: this.objectKey(input.key) });
+    return this.objects.headObject({
+      bucket: this.bucket,
+      key: this.objectKey(input.key),
+      ...(input.versionId ? { versionId: input.versionId } : {}),
+    });
   }
 
   getRetention(input: { key: string; versionId?: string }) {
-    return this.objects.getRetention({ ...input, bucket: this.bucket, key: this.objectKey(input.key) });
+    return this.objects.getRetention({
+      bucket: this.bucket,
+      key: this.objectKey(input.key),
+      ...(input.versionId ? { versionId: input.versionId } : {}),
+    });
   }
 
   uploadMultipart(input: Omit<AwsS3MultipartUploadInput, 'bucket' | 'key'> & { key: string }): Promise<AwsS3MultipartUploadResult> {

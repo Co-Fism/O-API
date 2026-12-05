@@ -25,13 +25,15 @@ export function validateAwsModuleOptions(input: AwsModuleOptions): Readonly<Requ
   const requestTimeoutMs = boundedInteger(input.requestTimeoutMs, 5000, 100, 30000, 'AWS_REQUEST_TIMEOUT_INVALID');
   if (input.mode === 'aws' && input.endpoint !== undefined) throw new TypeError('AWS_CUSTOM_ENDPOINT_FORBIDDEN');
   if (input.mode === 'localstack') {
+    // LocalStack is an explicit development/test provider, never a production fallback.
+    if (process.env.NODE_ENV === 'production') throw new TypeError('AWS_LOCALSTACK_PRODUCTION_FORBIDDEN');
     if (typeof input.endpoint !== 'string') throw new TypeError('AWS_LOCALSTACK_ENDPOINT_REQUIRED');
     let endpoint: URL;
     try { endpoint = new URL(input.endpoint); } catch { throw new TypeError('AWS_LOCALSTACK_ENDPOINT_INVALID'); }
     if (endpoint.protocol !== 'http:' || !LOCALSTACK_HOSTS.has(endpoint.hostname) || endpoint.port !== '4566' ||
         endpoint.username || endpoint.password || endpoint.search || endpoint.hash || endpoint.pathname !== '/') throw new TypeError('AWS_LOCALSTACK_ENDPOINT_NOT_ALLOWED');
   }
-  if (input.tenantRoleArn !== undefined && (typeof input.tenantRoleArn !== 'string' || !/^arn:[a-z0-9-]+:iam::\d{12}:role\/[A-Za-z0-9+=,.@_-]+(?:\/[A-Za-z0-9+=,.@_-]+)*$/.test(input.tenantRoleArn))) {
+  if (input.tenantRoleArn !== undefined && (typeof input.tenantRoleArn !== 'string' || !/^arn:[a-z0-9-]+:iam::\\d{12}:role\\/[A-Za-z0-9+=,.@_-]+(?:\\/[A-Za-z0-9+=,.@_-]+)*$/.test(input.tenantRoleArn))) {
     throw new TypeError('AWS_TENANT_ROLE_ARN_INVALID');
   }
   if (input.tenantBucketName !== undefined && (

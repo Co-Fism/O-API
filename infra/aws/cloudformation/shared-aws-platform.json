@@ -30,6 +30,11 @@
       "MinValue": 1,
       "MaxValue": 3650,
       "Description": "Default S3 Object Lock Compliance retention. Compliance retention cannot be shortened."
+    },
+    "TenantIdentityBrokerRoleArn": {
+      "Type": "String",
+      "AllowedPattern": "^arn:[a-z0-9-]+:iam::[0-9]{12}:role/.+$",
+      "Description": "Exact trusted host identity-broker role allowed to assume the tenant-scoped storage role and issue opaque tenantId session tags."
     }
   },
   "Resources": {
@@ -258,6 +263,111 @@
           ]
         }
       }
+    },
+    "TenantObjectAccessRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "Description": "Tenant-scoped S3/KMS role; only the trusted host identity broker may assume it with a tenantId session tag.",
+        "MaxSessionDuration": 3600,
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "TrustOnlyHostIdentityBroker",
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": {
+                  "Ref": "TenantIdentityBrokerRoleArn"
+                }
+              },
+              "Action": [
+                "sts:AssumeRole",
+                "sts:TagSession"
+              ],
+              "Condition": {
+                "ForAllValues:StringEquals": {
+                  "aws:TagKeys": [
+                    "tenantId"
+                  ]
+                },
+                "StringLike": {
+                  "aws:RequestTag/tenantId": "tnt_*"
+                },
+                "Null": {
+                  "aws:RequestTag/tenantId": "false"
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "TenantPrefixBoundObjectAndKmsAccess",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "ListOnlyTaggedTenantNamespace",
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:ListBucketVersions"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "PrivateObjectBucket",
+                      "Arn"
+                    ]
+                  },
+                  "Condition": {
+                    "StringLike": {
+                      "s3:prefix": "tenants/${!aws:PrincipalTag/tenantId}/*"
+                    },
+                    "Null": {
+                      "aws:PrincipalTag/tenantId": "false"
+                    }
+                  }
+                },
+                {
+                  "Sid": "ReadWriteOnlyTaggedTenantObjects",
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:GetObject",
+                    "s3:GetObjectVersion",
+                    "s3:GetObjectRetention",
+                    "s3:PutObject",
+                    "s3:AbortMultipartUpload"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "${PrivateObjectBucket.Arn}/tenants/${!aws:PrincipalTag/tenantId}/*"
+                  },
+                  "Condition": {
+                    "Null": {
+                      "aws:PrincipalTag/tenantId": "false"
+                    }
+                  }
+                },
+                {
+                  "Sid": "UseOnlyPlatformDataKey",
+                  "Effect": "Allow",
+                  "Action": [
+                    "kms:Encrypt",
+                    "kms:Decrypt",
+                    "kms:GenerateDataKey",
+                    "kms:GenerateDataKeyWithoutPlaintext",
+                    "kms:DescribeKey"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "DataEncryptionKey",
+                      "Arn"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
     }
   },
   "Outputs": {
@@ -286,6 +396,14 @@
       "Value": {
         "Fn::GetAtt": [
           "PrivateObjectBucket",
+          "Arn"
+        ]
+      }
+    },
+    "TenantObjectAccessRoleArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "TenantObjectAccessRole",
           "Arn"
         ]
       }

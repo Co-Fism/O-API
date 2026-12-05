@@ -4,7 +4,7 @@ import {
   CreateKeyCommand, ScheduleKeyDeletionCommand,
 } from '@aws-sdk/client-kms';
 import {
-  CreateBucketCommand, DeleteBucketCommand, DeleteObjectCommand, ListObjectVersionsCommand, PutBucketVersioningCommand,
+  CreateBucketCommand, DeleteBucketCommand, DeleteObjectCommand, HeadObjectCommand, ListObjectVersionsCommand, PutBucketVersioningCommand,
 } from '@aws-sdk/client-s3';
 import { createAwsClients, destroyAwsClients } from '../src/Shared/Aws/AwsClientFactory.ts';
 import { AwsKmsService } from '../src/Shared/Aws/AwsKmsService.ts';

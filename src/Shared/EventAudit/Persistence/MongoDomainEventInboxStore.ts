@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { ClientSession, Connection } from 'mongoose';
+import { InboxConsumerCutoverGate } from './InboxConsumerCutoverGate.js';
 import { JsonValueSchema } from '../Contracts/JsonValue.js';
 import { InboxConsumerPolicySchema, type InboxConsumerPolicy } from '../Contracts/InboxConsumerPolicy.js';
 import type {
@@ -202,14 +203,17 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
   private readonly receipts;
   private readonly admission;
   private readonly capacity;
+  readonly cutoverGate: InboxConsumerCutoverGate;
 
   constructor(private readonly connection: Connection) {
+    this.cutoverGate = new InboxConsumerCutoverGate(connection);
     this.receipts = connection.collection<StoredReceipt>(RECEIPTS);
     this.admission = connection.collection<AdmissionBucket>(ADMISSION);
     this.capacity = connection.collection<CapacityCounter>(CAPACITY);
   }
 
   async ensureIndexes(): Promise<void> {
+    await this.cutoverGate.ensureIndexes();
     await this.receipts.createIndex(
       { consumerName: 1, eventId: 1 },
       { unique: true, name: 'uniq_shared_inbox_consumer_event' },
@@ -249,6 +253,7 @@ export class MongoDomainEventInboxStore implements InboxPersistencePort {
 
     try {
       await this.connection.transaction(async session => {
+        await this.cutoverGate.assertMode(session, consumerName, 'SHARED');
         const receipt: StoredReceipt = {
           consumerName,
           eventId: event.eventId,

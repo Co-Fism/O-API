@@ -39,4 +39,12 @@ export class SharedMongoDomainEventInboxService implements OnModuleInit {
   purgeExpiredProcessed(options?: { limit?: number; consumerName?: string }): Promise<number> {
     return this.store.purgeExpiredProcessed(options);
   }
+
+  transitionConsumerCutover(input: import('../Persistence/InboxConsumerCutoverGate.js').InboxCutoverTransition) {
+    return this.store.cutoverGate.transition(input);
+  }
+
+  getConsumerCutoverState(consumerName: string) {
+    return this.store.cutoverGate.getState(consumerName);
+  }
 }

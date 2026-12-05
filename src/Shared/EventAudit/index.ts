@@ -109,7 +109,6 @@ export {
 } from './Persistence/AuditKeyProvider.js';
 
 export {
-  createAuditStreamId,
   MongoAppendOnlyAuditStore,
 } from './Persistence/MongoAppendOnlyAuditStore.js';
 

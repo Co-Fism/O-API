@@ -1,6 +1,7 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import type { ClientSession, Connection } from 'mongoose';
+import { InboxConsumerCutoverGate } from '../EventAudit/Persistence/InboxConsumerCutoverGate.js';
 
 export interface DurableDomainEventEnvelope {
   eventId: string;
@@ -11,25 +12,22 @@ export interface DurableDomainEventEnvelope {
 
 export type DomainEventInboxResult = 'PROCESSED' | 'DUPLICATE';
 
-
 /**
- * Durable consumer-side idempotency for MongoDB-owned effects.
- *
- * The inbox receipt and every local business write performed by the callback
- * MUST use the supplied ClientSession. They commit or roll back together.
- * Never perform HTTP/SMS/email/payment-provider calls inside the callback:
- * write a downstream outbox record in this transaction and deliver it with
- * its own provider-level idempotency key instead.
+ * Legacy compatibility Inbox. Keep this collection and its key semantics
+ * intact until the shared-inbox migration has reconciled existing receipts.
  */
 @Injectable()
 export class MongoDomainEventInboxService implements OnModuleInit {
   private readonly collection: ReturnType<Connection['collection']>;
+  private readonly cutoverGate: InboxConsumerCutoverGate;
 
   constructor(@InjectConnection() private readonly connection: Connection) {
+    this.cutoverGate = new InboxConsumerCutoverGate(connection);
     this.collection = this.connection.collection('domain_event_inbox');
   }
 
   async onModuleInit(): Promise<void> {
+    await this.cutoverGate.ensureIndexes();
     await this.collection.createIndex(
       { consumerName: 1, eventId: 1 },
       { unique: true, name: 'uniq_domain_event_inbox_consumer_event' },
@@ -49,7 +47,8 @@ export class MongoDomainEventInboxService implements OnModuleInit {
     }
 
     try {
-      await this.connection.transaction(async (session) => {
+      await this.connection.transaction(async session => {
+        await this.cutoverGate.assertMode(session, consumerName, 'LEGACY');
         const now = new Date();
         await this.collection.insertOne({
           consumerName,

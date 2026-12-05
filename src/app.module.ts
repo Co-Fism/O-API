@@ -33,6 +33,8 @@ import { SentryModule } from '@sentry/nestjs/setup';
 import { MonitoringModule } from './Shared/Monitoring/Monitoring.module.js';
 import { RequestContextInterceptor } from './Shared/Monitoring/RequestContext.interceptor.js';
 import { DomainEventInboxModule } from './Shared/Events/DomainEventInbox.module.js';
+import { SharedEventInboxModule } from './Shared/EventAudit/SharedEventInbox.module.js';
+import { SharedAuditAwsCompositionModule } from './Shared/Composition/SharedAuditAwsComposition.module.js';
 
 /**
  * The load-test bypass is deliberately restricted to non-production environments.
@@ -65,11 +67,16 @@ class EnvironmentAwareThrottlerGuard extends ThrottlerGuard {
         SentryModule.forRoot(),
         MonitoringModule,
         DomainEventInboxModule,
+        // Shared Inbox is available to future modules; no consumers/workers are registered by default.
+        SharedEventInboxModule,
         // config
         ConfigModule.forRoot({
             isGlobal: true,
             validate: validateEnv,
         }),
+        ...(process.env.AUDIT_AWS_ENABLED?.toLowerCase() === 'true'
+            ? [SharedAuditAwsCompositionModule.registerFromEnvironment()]
+            : []),
 
         // database
         MongooseModule.forRootAsync({
@@ -90,13 +97,17 @@ class EnvironmentAwareThrottlerGuard extends ThrottlerGuard {
         // logger
         LoggerModule.forRoot({
             pinoHttp: {
-                transport: {
-                    target: 'pino-pretty',
-                    options: {
-                        colorize: true,
-                        translateTime: 'SYS:standard',
+                // Production logs stay machine-readable JSON for log collectors.
+                // Human-readable formatting is development-only.
+                ...(process.env.NODE_ENV !== 'production' ? {
+                    transport: {
+                        target: 'pino-pretty',
+                        options: {
+                            colorize: true,
+                            translateTime: 'SYS:standard',
+                        },
                     },
-                },
+                } : {}),
                 level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
                 // Use a server-generated ID so clients cannot spoof request correlation.
                 genReqId: (req, res) => {

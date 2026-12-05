@@ -33,6 +33,7 @@ RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
 
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/scripts/seed-development-users.mjs ./scripts/seed-development-users.mjs
+COPY --from=builder /app/scripts/run-shared-event-dispatcher.mjs ./scripts/run-shared-event-dispatcher.mjs
 
 EXPOSE 3000
 

@@ -1,0 +1,36 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListOnlyTrustedTenantVersions",
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucketVersions"
+      ],
+      "Resource": "arn:aws:s3:::${BUCKET_NAME}",
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": "tenants/${aws:PrincipalTag/tenantId}/*"
+        },
+        "Null": {
+          "aws:PrincipalTag/tenantId": "false"
+        }
+      }
+    },
+    {
+      "Sid": "ReadOnlyTrustedTenantObjects",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:GetObjectVersion",
+        "s3:GetObjectRetention"
+      ],
+      "Resource": "arn:aws:s3:::${BUCKET_NAME}/tenants/${aws:PrincipalTag/tenantId}/*",
+      "Condition": {
+        "Null": {
+          "aws:PrincipalTag/tenantId": "false"
+        }
+      }
+    }
+  ]
+}

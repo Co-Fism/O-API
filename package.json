@@ -23,14 +23,36 @@
     "test:seller-application": "tsx --test tests/seller-application-domain.test.mjs tests/seller-application-verification.test.mjs tests/seller-document-malware-scanner.test.mjs tests/seller-application-operations.test.mjs tests/seller-application-security.test.mjs tests/seller-application-mongo.integration.test.mjs tests/seller-application-otp.integration.test.mjs tests/seller-application-activation-recovery.integration.test.mjs tests/seller-application-lifecycle-audit.test.mjs tests/redis-capacity-limiter.test.mjs tests/seller-document-upload-admission.test.mjs",
     "migrate:user-optional-indexes": "node scripts/migrate-user-optional-unique-indexes.mjs",
     "migrate:seller-application-unique-applicant": "node scripts/migrate-seller-application-unique-applicant.mjs",
-    "test:monitoring-intelligence": "tsx --test tests/monitoring-intelligence.test.mjs"
+    "migrate:shared-event-outbox": "node scripts/migrate-shared-event-outbox.mjs",
+    "test:monitoring-intelligence": "tsx --test tests/monitoring-intelligence.test.mjs",
+    "test:structured-logging": "tsx --test tests/structured-log-security.test.mjs",
+    "test:shared-event-audit": "tsx --test tests/shared-aws-platform.test.mjs tests/shared-event-audit-contracts.test.mjs tests/shared-event-audit-transactional-append.test.mjs tests/shared-event-audit-security.test.mjs tests/shared-event-audit-outbox.integration.test.mjs tests/shared-event-audit-dispatcher.test.mjs tests/shared-event-audit-inbox.integration.test.mjs tests/shared-event-audit-engine.integration.test.mjs tests/shared-event-audit-aws-kms.test.mjs tests/shared-event-audit-aws-s3-checkpoint.test.mjs tests/shared-event-audit-aws-s3-verifier.test.mjs tests/shared-event-audit-checkpoint-outbox.integration.test.mjs tests/shared-event-audit-redis-stream.integration.test.mjs tests/shared-event-audit-mongo-reconnect.integration.test.mjs tests/shared-event-audit-consumer.integration.test.mjs tests/shared-event-audit-consumer-worker.test.mjs tests/shared-event-audit-consumer-runtime.test.mjs tests/shared-event-audit-consumer-fault-injection.integration.test.mjs tests/shared-event-audit-reliability.integration.test.mjs tests/shared-event-audit-aws-shared-facades.test.mjs tests/shared-audit-aws-composition.test.mjs tests/shared-event-audit-consumer-poll.test.mjs tests/shared-event-audit-migration-assessment.integration.test.mjs tests/shared-event-inbox-cutover.integration.test.mjs tests/shared-event-consumer-inventory.test.mjs tests/shared-event-audit-checkpoint-retry-policy.test.mjs tests/shared-event-audit-checkpoint-recovery.integration.test.mjs",
+    "migrate:shared-event-inbox": "node scripts/migrate-shared-event-inbox.mjs",
+    "migrate:shared-audit": "node scripts/migrate-shared-audit.mjs",
+    "migrate:shared-reliability": "node scripts/migrate-shared-reliability.mjs",
+    "worker:shared-event-dispatcher": "node scripts/run-shared-event-dispatcher.mjs",
+    "test:shared-aws-localstack": "tsx --test tests/shared-aws-localstack.integration.test.mjs",
+    "test:shared-aws-iam-policy": "node --test tests/shared-aws-iam-policy.test.mjs",
+    "test:shared-aws-multipart": "tsx --test tests/shared-aws-multipart.test.mjs",
+    "test:shared-aws-infrastructure": "node --test tests/shared-aws-infrastructure.test.mjs",
+    "test:shared-aws-tenant-credentials": "tsx --test tests/shared-aws-tenant-credentials.test.mjs",
+    "test:shared-aws-tenant-storage": "tsx --test tests/shared-aws-tenant-storage.test.mjs",
+    "test:shared-aws-tenant-storage-factory": "tsx --test tests/shared-aws-tenant-storage-factory.test.mjs",
+    "test:shared-aws-dr": "node --test tests/shared-aws-dr.test.mjs",
+    "test:shared-event-audit-aws-e2e": "tsx --test tests/shared-event-audit-aws-composition.e2e.integration.test.mjs",
+    "test:shared-event-audit-aws-matrix": "tsx --test tests/shared-event-audit-aws-matrix.integration.test.mjs",
+    "audit:shared-event-inbox-migration": "node scripts/audit-shared-event-inbox-migration.mjs",
+    "audit:shared-event-consumers": "node scripts/audit-shared-event-consumers.mjs",
+    "test:shared-event-consumer-inventory": "node --test tests/shared-event-consumer-inventory.test.mjs"
   },
   "dependencies": {
+    "@aws-sdk/client-kms": "^3.1185.0",
+    "@aws-sdk/client-s3": "^3.1185.0",
     "@mirad-work/sms-core": "^0.5.1",
     "@mirad-work/sms-nestjs": "^0.5.0",
     "@nestjs-modules/mailer": "^3.0.2",
     "@nestjs/cache-manager": "^12.0.1",
-    "@nestjs/common": "^12.2.0",
+    "@nestjs/common": "^12.6.3",
     "@nestjs/config": "^12.0.1",
     "@nestjs/core": "^12.5.0",
     "@nestjs/event-emitter": "^12.0.1",
@@ -70,7 +92,8 @@
     "swagger-ui-express": "^5.0.1",
     "undici-types": "^8.9.0",
     "uuid": "^14.0.3",
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "@aws-sdk/client-sts": "^3.1152.0"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
@@ -79,6 +102,7 @@
     "@types/multer": "^2.3.0",
     "@types/node": "^26.6.5",
     "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "@typescript/typescript6": "^6.0.2"
   }
 }

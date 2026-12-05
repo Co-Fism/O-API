@@ -1,0 +1,21 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "UseDataKeyOnlyThroughTenantS3BucketKeys",
+      "Effect": "Allow",
+      "Action": [
+        "kms:GenerateDataKey",
+        "kms:Decrypt"
+      ],
+      "Resource": "${DATA_KEY_ARN}",
+      "Condition": {
+        "StringEquals": {
+          "kms:CallerAccount": "${AWS_ACCOUNT_ID}",
+          "kms:ViaService": "s3.${AWS_REGION}.${AWS_URL_SUFFIX}",
+          "kms:EncryptionContext:aws:s3:arn": "arn:${AWS_PARTITION}:s3:::${BUCKET_NAME}"
+        }
+      }
+    }
+  ]
+}

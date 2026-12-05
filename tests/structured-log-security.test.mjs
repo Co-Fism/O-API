@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { StructuredLogService } from '../src/Shared/Monitoring/StructuredLog.service.ts';
+
+function createService() {
+    const emitted = [];
+    const persisted = [];
+    const logger = {
+        log: (record, message) => emitted.push({ record, message }),
+        warn: (record, message) => emitted.push({ record, message }),
+        error: (record, message) => emitted.push({ record, message }),
+        debug: (record, message) => emitted.push({ record, message }),
+    };
+    const config = { get: () => undefined };
+    const requestContext = { get: () => ({ requestId: 'req-safe', traceId: 'trace-safe' }) };
+    const service = new StructuredLogService(logger, requestContext, config, {});
+    service.initialize = async () => {};
+    service.appendRotating = async (_fileName, line) => persisted.push(JSON.parse(line));
+    return { service, emitted, persisted };
+}
+
+test('redacts normalized credential and personal-data key variants recursively', () => {
+    const { service } = createService();
+    const sanitized = service.sanitize({
+        access_token: 'a',
+        refreshToken: 'b',
+        apiKey: 'c',
+        api_key: 'd',
+        clientSecret: 'e',
+        secretAccessKey: 'f',
+        session_token: 'g',
+        authorization: 'Bearer secret',
+        nested: [{ private_key: 'f', storageKey: 'g', safeField: 'visible' }],
+    });
+
+    for (const key of ['access_token', 'refreshToken', 'apiKey', 'api_key', 'clientSecret', 'secretAccessKey', 'session_token', 'authorization']) {
+        assert.equal(sanitized[key], '[REDACTED]', key);
+    }
+    assert.equal(sanitized.nested[0].private_key, '[REDACTED]');
+    assert.equal(sanitized.nested[0].storageKey, '[REDACTED]');
+    assert.equal(sanitized.nested[0].safeField, 'visible');
+});
+
+test('record metadata cannot be overwritten by caller data and both sinks receive redacted records', async () => {
+    const { service, emitted, persisted } = createService();
+    await service.record('security', 'warn', 'security.test_event', {
+        category: 'FORGED',
+        event: 'forged.event',
+        time: 'not-a-time',
+        requestId: 'forged-request',
+        access_token: 'must-not-leak',
+        nested: { api_key: 'must-not-leak-either' },
+    });
+
+    assert.equal(emitted.length, 1);
+    assert.equal(persisted.length, 1);
+    for (const record of [emitted[0].record, persisted[0]]) {
+        assert.equal(record.category, 'SECURITY');
+        assert.equal(record.event, 'security.test_event');
+        assert.notEqual(record.time, 'not-a-time');
+        assert.equal(record.requestId, 'req-safe');
+        assert.equal(record.access_token, '[REDACTED]');
+        assert.equal(record.nested.api_key, '[REDACTED]');
+    }
+    assert.equal(emitted[0].record.traceId, 'trace-safe');
+});

@@ -1,0 +1,14 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "SignWithDedicatedRuntimeKey",
+      "Effect": "Allow",
+      "Action": [
+        "kms:Sign",
+        "kms:DescribeKey"
+      ],
+      "Resource": "${KMS_KEY_ARN}"
+    }
+  ]
+}

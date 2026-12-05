@@ -1,4 +1,4 @@
-import { DescribeKeyCommand, GetPublicKeyCommand, SignCommand, VerifyCommand, type KMSClient } from '@aws-sdk/client-kms';
+import { DecryptCommand, DescribeKeyCommand, EncryptCommand, GenerateDataKeyCommand, GenerateDataKeyWithoutPlaintextCommand, GetPublicKeyCommand, SignCommand, VerifyCommand, type KMSClient } from '@aws-sdk/client-kms';
 import { executeAwsRequest } from './AwsRequestExecutor.js';
 
 const KEY_ARN = /^arn:[a-z0-9-]+:kms:[a-z0-9-]+:\d{12}:key\/[A-Za-z0-9-]+$/;
@@ -45,6 +45,72 @@ export class AwsKmsService {
     return result.SignatureValid === true;
   }
 
+
+  async encrypt(input: { keyId: string; plaintext: Uint8Array; encryptionContext?: Readonly<Record<string, string>> }): Promise<{ keyId: string; ciphertext: Uint8Array }> {
+    this.assertKeyId(input.keyId);
+    if (!(input.plaintext instanceof Uint8Array) || input.plaintext.byteLength < 1 || input.plaintext.byteLength > 4096) {
+      throw new TypeError('AWS_KMS_ENCRYPT_INPUT_INVALID');
+    }
+    const encryptionContext = this.validateEncryptionContext(input.encryptionContext);
+    const result = await this.send(signal => this.client.send(new EncryptCommand({
+      KeyId: input.keyId, Plaintext: input.plaintext,
+      ...(encryptionContext ? { EncryptionContext: encryptionContext } : {}),
+    }), { abortSignal: signal }));
+    if (result.KeyId !== input.keyId || !(result.CiphertextBlob instanceof Uint8Array) ||
+        result.CiphertextBlob.byteLength < 1 || result.CiphertextBlob.byteLength > 6144) {
+      throw new Error('AWS_KMS_ENCRYPT_RESPONSE_INVALID');
+    }
+    return { keyId: result.KeyId, ciphertext: result.CiphertextBlob };
+  }
+
+  async decrypt(input: { keyId: string; ciphertext: Uint8Array; encryptionContext?: Readonly<Record<string, string>> }): Promise<{ keyId: string; plaintext: Uint8Array }> {
+    this.assertKeyId(input.keyId);
+    if (!(input.ciphertext instanceof Uint8Array) || input.ciphertext.byteLength < 1 || input.ciphertext.byteLength > 6144) {
+      throw new TypeError('AWS_KMS_DECRYPT_INPUT_INVALID');
+    }
+    const encryptionContext = this.validateEncryptionContext(input.encryptionContext);
+    const result = await this.send(signal => this.client.send(new DecryptCommand({
+      KeyId: input.keyId, CiphertextBlob: input.ciphertext,
+      ...(encryptionContext ? { EncryptionContext: encryptionContext } : {}),
+    }), { abortSignal: signal }));
+    if (result.KeyId !== input.keyId || !(result.Plaintext instanceof Uint8Array) || result.Plaintext.byteLength > 4096) {
+      throw new Error('AWS_KMS_DECRYPT_RESPONSE_INVALID');
+    }
+    return { keyId: result.KeyId, plaintext: result.Plaintext };
+  }
+
+  async generateDataKey(input: { keyId: string; keySpec: 'AES_128' | 'AES_256'; encryptionContext?: Readonly<Record<string, string>> }): Promise<{ keyId: string; plaintext: Uint8Array; ciphertext: Uint8Array }> {
+    this.assertKeyId(input.keyId);
+    if (input.keySpec !== 'AES_128' && input.keySpec !== 'AES_256') throw new TypeError('AWS_KMS_DATA_KEY_SPEC_INVALID');
+    const encryptionContext = this.validateEncryptionContext(input.encryptionContext);
+    const result = await this.send(signal => this.client.send(new GenerateDataKeyCommand({
+      KeyId: input.keyId, KeySpec: input.keySpec,
+      ...(encryptionContext ? { EncryptionContext: encryptionContext } : {}),
+    }), { abortSignal: signal }));
+    const expectedLength = input.keySpec === 'AES_128' ? 16 : 32;
+    if (result.KeyId !== input.keyId || !(result.Plaintext instanceof Uint8Array) ||
+        result.Plaintext.byteLength !== expectedLength || !(result.CiphertextBlob instanceof Uint8Array) ||
+        result.CiphertextBlob.byteLength < 1 || result.CiphertextBlob.byteLength > 6144) {
+      throw new Error('AWS_KMS_DATA_KEY_RESPONSE_INVALID');
+    }
+    return { keyId: result.KeyId, plaintext: result.Plaintext, ciphertext: result.CiphertextBlob };
+  }
+
+  async generateDataKeyWithoutPlaintext(input: { keyId: string; keySpec: 'AES_128' | 'AES_256'; encryptionContext?: Readonly<Record<string, string>> }): Promise<{ keyId: string; ciphertext: Uint8Array }> {
+    this.assertKeyId(input.keyId);
+    if (input.keySpec !== 'AES_128' && input.keySpec !== 'AES_256') throw new TypeError('AWS_KMS_DATA_KEY_SPEC_INVALID');
+    const encryptionContext = this.validateEncryptionContext(input.encryptionContext);
+    const result = await this.send(signal => this.client.send(new GenerateDataKeyWithoutPlaintextCommand({
+      KeyId: input.keyId, KeySpec: input.keySpec,
+      ...(encryptionContext ? { EncryptionContext: encryptionContext } : {}),
+    }), { abortSignal: signal }));
+    if (result.KeyId !== input.keyId || !(result.CiphertextBlob instanceof Uint8Array) ||
+        result.CiphertextBlob.byteLength < 1 || result.CiphertextBlob.byteLength > 6144) {
+      throw new Error('AWS_KMS_DATA_KEY_RESPONSE_INVALID');
+    }
+    return { keyId: result.KeyId, ciphertext: result.CiphertextBlob };
+  }
+
   async getPublicKey(keyId: string): Promise<AwsKmsPublicKeyResult> {
     this.assertKeyId(keyId);
     const result = await this.send(signal => this.client.send(new GetPublicKeyCommand({ KeyId: keyId }), { abortSignal: signal }));
@@ -64,6 +130,26 @@ export class AwsKmsService {
 
   private assertKeyId(value: string): void {
     if (typeof value !== 'string' || !KEY_ARN.test(value)) throw new TypeError('AWS_KMS_KEY_ARN_INVALID');
+  }
+
+
+  private validateEncryptionContext(context?: Readonly<Record<string, string>>): Record<string, string> | undefined {
+    if (context === undefined) return undefined;
+    if (!context || typeof context !== 'object' || Array.isArray(context)) throw new TypeError('AWS_KMS_ENCRYPTION_CONTEXT_INVALID');
+    const entries = Object.entries(context);
+    if (entries.length < 1 || entries.length > 32) throw new TypeError('AWS_KMS_ENCRYPTION_CONTEXT_INVALID');
+    const normalized: Record<string, string> = {};
+    let totalBytes = 0;
+    for (const [key, value] of entries.sort(([left], [right]) => left.localeCompare(right))) {
+      if (typeof value !== 'string' || Buffer.byteLength(key, 'utf8') < 1 || Buffer.byteLength(key, 'utf8') > 256 ||
+          Buffer.byteLength(value, 'utf8') < 1 || Buffer.byteLength(value, 'utf8') > 256) {
+        throw new TypeError('AWS_KMS_ENCRYPTION_CONTEXT_INVALID');
+      }
+      totalBytes += Buffer.byteLength(key, 'utf8') + Buffer.byteLength(value, 'utf8');
+      if (totalBytes > 8192) throw new TypeError('AWS_KMS_ENCRYPTION_CONTEXT_INVALID');
+      normalized[key] = value;
+    }
+    return normalized;
   }
 
   private assertDigest(digest: Uint8Array, algorithm: string, code: string): void {

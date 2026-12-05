@@ -20,6 +20,7 @@ test('LocalStack KMS and S3 integration: sign/verify, versioned object round-tri
   const s3 = new AwsS3Service(clients.s3, 10000);
   const bucket = `o-api-aws-platform-${process.pid}-${Date.now()}`;
   let keyArn;
+  let encryptionKeyArn;
   let objectCreated = false;
   try {
     const key = await clients.kms.send(new CreateKeyCommand({
@@ -29,6 +30,24 @@ test('LocalStack KMS and S3 integration: sign/verify, versioned object round-tri
     }));
     keyArn = key.KeyMetadata?.Arn;
     assert.ok(keyArn);
+
+    const encryptionKey = await clients.kms.send(new CreateKeyCommand({
+      KeySpec: 'SYMMETRIC_DEFAULT',
+      KeyUsage: 'ENCRYPT_DECRYPT',
+      Description: 'Ephemeral O-API LocalStack data-encryption integration-test key',
+    }));
+    encryptionKeyArn = encryptionKey.KeyMetadata?.Arn;
+    assert.ok(encryptionKeyArn);
+    const encryptionContext = { tenantId: 'tenant-test', purpose: 'integration' };
+    const plaintext = new TextEncoder().encode('sensitive-localstack-payload');
+    const encrypted = await kms.encrypt({ keyId: encryptionKeyArn, plaintext, encryptionContext });
+    const decrypted = await kms.decrypt({ keyId: encryptionKeyArn, ciphertext: encrypted.ciphertext, encryptionContext });
+    assert.deepEqual(Buffer.from(decrypted.plaintext), Buffer.from(plaintext));
+    const dataKey = await kms.generateDataKey({ keyId: encryptionKeyArn, keySpec: 'AES_256', encryptionContext });
+    assert.equal(dataKey.plaintext.byteLength, 32);
+    dataKey.plaintext.fill(0);
+    const wrappedDataKey = await kms.generateDataKeyWithoutPlaintext({ keyId: encryptionKeyArn, keySpec: 'AES_256', encryptionContext });
+    assert.ok(wrappedDataKey.ciphertext.byteLength > 0);
 
     const digest = new Uint8Array(32).fill(7);
     const signed = await kms.sign({ keyId: keyArn, digest, signingAlgorithm: 'ECDSA_SHA_256' });
@@ -78,6 +97,9 @@ test('LocalStack KMS and S3 integration: sign/verify, versioned object round-tri
     await clients.s3.send(new DeleteBucketCommand({ Bucket: bucket })).catch(() => undefined);
     if (keyArn) {
       await clients.kms.send(new ScheduleKeyDeletionCommand({ KeyId: keyArn, PendingWindowInDays: 7 })).catch(() => undefined);
+    }
+    if (encryptionKeyArn) {
+      await clients.kms.send(new ScheduleKeyDeletionCommand({ KeyId: encryptionKeyArn, PendingWindowInDays: 7 })).catch(() => undefined);
     }
     destroyAwsClients(clients);
   }

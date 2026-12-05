@@ -1,4 +1,4 @@
-import { DynamicModule, Module, OnModuleDestroy } from '@nestjs/common';
+import { DynamicModule, Module, OnModuleDestroy, Provider } from '@nestjs/common';
 import { KMSClient } from '@aws-sdk/client-kms';
 import { S3Client } from '@aws-sdk/client-s3';
 import { AssumeRoleCommand, STSClient } from '@aws-sdk/client-sts';
@@ -19,7 +19,7 @@ export class AwsModule {
   static register(input: AwsModuleOptions): DynamicModule {
     const options = validateAwsModuleOptions(input);
     const clients = createAwsClients(options);
-    const providers = [
+    const providers: Provider[] = [
       { provide: AWS_MODULE_OPTIONS, useValue: options },
       { provide: AWS_KMS_CLIENT, useValue: clients.kms },
       { provide: AWS_S3_CLIENT, useValue: clients.s3 },

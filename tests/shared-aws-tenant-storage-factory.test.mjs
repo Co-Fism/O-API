@@ -39,7 +39,7 @@ test('tenant storage factory caches per-tenant clients and evicts only idle entr
   assert.equal(storageFactory.cachedTenantCount, 1);
   await assert.rejects(a1.getObject({ key: 'file.bin' }), /AWS_TENANT_STORAGE_CLOSED/);
 
-  assert.equal(storageFactory.releaseCurrentTenant(), true);
+  assert.equal(await storageFactory.releaseCurrentTenant(), true);
   assert.equal(storageFactory.cachedTenantCount, 0);
   const b2 = storageFactory.forCurrentTenant();
   assert.notEqual(b, b2);
@@ -48,7 +48,7 @@ test('tenant storage factory caches per-tenant clients and evicts only idle entr
   assert.throws(() => storageFactory.forCurrentTenant(), /AWS_TENANT_STORAGE_FACTORY_CLOSED/);
 });
 
-test('tenant storage factory validates resolver output and enforces its client cache bound', () => {
+test('tenant storage factory validates resolver output and enforces its client cache bound', async () => {
   const untrustedFactory = factory(1, () => ({ source: 'request-body', tenantId: tenantA.tenantId }));
   assert.throws(() => untrustedFactory.forCurrentTenant(), /AWS_TENANT_IDENTITY_UNTRUSTED/);
   const storageFactory = factory(1);
@@ -61,5 +61,5 @@ test('tenant storage factory validates resolver output and enforces its client c
     Expiration: new Date(Date.now() + 15 * 60_000),
   }))), /AWS_TENANT_STORAGE_CACHE_LIMIT_INVALID/);
   assert.equal(storageFactory.cachedTenantCount, 1);
-  storageFactory.releaseCurrentTenant();
+  await storageFactory.releaseCurrentTenant();
 });

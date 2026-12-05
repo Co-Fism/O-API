@@ -188,7 +188,7 @@ test('S3 conditional write reconciles an ambiguous network failure by checksum a
         throw { name: 'NetworkingError' };
       }
       if (command.constructor.name === 'HeadObjectCommand' && stored) {
-        return { ChecksumSHA256: checksum, ContentLength: body.byteLength, VersionId: 'version-1', ETag: 'etag-1' };
+        return { ChecksumSHA256: checksum, ContentLength: body.byteLength, ContentType: 'application/octet-stream', VersionId: 'version-1', ETag: 'etag-1' };
       }
       throw { name: 'NoSuchKey', $metadata: { httpStatusCode: 404 } };
     },

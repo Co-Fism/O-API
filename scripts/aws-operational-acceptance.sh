@@ -194,16 +194,20 @@ if [[ "${AWS_RUN_CROSS_REGION_DR_CHECK:-0}" == "1" ]]; then
   [[ "$(jq -r '.ServerSideEncryptionConfiguration[0].ServerSideEncryptionByDefault.KMSMasterKeyID' <<<"$replica_encryption")" == "$AWS_DR_REPLICA_KMS_KEY_ARN" ]] || fail "Replica bucket does not use the configured regional KMS key"
   replica_key="$(aws kms describe-key --key-id "$AWS_DR_REPLICA_KMS_KEY_ARN" --query KeyMetadata --output json)"
   [[ "$(jq -r '.KeyState' <<<"$replica_key")" == "Enabled" && "$(jq -r '.KeyUsage' <<<"$replica_key")" == "ENCRYPT_DECRYPT" ]] || fail "Replica KMS key is not enabled for encryption"
-  [[ "$(aws kms get-key-rotation-status --key-id "$AWS_DR_REPLICA_KMS_KEY_ARN" --query KeyRotationEnabled --output text)" == "True" ]] || fail "Replica KMS key automatic rotation is not enabled"
+  rotation_enabled="$(aws kms get-key-rotation-status --key-id "$AWS_DR_REPLICA_KMS_KEY_ARN" --query KeyRotationEnabled --output text)"
+  [[ "$rotation_enabled" == "True" || "$rotation_enabled" == "true" ]] || fail "Replica KMS key automatic rotation is not enabled"
   replica_access="$(aws s3api get-public-access-block --bucket "$AWS_DR_REPLICA_BUCKET" --output json)"
   jq -e '.PublicAccessBlockConfiguration | .BlockPublicAcls == true and .IgnorePublicAcls == true and .BlockPublicPolicy == true and .RestrictPublicBuckets == true' <<<"$replica_access" >/dev/null || fail "Replica bucket public access block is incomplete"
   replica_ownership="$(aws s3api get-bucket-ownership-controls --bucket "$AWS_DR_REPLICA_BUCKET" --output json)"
   jq -e '.OwnershipControls.Rules | any(.ObjectOwnership == "BucketOwnerEnforced")' <<<"$replica_ownership" >/dev/null || fail "Replica bucket ownership is not BucketOwnerEnforced"
   replica_policy_status="$(aws s3api get-bucket-policy-status --bucket "$AWS_DR_REPLICA_BUCKET" --output json)"
   [[ "$(jq -r '.PolicyStatus.IsPublic' <<<"$replica_policy_status")" == "false" ]] || fail "Replica bucket policy is public"
+  replica_policy="$(aws s3api get-bucket-policy --bucket "$AWS_DR_REPLICA_BUCKET" --query Policy --output text)"
+  jq -e '[.Statement[] | select(.Sid == "DenyInsecureTransport" and .Effect == "Deny" and .Condition.Bool["aws:SecureTransport"] == "false")] | length == 1' <<<"$replica_policy" >/dev/null || fail "Replica bucket policy does not deny insecure transport"
+  jq -e '[.Statement[] | select(.Sid == "DenyWrongKmsKey" and .Effect == "Deny")] | length == 1' <<<"$replica_policy" >/dev/null || fail "Replica bucket policy does not deny an incorrect KMS key"
   replication="$(aws s3api get-bucket-replication --bucket "$AWS_S3_BUCKET" --output json)"
-  jq -e --arg bucket "arn:$partition:s3:::$AWS_DR_REPLICA_BUCKET" --arg key "$AWS_DR_REPLICA_KMS_KEY_ARN" '
-    [.ReplicationConfiguration.Rules[] | select(
+  jq -e --arg role "arn:$partition:iam::$account_id:role/OApiS3ReplicationRole" --arg bucket "arn:$partition:s3:::$AWS_DR_REPLICA_BUCKET" --arg key "$AWS_DR_REPLICA_KMS_KEY_ARN" '
+    (.ReplicationConfiguration.Role == $role) and ([.ReplicationConfiguration.Rules[] | select(
       .ID == "TenantObjectsCrossRegionReplica" and .Status == "Enabled" and
       .Filter.Prefix == "tenants/" and
       .DeleteMarkerReplication.Status == "Disabled" and
@@ -212,8 +216,8 @@ if [[ "${AWS_RUN_CROSS_REGION_DR_CHECK:-0}" == "1" ]]; then
       .Destination.ReplicationTime.Status == "Enabled" and
       .Destination.ReplicationTime.Time.Minutes == 15 and
       .Destination.Metrics.Status == "Enabled"
-    )] | length == 1
-  ' <<<"$replication" >/dev/null || fail "Source replication configuration does not match the reviewed destination, encryption, tenant prefix and RTC policy"
+    )] | length == 1)
+  ' <<<"$replication" >/dev/null || fail "Source replication configuration does not match the reviewed role, destination, encryption, tenant prefix and RTC policy"
   pass "Cross-region replica region, KMS, versioning, Compliance retention, encryption, privacy and source replication configuration verified"
 fi
 

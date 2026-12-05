@@ -133,7 +133,7 @@ test('AWS control plane independently enforces KMS signing and S3 immutable-stor
 
     const objectKey = 'acceptance/' + suffix + '/immutable.json';
     const body = Buffer.from(JSON.stringify({ scenario: 'aws-only', revision: 1 }));
-    const retainedUntil = new Date(Date.now() + 365 * 86_400_000);
+    const retainedUntil = new Date(Math.ceil((Date.now() + 365 * 86_400_000) / 1000) * 1000);
     const written = await s3.putObject({
       bucket, key: objectKey, body, contentType: 'application/json',
       checksumSha256: createHash('sha256').update(body).digest('base64'),
@@ -240,11 +240,11 @@ test('EventAudit plane independently exercises transactional integrity and obser
     const terminal = await outboxRows.findOne({ streamId, sequence: 1 });
     assert.equal(terminal.status, 'DEAD',
       'the configured two-attempt observation probe must reach a bounded terminal state');
-    assert.equal(terminal.lastErrorCode, 'AccessDeniedException');
+    assert.equal(terminal.lastErrorCode, 'ACCESSDENIEDEXCEPTION');
     assert.ok(terminal.attempts >= 1 && terminal.attempts <= 2);
     assert.equal(failureEvents.length, terminal.attempts);
     assert.ok(failureEvents.every(event =>
-      event.errorCode === 'AccessDeniedException' &&
+      event.errorCode === 'ACCESSDENIEDEXCEPTION' &&
       /^[a-f0-9]{64}$/.test(event.checkpointId) &&
       !JSON.stringify(event).includes(tenantId)),
     'failure diagnostics must contain a stable opaque checkpoint ID, not tenant data');

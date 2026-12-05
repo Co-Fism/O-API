@@ -18,7 +18,8 @@ export interface AuditCheckpointDeliveryWorkerOptions {
 }
 function safeErrorCode(error: unknown): string {
   const code = error && typeof error === 'object' && 'code' in error ? (error as { code?: unknown }).code : undefined;
-  return typeof code === 'string' && /^[A-Z0-9_.-]{1,100}$/.test(code) ? code : 'AUDIT_CHECKPOINT_PUBLISH_FAILED';
+  const normalized = typeof code === 'string' ? code.toUpperCase() : '';
+  return /^[A-Z0-9_.-]{1,100}$/.test(normalized) ? normalized : 'AUDIT_CHECKPOINT_PUBLISH_FAILED';
 }
 function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted || ms <= 0) return Promise.resolve();

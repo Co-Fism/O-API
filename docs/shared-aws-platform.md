@@ -1,10 +1,16 @@
 # Shared AWS Platform
 
+> **Major shared infrastructure focus.** O-API centralizes AWS access behind `src/Shared/Aws` so business modules consume controlled capabilities instead of managing SDK clients, credentials, or cloud-specific policy themselves. This is an implemented code boundary, not evidence of a deployed AWS environment.
+
 ## Scope and dependency direction
 
 `src/Shared/Aws` is the provider-neutral application boundary for AWS infrastructure used by the platform. It owns SDK clients, credential resolution, request deadlines, error normalization, and generic KMS/S3 operations. Domain modules must depend on the exported services, not construct AWS SDK clients or import AWS SDK commands directly.
 
 The AWS module is deliberately independent of EventAudit. Audit-specific signing policy, checkpoint formats, retention semantics, and delivery workflows remain outside this package and are not wired here.
+
+## SaaS platform relevance
+
+The shared AWS layer is one of O-API's main foundations for future SaaS workloads: it provides KMS-backed signing/envelope-encryption capabilities, integrity-checked S3 storage, bounded multipart transfer, and tenant-scoped STS credential resolution. Trusted tenant context and server-fixed role configuration are required; clients cannot choose tenant IDs, role ARNs, buckets, or credentials. These are infrastructure primitives. Full tenant lifecycle management, subscription/billing, customer-facing provisioning, and production isolation certification are outside the claim of this module.
 
 ## Runtime identity and SaaS tenant boundaries
 

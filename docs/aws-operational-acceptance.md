@@ -1,5 +1,7 @@
 # AWS Platform: deployment and operational acceptance
 
+> O-API is under active development. The AWS platform is implemented and locally tested, but this repository has not provisioned or connected a real AWS account. Package version: `v0.26.18` (unreleased development version).
+
 This runbook is the controlled path from the LocalStack-tested AWS platform to a real AWS account. A successful CI run is not an operational acceptance result.
 
 ## Scope and safety

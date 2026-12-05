@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 
 const uri = process.env.MONGO_URI;
 if (!uri) throw new Error('MONGO_URI must be configured for the read-only Shared Inbox migration assessment.');
-const databaseName = new URL(uri).pathname.replace(/^\\//, '');
+const databaseName = new URL(uri).pathname.slice(1);
 if (!/(^|_)test($|_)/i.test(databaseName) && process.env.ALLOW_PRODUCTION_READ_ONLY_AUDIT !== 'true') {
   throw new Error('Refusing to inspect a non-test database without ALLOW_PRODUCTION_READ_ONLY_AUDIT=true.');
 }

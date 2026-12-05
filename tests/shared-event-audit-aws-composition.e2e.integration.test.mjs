@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { CreateKeyCommand, DisableKeyCommand, EnableKeyCommand, ScheduleKeyDeletionCommand } from '@aws-sdk/client-kms';
 import {
-  CreateBucketCommand, DeleteBucketPolicyCommand, PutBucketPolicyCommand, PutBucketVersioningCommand,
+  CreateBucketCommand, PutBucketVersioningCommand,
 } from '@aws-sdk/client-s3';
 import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -52,8 +52,9 @@ test('NestJS EventAudit -> Mongo transaction -> LocalStack KMS -> checkpoint out
   const clients = createAwsClients({ mode: 'localstack', region, endpoint, requestTimeoutMs: 10_000 });
   let keyArn;
   let app;
-  let policyInstalled = false;
+  let faultApp;
   let connection;
+  let faultConnection;
   let records;
   let heads;
   let outboxRows;
@@ -141,36 +142,74 @@ test('NestJS EventAudit -> Mongo transaction -> LocalStack KMS -> checkpoint out
       'S3 verifier must independently read the retained version and verify its KMS signature',
     );
 
-    // Force a real S3 authorization failure, prove it is durably retried, then restore access.
-    await clients.s3.send(new PutBucketPolicyCommand({
-      Bucket: bucket,
-      Policy: JSON.stringify({
-        Version: '2012-10-17',
-        Statement: [{
-          Sid: 'DenyCheckpointWritesDuringFaultInjection',
-          Effect: 'Deny', Principal: '*', Action: 's3:PutObject',
-          Resource: 'arn:aws:s3:::' + bucket + '/*',
-        }],
-      }),
-    }));
-    policyInstalled = true;
-    const second = await append(streamRecord('audit.e2e.s3_outage', 2));
-    assert.equal(second.sequence, 2);
-    const failedDelivery = await waitFor(async () => {
-      const row = await outboxRows.findOne({ streamId, sequence: 2 });
-      return row?.status === 'PENDING' && row.attempts >= 1 && row.lastErrorCode ? row : null;
-    }, 'S3 authorization failure to be persisted as a retry, not swallowed');
-    assert.notEqual(failedDelivery.status, 'PUBLISHED');
-    await clients.s3.send(new DeleteBucketPolicyCommand({ Bucket: bucket }));
-    policyInstalled = false;
-    const recovered = await waitUntilPublished(2);
-    assert.ok(recovered.attempts >= 2, 'recovery must exercise a retry rather than a first-attempt success');
-    const secondVerification = await verifier.verifyStream(streamId, {
-      sequence: second.sequence, recordHash: second.recordHash,
+    // Exercise a real S3 resource outage. A separate Mongo database gives this
+    // worker an isolated outbox, so the healthy worker cannot consume its row.
+    const faultSuffix = randomUUID().replaceAll('-', '');
+    const faultTenantId = 'audit-s3-fault-' + faultSuffix;
+    const faultBucket = 'o-api-audit-fault-' + faultSuffix.slice(0, 20);
+    const faultMongoUrl = new URL(mongoUri);
+    faultMongoUrl.pathname = faultMongoUrl.pathname.replace(/\\/$/, '') + '_s3_fault_' + faultSuffix.slice(0, 8);
+    class AuditS3FaultRootModule {}
+    Module({
+      imports: [
+        MongooseModule.forRoot(faultMongoUrl.toString(), { serverSelectionTimeoutMS: 5_000, maxPoolSize: 20 }),
+        SharedAuditAwsCompositionModule.register({
+          aws: { mode: 'localstack', region, endpoint, requestTimeoutMs: 10_000 },
+          audit: {
+            activeKeyArn: keyArn, verificationKeyArns: [keyArn], bucket: faultBucket,
+            retentionDays: 1, workerId: 'audit-s3-fault-worker-' + faultSuffix.slice(0, 12),
+          },
+        }),
+      ],
+    })(AuditS3FaultRootModule);
+    faultApp = await NestFactory.createApplicationContext(AuditS3FaultRootModule, { logger: false });
+    faultConnection = faultApp.get(getConnectionToken(), { strict: false });
+    const faultRecords = faultConnection.collection('shared_audit_records');
+    const faultOutboxRows = faultConnection.collection('shared_audit_checkpoint_outbox');
+    const faultStore = faultApp.get(MongoAppendOnlyAuditStore, { strict: false });
+    const faultOutbox = faultApp.get(MongoAuditCheckpointOutbox, { strict: false });
+    const faultVerifier = faultApp.get(AwsS3AuditCheckpointVerifier, { strict: false });
+    await faultStore.ensureIndexes();
+    const faultRecord = createAuditRecord({
+      operationId: randomUUID(), correlationId: 'audit-s3-fault-' + faultSuffix,
+      tenantId: faultTenantId, module: 'AuditCompositionE2E',
+      action: 'audit.e2e.s3_bucket_unavailable', evidenceType: 'PRE_COMMIT_INTENT',
+      outcome: 'ATTEMPTED', details: { scenario: 'missing-s3-bucket-recovery' },
     });
-    assert.equal(secondVerification.valid, true);
-    assert.equal(secondVerification.complete, true);
-    assert.equal(secondVerification.latestSequence, 2);
+    const faultStreamId = createAuditStreamId(faultRecord);
+    const faultSession = await faultConnection.startSession();
+    try {
+      await faultSession.withTransaction(async () => {
+        await faultStore.append(faultRecord, faultStreamId, faultSession);
+      });
+    } finally {
+      await faultSession.endSession();
+    }
+    const failedDelivery = await waitFor(async () => {
+      const row = await faultOutboxRows.findOne({ streamId: faultStreamId, sequence: 1 });
+      return row?.status === 'PENDING' && row.attempts >= 1 && row.lastErrorCode ? row : null;
+    }, 'missing S3 bucket failure to be persisted as a retry, not swallowed');
+    assert.notEqual(failedDelivery.status, 'PUBLISHED');
+
+    // Restore the dependency without changing the outbox row; the same worker
+    // must retry and publish the original checkpoint exactly once.
+    await clients.s3.send(new CreateBucketCommand({
+      Bucket: faultBucket, ObjectLockEnabledForBucket: true,
+    }));
+    await clients.s3.send(new PutBucketVersioningCommand({
+      Bucket: faultBucket, VersioningConfiguration: { Status: 'Enabled' },
+    }));
+    const recovered = await waitFor(async () => {
+      const row = await faultOutboxRows.findOne({ streamId: faultStreamId, sequence: 1 });
+      return row?.status === 'PUBLISHED' ? row : null;
+    }, 'S3 dependency recovery to publish the pending checkpoint');
+    assert.ok(recovered.attempts >= 2, 'recovery must exercise a retry rather than a first-attempt success');
+    const recoveredVerification = await faultVerifier.verifyStream(faultStreamId, {
+      sequence: 1, recordHash: faultRecord.recordHash,
+    });
+    assert.equal(recoveredVerification.valid, true);
+    assert.equal(recoveredVerification.complete, true);
+    assert.equal(recoveredVerification.latestSequence, 1);
 
     // A disabled KMS key must abort the entire Mongo transaction (record, head and outbox).
     await clients.kms.send(new DisableKeyCommand({ KeyId: keyArn }));
@@ -208,10 +247,16 @@ test('NestJS EventAudit -> Mongo transaction -> LocalStack KMS -> checkpoint out
     // LocalStack service is ephemeral per CI job, so its isolated test bucket is
     // intentionally left to container teardown instead of weakening retention.
     assert.ok((await s3.getBucketReadiness(bucket)).objectLockEnabled);
-    assert.equal((await outbox.countByStatus()).PUBLISHED, 2);
+    assert.equal((await outbox.countByStatus()).PUBLISHED, 1);
+    assert.equal((await faultOutbox.countByStatus()).PUBLISHED, 1);
   } finally {
-    if (policyInstalled) {
-      await clients.s3.send(new DeleteBucketPolicyCommand({ Bucket: bucket })).catch(() => undefined);
+    if (faultApp) {
+      if (faultConnection) {
+        await faultConnection.collection('shared_audit_records').deleteMany({ 'record.tenantId': { $regex: '^audit-s3-fault-' } }).catch(() => undefined);
+        await faultConnection.collection('shared_audit_stream_heads').deleteMany({}).catch(() => undefined);
+        await faultConnection.collection('shared_audit_checkpoint_outbox').deleteMany({}).catch(() => undefined);
+      }
+      await faultApp.close().catch(() => undefined);
     }
     if (app) {
       if (connection && records && heads && outboxRows) {

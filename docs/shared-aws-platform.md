@@ -55,3 +55,22 @@ Provisioning permissions belong to a separate deployment identity, not the API r
 ## Deployment acceptance gates (not yet claimed)
 
 Before production use, provision and review real AWS resources and policies; test with the actual workload roles; validate KMS key spec/usage and rotation; verify S3 versioning, Object Lock Compliance and default retention in AWS; exercise throttling, network partition, ambiguous writes and recovery; and document backup, incident response, key disablement, account recovery, and regional disaster recovery. LocalStack is a deterministic development/test dependency, not a substitute for these acceptance gates.
+
+## Tenant STS credential isolation
+
+AwsTenantRoleCredentialProvider is the shared credential-provider port for tenant-scoped AWS access. It accepts only a trusted host context marked as verified-auth-context, a deployment-fixed role ARN, and an STS AssumeRole adapter supplied by the host composition. It emits only the opaque tenantId session tag, uses a hash-derived non-identifying session name, bounds sessions to 15–60 minutes, coalesces concurrent refreshes, and uses a bounded in-memory LRU cache.
+
+The host adapter must call the AWS SDK STS AssumeRole operation using the workload identity. The shared platform intentionally does not import an STS SDK client or authenticate tenants itself; the host must provide the adapter only after its authentication and authorization boundary. A request body/header tenant ID, role ARN, or session-tag list is never a valid source of identity. The CloudFormation baseline creates a role trusted only by the configured identity broker and constrains tag keys to tenantId and values to the opaque tnt_* namespace. The broker must still verify that the authenticated principal is entitled to the tenant before issuing the tag.
+
+## Bounded multipart S3 uploads
+
+AwsS3MultipartService provides streaming multipart uploads separately from the small-object AwsS3Service facade. It keeps one bounded part buffer and one UploadPart request in flight, with a 5 MiB minimum, 8 MiB default, 64 MiB maximum part size, 10,000-part ceiling, and 5 GiB total object ceiling. It validates exact stream length and a caller-supplied trusted whole-object SHA-256 before completion. The digest and stable operation ID are recorded as object metadata so a timed-out completion can be reconciled through HeadObject.
+
+The service uses conditional completion to avoid overwriting an existing object. Identical metadata and length are idempotent; an existing different operation is a conflict. If completion outcome cannot be proven, it returns an explicit transient/unknown result. Failed pre-completion transfers attempt AbortMultipartUpload. Multipart writer roles therefore need s3:AbortMultipartUpload, but do not need object deletion. Larger files, parallel part uploads, resumable sessions, and presigned browser uploads require a separate admission/quota design and are not enabled by this facade.
+
+## Provisioning and real-account acceptance
+
+infra/aws/cloudformation/shared-aws-platform.json is the reviewed starting template for two separate KMS keys, a private versioned SSE-KMS S3 bucket with Object Lock Compliance default retention, Block Public Access, BucketOwnerEnforced ownership, TLS-only bucket policy, and a tenant ABAC role trusted by a single configured identity broker. The symmetric data key enables automatic rotation; the asymmetric signing key requires an explicit key-version rollover procedure.
+
+See [AWS deployment and operational acceptance](aws-operational-acceptance.md) for deployment inputs, role boundaries, the opt-in live-account preflight, and the remaining real AWS acceptance evidence. The preflight is not a substitute for IAM Access Analyzer, real failure injection, backup/restore, or regional DR exercises. None of those live-account gates is claimed as completed by LocalStack or CI.
+

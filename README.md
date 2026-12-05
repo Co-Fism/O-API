@@ -1,9 +1,9 @@
 # O-API (E-Commerce Backend)
 
 > [!WARNING]
-> **TESTING / EXPERIMENTAL ONLY — NOT RECOMMENDED FOR REAL-WORLD OR PRODUCTION USE.**
+> **DEVELOPMENT / TESTING ONLY — NOT APPROVED FOR PRODUCTION WORKLOADS.**
 >
-> O-API is currently a development and testing project. Its features, security controls, operational behavior, integrations, and deployment procedures have not been established as production-ready. A successful build or CI run does not constitute a production-readiness or security certification. Do not use it to process real customer data, payments, identity documents, or other sensitive production workloads. Use isolated test data and infrastructure only.
+> The repository contains substantial security, reliability, AWS, and event/audit infrastructure, but successful local tests or CI do not establish production readiness. Real AWS provisioning, KMS/S3 deployment, production identity configuration, external checkpoint acceptance, disaster-recovery validation, and consumer cutover require separate explicit approval and operational evidence. Do not process real customer or payment data with this branch.
 
 <h2 align="center">Proposed v0.30.0 Milestone</h2>
 
@@ -34,10 +34,6 @@
 A modular REST API for an e-commerce platform, built with **NestJS** and **TypeScript** using **Domain-Driven Design (DDD)** and **Clean Architecture** principles.
 
 ## Key Features
-
-- **Enterprise Product System (experimental):** enterprise product workflows and their supporting application/module integration.
-- **Seller Application & Verification (experimental):** business-profile-specific onboarding, required-document policies, malware scanning through ClamAV, private encrypted document storage, per-document review decisions, and bounded audit records for sensitive document access.
-- **Monitoring Intelligence (experimental):** monitoring intelligence and analysis integrated with the distributed monitoring infrastructure.
 
 - **Secure OTP Authentication**: Email and phone OTP registration/login with backend-generated request IDs, hashed OTP storage, atomic verification, expiration, and attempt limits.
 - **Protected Account Login**: Password-bearing accounts complete OTP verification and a second password challenge before receiving an access token.
@@ -100,26 +96,6 @@ The staged network load workflow is manually triggered and requires explicit sta
 ---
 
 
-## Recent Major Engineering Changes (December 2026)
-
-**Version status:** the package's currently published version remains `v0.26.17`. The proposed `v0.30.0` is a consolidated pre-1.0 milestone only; it is not a published package version, Git tag, or GitHub Release. The heading and versioning proposal below must not be interpreted as a release announcement.
-
-The following work has been integrated into the project. These are implementation and testing milestones, **not a claim of production readiness**:
-
-- **Enterprise Product System:** integrated enterprise product workflows into the application composition and CI workflow, with dedicated integration coverage for master-product behavior.
-- **Seller Application security and verification:** added business-type-specific onboarding policies for individual, sole-proprietor, registered-company, and other-legal-entity profiles; strict profile validation; required-document rules; file-signature checks and image normalization; fail-closed ClamAV scanning; private encrypted persistent storage; independent document approval/rejection; verification endpoints; bounded upload admission controls; and bounded audit logging for sensitive document access. Malware-positive uploads retain metadata only and their file bytes are not stored.
-- **Monitoring Intelligence:** integrated monitoring intelligence with the Enterprise Product System branch while preserving module-specific configuration, guards, filters, and validation behavior.
-- **Monitoring reliability and evidence:** strengthened distributed monitoring coordination with Redis Streams, ordered sequence assignment and fencing-aware writes; tamper-evident SHA-256 hash-chain records; JSONL evidence projections and rebuild/recovery coverage. These controls provide tamper evidence and stale-writer mitigation, not an absolute filesystem fencing guarantee.
-- **Monitoring Intelligence data handling:** added bounded log-reading budgets, route-metadata-based grouping, identifier redaction, safer error categorization, and HTTPS enforcement for AI providers in production configuration.
-- **CI and integration coverage:** expanded CI to exercise Monitoring Intelligence, distributed monitoring reliability/recovery, API load checks, Enterprise Product, Seller Application security/OTP/recovery/audit, capacity controls, and live HTTP E2E suites on the relevant integration branch. CI success is evidence of the executed test set only, not production certification.
-- **Load-test safeguards:** retained GET-only staged load testing, explicit path validation, route-level latency/error reporting, and a test-only throttler bypass that defaults off and is rejected in production.
-
-### Versioning recommendation
-
-The next consolidated release is proposed as **v0.30.0**. The project has not yet made a stable production release, so retaining major version zero correctly communicates pre-1.0 status under Semantic Versioning. Moving from v0.26.17 to v0.30.0 gives this substantial feature and architecture milestone a clear, memorable version while keeping it explicitly pre-stable. The patch component is `0` because v0.30.0 is the initial proposed version for this milestone, not a corrective patch release; subsequent fixes to that release would increment it to v0.30.1, v0.30.2, and so on. This is a recommendation only; no v0.30.0 release or tag is implied by this README. Keep the project marked experimental until production-readiness work, independent security review, deployment validation, and operational testing are complete.
-
----
-
 ## Seller Application Verification Engine
 
 Seller onboarding supports four business profiles: `INDIVIDUAL`, `SOLE_PROPRIETOR`, `REGISTERED_COMPANY`, and `OTHER_LEGAL_ENTITY`. Profiles use a discriminated TypeScript union and strict runtime validation; fields from another business type are rejected. Each profile is validated before submission and has a distinct required-document policy:
@@ -140,6 +116,27 @@ The API includes:
 
 Malware scanning is injected through the `SellerDocumentMalwareScannerPort`; ClamAV is the current adapter and can be replaced without changing the application workflow. Docker Compose includes a persistent ClamAV service. Configure `CLAMAV_HOST=clamav` and `CLAMAV_PORT=3310` in the API environment. The first ClamAV startup may take time while virus definitions are initialized; uploads are intentionally unavailable until the scanner responds cleanly. Docker Compose mounts `./private-data/seller-applications` into the API container for persistent encrypted storage. This directory is excluded from Git and Docker build contexts. Before the first container recreation after enabling this mount, preserve any documents already stored in the old container layer: create the host directory, run `docker cp shop-api:/app/private-data/seller-applications/. ./private-data/seller-applications/` in PowerShell, then recreate the API container. Skip the copy only when no documents have previously been uploaded. Keep the private document encryption key stable and back it up separately; losing it makes stored documents unrecoverable.
 
+## Current architecture and engineering status (December 2026)
+
+The repository has moved materially beyond the original e-commerce API and monitoring-only description. The current integration branch includes the following cross-cutting foundations:
+
+- **Seller Application:** domain-driven onboarding and verification workflows, business-type-specific document policy, malware scanning, private encrypted document storage, lifecycle auditing, bounded upload admission, and operational recovery paths.
+- **Shared EventAudit:** a standalone shared event/audit subsystem with versioned event contracts, transactional MongoDB outbox/inbox persistence, Redis Streams delivery, fenced leases, bounded retries, terminal failure handling, authorized/audited replay, append-only audit evidence, reliability signals, checkpoint delivery/recovery, and fault-injection coverage.
+- **Shared AWS platform:** a provider-facing AWS module for KMS signing/envelope encryption, S3 integrity-checked object operations and multipart uploads, tenant-scoped STS credentials, IAM/CloudFormation baselines, and LocalStack integration coverage.
+- **Shared composition:** the EventAudit-to-AWS composition boundary is implemented without silently enabling real AWS access or automatically cutting business consumers over to the shared event pipeline.
+- **Monitoring and operational controls:** structured logging, reliability/incident operations, migration assessment scripts, and explicit acceptance gates.
+
+### Important integration boundaries
+
+- Shared EventAudit is merged into this branch, but business-consumer migration/cutover is a separate controlled phase. Do not infer that every module publishes or consumes through the shared infrastructure.
+- AWS code and LocalStack tests do not mean a real AWS account, IAM role, KMS key, S3 bucket, replica region, or production checkpoint anchor has been provisioned. Real-account testing and deployment remain disabled until separately approved.
+- The presence of replay, recovery, checkpoint, and incident controls does not remove the need for operator authorization, runbooks, alerting, and environment-specific acceptance.
+- Package version remains v0.26.17 unless package metadata and a release are deliberately changed. A proposed milestone is not a published release or Git tag.
+
+See [Monitoring Intelligence](docs/monitoring-intelligence.md), [Experimental Systems and Operational Boundaries](Docs/EXPERIMENTAL-SYSTEMS.md), [Shared EventAudit architecture](docs/architecture/shared-event-audit-infrastructure.md), [Shared AWS platform](docs/shared-aws-platform.md), and [AWS operational acceptance](docs/aws-operational-acceptance.md).
+
+---
+
 ## Architecture Overview
 
 The project is organized into three main layers:
@@ -148,7 +145,7 @@ The project is organized into three main layers:
 - **Application**: Controllers, DTOs, services, and use-case orchestration.
 - **Infrastructure**: MongoDB/Mongoose persistence, Redis repositories, notification providers, and external gateways.
 
-Shared infrastructure under src/Shared contains cross-cutting authentication, configuration, guards, filters, security, Redis, storage, and utility concerns.
+Shared infrastructure under src/Shared also contains the independent AWS platform, EventAudit contracts/persistence/dispatch/inbox/operations, AWS composition adapters, reliability controls, structured monitoring, and their operational boundaries.
 
 ## Tech Stack
 
@@ -347,7 +344,6 @@ Use strong secrets and keep real credentials outside version control. In product
 
 ## Documentation
 
-- [Experimental Systems: Enterprise Product, Seller Application & Monitoring Intelligence](Docs/EXPERIMENTAL-SYSTEMS.md)
 - [Authentication](Docs/AUTHENTICATION.md)
 - [Authorization](Docs/AUTHORIZATION.md)
 - [Error Handling](Docs/ErrorHandelling.md)

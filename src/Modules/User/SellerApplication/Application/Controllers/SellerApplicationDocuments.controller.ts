@@ -6,6 +6,7 @@ import {
   Get,
   Inject,
   Param,
+  Patch,
   Post,
   Query,
   Res,
@@ -76,6 +77,7 @@ export class SellerApplicationDocumentsController {
           description: 'PDF/JPEG/PNG/WebP؛ حداکثر ۱۰ مگابایت؛ تصاویر حداقل ۶۴×۶۴ و حداکثر ۲۰ مگاپیکسل؛ سقف ۵ تصویر و ۲ PDF در هر درخواست',
         },
         documentKind: { type: 'string', enum: Object.values(SellerDocumentKind) },
+        documentTitle: { type: 'string', maxLength: 120, description: 'برای OTHER الزامی است؛ عنوان اختصاصی مدرک تکمیلی.' },
       },
     },
   })
@@ -120,6 +122,7 @@ export class SellerApplicationDocumentsController {
     @UploadedFile() file: Express.Multer.File,
     @Body('documentKind') bodyDocumentKind: SellerDocumentKind,
     @Query('documentKind') queryDocumentKind: SellerDocumentKind,
+    @Body('documentTitle') documentTitle?: string,
   ) {
     if (!file) {
       throw new BadRequestException('A document file is required.');
@@ -130,7 +133,7 @@ export class SellerApplicationDocumentsController {
       throw new BadRequestException('A valid documentKind is required.');
     }
 
-    return this.service.uploadDocument(userId, applicationId, file, documentKind);
+    return this.service.uploadDocument(userId, applicationId, file, documentKind, documentTitle);
   }
 
   @Get('me/seller-applications/:applicationId/verification')
@@ -141,15 +144,16 @@ export class SellerApplicationDocumentsController {
   }
 
   @Post('admin/seller-applications/:applicationId/documents/:documentId/review')
+  @ApiBody({ schema: { type: 'object', required: ['decision'], properties: { decision: { type: 'string', enum: ['APPROVED', 'REJECTED'] }, reason: { type: 'string', maxLength: 1000 }, acceptedAsKind: { type: 'string', enum: [SellerDocumentKind.IDENTITY_FRONT, SellerDocumentKind.IDENTITY_BACK, SellerDocumentKind.BUSINESS_LICENSE, SellerDocumentKind.COMPANY_REGISTRATION, SellerDocumentKind.OFFICIAL_GAZETTE, SellerDocumentKind.LEGAL_ESTABLISHMENT, SellerDocumentKind.REPRESENTATIVE_AUTHORITY], description: 'فقط برای تأیید مدرک OTHER و فقط یکی از مدارک الزامی نوع کسب‌وکار.' } } } })
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
-  @ApiOperation({ summary: 'بررسی مستقل یک مدرک', description: 'هر مدرک جداگانه تأیید یا رد می‌شود؛ برای رد، reason الزامی است. این تصمیم به‌تنهایی وضعیت کل درخواست را تغییر نمی‌دهد.' })
+  @ApiOperation({ summary: 'بررسی مستقل یک مدرک', description: 'هر مدرک جداگانه تأیید یا رد می‌شود؛ برای رد، reason الزامی است. برای مدرک OTHER، بازبین می‌تواند در زمان تأیید acceptedAsKind را به یکی از مدارک الزامی نوع کسب‌وکار نگاشت کند؛ این نگاشت فقط پس از تأیید بازبین معتبر است.' })
   reviewDocument(
     @GetUser('sub') actorId: string,
     @Param('applicationId') applicationId: string,
     @Param('documentId') documentId: string,
-    @Body() body: { decision: 'APPROVED' | 'REJECTED'; reason?: string },
+    @Body() body: { decision: 'APPROVED' | 'REJECTED'; reason?: string; acceptedAsKind?: SellerDocumentKind },
   ) {
-    return this.service.reviewDocument(actorId, applicationId, documentId, body?.decision, body?.reason);
+    return this.service.reviewDocument(actorId, applicationId, documentId, body?.decision, body?.reason, body?.acceptedAsKind);
   }
 
   @Get('me/seller-applications/:applicationId/documents/:documentId')
@@ -193,11 +197,31 @@ export class SellerApplicationDocumentsController {
     return response.send(document.buffer);
   }
 
+  @Patch('me/seller-applications/:applicationId/documents/:documentId/preview')
+  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @Throttle({ short: { limit: 3, ttl: 60000 } })
+  @ApiOperation({
+    summary: 'بازگرداندن مدرک ارسال‌شده به پیش‌نمایش برای ویرایش',
+    description: 'فقط مالک درخواست می‌تواند مدرک سالم و اسکن‌شده‌ای را که قبلاً ارسال شده به PREVIEW برگرداند. اگر درخواست در صف بررسی یا در حال بررسی باشد، به CHANGES_REQUESTED منتقل و تخصیص بازبین آزاد می‌شود؛ سابقه ارسال و بررسی در Audit باقی می‌ماند. نسخه رمزگذاری‌شده فعلی حفظ می‌شود و بارگذاری نسخه جدید، آن را از طریق outbox پاک‌سازی می‌کند.',
+  })
+  @ApiParam({ name: 'applicationId', description: 'شناسه درخواست متعلق به کاربر جاری' })
+  @ApiParam({ name: 'documentId', description: 'شناسه مدرک ارسال‌شده' })
+  @ApiResponse({ status: 200, description: 'مدرک به PREVIEW بازگشت و در صورت لزوم درخواست به CHANGES_REQUESTED منتقل شد.' })
+  @ApiResponse({ status: 404, description: 'درخواست یا مدرک یافت نشد یا متعلق به کاربر جاری نیست.' })
+  @ApiResponse({ status: 409, description: 'وضعیت درخواست یا مدرک اجازه بازگشت به پیش‌نمایش نمی‌دهد.' })
+  returnToPreview(
+    @GetUser('sub') userId: string,
+    @Param('applicationId') applicationId: string,
+    @Param('documentId') documentId: string,
+  ) {
+    return this.service.returnApplicantDocumentToPreview(userId, applicationId, documentId);
+  }
+
   @Delete('me/seller-applications/:applicationId/documents/:documentId')
   @ApiOperation({
     summary: 'حذف مدرک بارگذاری‌شده',
     description:
-      'فقط در وضعیت‌های DRAFT، CONTACT_VERIFICATION_PENDING و CHANGES_REQUESTED؛ مرجع سند حذف و پاک‌سازی فایل رمزگذاری‌شده از طریق outbox پایدار و قابل retry انجام می‌شود.',
+      'در وضعیت‌های DRAFT، CONTACT_VERIFICATION_PENDING و CHANGES_REQUESTED مدرک حذف می‌شود. حذف مدرک ارسال‌شده در PENDING_REVIEW یا IN_REVIEW درخواست را به CHANGES_REQUESTED منتقل و تخصیص بازبین را آزاد می‌کند؛ پاک‌سازی فایل رمزگذاری‌شده از طریق outbox پایدار و قابل retry انجام می‌شود.',
   })
   @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
   @ApiParam({ name: 'documentId', description: 'شناسه سند' })

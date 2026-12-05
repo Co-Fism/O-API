@@ -1,0 +1,296 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "O-API destination-region baseline for encrypted, versioned, Object Lock protected S3 replication. Deploy before enabling source replication.",
+  "Parameters": {
+    "ReplicaBucketName": {
+      "Type": "String",
+      "MinLength": 3,
+      "MaxLength": 63,
+      "AllowedPattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$",
+      "Description": "Globally unique destination bucket name in this region."
+    },
+    "SourceAccountId": {
+      "Type": "String",
+      "AllowedPattern": "^[0-9]{12}$",
+      "Description": "AWS account ID that owns the source replication role."
+    },
+    "SourceReplicationRoleName": {
+      "Type": "String",
+      "Default": "OApiS3ReplicationRole",
+      "AllowedPattern": "^[A-Za-z0-9+=,.@_-]{1,64}$",
+      "Description": "Must match the fixed role name in the source-region stack."
+    },
+    "RetentionDays": {
+      "Type": "Number",
+      "MinValue": 1,
+      "MaxValue": 3650,
+      "Description": "Destination Compliance retention; coordinate with source retention policy."
+    }
+  },
+  "Resources": {
+    "ReplicaEncryptionKey": {
+      "Type": "AWS::KMS::Key",
+      "Properties": {
+        "Description": "O-API destination-region S3 replica encryption key",
+        "Enabled": true,
+        "EnableKeyRotation": true,
+        "KeySpec": "SYMMETRIC_DEFAULT",
+        "KeyUsage": "ENCRYPT_DECRYPT",
+        "KeyPolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "EnableDestinationAccountIAMPermissions",
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"
+                }
+              },
+              "Action": "kms:*",
+              "Resource": "*"
+            },
+            {
+              "Sid": "AllowSourceReplicationRoleToEncryptReplica",
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${SourceAccountId}:role/${SourceReplicationRoleName}"
+                }
+              },
+              "Action": [
+                "kms:Encrypt",
+                "kms:GenerateDataKey",
+                "kms:DescribeKey"
+              ],
+              "Resource": "*",
+              "Condition": {
+                "StringEquals": {
+                  "kms:ViaService": {
+                    "Fn::Sub": "s3.${AWS::Region}.${AWS::URLSuffix}"
+                  },
+                  "kms:EncryptionContext:aws:s3:arn": {
+                    "Fn::Sub": "arn:${AWS::Partition}:s3:::${ReplicaBucketName}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "ReplicaBucket": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": {
+        "BucketName": {
+          "Ref": "ReplicaBucketName"
+        },
+        "ObjectLockEnabled": true,
+        "ObjectLockConfiguration": {
+          "ObjectLockEnabled": "Enabled",
+          "Rule": {
+            "DefaultRetention": {
+              "Mode": "COMPLIANCE",
+              "Days": {
+                "Ref": "RetentionDays"
+              }
+            }
+          }
+        },
+        "VersioningConfiguration": {
+          "Status": "Enabled"
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "IgnorePublicAcls": true,
+          "BlockPublicPolicy": true,
+          "RestrictPublicBuckets": true
+        },
+        "OwnershipControls": {
+          "Rules": [
+            {
+              "ObjectOwnership": "BucketOwnerEnforced"
+            }
+          ]
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "BucketKeyEnabled": true,
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "aws:kms",
+                "KMSMasterKeyID": {
+                  "Fn::GetAtt": [
+                    "ReplicaEncryptionKey",
+                    "Arn"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "LifecycleConfiguration": {
+          "Rules": [
+            {
+              "Id": "AbortIncompleteMultipartUploads",
+              "Status": "Enabled",
+              "AbortIncompleteMultipartUpload": {
+                "DaysAfterInitiation": 7
+              }
+            }
+          ]
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "ReplicaBucketPolicy": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Properties": {
+        "Bucket": {
+          "Ref": "ReplicaBucket"
+        },
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "DenyInsecureTransport",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:*",
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "ReplicaBucket",
+                    "Arn"
+                  ]
+                },
+                {
+                  "Fn::Sub": "${ReplicaBucket.Arn}/*"
+                }
+              ],
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false"
+                }
+              }
+            },
+            {
+              "Sid": "DenyNonKmsEncryption",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:PutObject",
+              "Resource": {
+                "Fn::Sub": "${ReplicaBucket.Arn}/*"
+              },
+              "Condition": {
+                "StringNotEquals": {
+                  "s3:x-amz-server-side-encryption": "aws:kms"
+                },
+                "Null": {
+                  "s3:x-amz-server-side-encryption": "false"
+                }
+              }
+            },
+            {
+              "Sid": "DenyKmsWithoutKeyId",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:PutObject",
+              "Resource": {
+                "Fn::Sub": "${ReplicaBucket.Arn}/*"
+              },
+              "Condition": {
+                "StringEquals": {
+                  "s3:x-amz-server-side-encryption": "aws:kms"
+                },
+                "Null": {
+                  "s3:x-amz-server-side-encryption-aws-kms-key-id": "true"
+                }
+              }
+            },
+            {
+              "Sid": "DenyWrongKmsKey",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:PutObject",
+              "Resource": {
+                "Fn::Sub": "${ReplicaBucket.Arn}/*"
+              },
+              "Condition": {
+                "StringNotEquals": {
+                  "s3:x-amz-server-side-encryption-aws-kms-key-id": {
+                    "Fn::GetAtt": [
+                      "ReplicaEncryptionKey",
+                      "Arn"
+                    ]
+                  }
+                },
+                "Null": {
+                  "s3:x-amz-server-side-encryption-aws-kms-key-id": "false"
+                }
+              }
+            },
+            {
+              "Sid": "DenySseCustomerEncryption",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:PutObject",
+              "Resource": {
+                "Fn::Sub": "${ReplicaBucket.Arn}/*"
+              },
+              "Condition": {
+                "Null": {
+                  "s3:x-amz-server-side-encryption-customer-algorithm": "false"
+                }
+              }
+            },
+            {
+              "Sid": "AllowSourceReplicationRole",
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${SourceAccountId}:role/${SourceReplicationRoleName}"
+                }
+              },
+              "Action": [
+                "s3:ReplicateObject",
+                "s3:ReplicateTags"
+              ],
+              "Resource": {
+                "Fn::Sub": "${ReplicaBucket.Arn}/*"
+              }
+            }
+          ]
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    }
+  },
+  "Outputs": {
+    "ReplicaBucketName": {
+      "Value": {
+        "Ref": "ReplicaBucket"
+      }
+    },
+    "ReplicaBucketArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "ReplicaBucket",
+          "Arn"
+        ]
+      }
+    },
+    "ReplicaKmsKeyArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "ReplicaEncryptionKey",
+          "Arn"
+        ]
+      }
+    }
+  }
+}

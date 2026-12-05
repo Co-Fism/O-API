@@ -183,9 +183,20 @@ export class StructuredLogService {
     }
 
     private sanitize(value: unknown, key = ''): unknown {
-        if (/^(authorization|cookie|set-cookie|password|currentPassword|token|accessToken|refreshToken|secret|otp|code|email|phone|userId|actorId|targetUserId|sub|jti|body|query|filter|payload|credential)$/i.test(key)) {
-            return '[REDACTED]';
-        }
+        // Normalize key spelling before matching so camelCase, snake_case,
+        // kebab-case and case variants receive the same protection.
+        const normalizedKey = key.replace(/[^a-z0-9]/gi, '').toLowerCase();
+        const sensitiveKeys = new Set([
+            'authorization', 'proxyauthorization', 'cookie', 'setcookie', 'password', 'currentpassword',
+            'newpassword', 'passwordconfirmation', 'token', 'accesstoken', 'awsaccesskeyid', 'accesskeyid',
+            'refreshtoken', 'idtoken', 'sessiontoken', 'securitytoken', 'bearertoken', 'secret',
+            'secretaccesskey', 'awssecretaccesskey', 'clientsecret', 'signingsecret',
+            'clienttoken', 'apikey', 'privatekey', 'signingkey', 'encryptionkey', 'keymaterial',
+            'credential', 'credentials', 'otp', 'code', 'email', 'phone',
+            'userid', 'actorid', 'targetuserid', 'sub', 'jti', 'body', 'query',
+            'filter', 'payload', 'nationalid', 'taxid', 'storagekey',
+        ]);
+        if (sensitiveKeys.has(normalizedKey)) return '[REDACTED]';
         if (Array.isArray(value)) return value.map((item) => this.sanitize(item));
         if (value && typeof value === 'object') {
             return Object.fromEntries(Object.entries(value).map(([childKey, childValue]) => [
@@ -203,12 +214,13 @@ export class StructuredLogService {
         data: Record<string, unknown> = {},
         message = event,
     ): Promise<void> {
+        // Caller-provided data must never override canonical audit metadata.
         const record = this.sanitize({
+            ...data,
+            ...this.requestContext.get(),
             time: new Date().toISOString(),
             category: category.toUpperCase(),
             event,
-            ...this.requestContext.get(),
-            ...data,
         }) as Record<string, unknown>;
 
         const method = level === 'info' ? 'log' : level;
@@ -223,7 +235,7 @@ export class StructuredLogService {
             this.logger.error({
                 category: category.toUpperCase(),
                 event,
-                persistenceError: error instanceof Error ? error.message : 'unknown',
+                persistenceError: error instanceof Error ? error.name : 'unknown',
             }, 'Failed to persist categorized log');
         }
     }
@@ -260,7 +272,7 @@ export class StructuredLogService {
         this.fileWriteQueues.set(fileName, current.catch((error) => {
             this.logger.error({
                 fileName,
-                persistenceError: error instanceof Error ? error.message : 'unknown',
+                persistenceError: error instanceof Error ? error.name : 'unknown',
             }, 'Failed to append categorized log file');
         }));
         await this.fileWriteQueues.get(fileName);

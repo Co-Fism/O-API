@@ -15,6 +15,7 @@ on:
       - Module/AdvancedUserModule
       - Module/EnterpriseProductSystem
       - Monitoring/HardeningPhaseOne
+      - feature/shared-event-audit-infrastructure
       - Bots/MI-Intelligence
   pull_request:
     branches:
@@ -22,6 +23,7 @@ on:
       - UpMaster
       - Module/AdvancedUserModule
       - Module/EnterpriseProductSystem
+      - feature/shared-event-audit-infrastructure
   workflow_dispatch:
 
 jobs:
@@ -30,17 +32,8 @@ jobs:
     timeout-minutes: 35
     env:
       REDIS_URL: redis://127.0.0.1:6379
-      SELLER_APPLICATION_TEST_MONGO_URI: mongodb://127.0.0.1:27017/seller_application_test
+      SELLER_APPLICATION_TEST_MONGO_URI: mongodb://127.0.0.1:27017/seller_application_test?replicaSet=rs0
     services:
-      mongodb:
-        image: mongo:7
-        ports:
-          - 27017:27017
-        options: >-
-          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok'"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
       redis:
         image: redis:7-alpine
         ports:
@@ -50,6 +43,19 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
+      localstack:
+        image: localstack/localstack:4.8.1
+        ports:
+          - 4566:4566
+        env:
+          SERVICES: kms,s3,sts
+          AWS_DEFAULT_REGION: us-east-1
+          DEBUG: "0"
+        options: >-
+          --health-cmd "curl -fsS http://localhost:4566/_localstack/health >/dev/null || exit 1"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 30
 
     steps:
       - name: Checkout repository
@@ -66,13 +72,124 @@ jobs:
           node-version: 22
           cache: pnpm
 
+      - name: Start MongoDB replica set for transactional integration tests
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          docker run -d --name o-api-ci-mongodb \
+            -p 27017:27017 -p 27018:27018 -p 27019:27019 \
+            mongo:7 bash -lc '
+              set -e
+              mkdir -p /data/db/rs0 /data/db/rs1 /data/db/rs2
+              mongod --replSet rs0 --port 27017 --bind_ip_all --dbpath /data/db/rs0 --fork --wiredTigerCacheSizeGB 0.25 --logpath /tmp/mongod-27017.log --pidfilepath /tmp/mongod-27017.pid
+              mongod --replSet rs0 --port 27018 --bind_ip_all --dbpath /data/db/rs1 --fork --wiredTigerCacheSizeGB 0.25 --logpath /tmp/mongod-27018.log --pidfilepath /tmp/mongod-27018.pid
+              mongod --replSet rs0 --port 27019 --bind_ip_all --dbpath /data/db/rs2 --fork --wiredTigerCacheSizeGB 0.25 --logpath /tmp/mongod-27019.log --pidfilepath /tmp/mongod-27019.pid
+              tail -f /dev/null
+            '
+          for port in 27017 27018 27019; do
+            for attempt in $(seq 1 30); do
+              if docker exec o-api-ci-mongodb mongosh --quiet --port "$port" --eval 'db.adminCommand({ ping: 1 }).ok' | grep -q 1; then
+                break
+              fi
+              sleep 1
+            done
+          done
+          docker exec o-api-ci-mongodb mongosh --quiet --port 27017 --eval "rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: '127.0.0.1:27017' }, { _id: 1, host: '127.0.0.1:27018' }, { _id: 2, host: '127.0.0.1:27019' }] })"
+          for attempt in $(seq 1 60); do
+            if docker exec o-api-ci-mongodb mongosh --quiet --port 27017 --eval 'const s = rs.status(); s.members.length === 3 && s.members.some(member => member.stateStr === "PRIMARY")' | grep -q true; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "MongoDB three-member replica set did not elect a primary."
+          docker exec o-api-ci-mongodb bash -lc 'cat /tmp/mongod-27017.log /tmp/mongod-27018.log /tmp/mongod-27019.log'
+          docker logs o-api-ci-mongodb
+          exit 1
+
       - name: Install dependencies
         timeout-minutes: 10
         run: pnpm install --frozen-lockfile --config.strict-peer-dependencies=false --config.dangerously-allow-all-builds=true
 
+      - name: Prepare shared Outbox schema in isolated test database
+        timeout-minutes: 3
+        run: MONGO_URI="$SELLER_APPLICATION_TEST_MONGO_URI" pnpm run migrate:shared-event-outbox
+
+      - name: Prepare shared Inbox schema in isolated test database
+        timeout-minutes: 3
+        run: MONGO_URI="$SELLER_APPLICATION_TEST_MONGO_URI" pnpm run migrate:shared-event-inbox
+
+      - name: Prepare shared Audit schema in isolated test database
+        timeout-minutes: 3
+        run: MONGO_URI="$SELLER_APPLICATION_TEST_MONGO_URI" pnpm run migrate:shared-audit
+
+      - name: Prepare shared Reliability schema in isolated test database
+        timeout-minutes: 3
+        run: MONGO_URI="$SELLER_APPLICATION_TEST_MONGO_URI" pnpm run migrate:shared-reliability
+
       - name: Build project
         timeout-minutes: 8
         run: pnpm run build
+
+      - name: Test Shared Event and Audit contracts
+        timeout-minutes: 3
+        run: pnpm run test:shared-event-audit
+
+      - name: Test AWS KMS and S3 against LocalStack
+        timeout-minutes: 5
+        env:
+          AWS_LOCALSTACK_ENDPOINT: http://127.0.0.1:4566
+          AWS_REGION: us-east-1
+        run: pnpm run test:shared-aws-localstack
+
+      - name: Test complete NestJS EventAudit and AWS checkpoint composition against MongoDB and LocalStack
+        timeout-minutes: 3
+        env:
+          AWS_LOCALSTACK_ENDPOINT: http://127.0.0.1:4566
+          AWS_REGION: us-east-1
+        run: pnpm run test:shared-event-audit-aws-e2e
+
+      - name: Run independent AWS, EventAudit and cross-plane fault matrix
+        timeout-minutes: 10
+        env:
+          AWS_LOCALSTACK_ENDPOINT: http://127.0.0.1:4566
+          AWS_REGION: us-east-1
+        run: pnpm run test:shared-event-audit-aws-matrix
+
+      - name: Test bounded AWS S3 multipart uploads
+        timeout-minutes: 3
+        run: pnpm run test:shared-aws-multipart
+
+      - name: Test bounded tenant S3 client lifecycle factory
+        timeout-minutes: 3
+        run: pnpm run test:shared-aws-tenant-storage-factory
+
+      - name: Test tenant-prefix S3 storage isolation
+        timeout-minutes: 3
+        run: pnpm run test:shared-aws-tenant-storage
+
+      - name: Test trusted tenant STS credential isolation
+        timeout-minutes: 3
+        run: pnpm run test:shared-aws-tenant-credentials
+
+      - name: Validate AWS live-acceptance script syntax
+        timeout-minutes: 1
+        run: bash -n scripts/aws-operational-acceptance.sh
+
+      - name: Test AWS deployment baseline and operational acceptance gates
+        timeout-minutes: 2
+        run: pnpm run test:shared-aws-infrastructure
+
+      - name: Test AWS IAM policy templates
+        timeout-minutes: 2
+        run: pnpm run test:shared-aws-iam-policy
+
+      - name: Test cross-region AWS replication guardrails
+        timeout-minutes: 2
+        run: pnpm run test:shared-aws-dr
+
+      - name: Test shared Outbox across MongoDB primary failover
+        timeout-minutes: 2
+        run: pnpm exec tsx --test tests/shared-event-audit-mongo-failover.integration.test.mjs
 
       - name: Verify required Enterprise Product and Seller Application suites
         if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem'
@@ -169,6 +286,10 @@ jobs:
       - name: Test Monitoring Intelligence aggregation and AI fallback
         timeout-minutes: 5
         run: pnpm run test:monitoring-intelligence
+
+      - name: Test structured logging redaction and integrity
+        timeout-minutes: 2
+        run: pnpm run test:structured-logging
 
       - name: Test distributed monitoring lock
         timeout-minutes: 4

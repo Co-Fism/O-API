@@ -4,6 +4,6 @@ export class SellerApplicationActivationEvent {
   constructor(
     readonly applicationId: string,
     readonly applicantUserId: string,
-    readonly action: 'STARTED' | 'COMPLETED' | 'DECLINED' | 'EXPIRED',
+    readonly action: 'STARTED' | 'COMPLETED' | 'DECLINED' | 'EXPIRED' | 'RETRYABLE',
   ) {}
 }

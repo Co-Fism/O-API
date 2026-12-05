@@ -54,3 +54,64 @@ test('seller application rejection clears document references and records domain
   assert.equal(app.getDocumentRefs().length, 0);
   assert.ok(app.getDomainEvents().length >= 2);
 });
+
+
+test('normalized profile replacement removes fields that are no longer valid for the selected business type', () => {
+  const app = SellerApplication.create('application-profile-replacement', 'user-profile-replacement');
+  app.updateProfile({ businessType: 'SOLE_PROPRIETOR', legalName: 'Sample Store', licenseNumber: 'LICENSE-1' });
+  app.replaceProfile({ businessType: 'INDIVIDUAL', legalName: 'Sample Store' });
+  assert.equal(app.getProfile().businessType, 'INDIVIDUAL');
+  assert.equal('licenseNumber' in app.getProfile(), false);
+  assert.equal(app.getProfile().legalName, 'Sample Store');
+});
+
+
+test('retrying an incomplete activation restores the pending state and emits a retryable event', () => {
+  const now = new Date();
+  const app = SellerApplication.restore({
+    id: 'application-retryable',
+    applicantUserId: 'user-retryable',
+    status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
+    profile: {},
+    documentRefs: [],
+    verifiedChannel: 'EMAIL',
+    verifiedContact: 'owner@example.test',
+    reviewOwnerId: null,
+    decision: null,
+    activationExpiresAt: new Date(Date.now() + 60_000),
+    activationApprovedBy: 'admin-1',
+    activatedAt: null,
+    submittedAt: now,
+    revision: 1,
+    createdAt: now,
+    updatedAt: now,
+  });
+  app.retryActivation();
+  assert.equal(app.getStatus(), SellerApplicationStatus.APPROVED_ACTIVATION_PENDING);
+  assert.equal(app.getDomainEvents().at(-1).action, 'RETRYABLE');
+});
+
+test('activation with missing expiry metadata fails closed into EXPIRED and emits a domain event', () => {
+  const now = new Date();
+  const app = SellerApplication.restore({
+    id: 'application-missing-expiry',
+    applicantUserId: 'user-missing-expiry',
+    status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
+    profile: {},
+    documentRefs: [],
+    verifiedChannel: 'EMAIL',
+    verifiedContact: 'owner@example.test',
+    reviewOwnerId: null,
+    decision: null,
+    activationExpiresAt: null,
+    activationApprovedBy: 'admin-1',
+    activatedAt: null,
+    submittedAt: now,
+    revision: 1,
+    createdAt: now,
+    updatedAt: now,
+  });
+  app.expire();
+  assert.equal(app.getStatus(), SellerApplicationStatus.EXPIRED);
+  assert.equal(app.getDomainEvents().at(-1).action, 'EXPIRED');
+});

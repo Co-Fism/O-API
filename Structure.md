@@ -1,7 +1,7 @@
 <h1 align="center">O-API</h1>
-<h2 align="center">Documentation snapshot: main / proposed v0.30.0 milestone</h2>
+<h2 align="center">Architecture snapshot — integration branch</h2>
 
-> **TESTING / EXPERIMENTAL ONLY — NOT RECOMMENDED FOR REAL-WORLD OR PRODUCTION USE.** The repository package version remains `v0.26.17`; `v0.30.0` is proposed and has not been released. The directory tree below is a high-level architectural snapshot, not an exhaustive generated file listing.
+> This tree is a partial historical layout, not a generated inventory. The module map below is the current high-level view. The repository package version remains v0.26.17; no release is implied.
 
 
 <pre>
@@ -194,38 +194,32 @@ O-API/
 └── tsconfig.json
 </pre>
 
-## Current module map (main branch)
+## Current module map (integration branch)
 
-The tree above is a partial high-level snapshot and predates several recently integrated systems. The current application also includes the following major module areas:
+The tree above predates several substantial additions and should be treated only as a partial structural illustration. The current repository includes these principal areas:
 
-- Address
-- Auth
-- Enterprise Product System
-- Seller Application
-- Cart
-- Notification
-- Order
-- Payment
-- Product (including category functionality)
-- Reviews
-- Support
-- User
-- Wallet
-- Monitoring Intelligence (integrated with shared monitoring infrastructure)
+- **Business modules:** Address, Auth, Cart, Enterprise Product System, Monitoring Intelligence, Notification, Order, Payment, Product, Reviews, Seller Application, Support, User, and Wallet.
+- **Shared/AWS:** AWS client/configuration boundaries, KMS, S3 and multipart services, tenant STS credentials, IAM/CloudFormation assets, and guarded operational acceptance.
+- **Shared/EventAudit:** contracts and schema registry; transactional outbox and dispatcher; Redis Streams publisher/consumer; MongoDB inbox; append-only audit persistence; checkpoint and reliability operations; recovery/replay controls; and AWS checkpoint/cryptographic adapters.
+- **Shared/Operations:** composition modules, migration assessment and execution scripts, structured logging, security controls, Redis capacity/admission controls, and monitoring infrastructure.
+- **Tests:** unit, integration, fault-injection, LocalStack, MongoDB/Redis-backed, and end-to-end suites. Some integration suites require explicitly configured test-only services and must not silently target developer or production databases.
 
-Cross-cutting services live under src/Shared, including authentication composition, configuration, decorators, domain utilities, exception filters, guards, interceptors, ports, Redis, security, storage, monitoring/evidence handling, utilities, and validators.
+## Architectural boundaries that matter
 
-### Recent structural additions
+1. EventAudit owns transport-neutral event and audit contracts; it does not own business decisions or aggregate state.
+2. Outbox/inbox delivery is at-least-once. Idempotency, fencing, bounded retry, and terminal failure handling are explicit; transport-level exactly-once delivery is not claimed.
+3. Domain mutation and outbox append must share the required MongoDB transaction or atomic aggregate CAS boundary.
+4. AWS is an infrastructure provider behind shared facades. Domain modules must not create SDK clients or accept caller-controlled role ARNs, tenant tags, buckets, or credentials.
+5. LocalStack validation is not equivalent to real AWS operational acceptance. Real provisioning, KMS/S3 deployment, external checkpoint verification, cross-region recovery, and consumer cutover remain separate gates.
+6. Shared EventAudit composition being present does not imply automatic worker activation or that all consumers have migrated.
 
-- Authentication and user credential flows are separated between the Auth and User modules.
-- Notification infrastructure includes a generic SMTP provider; SMS remains mock-backed.
-- Redis-backed OTP requests and login challenges support isolated, expiring authentication state.
-- Shared security/session infrastructure supports revocation of active sessions and outstanding challenges.
-- Swagger groups Auth and User operations into focused sections.
-- Enterprise Product and Seller Application workflows are integrated into the application composition and exercised by dedicated integration/security test suites.
-- Seller Application uses business-profile-specific document policies, malware scanning, private encrypted persistence, document review states, and bounded access auditing.
-- Monitoring Intelligence adds bounded evidence/log processing and integrates with distributed monitoring; Redis Streams, fencing-aware coordination, hash-chain evidence, and recovery tests support the monitoring pipeline.
+## Canonical engineering documents
 
-The detailed experimental-system boundaries and known limitations are documented in [Experimental Systems](Docs/EXPERIMENTAL-SYSTEMS.md).
+- [Shared EventAudit architecture](docs/architecture/shared-event-audit-infrastructure.md)
+- [Shared EventAudit consumer integration](docs/architecture/shared-event-consumer-integration.md)
+- [Shared AWS platform](docs/shared-aws-platform.md)
+- [AWS deployment and operational acceptance](docs/aws-operational-acceptance.md)
+- [Experimental systems and operational boundaries](Docs/EXPERIMENTAL-SYSTEMS.md)
+- [Shared EventAudit migrations](docs/migrations/)
 
-See the individual documents in Docs/ and the migration notes in docs/migrations/ for behavior and deployment details.
+See the individual documents in Docs/ and the migration notes in docs/migrations/ for detailed behavior and controlled operational procedures.

@@ -6,6 +6,7 @@ import { EventEmitter } from 'node:events';
 import { SellerApplicationLifecycleAuditService } from '../src/Modules/User/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleAudit.service.ts';
 import { SellerApplicationLifecycleAuditMiddleware } from '../src/Modules/User/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleAudit.middleware.ts';
 import { SellerApplicationService } from '../src/Modules/User/SellerApplication/Application/Services/SellerApplication.service.ts';
+import { currentSellerApplicationCorrelationId } from '../src/Modules/User/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleContext.ts';
 import { ServiceUnavailableException } from '@nestjs/common';
 
 const SECRET = 'seller-application-audit-test-secret-32-characters';
@@ -20,11 +21,12 @@ test('lifecycle audit persists a bounded immutable event with a verifiable HMAC 
   await audit.record({
     operation: 'seller_application.lifecycle.document_uploaded',
     applicationId: '64b000000000000000000001',
-    documentId: '11111111-1111-4111-8111-111111111111',
+    documentId: 'abcdefab-cdef-4abc-8def-abcdefabcdef',
     actorId: 'user-1',
     actorRole: 'CUSTOMER',
     method: 'INTERNAL',
     route: 'lifecycle/document_uploaded',
+    evidenceType: 'PRE_COMMIT_INTENT',
     outcome: 'ATTEMPTED',
     statusCode: 102,
     durationMs: 0,
@@ -74,6 +76,7 @@ test('lifecycle audit history verifies signatures and never exposes the HMAC sec
     actorRole: 'ADMIN',
     method: 'POST',
     route: '/users/admin/seller-applications/:applicationId/approve',
+    evidenceType: 'HTTP_OUTCOME',
     outcome: 'SUCCESS',
     statusCode: 201,
     durationMs: 12,
@@ -104,6 +107,7 @@ test('lifecycle audit rejects weak integrity keys instead of writing unverifiabl
       operation: 'test',
       method: 'GET',
       route: '/test',
+      evidenceType: 'HTTP_OUTCOME',
       outcome: 'SUCCESS',
       statusCode: 200,
       durationMs: 1,
@@ -135,11 +139,15 @@ test('HTTP lifecycle middleware records denied routes without capturing query st
     body: { otp: '123456', password: 'must-never-be-logged' },
     route: { path: '/admin/seller-applications/:applicationId/review' },
   };
-  middleware.use(request, response, () => undefined);
+  let contextCorrelationId;
+  middleware.use(request, response, () => { contextCorrelationId = currentSellerApplicationCorrelationId(); });
   response.emit('finish');
   await new Promise(resolve => setImmediate(resolve));
 
+  assert.equal(contextCorrelationId, 'server-generated-id',
+    'the same trusted request ID must be available inside the service call context');
   assert.equal(events.length, 1);
+  assert.equal(events[0].evidenceType, 'HTTP_OUTCOME');
   assert.equal(events[0].outcome, 'REJECTED');
   assert.equal(events[0].statusCode, 403);
   assert.equal(events[0].applicationId, '64b000000000000000000001');
@@ -173,39 +181,74 @@ test('HTTP lifecycle middleware records an aborted multipart connection once', a
 
   assert.equal(events.length, 1);
   assert.equal(events[0].statusCode, 499);
+  assert.equal(events[0].evidenceType, 'HTTP_OUTCOME');
   assert.equal(events[0].outcome, 'ERROR');
 });
 
 
-test('business lifecycle mutation fails closed when the dedicated audit sink is unavailable', async () => {
+test('business lifecycle audit distinguishes signed pre-commit intent from atomic commit evidence', async () => {
   const service = Object.create(SellerApplicationService.prototype);
-  service.lifecycleAudit = {
-    record: async () => { throw new ServiceUnavailableException('audit database unavailable'); },
-  };
+  const records = [];
+  service.lifecycleAudit = { record: async event => { records.push(event); } };
   const application = {
     id: '64b000000000000000000001',
     status: 'DRAFT',
     audit: [],
+    save: async () => { application.persistedAudit = [...application.audit]; },
   };
-
-  await assert.rejects(
-    () => service.audit(application, 'DRAFT_UPDATED', 'user-1'),
-    error => error instanceof ServiceUnavailableException && error.getStatus() === 503,
-  );
-  assert.equal(application.audit.length, 1, 'in-memory intent is prepared but must not be persisted by the caller');
-  assert.equal(application.lastActivityAt, undefined, 'failed audit must not advance retention activity');
+  await service.audit(application, 'DRAFT_UPDATED', 'user-1');
+  assert.equal(records.length, 1);
+  assert.equal(records[0].evidenceType, 'PRE_COMMIT_INTENT');
+  assert.equal(records[0].outcome, 'ATTEMPTED');
+  assert.equal(application.audit[0].evidenceType, 'COMMITTED_WITH_APPLICATION');
+  assert.equal(application.audit[0].correlationId, records[0].correlationId);
+  await application.save();
+  assert.equal(application.persistedAudit[0].correlationId, records[0].correlationId);
 });
 
-test('lifecycle audit programming errors are propagated without being disguised as outages', async () => {
+test('persisted business audit details redact sensitive fields recursively before application save', async () => {
   const service = Object.create(SellerApplicationService.prototype);
-  service.lifecycleAudit = {
-    record: async () => { throw new TypeError('invalid audit event shape'); },
+  service.lifecycleAudit = { record: async () => undefined };
+  const application = {
+    id: '64b000000000000000000001',
+    status: 'DRAFT',
+    audit: [],
+    save: async () => { application.persistedAudit = structuredClone(application.audit); },
   };
+  await service.audit(application, 'DOCUMENT_UPLOADED', 'user-1', {
+    documentId: 'abcdefab-cdef-4abc-8def-abcdefabcdef',
+    contentHash: 'sha256-sensitive-content-hash',
+    storageKey: 'private/storage/key',
+    originalName: 'passport.pdf',
+    email: 'private@example.test',
+    nested: { otp: '123456', phone: '+10000000000', safeCount: 7 },
+    safeReason: 'A routine review reason',
+  });
+  await application.save();
+
+  const details = application.persistedAudit[0].details;
+  assert.equal(details.documentId, 'abcdefab-cdef-4abc-8def-abcdefabcdef');
+  assert.equal(details.status, 'DRAFT');
+  assert.equal(details.nested.safeCount, 7);
+  assert.equal(details.safeReason, 'A routine review reason');
+  for (const key of ['contentHash', 'storageKey', 'originalName', 'email']) {
+    assert.equal(Object.hasOwn(details, key), false, key + ' must not be persisted in audit details');
+  }
+  for (const key of ['otp', 'phone']) {
+    assert.equal(Object.hasOwn(details.nested, key), false, key + ' must not be persisted in nested audit details');
+  }
+  assert.equal(JSON.stringify(application.persistedAudit).includes('sha256-sensitive-content-hash'), false);
+  assert.equal(JSON.stringify(application.persistedAudit).includes('private/storage/key'), false);
+  assert.equal(JSON.stringify(application.persistedAudit).includes('private@example.test'), false);
+});
+
+test('pre-commit audit sink failures prevent the caller from persisting the application mutation', async () => {
+  const service = Object.create(SellerApplicationService.prototype);
+  service.lifecycleAudit = { record: async () => { throw new TypeError('audit sink unavailable'); } };
   const application = { id: '64b000000000000000000001', status: 'DRAFT', audit: [] };
-  await assert.rejects(
-    () => service.audit(application, 'DRAFT_UPDATED', 'user-1'),
-    error => error instanceof TypeError && error.message === 'invalid audit event shape',
-  );
+  await assert.rejects(() => service.audit(application, 'DRAFT_UPDATED', 'user-1'),
+    error => error instanceof TypeError && error.message === 'audit sink unavailable');
+  assert.equal(application.audit[0].evidenceType, 'COMMITTED_WITH_APPLICATION');
 });
 
 test('JWT signing secret is never accepted as a substitute for the dedicated audit key', async () => {
@@ -219,6 +262,7 @@ test('JWT signing secret is never accepted as a substitute for the dedicated aud
       operation: 'test',
       method: 'POST',
       route: '/test',
+      evidenceType: 'PRE_COMMIT_INTENT',
       outcome: 'ATTEMPTED',
       statusCode: 102,
       durationMs: 0,

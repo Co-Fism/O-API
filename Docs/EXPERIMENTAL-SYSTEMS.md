@@ -1,93 +1,60 @@
-# Experimental Systems: Enterprise Product, Seller Application & Monitoring Intelligence
+# Experimental Systems and Operational Boundaries
 
-> **Testing and experimentation only.** These systems are not approved for real-world or production workloads. Their presence, security controls, and passing automated tests do not establish production readiness or independent security certification.
->
-> Version context: the repository package version remains `v0.26.17`. The consolidated `v0.30.0` milestone is proposed only; no release or tag is implied.
+> **Development and testing only.** The existence of security controls, fault-injection tests, LocalStack coverage, or successful CI does not constitute production readiness, independent security certification, or approval to process real customer data.
 
-This document summarizes the major systems integrated into the current main branch and records their intended boundaries. It is an engineering overview, not a deployment approval or a substitute for reviewing the implementation and environment-specific configuration.
+This document records the current engineering scope of the integration branch. It distinguishes implemented foundations from environment-specific acceptance that remains outstanding.
 
 ## 1. Enterprise Product System
 
-The Enterprise Product System is integrated into the application composition and the relevant CI workflow. It has dedicated integration coverage for enterprise master-product behavior.
+The Enterprise Product System is integrated into application composition and has dedicated integration coverage for enterprise master-product behavior. Its module boundary and tests do not imply that every business workflow has been independently validated for production use.
 
-The integration should be treated as an experimental module boundary. Do not assume that its workflows, data model, authorization policy, or operational behavior have been independently validated for production use.
+## 2. Seller Application
 
-## 2. Seller Application and Verification
+The Seller Application provides a domain-driven onboarding and verification workflow with business-type-specific profile/document policies, contact verification, reviewer decisions, malware scanning, private encrypted document storage, lifecycle audit evidence, upload admission controls, and recovery-oriented operations. Sensitive document access and lifecycle events use bounded evidence rather than storing request bodies, file bytes, credentials, or OTP values in audit records.
 
-Seller onboarding supports business-profile-specific validation and document policies for:
+## 3. Monitoring Intelligence and monitoring evidence
 
-- `INDIVIDUAL`
-- `SOLE_PROPRIETOR`
-- `REGISTERED_COMPANY`
-- `OTHER_LEGAL_ENTITY`
+Monitoring Intelligence is integrated with the distributed monitoring infrastructure. It reads bounded categorized log evidence, groups using route metadata, redacts identifiers, and can optionally pass bounded aggregates to an external AI provider. Local analysis remains available when the optional provider is disabled or fails. Production AI-provider configuration requires HTTPS.
 
-The implementation includes strict profile validation, required-document rules, file-signature checks, image normalization, ClamAV malware scanning, private encrypted persistent storage, per-document review decisions, verification endpoints, upload admission controls, and bounded audit records for sensitive document access.
+The monitoring pipeline includes Redis Streams coordination, ordered sequence assignment, fencing-aware write checks, SHA-256 hash-chain evidence, JSONL projections, and rebuild/recovery coverage.
 
-### Upload and review behavior
+**Integrity limitation:** hash chains provide tamper evidence when checked against a trusted chain head; fencing-aware checks reduce stale-writer risk. A file-backed implementation cannot atomically reject a stale fencing token between validation and a later filesystem write. These controls are not an absolute split-brain guarantee or legal certification.
 
-- Document uploads identify their `documentKind` and are checked against the selected business profile.
-- Images are normalized and file signatures are checked before clean bytes are persisted.
-- ClamAV scanning is fail-closed: unavailable or indeterminate scanner results do not permit an upload to proceed as clean.
-- Malware-positive uploads retain scan metadata only; their file bytes are not stored.
-- Clean documents enter a pending-review state and can be approved or rejected independently.
-- Application approval depends on the required-document and review-state rules; a successful upload alone does not verify a seller.
-- Sensitive document access attempts are recorded in a bounded audit trail. File contents, OTPs, and secrets must not be written to those audit records.
+## 4. Shared EventAudit
 
-### Storage and operational cautions
+src/Shared/EventAudit is an independent shared capability. Its responsibilities include:
 
-Private encrypted document storage depends on persistent storage being mounted correctly and the encryption key remaining stable and backed up separately. Losing the key can make stored documents unrecoverable. Preserve existing container-layer data before changing to a new persistent mount where applicable.
+- Validated, versioned event envelopes and schema compatibility rules.
+- Transactional MongoDB outbox persistence and bounded dispatch.
+- Redis Streams transport with at-least-once delivery semantics.
+- Transactional inbox receipts, consumer idempotency, and identity-conflict detection.
+- Fenced leases, bounded retry/backoff, terminal failure disposition, and poison-event isolation.
+- Explicitly authorized and audited replay/recovery operations.
+- Append-only audit evidence, normalized error classification, reliability signals, checkpoint outbox/delivery, and recovery verification.
+- Fault-injection coverage for persistence, Redis, concurrency, replay, checkpoint, and AWS composition failure paths.
 
-The ClamAV service may need time to initialize definitions. Uploads are intentionally unavailable until the scanner can provide a clean result. Do not bypass scanning or convert scanner failures into successful upload responses.
+**Delivery guarantee:** the system provides at-least-once delivery with idempotent processing controls. It does not claim exactly-once transport.
 
-## 3. Monitoring Intelligence
+**Integration boundary:** shared infrastructure and root composition are present, but business-consumer migration/cutover is separately controlled. Do not assume every business module is already publishing or consuming through the shared pipeline. Worker activation and consumer wiring must remain explicit.
 
-Monitoring Intelligence is integrated with the distributed monitoring infrastructure and Enterprise Product integration branch. Its handling includes bounded log/evidence-reading budgets, route-metadata-based grouping, identifier redaction, safer error categorization, and HTTPS enforcement for AI providers in production configuration.
+## 5. Shared AWS platform
 
-These controls reduce exposure and bound processing, but they do not make arbitrary logs safe to disclose. Treat monitoring output as potentially sensitive and keep access restricted.
+src/Shared/Aws provides infrastructure facades for KMS signing and envelope encryption, S3 object operations with integrity checks, bounded multipart transfer, and tenant-scoped STS credential resolution. IAM policy and CloudFormation templates define a reviewed deployment baseline. EventAudit-specific AWS adapters live at the composition boundary rather than making the generic AWS module depend on audit policy.
 
-## 4. Distributed monitoring reliability and evidence
+LocalStack tests validate local integration behavior; they do not prove real-account permissions, deployed key/bucket posture, workload identity, immutable retention, cross-region replication, or disaster recovery.
 
-The monitoring pipeline includes:
+## 6. Current non-goals and operational gates
 
-- Redis Streams coordination for samples across service replicas.
-- Ordered sequence assignment and fencing-aware write checks.
-- SHA-256 hash-chain records for tamper evidence.
-- JSONL evidence projections with rebuild and recovery support.
-- Integration coverage for concurrent replicas, ordering, queue draining, projection rebuilds, and Redis outage/reconnect scenarios.
+The following are not authorized or implied by this branch's automated test results:
 
-### Important integrity limitation
+- Connecting to or provisioning a real AWS account.
+- Creating or modifying real KMS keys, S3 buckets, IAM roles, Object Lock retention, or replication resources.
+- Enabling production checkpoint anchoring or declaring external checkpoint admission complete.
+- Deploying to production or switching business consumers to the shared EventAudit pipeline.
+- Declaring production readiness, independent security certification, or regional disaster-recovery readiness.
 
-A hash chain can make modification, deletion, or reordering detectable when verification is performed against a trusted chain head. Fencing-aware checks reduce stale-writer risk. However, a file-backed implementation cannot make the filesystem atomically reject an old fencing token between validation and a subsequent write. Do not interpret these mechanisms as an absolute split-brain guarantee or legally certified evidence. Strict multi-writer guarantees require storage that atomically enforces fencing or a single-writer authority.
+Before any such step, require explicit approval, least-privilege identity review, account/region verification, non-executing infrastructure change-set review, data-retention/legal review, runbooks and alerting, recovery exercises, and environment-specific acceptance evidence.
 
-## 5. CI and test coverage
+## 7. Version status
 
-The integrated test workflows cover relevant portions of:
-
-- Enterprise Product integration.
-- Seller Application domain, verification, malware scanning, security, OTP, recovery, lifecycle audit, upload admission, and HTTP end-to-end behavior.
-- Monitoring Intelligence.
-- Distributed monitoring reliability and recovery.
-- API load-test safeguards and route-level measurements.
-
-A green workflow proves only that the tests in that workflow passed for that commit and environment. It does not prove production capacity, deployment safety, complete threat coverage, data durability, payment correctness, or operational readiness. Local, CI, and staging evidence must be distinguished; do not claim a real-infrastructure property based only on deterministic fakes.
-
-## 6. Required boundary before any real deployment
-
-Before considering any real-world deployment, the project needs, at minimum:
-
-1. Independent security review and threat-model validation.
-2. Real-infrastructure tests for Redis, MongoDB, shared storage, ClamAV, and multi-replica failure scenarios.
-3. Deployment-specific backup, restore, encryption-key, retention, and incident-response validation.
-4. Payment and notification provider verification with safe test credentials and non-production data.
-5. Load, soak, recovery, and failure-injection testing against the intended deployment topology.
-6. Review of every privileged endpoint, file-access path, and sensitive-data logging path.
-
-Until those activities are completed and explicitly accepted, O-API and these systems remain experimental and are **not recommended for real-world or production use**.
-
-## Related documentation
-
-- [Main README](../README.md)
-- [Project structure](../Structure.md)
-- [Authentication](AUTHENTICATION.md)
-- [Authorization](AUTHORIZATION.md)
-- [Monitoring and API load-test guide](../docs/monitoring-api-load-test.md)
+The package version remains the value in package.json (currently v0.26.17 on this branch). Any proposed milestone such as v0.30.0 is planning context only until package metadata, release notes, Git tag, and GitHub Release are intentionally updated together.

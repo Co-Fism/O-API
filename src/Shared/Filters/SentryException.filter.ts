@@ -82,7 +82,7 @@ class SentryExceptionFilter extends BaseExceptionFilter {
                 exceptionType: exception instanceof Error ? exception.name : 'UnknownException',
             };
 
-            if (exception instanceof ThrottlerException || status === 429) {
+            if (exception instanceof ThrottlerException) {
                 void this.logs.record('throttle', 'warn', 'http.throttled', safeContext, 'Request rate limit exceeded');
             } else if (status >= 500) {
                 void this.logs.record('serverError', 'error', 'http.server_error', safeContext, 'Unhandled server exception');

@@ -21,6 +21,7 @@ export interface SellerApplicationLifecycleAuditEvent {
   actorRole?: string | null;
   method: string;
   route: string;
+  evidenceType?: 'PRE_COMMIT_INTENT' | 'HTTP_OUTCOME';
   outcome: 'ATTEMPTED' | 'SUCCESS' | 'REJECTED' | 'ERROR';
   statusCode: number;
   durationMs: number;
@@ -55,6 +56,7 @@ export class SellerApplicationLifecycleAuditService {
       actorRole: event.actorRole ?? null,
       method: event.method.slice(0, 12),
       route: event.route.slice(0, 240),
+      evidenceType: event.evidenceType ?? (event.method === 'INTERNAL' ? 'PRE_COMMIT_INTENT' : 'HTTP_OUTCOME'),
       outcome: event.outcome,
       statusCode: Math.max(100, Math.min(599, Math.trunc(event.statusCode))),
       durationMs: Math.max(0, Math.min(300_000, Math.trunc(event.durationMs))),
@@ -81,6 +83,7 @@ export class SellerApplicationLifecycleAuditService {
         actorRole: event.actorRole ?? null,
         method: event.method,
         route: event.route,
+        ...(event.evidenceType ? { evidenceType: event.evidenceType } : {}),
         outcome: event.outcome,
         statusCode: event.statusCode,
         durationMs: event.durationMs,
@@ -107,6 +110,7 @@ export class SellerApplicationLifecycleAuditService {
       actorRole: string | null;
       method: string;
       route: string;
+      evidenceType: 'PRE_COMMIT_INTENT' | 'HTTP_OUTCOME';
       outcome: SellerApplicationLifecycleAuditEvent['outcome'];
       statusCode: number;
       durationMs: number;
@@ -137,6 +141,7 @@ export class SellerApplicationLifecycleAuditService {
           actorRole: auditRecord.actorRole ?? null,
           method: auditRecord.method,
           route: auditRecord.route,
+          evidenceType: auditRecord.evidenceType ?? (auditRecord.method === 'INTERNAL' ? 'PRE_COMMIT_INTENT' : 'HTTP_OUTCOME'),
           outcome: auditRecord.outcome,
           statusCode: auditRecord.statusCode,
           durationMs: auditRecord.durationMs,

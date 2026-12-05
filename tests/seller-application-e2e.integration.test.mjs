@@ -27,6 +27,7 @@ let baseUrl;
 let userModel;
 let mongoConnection;
 let applicationModel;
+let sellerApplicationService;
 let auditModel;
 let lifecycleAuditService;
 let redis;
@@ -56,6 +57,8 @@ let RedisCapacityLimiterClass;
 let UploadAdmissionGuardClass;
 let globalUploadAdmissionGuard;
 let globalCapacityLimiter;
+let DomainEventInboxModuleClass;
+let MongoDomainEventInboxServiceClass;
 let capturedOtpCodes = [];
 let notificationProvider;
 let wrappedSendEmail;
@@ -76,10 +79,30 @@ function signToken(sub, role, ttlSeconds = 3600) {
   return unsigned + '.' + signature;
 }
 
-function otpHash(application, user, target, code) {
+function otpHash(purpose, application, user, target, code) {
   return createHmac('sha256', otpSecret)
-    .update(['seller_activation', application, user, target, code].join(':'))
+    .update([purpose, application, user, target, code].join(':'))
     .digest('hex');
+}
+
+async function resolveMongoPrimaryUri(replicaSetUri) {
+  const discoveryConnection = await mongoose.createConnection(replicaSetUri, {
+    serverSelectionTimeoutMS: 10_000,
+    maxPoolSize: 2,
+  }).asPromise();
+  try {
+    const hello = await discoveryConnection.db.admin().command({ hello: 1 });
+    if (hello.isWritablePrimary !== true || typeof hello.me !== 'string') {
+      throw new Error('MongoDB replica-set discovery did not return a writable primary.');
+    }
+    const primaryAddress = new URL('mongodb://' + hello.me);
+    const target = new URL(replicaSetUri);
+    target.hostname = primaryAddress.hostname;
+    target.port = primaryAddress.port;
+    return target.toString();
+  } finally {
+    await discoveryConnection.close();
+  }
 }
 
 async function startMongoProxy(targetUri) {
@@ -122,6 +145,10 @@ async function startMongoProxy(targetUri) {
   const proxyUri = new URL(targetUri);
   proxyUri.hostname = '127.0.0.1';
   proxyUri.port = String(address.port);
+  // Keep the test driver pinned to the fault-injection proxy instead of
+  // following the replica-set member address advertised by MongoDB.
+  proxyUri.searchParams.delete('replicaSet');
+  proxyUri.searchParams.set('directConnection', 'true');
   return proxyUri.toString();
 }
 
@@ -218,6 +245,20 @@ async function waitForMongoRecovery(timeoutMs = 15000) {
     }
   }
   throw lastError ?? new Error('MongoDB did not recover through the E2E proxy.');
+}
+
+async function waitForRedisRecovery(client, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError;
+  while (Date.now() < deadline) {
+    try {
+      if (await client.ping() === 'PONG') return;
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw lastError ?? new Error('Redis did not recover through the E2E proxy.');
 }
 
 async function startSmtpStub() {
@@ -378,9 +419,10 @@ async function request(route, options = {}) {
   });
 }
 
-async function uploadPdf(token, application, kind, filename = 'identity.pdf') {
+async function uploadPdf(token, application, kind, filename = 'identity.pdf', documentTitle) {
   const form = new FormData();
   form.set('documentKind', kind);
+  if (documentTitle !== undefined) form.set('documentTitle', documentTitle);
   form.set('file', new Blob([Buffer.from('%PDF-1.7\nE2E seller application document\n%%EOF')], {
     type: 'application/pdf',
   }), filename);
@@ -408,7 +450,8 @@ async function setup() {
   testStartedAt = new Date();
 
   process.env.NODE_ENV = 'test';
-  process.env.MONGO_URI = await startMongoProxy(mongoUri);
+  const currentPrimaryUri = await resolveMongoPrimaryUri(mongoUri);
+  process.env.MONGO_URI = await startMongoProxy(currentPrimaryUri);
   process.env.JWT_SECRET = jwtSecret;
   process.env.OTP_HASH_SECRET = otpSecret;
   process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY = auditSecret;
@@ -438,7 +481,7 @@ async function setup() {
   process.env.CLAMAV_HOST = '127.0.0.1';
   process.env.CLAMAV_PORT = String(clamavPort);
 
-  const [{ AppModule }, { RedisModule }, { UserModule }, { ProductModule }, { ReviewModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }] = await Promise.all([
+  const [{ AppModule }, { RedisModule }, { UserModule }, { ProductModule }, { ReviewModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationService }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }, { DomainEventInboxModule }, { MongoDomainEventInboxService }] = await Promise.all([
     import('../dist/app.module.js'),
     import('../dist/Shared/Redis/Redis.module.js'),
     import('../dist/Modules/User/User.module.js'),
@@ -446,6 +489,7 @@ async function setup() {
     import('../dist/Modules/Reviews/Review.module.js'),
     import('../dist/Modules/User/Infrastructure/Schemas/User.schema.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplication.schema.js'),
+    import('../dist/Modules/User/SellerApplication/Application/Services/SellerApplication.service.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplicationLifecycleAudit.schema.js'),
     import('../dist/Modules/Notification/Application/Services/Notification.service.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleAudit.service.js'),
@@ -454,9 +498,13 @@ async function setup() {
     import('../dist/Shared/Filters/SentryException.filter.js'),
     import('../dist/Shared/Filters/DomainException.filter.js'),
     import('../dist/Shared/Monitoring/StructuredLog.service.js'),
+    import('../dist/Shared/Events/DomainEventInbox.module.js'),
+    import('../dist/Shared/Events/MongoDomainEventInbox.service.js'),
   ]);
   RedisCapacityLimiterClass = RedisCapacityLimiter;
   UploadAdmissionGuardClass = UploadAdmissionGuard;
+  DomainEventInboxModuleClass = DomainEventInboxModule;
+  MongoDomainEventInboxServiceClass = MongoDomainEventInboxService;
 
   console.error('[SELLER_E2E] full application module graph imported');
   try {
@@ -518,6 +566,7 @@ async function setup() {
 
   userModel = app.get(getModelToken(UserSchema.name));
   applicationModel = app.get(getModelToken(SellerApplicationSchema.name));
+  sellerApplicationService = app.get(SellerApplicationService, { strict: false });
   auditModel = app.get(getModelToken(SellerApplicationLifecycleAuditSchema.name));
   lifecycleAuditService = app.get(SellerApplicationLifecycleAuditService);
   redis = app.get('REDIS_CLIENT');
@@ -567,7 +616,7 @@ async function cleanup() {
   if (redis && fixtureIds.length) {
     await attempt('Redis fixture keys', () => redis.del(...fixtureIds.flatMap(id => [
       'auth:token-version:' + id,
-      'seller-application:contact-otp:rate:' + id,
+      'seller-application:contact_verification:otp:rate:' + id,
     ])));
   }
   if (applicationModel && fixtureIds.length) {
@@ -618,11 +667,12 @@ test('E2E success: authenticated applicant creates and reads a private seller ap
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       profile: {
-        businessType: 'INDIVIDUAL',
+        businessType: 'SOLE_PROPRIETOR',
         legalName: 'E2E Applicant Legal Name',
         storefrontName: 'E2E Store',
         province: 'Tehran',
         nationalId: '0123456789',
+        licenseNumber: 'E2E-LICENSE-001',
       },
     }),
   });
@@ -638,6 +688,36 @@ test('E2E success: authenticated applicant creates and reads a private seller ap
   assert.equal(body.audit, undefined, 'embedded internal audit must not be exposed in the public response');
   assert.equal(body.documentRefs?.some(item => 'storageKey' in item), false, 'private storage keys must never be exposed');
 
+  // Keep a document that is valid for the original business type to verify that
+  // changing type makes it explicitly removable instead of silently submit-able.
+  const staleBusinessLicense = await uploadPdf(applicantToken, applicationId, 'BUSINESS_LICENSE', 'old-business-license.pdf');
+  await expectStatus(staleBusinessLicense, 201);
+  const staleBusinessLicenseId = (await staleBusinessLicense.json()).id;
+
+  // A preview-stage business type change must clear stale fields from the old type.
+  const typeSwitch = await request('/users/me/seller-applications/' + applicationId, {
+    method: 'PATCH',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profile: { businessType: 'INDIVIDUAL', licenseNumber: 'E2E-LICENSE-001' } }),
+  });
+  await expectStatus(typeSwitch, 200);
+  const switched = await typeSwitch.json();
+  assert.equal(switched.profile.businessType, 'INDIVIDUAL');
+  assert.equal('licenseNumber' in switched.profile, false, 'fields incompatible with the new business type must be removed');
+  assert.equal(switched.profile.storefrontName, 'E2E Store', 'common profile fields must be preserved');
+
+  const verificationAfterTypeSwitch = await request('/users/me/seller-applications/' + applicationId + '/verification', { token: applicantToken });
+  await expectStatus(verificationAfterTypeSwitch, 200);
+  const verificationBody = await verificationAfterTypeSwitch.json();
+  assert.ok(verificationBody.incompatibleDocumentIds.includes(staleBusinessLicenseId),
+    'documents incompatible with the new business type must be exposed for removal');
+  assert.equal(verificationBody.readyForSubmission, false);
+  const removeStaleBusinessLicense = await request('/users/me/seller-applications/' + applicationId + '/documents/' + staleBusinessLicenseId, {
+    method: 'DELETE', token: applicantToken,
+  });
+  await expectStatus(removeStaleBusinessLicense, 200);
+
   const list = await request('/users/me/seller-applications', { token: applicantToken });
   assert.equal(list.status, 200);
   const items = await list.json();
@@ -652,6 +732,7 @@ test('E2E negative matrix: authentication, role, ownership, route authorization 
     ['GET', '/users/me/seller-applications'],
     ['POST', '/users/me/seller-applications'],
     ['POST', '/users/me/seller-applications/' + applicationId + '/documents'],
+    ['PATCH', '/users/me/seller-applications/' + applicationId + '/documents/' + randomUUID() + '/preview'],
     ['GET', '/users/admin/seller-applications/queue'],
     ['GET', '/users/operations/seller-applications'],
   ];
@@ -683,6 +764,8 @@ test('E2E negative matrix: authentication, role, ownership, route authorization 
     ['POST', '/users/me/seller-activation/complete'],
     ['POST', '/users/me/seller-activation/decline'],
     ['POST', '/users/me/seller-applications/' + applicationId + '/documents'],
+    ['DELETE', '/users/me/seller-applications/' + applicationId + '/documents/' + randomUUID()],
+    ['PATCH', '/users/me/seller-applications/' + applicationId + '/documents/' + randomUUID() + '/preview'],
   ];
   for (const [method, route] of sellerForbiddenCases) {
     const response = await request(route, { method, token: sellerToken });
@@ -717,6 +800,8 @@ test('E2E negative matrix: authentication, role, ownership, route authorization 
     ['GET', '/users/me/seller-applications/' + applicationId + '/verification'],
     ['POST', '/users/me/seller-applications/' + applicationId + '/contact-otp'],
     ['POST', '/users/me/seller-applications/' + applicationId + '/submit'],
+    ['DELETE', '/users/me/seller-applications/' + applicationId + '/documents/' + randomUUID()],
+    ['PATCH', '/users/me/seller-applications/' + applicationId + '/documents/' + randomUUID() + '/preview'],
   ];
   for (const [method, route] of wrongOwnerCases) {
     const body = route.endsWith('/contact-otp')
@@ -784,6 +869,41 @@ test('E2E negative matrix: authentication, role, ownership, route authorization 
     rejectedHttpEvents.some(event => event.route.includes('seller-applications/:applicationId')),
     'rejected HTTP authorization attempts must be captured with a normalized route in the dedicated audit collection',
   );
+
+  const mutationLease = await globalCapacityLimiter.acquire('seller-application-mutation:' + applicationId, 1, 120_000);
+  assert.ok(mutationLease, 'test must acquire the exact shared application mutation lease');
+  try {
+    const blockedProfileEdit = await request('/users/me/seller-applications/' + applicationId, {
+      method: 'PATCH', token: applicantToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile: { storefrontName: 'Must Wait For Mutation Lease' } }),
+    });
+    assert.equal(blockedProfileEdit.status, 409, 'profile edits must use the same application mutation lease');
+    const blockedUpload = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT', 'blocked-by-mutation-lease.pdf');
+    assert.equal(blockedUpload.status, 409, 'document upload must share the application mutation lease');
+    const blockedSubmit = await request('/users/me/seller-applications/' + applicationId + '/submit', {
+      method: 'POST', token: applicantToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requestId: randomUUID(), code: '000000' }),
+    });
+    assert.equal(blockedSubmit.status, 409, 'submission must share the application mutation lease');
+    const blockedOtp = await request('/users/me/seller-applications/' + applicationId + '/contact-otp', {
+      method: 'POST', token: applicantToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channel: 'EMAIL' }),
+    });
+    assert.equal(blockedOtp.status, 409, 'contact verification must share the application mutation lease');
+    const blockedDelete = await request('/users/me/seller-applications/' + applicationId + '/documents/' + randomUUID(), {
+      method: 'DELETE', token: applicantToken,
+    });
+    assert.equal(blockedDelete.status, 409, 'document deletion must share the application mutation lease');
+    const blockedPreview = await request('/users/me/seller-applications/' + applicationId + '/documents/' + randomUUID() + '/preview', {
+      method: 'PATCH', token: applicantToken,
+    });
+    assert.equal(blockedPreview.status, 409, 'document preview restoration must share the application mutation lease');
+  } finally {
+    await mutationLease.release();
+  }
 
   const stillDraft = await applicationModel.findById(applicationId).lean();
   assert.equal(stillDraft.status, 'DRAFT', 'negative route probes must not mutate application state');
@@ -934,13 +1054,29 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
       new Promise((_, reject) => setTimeout(() => reject(new Error('isolated capacity Redis did not observe the injected TCP outage')), 5000)),
     ]);
     assert.notEqual(isolatedCapacityRedis.status, 'ready', 'outage request must start only after the Redis client has observed disconnection');
-    const documentsBeforeOutage = await applicationModel.findById(applicationId).select('documents').lean();
+    const documentsBeforeOutage = await applicationModel.findById(applicationId).select('documentRefs').lean();
     const filesBeforeOutage = await readdir(privateRoot);
+    const profileBeforeMutationOutage = await applicationModel.findById(applicationId).select('profile revision').lean();
+    const redisOutageProfileEdit = await request('/users/me/seller-applications/' + applicationId, {
+      method: 'PATCH', token: applicantToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile: { storefrontName: 'Must Not Persist During Mutation Redis Outage' } }),
+    });
+    assert.equal(redisOutageProfileEdit.status, 503, 'profile mutation must fail closed when the shared Redis lease is unavailable');
+    const redisOutageSubmit = await request('/users/me/seller-applications/' + applicationId + '/submit', {
+      method: 'POST', token: applicantToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requestId: randomUUID(), code: '000000' }),
+    });
+    assert.equal(redisOutageSubmit.status, 503, 'submission must fail closed when the shared Redis lease is unavailable');
     const redisOutageUpload = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT', 'redis-outage.pdf');
     assert.equal(redisOutageUpload.status, 503, 'upload admission Redis network outage must reject before Multer buffers the file');
-    const documentsAfterOutage = await applicationModel.findById(applicationId).select('documents').lean();
+    const profileAfterMutationOutage = await applicationModel.findById(applicationId).select('profile revision').lean();
+    assert.equal(profileAfterMutationOutage.revision, profileBeforeMutationOutage.revision);
+    assert.equal(profileAfterMutationOutage.profile.storefrontName, profileBeforeMutationOutage.profile.storefrontName);
+    const documentsAfterOutage = await applicationModel.findById(applicationId).select('documentRefs').lean();
     const filesAfterOutage = await readdir(privateRoot);
-    assert.deepEqual(documentsAfterOutage?.documents ?? [], documentsBeforeOutage?.documents ?? [], 'a rejected admission must not reach document persistence');
+    assert.deepEqual(documentsAfterOutage?.documentRefs ?? [], documentsBeforeOutage?.documentRefs ?? [], 'a rejected admission must not reach document persistence');
     assert.deepEqual(filesAfterOutage.sort(), filesBeforeOutage.sort(), 'a rejected admission must not create private-storage files');
   } finally {
     capacityLimiter.redis = originalCapacityRedis;
@@ -960,8 +1096,11 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
 
   const storedFiles = await readdir(privateRoot);
   assert.ok(storedFiles.some(name => name.endsWith('.enc')), 'document must be stored encrypted outside public assets');
-  const encryptedFile = storedFiles.find(name => name.endsWith('.enc'));
-  assert.ok(encryptedFile);
+  const storedApplication = await applicationModel.findById(applicationId).lean();
+  const storedDocumentRef = storedApplication.documentRefs.find(document => document.id === identityFrontId);
+  assert.ok(storedDocumentRef?.storageKey, 'the uploaded document must have a private storage reference');
+  const encryptedFile = storedDocumentRef.storageKey + '.enc';
+  assert.ok(storedFiles.includes(encryptedFile), 'the encrypted blob selected for tampering must belong to the uploaded document');
   const [privateRootStat, encryptedFileStat] = await Promise.all([
     stat(privateRoot),
     stat(path.join(privateRoot, encryptedFile)),
@@ -1037,6 +1176,7 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   const challenge = await redis.hgetall('seller-application:otp:' + otpResult.requestId);
   assert.equal(challenge.userId, applicantId);
   assert.equal(challenge.applicationId, applicationId);
+  assert.equal(challenge.purpose, 'CONTACT_VERIFICATION');
   assert.ok(challenge.hash);
 
   await new Promise(resolve => setTimeout(resolve, 300));
@@ -1095,6 +1235,108 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   });
   await expectStatus(submit, 201);
   assert.equal((await submit.json()).status, 'PENDING_REVIEW');
+  const contactOtpAfterSubmission = await request('/users/me/seller-applications/' + applicationId + '/contact-otp', {
+    method: 'POST', token: applicantToken, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ channel: 'EMAIL' }),
+  });
+  assert.equal(contactOtpAfterSubmission.status, 409, 'contact-verification OTP must not be issued after submission');
+
+  const forbiddenTypeSwitch = await request('/users/me/seller-applications/' + applicationId, {
+    method: 'PATCH',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profile: { businessType: 'SOLE_PROPRIETOR', licenseNumber: 'MUST-NOT-BE-APPLIED' } }),
+  });
+  assert.equal(forbiddenTypeSwitch.status, 409, 'business type must be immutable after submission');
+
+  // Assign the first submission, then prove applicant re-editing revokes the active reviewer assignment.
+  const initialAssign = await request('/users/admin/seller-applications/' + applicationId + '/review', {
+    method: 'POST',
+    token: adminToken,
+  });
+  await expectStatus(initialAssign, 201);
+
+  const returnToPreview = await request('/users/me/seller-applications/' + applicationId + '/documents/' + identityFrontId + '/preview', {
+    method: 'PATCH',
+    token: applicantToken,
+  });
+  await expectStatus(returnToPreview, 200);
+  const previewBody = await returnToPreview.json();
+  assert.equal(previewBody.documentStatus, 'PREVIEW');
+  assert.equal(previewBody.applicationStatus, 'CHANGES_REQUESTED');
+  assert.equal(previewBody.reviewerAssignmentCleared, true, 'returning a document while IN_REVIEW must release the reviewer');
+
+  const deleteSubmitted = await request('/users/me/seller-applications/' + applicationId + '/documents/' + identityImageId, {
+    method: 'DELETE',
+    token: applicantToken,
+  });
+  await expectStatus(deleteSubmitted, 200);
+  const deletedSubmittedBody = await deleteSubmitted.json();
+  assert.equal(deletedSubmittedBody.deleted, true);
+  assert.equal(deletedSubmittedBody.applicationStatus, 'CHANGES_REQUESTED');
+
+  clamavMode = 'infected';
+  const infectedPreviewReplacement = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT', 'infected-preview-replacement.pdf');
+  assert.equal(infectedPreviewReplacement.status, 400, 'malware-positive replacement must be rejected');
+  clamavMode = 'clean';
+  const afterInfectedReplacement = await applicationModel.findById(applicationId).lean();
+  const preservedPreview = afterInfectedReplacement.documentRefs.find(document => document.id === identityFrontId);
+  assert.equal(preservedPreview.reviewStatus, 'PREVIEW', 'a failed replacement must preserve the previously clean preview');
+  assert.equal(typeof preservedPreview.storageKey, 'string', 'the previous encrypted preview blob must remain referenced');
+  assert.ok(afterInfectedReplacement.documentRefs.some(document => document.reviewStatus === 'SCAN_FAILED'),
+    'the rejected replacement attempt must remain represented as scan-failure metadata');
+
+  const rejectedReplacement = afterInfectedReplacement.documentRefs.find(document => document.reviewStatus === 'SCAN_FAILED');
+  const removeRejectedReplacement = await request('/users/me/seller-applications/' + applicationId + '/documents/' + rejectedReplacement.id, {
+    method: 'DELETE',
+    token: applicantToken,
+  });
+  await expectStatus(removeRejectedReplacement, 200);
+
+  const resubmissionOtp = await request('/users/me/seller-applications/' + applicationId + '/contact-otp', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ channel: 'EMAIL' }),
+  });
+  await expectStatus(resubmissionOtp, 201);
+  const resubmissionChallenge = await resubmissionOtp.json();
+  const resubmissionCode = capturedOtpCodes.at(-1);
+  assert.match(resubmissionCode ?? '', /^\d{6}$/);
+
+  const rateLimitedContactOtp = await request('/users/me/seller-applications/' + applicationId + '/contact-otp', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ channel: 'EMAIL' }),
+  });
+  assert.equal(rateLimitedContactOtp.status, 429, 'the fourth contact verification dispatch in the window must be rate-limited');
+  assert.equal(await redis.exists('seller-application:otp:' + resubmissionChallenge.requestId), 1,
+    'rate-limited dispatch must not invalidate or replace the existing OTP challenge');
+
+  const blockedPreviewSubmit = await request('/users/me/seller-applications/' + applicationId + '/submit', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestId: resubmissionChallenge.requestId, code: resubmissionCode }),
+  });
+  assert.equal(blockedPreviewSubmit.status, 400, 'a PREVIEW document must block submission');
+  assert.equal(await redis.exists('seller-application:otp:' + resubmissionChallenge.requestId), 1,
+    'submission validation must not consume the OTP while a preview document remains');
+
+  const replacementFront = await uploadPdf(applicantToken, applicationId, 'IDENTITY_FRONT', 'identity-front-replacement.pdf');
+  await expectStatus(replacementFront, 201);
+  const replacementFrontBody = await replacementFront.json();
+  assert.equal(replacementFrontBody.id, identityFrontId, 'replacing a preview must preserve the document identity');
+  assert.equal(replacementFrontBody.reviewStatus, 'PENDING_REVIEW');
+
+  const resubmit = await request('/users/me/seller-applications/' + applicationId + '/submit', {
+    method: 'POST',
+    token: applicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestId: resubmissionChallenge.requestId, code: resubmissionCode }),
+  });
+  await expectStatus(resubmit, 201);
+  assert.equal((await resubmit.json()).status, 'PENDING_REVIEW');
 
   const assign = await request('/users/admin/seller-applications/' + applicationId + '/review', {
     method: 'POST',
@@ -1102,10 +1344,24 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   });
   await expectStatus(assign, 201);
 
+  const reviewerMutationLease = await globalCapacityLimiter.acquire('seller-application-mutation:' + applicationId, 1, 120_000);
+  assert.ok(reviewerMutationLease);
+  try {
+    const blockedReviewerDecision = await request('/users/admin/seller-applications/' + applicationId + '/documents/' + identityFrontId + '/review', {
+      method: 'POST',
+      token: adminToken,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'APPROVED' }),
+    });
+    assert.equal(blockedReviewerDecision.status, 409, 'reviewer decisions must share the same application mutation lease');
+  } finally {
+    await reviewerMutationLease.release();
+  }
+
   const adminDownload = await request('/users/admin/seller-applications/' + applicationId + '/documents/' + identityFrontId, { token: adminToken });
   assert.equal(adminDownload.status, 200, 'assigned privileged reviewer must be able to access a submitted private document');
 
-  for (const documentId of [identityFrontId, identityImageId, identityBackId]) {
+  for (const documentId of [identityFrontId, identityBackId]) {
     const review = await request('/users/admin/seller-applications/' + applicationId + '/documents/' + documentId + '/review', {
       method: 'POST',
       token: adminToken,
@@ -1125,6 +1381,9 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   await expectStatus(approve, 201);
   assert.equal((await approve.json()).status, 'APPROVED_ACTIVATION_PENDING');
 
+  // Contact-verification dispatch limits were exercised earlier in this test. Reset only
+  // the test user's short-lived counter so activation OTP is tested as a separate flow.
+  await redis.del('seller-application:contact_verification:otp:rate:' + applicantId);
   const activationOtp = await request('/users/me/seller-activation/request-otp', {
     method: 'POST',
     token: applicantToken,
@@ -1133,6 +1392,8 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   });
   await expectStatus(activationOtp, 201);
   const activationChallenge = await activationOtp.json();
+  const activationChallengeData = await redis.hgetall('seller-application:otp:' + activationChallenge.requestId);
+  assert.equal(activationChallengeData.purpose, 'SELLER_ACTIVATION');
   const activationCode = capturedOtpCodes.at(-1);
   assert.match(activationCode ?? '', /^\d{6}$/);
 
@@ -1177,6 +1438,484 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   assert.equal((await newTokenStatus.json()).status, 'COMPLETED');
 });
 
+
+
+test('E2E OTHER document title can be mapped by an assigned reviewer to one missing required kind', { skip: !enabled, timeout: 60000 }, async () => {
+  await setupPromise;
+  const created = await request('/users/me/seller-applications', {
+    method: 'POST', token: otherApplicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profile: {
+      businessType: 'OTHER_LEGAL_ENTITY',
+      legalName: 'E2E Other Legal Entity',
+      storefrontName: 'E2E Other Entity Store',
+      province: 'Tehran',
+      registrationNumber: 'OTHER-REG-2026-01',
+      representativeName: 'نماینده حقوقی',
+      representativeNationalId: '0123456789',
+    } }),
+  });
+  await expectStatus(created, 201);
+  const createdBody = await created.json();
+  const otherApplicationId = createdBody._id ?? createdBody.id;
+  assert.ok(otherApplicationId);
+
+  const supplemental = await uploadPdf(otherApplicantToken, otherApplicationId, 'OTHER', 'legal-establishment.pdf', 'گواهی تأسیس شخصیت حقوقی');
+  await expectStatus(supplemental, 201);
+  const supplementalBody = await supplemental.json();
+  const authority = await uploadPdf(otherApplicantToken, otherApplicationId, 'REPRESENTATIVE_AUTHORITY', 'representative-authority.pdf');
+  await expectStatus(authority, 201);
+  const authorityBody = await authority.json();
+
+  const beforeSubmit = await request('/users/me/seller-applications/' + otherApplicationId + '/verification', { token: otherApplicantToken });
+  await expectStatus(beforeSubmit, 200);
+  const beforeSubmitBody = await beforeSubmit.json();
+  assert.ok(beforeSubmitBody.missingDocuments.includes('LEGAL_ESTABLISHMENT'));
+  assert.ok(beforeSubmitBody.pendingMappingDocumentIds.includes(supplementalBody.id));
+  assert.equal(beforeSubmitBody.readyForSubmission, true,
+    'a clean titled OTHER document is only a reviewer-mapping candidate, not an automatically satisfied required document');
+
+  const otp = await request('/users/me/seller-applications/' + otherApplicationId + '/contact-otp', {
+    method: 'POST', token: otherApplicantToken,
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ channel: 'EMAIL' }),
+  });
+  await expectStatus(otp, 201);
+  const otpBody = await otp.json();
+  const otpCode = capturedOtpCodes.at(-1);
+  assert.match(otpCode ?? '', /^\d{6}$/);
+  const submit = await request('/users/me/seller-applications/' + otherApplicationId + '/submit', {
+    method: 'POST', token: otherApplicantToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestId: otpBody.requestId, code: otpCode }),
+  });
+  await expectStatus(submit, 201);
+
+  const assignment = await request('/users/admin/seller-applications/' + otherApplicationId + '/review', {
+    method: 'POST', token: adminToken,
+  });
+  await expectStatus(assignment, 201);
+  const mapSupplemental = await request('/users/admin/seller-applications/' + otherApplicationId + '/documents/' + supplementalBody.id + '/review', {
+    method: 'POST', token: adminToken,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision: 'APPROVED', acceptedAsKind: 'LEGAL_ESTABLISHMENT' }),
+  });
+  await expectStatus(mapSupplemental, 201);
+  const mappedBody = await mapSupplemental.json();
+  assert.equal(mappedBody.documentKind, 'OTHER');
+  assert.equal(mappedBody.documentTitle, 'گواهی تأسیس شخصیت حقوقی');
+  assert.equal(mappedBody.mappedDocumentKind, 'LEGAL_ESTABLISHMENT');
+
+  const reviewAuthority = await request('/users/admin/seller-applications/' + otherApplicationId + '/documents/' + authorityBody.id + '/review', {
+    method: 'POST', token: adminToken,
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision: 'APPROVED' }),
+  });
+  await expectStatus(reviewAuthority, 201);
+  const ready = await request('/users/me/seller-applications/' + otherApplicationId + '/verification', { token: otherApplicantToken });
+  await expectStatus(ready, 200);
+  assert.equal((await ready.json()).readyForApplicationApproval, true);
+
+  const approval = await request('/users/admin/seller-applications/' + otherApplicationId + '/approve', {
+    method: 'POST', token: adminToken,
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}),
+  });
+  await expectStatus(approval, 201);
+  assert.equal((await approval.json()).status, 'APPROVED_ACTIVATION_PENDING');
+
+  const historyResponse = await request('/users/admin/seller-applications/' + otherApplicationId + '/history', { token: adminToken });
+  await expectStatus(historyResponse, 200);
+  const history = await historyResponse.json();
+  const domainEventNames = (history.systemJobs?.domainEvents ?? []).map(event => event.eventName);
+  assert.ok(domainEventNames.includes('SellerApplicationCreatedEvent'));
+  assert.ok(domainEventNames.includes('SellerApplicationSubmittedEvent'));
+  assert.ok(domainEventNames.includes('SellerApplicationDecisionRecordedEvent'),
+    'domain events must be durably recorded with the corresponding lifecycle transitions');
+});
+
+
+
+test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers and stale lease recovery', { skip: !enabled, timeout: 60000 }, async () => {
+  await setupPromise;
+  const { SchedulerRegistry } = await import('@nestjs/schedule');
+  const schedulerRegistry = app.get(SchedulerRegistry, { strict: false });
+  const pausedCronJobs = [...schedulerRegistry.getCronJobs().values()];
+  pausedCronJobs.forEach(job => job.stop());
+  const createdIds = [];
+  const emitted = [];
+  const originalEmitAsync = sellerApplicationService.eventEmitter.emitAsync.bind(sellerApplicationService.eventEmitter);
+  const originalDispatch = sellerApplicationService.dispatchDomainEventOutbox;
+  const runDispatcher = originalDispatch.bind(sellerApplicationService);
+  const originalServiceModelFindOne = sellerApplicationService.model.findOne;
+  const originalFindOne = applicationModel.findOne;
+  // Prevent the scheduled cron callback from racing the explicit worker calls in this test.
+  sellerApplicationService.dispatchDomainEventOutbox = async () => undefined;
+  sellerApplicationService.eventEmitter.emitAsync = async (eventName, payload) => {
+    emitted.push({ eventName, eventId: payload.eventId });
+    return originalEmitAsync(eventName, payload);
+  };
+
+  const createOutboxRecord = async ({ status = 'PENDING', lockedAt = null, claimKind = status === 'PROCESSING' ? 'AUTOMATIC' : null } = {}) => {
+    const id = new mongoose.Types.ObjectId();
+    const eventId = randomUUID();
+    const now = new Date();
+    const [record] = await applicationModel.create([{
+      _id: id,
+      applicantUserId: 'outbox-e2e-' + randomUUID(),
+      isCurrent: false,
+      status: 'DRAFT',
+      profile: {},
+      documentRefs: [],
+      audit: [],
+      domainEventOutbox: [{
+        eventId,
+        eventName: 'SellerApplicationCreatedEvent',
+        schemaVersion: 1,
+        correlationId: randomUUID(),
+        payload: { applicationId: id.toString(), occurredAt: now },
+        status,
+        attempts: 0,
+        nextAttemptAt: new Date(now.getTime() - 1000),
+        lockedAt,
+        lockToken: status === 'PROCESSING' ? 'dead-worker-token' : null,
+        claimKind,
+        publishedAt: null,
+        lastError: null,
+        createdAt: now,
+      }],
+    }]);
+    createdIds.push(record._id);
+    return { record, eventId };
+  };
+
+  // Keep the test's workers scoped to its own fixtures while preserving real
+  // Mongo query, positional update and atomic compare-and-set behavior.
+  applicationModel.findOne = function (filter, ...args) {
+    // Keep the caller's exact selector (notably findById's _id) and intersect
+    // it with this test's fixture boundary. Overwriting _id here makes
+    // findById read an arbitrary fixture and can produce false persistence bugs.
+    return originalFindOne.call(this, {
+      $and: [filter ?? {}, { _id: { $in: createdIds } }],
+    }, ...args);
+  };
+  sellerApplicationService.model.findOne = function (filter, ...args) {
+    return originalServiceModelFindOne.call(this, {
+      $and: [filter ?? {}, { _id: { $in: createdIds } }],
+    }, ...args);
+  };
+
+  try {
+    // Two independently scheduled invocations race against the same Mongo row.
+    // The database's atomic $elemMatch + positional update must grant one claim.
+    const competing = await createOutboxRecord();
+    await Promise.all([
+      runDispatcher(),
+      runDispatcher(),
+    ]);
+    const afterCompetition = await applicationModel.findById(competing.record._id).lean();
+    assert.equal(afterCompetition.domainEventOutbox[0].status, 'PUBLISHED');
+    assert.equal(emitted.filter(item => item.eventId === competing.eventId).length, 1,
+      'only one worker may publish a concurrently claimed event');
+
+    // A crashed worker leaves PROCESSING. Once its lease is stale, a new worker
+    // must reclaim it, replace the fencing token and finish publication.
+    const stale = await createOutboxRecord({
+      status: 'PROCESSING',
+      lockedAt: new Date(Date.now() - 5 * 60 * 1000),
+    });
+    // Observe the atomic claim at the database boundary, before publication can
+    // mutate the same outbox item. This distinguishes a failed claim write from
+    // a later history overwrite without mocking MongoDB or changing dispatcher behavior.
+    const originalFindOneAndUpdate = sellerApplicationService.model.findOneAndUpdate;
+    let staleClaimObservation;
+    let staleAcknowledgementObservation;
+    const originalOutboxUpdateOne = sellerApplicationService.model.updateOne;
+    sellerApplicationService.model.updateOne = async function (filter, update, ...args) {
+      const result = await originalOutboxUpdateOne.call(this, filter, update, ...args);
+      if (String(filter?._id) === String(stale.record._id)) {
+        const raw = await applicationModel.collection.findOne({ _id: stale.record._id });
+        staleAcknowledgementObservation = {
+          updateHistory: update?.$set?.['domainEventOutbox.$.attemptHistory'] ?? null,
+          storedHistory: raw?.domainEventOutbox?.find(item => item.eventId === stale.eventId)?.attemptHistory ?? [],
+          matchedCount: result?.matchedCount,
+        };
+      }
+      return result;
+    };
+    sellerApplicationService.model.findOneAndUpdate = async function (filter, ...args) {
+      const claimed = await originalFindOneAndUpdate.call(this, filter, ...args);
+      if (String(filter?._id) === String(stale.record._id)) {
+        const raw = await applicationModel.collection.findOne({ _id: stale.record._id });
+        const claimedEvent = claimed?.domainEventOutbox?.find(item => item.eventId === stale.eventId);
+        const storedEvent = raw?.domainEventOutbox?.find(item => item.eventId === stale.eventId);
+        staleClaimObservation = {
+          claimedHistory: claimedEvent?.attemptHistory ?? [],
+          storedHistory: storedEvent?.attemptHistory ?? [],
+        };
+      }
+      return claimed;
+    };
+    try {
+      await runDispatcher();
+    } finally {
+      sellerApplicationService.model.findOneAndUpdate = originalFindOneAndUpdate;
+      sellerApplicationService.model.updateOne = originalOutboxUpdateOne;
+    }
+    assert.ok(
+      staleClaimObservation?.storedHistory?.some(entry => entry.errorCode === 'LEASE_EXPIRED_RECOVERED'),
+      'MongoDB must persist lease-recovery history in the atomic claim before event publication; observed: ' +
+        JSON.stringify(staleClaimObservation),
+    );
+    assert.ok(
+      staleClaimObservation?.claimedHistory?.some(entry => entry.errorCode === 'LEASE_EXPIRED_RECOVERED'),
+      'Mongoose claim result must expose the persisted recovery history to the publisher; observed: ' +
+        JSON.stringify(staleClaimObservation),
+    );
+    const afterStaleRecovery = await applicationModel.findById(stale.record._id).lean();
+    const afterStaleRecoveryRaw = await applicationModel.collection.findOne({ _id: stale.record._id });
+    assert.equal(String(afterStaleRecovery._id), String(stale.record._id),
+      'scoped Mongoose readback must preserve the requested fixture _id');
+    assert.equal(afterStaleRecovery.domainEventOutbox[0].status, 'PUBLISHED');
+    assert.ok(afterStaleRecoveryRaw.domainEventOutbox[0].attemptHistory.some((entry) => entry.errorCode === 'LEASE_EXPIRED_RECOVERED'),
+      'raw MongoDB document must retain lease-recovery history after successful publication; mongoose=' +
+        JSON.stringify(afterStaleRecovery.domainEventOutbox[0].attemptHistory) +
+        '; raw=' + JSON.stringify(afterStaleRecoveryRaw.domainEventOutbox[0].attemptHistory) +
+        '; claim=' + JSON.stringify(staleClaimObservation) +
+        '; acknowledgement=' + JSON.stringify(staleAcknowledgementObservation));
+    assert.ok(afterStaleRecovery.domainEventOutbox[0].attemptHistory?.some((entry) => entry.errorCode === 'LEASE_EXPIRED_RECOVERED'),
+      'Mongoose lean reads must expose persisted lease-recovery history; history=' +
+        JSON.stringify(afterStaleRecovery.domainEventOutbox[0].attemptHistory) +
+        '; raw=' + JSON.stringify(afterStaleRecoveryRaw.domainEventOutbox[0].attemptHistory));
+    assert.equal(emitted.filter(item => item.eventId === stale.eventId).length, 1);
+
+    // Legacy PROCESSING rows without a lease timestamp are also recoverable.
+    const legacy = await createOutboxRecord({ status: 'PROCESSING', lockedAt: null });
+    await runDispatcher();
+    const afterLegacyRecovery = await applicationModel.findById(legacy.record._id).lean();
+    assert.equal(afterLegacyRecovery.domainEventOutbox[0].status, 'PUBLISHED');
+    assert.equal(emitted.filter(item => item.eventId === legacy.eventId).length, 1);
+
+    // A live/manual replay has a longer lease than an automatic worker. The
+    // regular two-minute recovery pass must not steal a still-active replay.
+    const manualLease = await createOutboxRecord({
+      status: 'PROCESSING', claimKind: 'MANUAL_REPLAY',
+      lockedAt: new Date(Date.now() - 3 * 60 * 1000),
+    });
+    await runDispatcher();
+    let manualLeaseState = await applicationModel.findById(manualLease.record._id).lean();
+    assert.equal(manualLeaseState.domainEventOutbox[0].status, 'PROCESSING',
+      'automatic workers must not reclaim a manual replay before its ten-minute lease expires');
+    await applicationModel.updateOne(
+      { _id: manualLease.record._id, 'domainEventOutbox.eventId': manualLease.eventId },
+      { $set: { 'domainEventOutbox.$.lockedAt': new Date(Date.now() - 11 * 60 * 1000) } },
+    );
+    await runDispatcher();
+    manualLeaseState = await applicationModel.findById(manualLease.record._id).lean();
+    assert.equal(manualLeaseState.domainEventOutbox[0].status, 'PUBLISHED',
+      'a crashed manual replay becomes recoverable after its ten-minute lease');
+    assert.ok(manualLeaseState.domainEventOutbox[0].attemptHistory.some((entry) => entry.errorCode === 'MANUAL_REPLAY_LEASE_EXPIRED'),
+      'expired manual replay lease recovery must remain in the bounded attempt history after publication');
+
+    // A real Mongo TCP outage must not acknowledge or drop a pending event.
+    const mongoRecovery = await createOutboxRecord();
+    setMongoProxyAvailable(false);
+    try {
+      await assert.rejects(() => runDispatcher());
+    } finally {
+      setMongoProxyAvailable(true);
+    }
+    await waitForMongoRecovery();
+    await runDispatcher();
+    const afterMongoRecovery = await applicationModel.findById(mongoRecovery.record._id).lean();
+    assert.equal(afterMongoRecovery.domainEventOutbox[0].status, 'PUBLISHED');
+    assert.equal(emitted.filter(item => item.eventId === mongoRecovery.eventId).length, 1);
+
+    // A terminal FAILED event is visible to operations with a bounded history
+    // and can be replayed exactly once using its original eventId.
+    const failed = await createOutboxRecord({ status: 'FAILED' });
+    await applicationModel.updateOne(
+      { _id: failed.record._id, 'domainEventOutbox.eventId': failed.eventId },
+      { $set: {
+        'domainEventOutbox.$.attempts': 12,
+        'domainEventOutbox.$.lastError': 'PUBLISH_FAILED',
+        'domainEventOutbox.$.attemptHistory': [{
+          attempt: 12, kind: 'AUTOMATIC', outcome: 'FAILED',
+          errorCode: 'PUBLISH_FAILED', at: new Date(),
+        }],
+      } },
+    );
+    const alertsResponse = await request('/users/admin/seller-applications/alerts?limit=200', { token: adminToken });
+    await expectStatus(alertsResponse, 200);
+    const alerts = await alertsResponse.json();
+    const failedAlert = alerts.deliveryFailures.items.find(item => item.jobId === failed.eventId);
+    assert.ok(failedAlert, 'FAILED domain event must appear in operational alerts');
+    assert.equal(failedAlert.lastError, 'PUBLISH_FAILED');
+    assert.equal(failedAlert.attemptHistory.at(-1).errorCode, 'PUBLISH_FAILED');
+    assert.equal('payload' in failedAlert, false, 'operational alert must not expose event payload/PII');
+
+    const replayResponse = await request('/users/admin/seller-applications/' + failed.record._id + '/events/' + failed.eventId + '/replay', {
+      method: 'POST', token: adminToken,
+    });
+    await expectStatus(replayResponse, 200);
+    const replayResult = await replayResponse.json();
+    assert.equal(replayResult.status, 'PUBLISHED');
+    assert.equal(replayResult.eventId, failed.eventId);
+    const afterReplay = await applicationModel.findById(failed.record._id).lean();
+    assert.equal(afterReplay.domainEventOutbox[0].eventId, failed.eventId);
+    assert.equal(afterReplay.domainEventOutbox[0].status, 'PUBLISHED');
+    assert.equal(afterReplay.domainEventOutbox[0].replayCount, 1);
+    assert.equal(afterReplay.domainEventOutbox[0].attemptHistory.at(-1).kind, 'MANUAL_REPLAY');
+
+    assert.equal(afterReplay.domainEventOutbox[0].attemptHistory.at(-1).actorId, adminId);
+
+    // Competing real MongoDB replay requests must have exactly one winner.
+    const failedRace = await createOutboxRecord({ status: 'FAILED' });
+    await applicationModel.updateOne(
+      { _id: failedRace.record._id, 'domainEventOutbox.eventId': failedRace.eventId },
+      { $set: { 'domainEventOutbox.$.attempts': 12, 'domainEventOutbox.$.lastError': 'PUBLISH_FAILED' } },
+    );
+    const replayRoute = '/users/admin/seller-applications/' + failedRace.record._id + '/events/' + failedRace.eventId + '/replay';
+    const replayRace = await Promise.all([
+      request(replayRoute, { method: 'POST', token: adminToken }),
+      request(replayRoute, { method: 'POST', token: adminToken }),
+    ]);
+    assert.deepEqual(replayRace.map(response => response.status).sort(), [200, 409],
+      'MongoDB CAS must allow exactly one concurrent HTTP replay request');
+    const afterReplayRace = await applicationModel.findById(failedRace.record._id).lean();
+    assert.equal(afterReplayRace.domainEventOutbox[0].replayCount, 1);
+    assert.equal(afterReplayRace.domainEventOutbox[0].status, 'PUBLISHED');
+    assert.equal(afterReplayRace.domainEventOutbox[0].eventId, failedRace.eventId);
+
+    // The Domain Event dispatcher is Mongo-owned and must remain operable
+    // during a Redis outage without taking a Redis lock.
+    const redisRecovery = await createOutboxRecord();
+    const proxyUrl = await startRedisProxy(redisUrl);
+    const isolatedRedis = new Redis(proxyUrl, { maxRetriesPerRequest: 1, retryStrategy: () => 100 });
+    const originalServiceRedis = sellerApplicationService.redis;
+    try {
+      await isolatedRedis.ping();
+      sellerApplicationService.redis = isolatedRedis;
+      setRedisProxyAvailable(false);
+      await new Promise((resolve, reject) => {
+        if (isolatedRedis.status !== 'ready') return resolve();
+        isolatedRedis.once('reconnecting', resolve);
+        setTimeout(() => reject(new Error('Redis client did not observe injected outage')), 5000);
+      });
+      assert.notEqual(isolatedRedis.status, 'ready');
+      await runDispatcher();
+      const afterRedisOutage = await applicationModel.findById(redisRecovery.record._id).lean();
+      assert.equal(afterRedisOutage.domainEventOutbox[0].status, 'PUBLISHED',
+        'durable Domain Event dispatch must not depend on Redis availability');
+    } finally {
+      setRedisProxyAvailable(true);
+      sellerApplicationService.redis = originalServiceRedis;
+      await waitForRedisRecovery(isolatedRedis);
+      isolatedRedis.disconnect();
+      await closeTcpServer(redisProxyServer, redisProxySockets);
+      redisProxyServer = undefined;
+    }
+  } finally {
+    applicationModel.findOne = originalFindOne;
+    sellerApplicationService.model.findOne = originalServiceModelFindOne;
+    sellerApplicationService.eventEmitter.emitAsync = originalEmitAsync;
+    sellerApplicationService.dispatchDomainEventOutbox = originalDispatch;
+    pausedCronJobs.forEach(job => job.start());
+    await applicationModel.deleteMany({ _id: { $in: createdIds } });
+  }
+});
+
+test('E2E durable consumer inbox deduplicates eventId atomically with MongoDB side effects', { skip: !enabled, timeout: 60000 }, async () => {
+  await setupPromise;
+  const inbox = app.select(DomainEventInboxModuleClass).get(MongoDomainEventInboxServiceClass);
+  const effects = mongoConnection.collection('domain_event_inbox_test_effects');
+  const consumerName = 'seller-application-inbox-e2e';
+  const event = {
+    eventId: randomUUID(),
+    eventName: 'SellerApplicationLifecycleEvent',
+    schemaVersion: 1,
+    correlationId: randomUUID(),
+  };
+  const effectId = 'success:' + event.eventId;
+  const eventIds = [event.eventId];
+  const effectIds = [effectId, 'independent:' + event.eventId];
+
+  try {
+    let applied = 0;
+    const first = await inbox.consume(consumerName, event, async session => {
+      applied += 1;
+      await effects.insertOne({ _id: effectId, eventId: event.eventId, appliedAt: new Date() }, { session });
+    });
+    assert.equal(first, 'PROCESSED');
+    assert.equal(applied, 1);
+
+    const duplicate = await inbox.consume(consumerName, event, async session => {
+      applied += 1;
+      await effects.insertOne({ _id: effectId, eventId: event.eventId, appliedAt: new Date() }, { session });
+    });
+    assert.equal(duplicate, 'DUPLICATE');
+    await assert.rejects(() => inbox.consume(consumerName, {
+      ...event, eventName: 'DifferentEventUsingSameId',
+    }, async () => undefined), /DOMAIN_EVENT_IDENTITY_CONFLICT/,
+    'reusing eventId for a different event envelope must be rejected');
+    assert.equal(applied, 1, 'a redelivered event must not re-run the consumer callback');
+    assert.equal(await effects.countDocuments({ _id: effectId }), 1);
+    await assert.rejects(() => inbox.consume(consumerName + ':unrelated-duplicate', event, async session => {
+      // This duplicate belongs to the consumer's business collection, not the
+      // inbox unique key; it must remain a visible handler failure.
+      await effects.insertOne({ _id: effectId, eventId: event.eventId }, { session });
+    }), error => error?.code === 11000,
+    'an unrelated business unique-key violation must not be mistaken for an inbox duplicate');
+
+    // A failure after a local write must roll back both the write and inbox
+    // receipt, allowing a later delivery to apply the effect exactly once.
+    const retryEvent = { ...event, eventId: randomUUID() };
+    eventIds.push(retryEvent.eventId);
+    const retryEffectId = 'retry:' + retryEvent.eventId;
+    effectIds.push(retryEffectId);
+    await assert.rejects(() => inbox.consume(consumerName, retryEvent, async session => {
+      await effects.insertOne({ _id: retryEffectId, eventId: retryEvent.eventId }, { session });
+      throw new Error('injected consumer failure');
+    }), /injected consumer failure/);
+    assert.equal(await effects.countDocuments({ _id: retryEffectId }), 0,
+      'failed consumer transaction must roll back its local side effect');
+    const retried = await inbox.consume(consumerName, retryEvent, async session => {
+      await effects.insertOne({ _id: retryEffectId, eventId: retryEvent.eventId }, { session });
+    });
+    assert.equal(retried, 'PROCESSED');
+    assert.equal(await effects.countDocuments({ _id: retryEffectId }), 1);
+
+    // Concurrent duplicate deliveries must contend on the unique
+    // (consumerName,eventId) key and commit one local effect only.
+    const raceEvent = { ...event, eventId: randomUUID() };
+    eventIds.push(raceEvent.eventId);
+    const raceEffectId = 'race:' + raceEvent.eventId;
+    effectIds.push(raceEffectId);
+    const raceResults = await Promise.all([
+      inbox.consume(consumerName, raceEvent, async session => {
+        await effects.insertOne({ _id: raceEffectId, eventId: raceEvent.eventId }, { session });
+      }),
+      inbox.consume(consumerName, raceEvent, async session => {
+        await effects.insertOne({ _id: raceEffectId, eventId: raceEvent.eventId }, { session });
+      }),
+    ]);
+    assert.deepEqual([...raceResults].sort(), ['DUPLICATE', 'PROCESSED']);
+    assert.equal(await effects.countDocuments({ _id: raceEffectId }), 1,
+      'concurrent redelivery must persist exactly one local effect');
+
+    // The same event may be handled by distinct logical consumers, while each
+    // consumer still receives a single durable application of that event.
+    const secondConsumer = await inbox.consume(consumerName + ':independent', event, async session => {
+      await effects.insertOne({ _id: 'independent:' + event.eventId, eventId: event.eventId }, { session });
+    });
+    assert.equal(secondConsumer, 'PROCESSED');
+    assert.equal(await effects.countDocuments({ _id: 'independent:' + event.eventId }), 1);
+  } finally {
+    await effects.deleteMany({ eventId: { $in: eventIds } });
+    await effects.deleteMany({ _id: { $in: effectIds } });
+    await mongoConnection.collection('domain_event_inbox').deleteMany({
+      consumerName: { $in: [consumerName, consumerName + ':independent'] },
+      eventId: { $in: eventIds },
+    });
+  }
+});
 
 test('E2E teardown closes app, Redis, ClamAV and private test storage', { skip: !enabled, timeout: 30_000 }, async () => {
   await setupPromise.catch(error => {

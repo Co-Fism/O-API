@@ -95,6 +95,7 @@ export class AwsTenantRoleCredentialProvider {
   #options: AwsTenantRoleCredentialOptions;
   #assumeRole: AwsAssumeRoleOperation;
   #now: () => number;
+  #closed = false;
   private readonly durationSeconds: number;
   private readonly refreshSkewMs: number;
   private readonly maxCacheEntries: number;
@@ -134,9 +135,18 @@ export class AwsTenantRoleCredentialProvider {
   }
 
   forTenant(identity: TrustedTenantIdentity): AwsCredentialProvider {
+    if (this.#closed) throw new Error('AWS_TENANT_CREDENTIAL_PROVIDER_CLOSED');
     this.assertTrustedIdentity(identity);
     const tenantId = identity.tenantId;
     return () => this.getCredentials(tenantId);
+  }
+
+  async clear(): Promise<void> {
+    if (this.#closed) return;
+    this.#closed = true;
+    await Promise.allSettled([...this.#inFlight.values()]);
+    this.#cache.clear();
+    this.#inFlight.clear();
   }
 
   private async getCredentials(tenantId: string): Promise<{

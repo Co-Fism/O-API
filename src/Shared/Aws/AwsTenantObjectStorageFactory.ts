@@ -120,8 +120,12 @@ export class AwsTenantObjectStorageFactory {
   close(): Promise<void> {
     if (this.#closePromise) return this.#closePromise;
     this.#closed = true;
-    this.#closePromise = Promise.all([...this.#entries.values()].map(service => service.close()))
-      .then(() => this.#credentials.clear());
+    const drains = [...this.#entries.values()].map(service => Promise.resolve().then(() => service.close()));
+    this.#closePromise = Promise.allSettled(drains).then(async results => {
+      await this.#credentials.clear();
+      const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+      if (failure) throw failure.reason;
+    });
     return this.#closePromise;
   }
 

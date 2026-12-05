@@ -40,7 +40,7 @@ export class AwsKmsService {
     if (!(input.signature instanceof Uint8Array) || input.signature.byteLength < 64 || input.signature.byteLength > 1024) {
       throw new TypeError('AWS_KMS_VERIFY_INPUT_INVALID');
     }
-    let result: { KeyId?: string; SigningAlgorithm?: string; SignatureValid?: boolean };
+    let result: { KeyId?: string | undefined; SigningAlgorithm?: string | undefined; SignatureValid?: boolean | undefined };
     try {
       result = await this.send(signal => this.#client.send(new VerifyCommand({
         KeyId: input.keyId, Message: input.digest, MessageType: 'DIGEST', Signature: input.signature,

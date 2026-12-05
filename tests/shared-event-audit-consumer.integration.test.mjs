@@ -14,6 +14,20 @@ import {
 const mongoUri = process.env.SELLER_APPLICATION_TEST_MONGO_URI;
 const redisUrl = process.env.REDIS_URL;
 
+async function activateSharedInboxConsumer(inbox, consumerName) {
+  await inbox.transitionConsumerCutover({
+    consumerName, expectedMode: 'LEGACY', expectedGeneration: 0, nextMode: 'QUIESCED',
+    actor: 'integration-test', reason: 'prepare isolated Shared Inbox consumer',
+    reconciliationEvidence: 'fixture:isolated-consumer-test',
+  });
+  await inbox.transitionConsumerCutover({
+    consumerName, expectedMode: 'QUIESCED', expectedGeneration: 1, nextMode: 'SHARED',
+    actor: 'integration-test', reason: 'activate isolated Shared Inbox consumer',
+    reconciliationEvidence: 'fixture:isolated-consumer-test',
+  });
+}
+
+
 async function waitForRedisReady(redis, timeoutMs = 10_000) {
   if (redis.status === 'ready') return;
   await new Promise((resolve, reject) => {
@@ -147,6 +161,7 @@ test('Redis Streams consumer commits Inbox effects before ACK, deduplicates, rec
     await waitForRedisReady(redis);
     await redis.ping();
     await inbox.onModuleInit();
+    await activateSharedInboxConsumer(inbox, consumerName);
 
     const first = makeEvent('Consumer.Test', 'effect:duplicate:' + suffix);
     await redis.xadd(streamKey, '*', 'eventId', first.eventId, 'envelope', JSON.stringify(first));
@@ -231,6 +246,8 @@ test('Redis Streams consumer commits Inbox effects before ACK, deduplicates, rec
   } finally {
     await redis.del(streamKey, quarantineStreamKey).catch(() => undefined);
     await receipts.deleteMany({ consumerName }).catch(() => undefined);
+    await connection.collection('shared_event_inbox_cutover_state').deleteMany({ consumerName }).catch(() => undefined);
+    await connection.collection('shared_event_inbox_cutover_audit').deleteMany({ consumerName }).catch(() => undefined);
     await connection.db.collection('shared_domain_event_inbox_admission')
       .deleteMany({ consumerName }).catch(() => undefined);
     await connection.db.collection('shared_domain_event_inbox_capacity')

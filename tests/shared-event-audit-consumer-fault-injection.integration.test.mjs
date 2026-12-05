@@ -15,6 +15,20 @@ import {
 const mongoUri = process.env.SELLER_APPLICATION_TEST_MONGO_URI;
 const redisUrl = process.env.REDIS_URL;
 
+async function activateSharedInboxConsumer(inbox, consumerName) {
+  await inbox.transitionConsumerCutover({
+    consumerName, expectedMode: 'LEGACY', expectedGeneration: 0, nextMode: 'QUIESCED',
+    actor: 'integration-test', reason: 'prepare isolated Shared Inbox consumer',
+    reconciliationEvidence: 'fixture:isolated-consumer-test',
+  });
+  await inbox.transitionConsumerCutover({
+    consumerName, expectedMode: 'QUIESCED', expectedGeneration: 1, nextMode: 'SHARED',
+    actor: 'integration-test', reason: 'activate isolated Shared Inbox consumer',
+    reconciliationEvidence: 'fixture:isolated-consumer-test',
+  });
+}
+
+
 function policy(name) {
   return {
     policyId: 'fault-' + name.slice(-12),
@@ -92,6 +106,7 @@ test('consumer process death after MongoDB commit but before XACK recovers as du
 
   try {
     await inbox.onModuleInit();
+    await activateSharedInboxConsumer(inbox, consumerName);
     await redis.xadd(streamKey, '*', 'eventId', event.eventId, 'envelope', JSON.stringify(event));
 
     // The child runs the real Consumer + Mongo transactional Inbox in a
@@ -191,6 +206,8 @@ test('consumer process death after MongoDB commit but before XACK recovers as du
     if (child && child.exitCode === null) child.kill('SIGKILL');
     await redis.del(streamKey, quarantineKey).catch(() => undefined);
     await receipts.deleteMany({ consumerName }).catch(() => undefined);
+    await connection.collection('shared_event_inbox_cutover_state').deleteMany({ consumerName }).catch(() => undefined);
+    await connection.collection('shared_event_inbox_cutover_audit').deleteMany({ consumerName }).catch(() => undefined);
     await connection.collection('shared_domain_event_inbox_admission').deleteMany({ consumerName }).catch(() => undefined);
     await connection.collection('shared_domain_event_inbox_capacity').deleteMany({ consumerName }).catch(() => undefined);
     await effects.deleteMany({ _id: effectKey }).catch(() => undefined);
@@ -254,6 +271,7 @@ test('two independent consumer workers competing in one Redis group never apply 
 
   try {
     await Promise.all([firstInbox.onModuleInit(), secondInbox.onModuleInit()]);
+    await activateSharedInboxConsumer(firstInbox, consumerName);
     for (const event of events) {
       await redis.xadd(streamKey, '*', 'eventId', event.eventId, 'envelope', JSON.stringify(event));
     }

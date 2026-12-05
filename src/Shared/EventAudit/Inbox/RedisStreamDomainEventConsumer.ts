@@ -220,8 +220,17 @@ export class RedisStreamDomainEventConsumer {
 
       for (let offset = 0; offset < entries.length; offset += this.concurrency) {
         const chunk = entries.slice(offset, offset + this.concurrency);
-        const results = await Promise.all(chunk.map(entry => this.processEntry(entry)));
-        for (const result of results) totals[result] += 1;
+        // Drain the complete chunk before propagating a failure. Promise.all
+        // rejects early while sibling entries keep executing, which would
+        // release the poll guard and permit an overlapping poll.
+        const settled = await Promise.allSettled(chunk.map(entry => this.processEntry(entry)));
+        const failure = settled.find(
+          (result): result is PromiseRejectedResult => result.status === 'rejected',
+        );
+        for (const result of settled) {
+          if (result.status === 'fulfilled') totals[result.value] += 1;
+        }
+        if (failure) throw failure.reason;
       }
       return totals;
     } finally {

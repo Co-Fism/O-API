@@ -9,6 +9,8 @@ import {
 import { createAwsClients, destroyAwsClients } from '../src/Shared/Aws/AwsClientFactory.ts';
 import { AwsKmsService } from '../src/Shared/Aws/AwsKmsService.ts';
 import { AwsS3Service } from '../src/Shared/Aws/AwsS3Service.ts';
+import { AwsS3MultipartService } from '../src/Shared/Aws/AwsS3MultipartService.ts';
+import { createHash } from 'node:crypto';
 
 const endpoint = process.env.AWS_LOCALSTACK_ENDPOINT;
 const region = process.env.AWS_REGION ?? 'us-east-1';
@@ -94,6 +96,36 @@ test('LocalStack KMS and S3 integration: sign/verify, versioned object round-tri
       bucket, key: 'integration/round-trip.txt', body: new TextEncoder().encode('different-payload'),
       contentType: 'text/plain', ifNoneMatch: '*',
     }), error => error?.code === 'AWS_S3_CONDITIONAL_WRITE_CONFLICT');
+
+    const multipartBody = Buffer.alloc(5 * 1024 * 1024, 41);
+    const multipartChecksum = createHash('sha256').update(multipartBody).digest('base64');
+    const multipartService = new AwsS3MultipartService(clients.s3, 10000);
+    const multipartInput = {
+      bucket, key: 'integration/multipart.bin',
+      body: (async function* () {
+        yield multipartBody.subarray(0, 1024 * 1024);
+        yield multipartBody.subarray(1024 * 1024, 4 * 1024 * 1024);
+        yield multipartBody.subarray(4 * 1024 * 1024);
+      })(),
+      contentType: 'application/octet-stream',
+      expectedLength: multipartBody.byteLength,
+      checksumSha256: multipartChecksum,
+      idempotencyKey: 'localstack-multipart-0001',
+      partSizeBytes: 5 * 1024 * 1024,
+    };
+    const multipartStored = await multipartService.upload(multipartInput);
+    assert.ok(multipartStored.versionId);
+    const multipartHead = await clients.s3.send(new HeadObjectCommand({ Bucket: bucket, Key: 'integration/multipart.bin' }));
+    assert.equal(multipartHead.ContentLength, multipartBody.byteLength);
+    assert.equal(multipartHead.Metadata?.['o-api-sha256'], multipartChecksum);
+    const multipartRepeated = await multipartService.upload({
+      ...multipartInput,
+      body: (async function* () { yield multipartBody; })(),
+    });
+    assert.equal(multipartRepeated.idempotent, true);
+    assert.equal(multipartRepeated.versionId, multipartStored.versionId);
+    objectCreated = true;
+    multipartBody.fill(0);
 
     await assert.rejects(s3.deleteObject({ bucket, key: 'integration/round-trip.txt', versionId: stored.versionId }), error => error?.code === 'AWS_S3_DELETE_DISABLED');
   } finally {

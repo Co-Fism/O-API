@@ -26,7 +26,7 @@
     "migrate:shared-event-outbox": "node scripts/migrate-shared-event-outbox.mjs",
     "test:monitoring-intelligence": "tsx --test tests/monitoring-intelligence.test.mjs",
     "test:structured-logging": "tsx --test tests/structured-log-security.test.mjs",
-    "test:shared-event-audit": "tsx --test tests/shared-aws-platform.test.mjs tests/shared-event-audit-contracts.test.mjs tests/shared-event-audit-transactional-append.test.mjs tests/shared-event-audit-security.test.mjs tests/shared-event-audit-outbox.integration.test.mjs tests/shared-event-audit-dispatcher.test.mjs tests/shared-event-audit-inbox.integration.test.mjs tests/shared-event-audit-engine.integration.test.mjs tests/shared-event-audit-aws-kms.test.mjs tests/shared-event-audit-aws-s3-checkpoint.test.mjs tests/shared-event-audit-aws-s3-verifier.test.mjs tests/shared-event-audit-checkpoint-outbox.integration.test.mjs tests/shared-event-audit-redis-stream.integration.test.mjs tests/shared-event-audit-mongo-reconnect.integration.test.mjs tests/shared-event-audit-consumer.integration.test.mjs tests/shared-event-audit-consumer-worker.test.mjs tests/shared-event-audit-consumer-fault-injection.integration.test.mjs tests/shared-event-audit-reliability.integration.test.mjs tests/shared-event-audit-aws-shared-facades.test.mjs tests/shared-audit-aws-composition.test.mjs tests/shared-event-audit-consumer-poll.test.mjs tests/shared-event-audit-migration-assessment.integration.test.mjs tests/shared-event-inbox-cutover.integration.test.mjs",
+    "test:shared-event-audit": "tsx --test tests/shared-aws-platform.test.mjs tests/shared-event-audit-contracts.test.mjs tests/shared-event-audit-transactional-append.test.mjs tests/shared-event-audit-security.test.mjs tests/shared-event-audit-outbox.integration.test.mjs tests/shared-event-audit-dispatcher.test.mjs tests/shared-event-audit-inbox.integration.test.mjs tests/shared-event-audit-engine.integration.test.mjs tests/shared-event-audit-aws-kms.test.mjs tests/shared-event-audit-aws-s3-checkpoint.test.mjs tests/shared-event-audit-aws-s3-verifier.test.mjs tests/shared-event-audit-checkpoint-outbox.integration.test.mjs tests/shared-event-audit-redis-stream.integration.test.mjs tests/shared-event-audit-mongo-reconnect.integration.test.mjs tests/shared-event-audit-consumer.integration.test.mjs tests/shared-event-audit-consumer-worker.test.mjs tests/shared-event-audit-consumer-fault-injection.integration.test.mjs tests/shared-event-audit-reliability.integration.test.mjs tests/shared-event-audit-aws-shared-facades.test.mjs tests/shared-audit-aws-composition.test.mjs tests/shared-event-audit-consumer-poll.test.mjs tests/shared-event-audit-migration-assessment.integration.test.mjs tests/shared-event-inbox-cutover.integration.test.mjs tests/shared-event-consumer-inventory.test.mjs",
     "migrate:shared-event-inbox": "node scripts/migrate-shared-event-inbox.mjs",
     "migrate:shared-audit": "node scripts/migrate-shared-audit.mjs",
     "migrate:shared-reliability": "node scripts/migrate-shared-reliability.mjs",
@@ -40,7 +40,9 @@
     "test:shared-aws-tenant-storage-factory": "tsx --test tests/shared-aws-tenant-storage-factory.test.mjs",
     "test:shared-aws-dr": "node --test tests/shared-aws-dr.test.mjs",
     "test:shared-event-audit-aws-e2e": "tsx --test tests/shared-event-audit-aws-composition.e2e.integration.test.mjs",
-    "audit:shared-event-inbox-migration": "node scripts/audit-shared-event-inbox-migration.mjs"
+    "audit:shared-event-inbox-migration": "node scripts/audit-shared-event-inbox-migration.mjs",
+    "audit:shared-event-consumers": "node scripts/audit-shared-event-consumers.mjs",
+    "test:shared-event-consumer-inventory": "node --test tests/shared-event-consumer-inventory.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-kms": "^3.1185.0",

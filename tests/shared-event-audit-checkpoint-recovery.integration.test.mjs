@@ -77,17 +77,28 @@ test('terminal checkpoint replay requires authorization and atomically records i
         return { actorId: 'ops-admin-1' };
       },
     });
-    const replayed = await recovery.replay({
+    const replayCommand = {
       principal: { subject: 'verified-ops' },
       checkpointId,
       expectedErrorCode: 'ACCESSDENIEDEXCEPTION',
       expectedAttempts: 1,
       reasonCode: 'IAM_POLICY_CORRECTED',
-    });
+      // Deliberately supply an untrusted legacy field; runtime must ignore it.
+      occurredAt: new Date('2000-01-01T00:00:00.000Z'),
+    };
+    const concurrentReplay = await Promise.allSettled([
+      recovery.replay(replayCommand),
+      recovery.replay(replayCommand),
+    ]);
+    const successfulReplays = concurrentReplay.filter(result => result.status === 'fulfilled');
+    const rejectedReplays = concurrentReplay.filter(result => result.status === 'rejected');
+    assert.equal(successfulReplays.length, 1, 'only one concurrent replay may win the terminal-state compare-and-set');
+    assert.equal(rejectedReplays.length, 1, 'the losing replay must observe a state conflict');
+    const replayed = successfulReplays[0].value;
     assert.equal(replayed.checkpointId, checkpointId);
     assert.equal(replayed.replayCount, 1);
     assert.match(replayed.auditId, /^[0-9a-f-]{36}$/);
-    assert.equal(authorizedCalls.length, 1);
+    assert.equal(authorizedCalls.length, 2, 'each competing replay request must be independently authorized');
 
     const pending = await rows.findOne({ checkpointId });
     assert.equal(pending.status, 'PENDING');
@@ -102,6 +113,12 @@ test('terminal checkpoint replay requires authorization and atomically records i
     assert.equal(recoveryAudit.record.details.checkpointId, checkpointId);
     assert.equal(recoveryAudit.record.details.previousAttempts, 1);
     assert.equal(recoveryAudit.record.details.reasonCode, 'IAM_POLICY_CORRECTED');
+    assert.ok(recoveryAudit.record.occurredAt.getTime() > new Date('2000-01-01T00:00:00.000Z').getTime(),
+      'caller-supplied timestamps must never backdate privileged recovery evidence');
+    assert.equal(await auditRows.countDocuments({
+      'record.action': 'audit.checkpoint.replay',
+      'record.details.checkpointId': checkpointId,
+    }), 1, 'a losing concurrent replay must not leave an orphan Audit record');
 
     const status = await outbox.getOperationalStatus();
     assert.equal(status.capacityConsistent, true);

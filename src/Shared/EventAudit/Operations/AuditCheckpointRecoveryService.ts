@@ -22,7 +22,6 @@ export interface AuditCheckpointReplayCommand {
   expectedErrorCode: string;
   expectedAttempts: number;
   reasonCode: string;
-  occurredAt?: Date;
 }
 
 /**
@@ -47,9 +46,7 @@ export class AuditCheckpointRecoveryService {
     if (!/^[a-f0-9]{64}$/.test(command.checkpointId) ||
         !/^[A-Z0-9_.-]{1,100}$/.test(command.expectedErrorCode) ||
         !Number.isSafeInteger(command.expectedAttempts) || command.expectedAttempts < 1 || command.expectedAttempts > 100 ||
-        !/^[A-Z][A-Z0-9_]{2,63}$/.test(command.reasonCode) ||
-        (command.occurredAt !== undefined &&
-          (!(command.occurredAt instanceof Date) || !Number.isFinite(command.occurredAt.getTime())))) {
+        !/^[A-Z][A-Z0-9_]{2,63}$/.test(command.reasonCode)) {
       throw new TypeError('AUDIT_CHECKPOINT_REPLAY_COMMAND_INVALID');
     }
 
@@ -65,7 +62,8 @@ export class AuditCheckpointRecoveryService {
       throw new Error('AUDIT_CHECKPOINT_REPLAY_ACTOR_INVALID');
     }
 
-    const occurredAt = command.occurredAt ?? new Date();
+    // Audit evidence time and replay scheduling are service-controlled, never caller-controlled.
+    const occurredAt = new Date();
     const auditRecord = createAuditRecord({
       operationId: randomUUID(),
       correlationId: 'audit-checkpoint-replay-' + randomUUID(),

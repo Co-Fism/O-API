@@ -33,6 +33,7 @@ import { SentryModule } from '@sentry/nestjs/setup';
 import { MonitoringModule } from './Shared/Monitoring/Monitoring.module.js';
 import { RequestContextInterceptor } from './Shared/Monitoring/RequestContext.interceptor.js';
 import { DomainEventInboxModule } from './Shared/Events/DomainEventInbox.module.js';
+import { SharedEventInboxModule } from './Shared/EventAudit/SharedEventInbox.module.js';
 import { SharedAuditAwsCompositionModule } from './Shared/Composition/SharedAuditAwsComposition.module.js';
 
 /**
@@ -66,6 +67,8 @@ class EnvironmentAwareThrottlerGuard extends ThrottlerGuard {
         SentryModule.forRoot(),
         MonitoringModule,
         DomainEventInboxModule,
+        // Shared Inbox is available to future modules; no consumers/workers are registered by default.
+        SharedEventInboxModule,
         // config
         ConfigModule.forRoot({
             isGlobal: true,

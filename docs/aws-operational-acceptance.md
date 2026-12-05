@@ -1,0 +1,118 @@
+# AWS Platform: deployment and operational acceptance
+
+This runbook is the controlled path from the LocalStack-tested AWS platform to a real AWS account. A successful CI run is not an operational acceptance result.
+
+## Scope and safety
+
+The independent platform provides:
+- AWS KMS signing and envelope-encryption facades.
+- S3 small-object operations and bounded streaming multipart uploads.
+- A tenant STS credential-provider port with short-lived credential caching and tenant-tag isolation.
+- A CloudFormation baseline for separate KMS keys, private versioned S3 storage, Object Lock Compliance retention, and a broker-trusted tenant ABAC role.
+- A guarded real-account preflight script.
+
+It does not connect EventAudit to AWS. No production account, role, bucket, key, cross-region replication, backup vault, or disaster-recovery topology is provisioned by CI.
+
+**Important:** Object Lock Compliance retention is intentionally difficult to reverse. Confirm the account, bucket name, retention duration, legal requirements, and recovery plan before deploying the stack. A mistaken Compliance retention setting can prevent deletion for the full retention period.
+
+## 1. Required deployment inputs
+
+Prepare these values through your infrastructure/security process:
+- Dedicated AWS account and target region.
+- Globally unique S3 bucket name.
+- Exact runtime role ARN for data-key and S3 encryption operations.
+- Exact signing and verification role ARNs.
+- Exact host identity-broker role ARN. This role must authenticate the user/tenant first and be the only principal allowed to issue tenantId session tags.
+- Approved default Compliance retention in days.
+
+Do not put access keys, session tokens, private keys, or customer data in Git, CI variables shared with untrusted jobs, or this repository. Prefer workload identity (EKS Pod Identity/IRSA, ECS task role, or EC2 instance profile).
+
+## 2. Provision the baseline stack
+
+Review infra/aws/cloudformation/shared-aws-platform.json and all parameters before deployment. Then run from an authenticated deployment workstation or controlled deployment role:
+
+    aws cloudformation validate-template --template-body file://infra/aws/cloudformation/shared-aws-platform.json
+
+    aws cloudformation deploy       --template-file infra/aws/cloudformation/shared-aws-platform.json       --stack-name o-api-shared-aws-platform       --capabilities CAPABILITY_IAM       --parameter-overrides         BucketName="$AWS_S3_BUCKET"         RuntimeRoleArn="$AWS_RUNTIME_ROLE_ARN"         SigningRoleArn="$AWS_KMS_SIGNING_ROLE_ARN"         VerificationRoleArn="$AWS_KMS_VERIFICATION_ROLE_ARN"         TenantIdentityBrokerRoleArn="$AWS_IDENTITY_BROKER_ROLE_ARN"         RetentionDays="$AWS_REQUIRED_RETENTION_DAYS"
+
+The stack creates:
+- One symmetric KMS key for envelope encryption and S3 SSE-KMS, with automatic key rotation enabled.
+- One asymmetric ECC P-256 signing key. AWS automatic rotation does not apply to this asymmetric key; rotate it by a reviewed key-version rollover.
+- One versioned, Object-Lock-enabled S3 bucket with default Compliance retention, SSE-KMS, Block Public Access, BucketOwnerEnforced ownership, and abort-incomplete-multipart lifecycle cleanup.
+- One tenant object role trusted only by the configured identity broker. Its trust allows only the tenantId session tag and requires an opaque tnt_* value. Its S3 policy is scoped to tenants/{aws:PrincipalTag/tenantId}/...; it has no delete permission.
+
+The identity broker's own IAM permissions must be reviewed separately. It needs sts:AssumeRole and sts:TagSession on the tenant role. The broker must derive the tenant ID from a verified authentication/authorization context; it must never forward a caller-supplied tenant ID or let the caller choose the role ARN or session tags.
+
+## 3. Tenant STS credential-provider contract
+
+AwsTenantRoleCredentialProvider is a host-composition port. The host supplies an AwsAssumeRoleOperation implemented with the AWS SDK STS AssumeRoleCommand. The provider:
+- Uses a fixed deployment-configured role ARN, not a request-provided role.
+- Sends exactly one tenantId tag and marks it transitive.
+- Uses a non-identifying SHA-256-derived session name.
+- Bounds session duration to 15–60 minutes.
+- Coalesces concurrent refreshes, refreshes before expiration, and bounds its in-memory LRU cache.
+- Rejects malformed/untrusted tenant contexts and incomplete/near-expiry credentials.
+
+The host must inject this provider only behind its authenticated tenant boundary. The class does not authenticate tenants, does not decide authorization, and does not itself create a concrete STS SDK client; the host adapter must map the SDK's AssumeRole response credentials into AwsAssumedRoleCredentials. This separation avoids coupling the shared AWS platform to one authentication module.
+
+## 4. S3 multipart contract
+
+Use AwsS3MultipartService for large objects; keep AwsS3Service.putObject for small objects. Multipart behavior is deliberately bounded:
+- Streaming AsyncIterable<Uint8Array> input; no whole-file buffering.
+- 5 MiB minimum part size, 8 MiB default, 64 MiB maximum, at most 10,000 parts, and a 5 GiB facade limit.
+- Sequential part upload (one in-flight part) to keep memory and concurrency bounded.
+- The caller supplies expected length, a trusted base64 SHA-256 digest, and a stable operation id. The service independently hashes the stream and rejects length/digest mismatch before completion.
+- Object metadata stores the digest and operation id. Existing objects are accepted as idempotent only when both metadata values and length match; otherwise the operation conflicts.
+- Failed pre-completion uploads attempt AbortMultipartUpload. Ambiguous completion is reconciled by HeadObject; if the outcome cannot be proven, the service returns an explicit unknown outcome rather than claiming failure or success.
+- IAM needs s3:AbortMultipartUpload in addition to scoped s3:PutObject. It does not need object delete permission.
+
+For files larger than 5 GiB, parallel part uploads, resumable upload sessions, or browser presigned uploads, define a separate contract and quota/admission policy first. Do not increase these bounds casually.
+
+## 5. Local deterministic tests
+
+No AWS account or paid resource is needed for these checks:
+
+    pnpm run test:shared-aws-multipart
+    pnpm run test:shared-aws-tenant-credentials
+    pnpm run test:shared-aws-infrastructure
+    pnpm run test:shared-aws-iam-policy
+    pnpm run test:shared-aws-localstack
+
+CI runs the unit/contract tests and LocalStack KMS/S3 integration. These tests do not prove AWS IAM evaluation, KMS key policy correctness, Compliance retention enforcement, account quotas, regional outages, or recovery from a real network partition.
+
+## 6. Real-account operational acceptance
+
+Only run the preflight after the stack is deployed and the operator has verified the account and resources. The script refuses to run unless AWS_OPERATIONAL_ACCEPTANCE=1 is explicitly set.
+
+Required environment variables are non-secret identifiers:
+- AWS_REGION
+- AWS_S3_BUCKET
+- AWS_KMS_DATA_KEY_ARN
+- AWS_KMS_SIGNING_KEY_ARN
+- AWS_RUNTIME_ROLE_ARN
+- AWS_TENANT_OBJECT_ROLE_ARN
+- AWS_IDENTITY_BROKER_ROLE_ARN
+- AWS_REQUIRED_RETENTION_DAYS
+
+Then:
+
+    AWS_OPERATIONAL_ACCEPTANCE=1 bash scripts/aws-operational-acceptance.sh
+
+Optional IAM simulation requires the caller to have iam:SimulatePrincipalPolicy:
+
+    AWS_OPERATIONAL_ACCEPTANCE=1 AWS_RUN_IAM_SIMULATION=1       bash scripts/aws-operational-acceptance.sh
+
+The preflight checks caller account, KMS key states/usages and symmetric-key rotation, S3 versioning, Object Lock Compliance retention, SSE-KMS key selection, Block Public Access, bucket ownership, non-public bucket policy, TLS denial, and the tenant role's broker/tag trust. Optional simulation checks scoped object write and denied delete.
+
+## 7. Acceptance still required after preflight
+
+A passing preflight is necessary but insufficient. Record evidence for each of these separately:
+1. Exercise real KMS Sign/Verify, Encrypt/Decrypt, GenerateDataKey and key disable/re-enable behavior with the exact runtime roles.
+2. Test signing-key rollover: publish the new public key, verify records signed by the previous key, and prove rollback procedure.
+3. Test real S3 conditional writes, multipart upload/abort, ambiguous completion recovery, version reads, and checksum mismatch handling.
+4. Verify positive and negative IAM authorization with the real runtime and tenant roles; run IAM Access Analyzer and review CloudTrail STS/KMS/S3 data events.
+5. Test real throttling, denied access, endpoint/network loss, credential expiration/refresh, and service recovery.
+6. Execute backup/restore and account-recovery drills. Define cross-region replication and disaster-recovery objectives before claiming regional resilience.
+7. Review Object Lock Compliance duration and deletion/legal-hold procedures with the responsible data owner.
+
+No real-account acceptance, fault-injection, backup/restore, or regional DR result is claimed until those activities have actually been run and recorded.

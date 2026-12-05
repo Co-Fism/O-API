@@ -81,8 +81,11 @@ export class AwsTenantObjectStorageFactory {
         new AwsS3Service(client, this.#requestTimeoutMs),
         new AwsS3MultipartService(client, this.#requestTimeoutMs),
         () => {
-          client.destroy();
-          if (this.#entries.get(tenantId) === service) this.#entries.delete(tenantId);
+          try {
+            client.destroy();
+          } finally {
+            if (this.#entries.get(tenantId) === service) this.#entries.delete(tenantId);
+          }
         },
       );
     } catch (error) {

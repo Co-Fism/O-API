@@ -5,6 +5,8 @@ import { AwsServiceError, normalizeAwsError } from '../src/Shared/Aws/AwsService
 import { executeAwsRequest } from '../src/Shared/Aws/AwsRequestExecutor.ts';
 import { createHash } from 'node:crypto';
 import { AwsS3Service } from '../src/Shared/Aws/AwsS3Service.ts';
+import { AwsKmsService } from '../src/Shared/Aws/AwsKmsService.ts';
+import { AwsS3MultipartService } from '../src/Shared/Aws/AwsS3MultipartService.ts';
 import { AwsModule } from '../src/Shared/Aws/Aws.module.ts';
 import { AwsTenantRoleCredentialProvider } from '../src/Shared/Aws/AwsTenantRoleCredentialProvider.ts';
 import { AwsTenantObjectStorageFactory } from '../src/Shared/Aws/AwsTenantObjectStorageFactory.ts';
@@ -45,6 +47,16 @@ test('tenant storage bucket configuration requires a fixed tenant role and valid
   assert.throws(() => validateAwsModuleOptions({ mode: 'aws', region: 'eu-central-1', tenantRoleArn: roleArn }), /AWS_TENANT_ROLE_REQUIRES_BUCKET/);
   assert.throws(() => validateAwsModuleOptions({ mode: 'aws', region: 'eu-central-1', tenantRoleArn: roleArn, tenantBucketName: '127.0.0.1' }), /AWS_TENANT_BUCKET_INVALID/);
   assert.throws(() => validateAwsModuleOptions({ mode: 'localstack', region: 'us-east-1', endpoint: 'http://localhost:4566', tenantRoleArn: roleArn, tenantBucketName: 'o-api-tenant-data-bucket' }), /AWS_TENANT_BUCKET_AWS_MODE_REQUIRED/);
+});
+
+test('shared AWS facades do not expose raw SDK clients as runtime object properties', () => {
+  const kms = new AwsKmsService({ send: async () => ({}) });
+  const s3 = new AwsS3Service({ send: async () => ({}) });
+  const multipart = new AwsS3MultipartService({ send: async () => ({}) });
+  for (const facade of [kms, s3, multipart]) {
+    assert.equal(Object.hasOwn(facade, 'client'), false);
+    assert.equal('client' in facade, false);
+  }
 });
 
 test('AWS module owns STS clients and exposes tenant facades only when fixed role and bucket are configured', () => {

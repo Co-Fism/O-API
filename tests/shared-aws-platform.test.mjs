@@ -316,7 +316,7 @@ test('LocalStack is rejected whenever the process is running in production', () 
   }
 });
 
-test('LocalStack configuration never accepts production endpoint or credential overrides', () => {
+test('LocalStack configuration never accepts production endpoint overrides', () => {
   const previous = process.env.NODE_ENV;
   delete process.env.NODE_ENV;
   try {

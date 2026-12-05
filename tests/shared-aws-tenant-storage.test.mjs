@@ -78,3 +78,22 @@ test('tenant storage facade fails closed if list pagination returns an out-of-na
   const facade = new AwsTenantObjectStorageService(identity, 'o-api-tenant-storage-bucket', unsafeObjects, multipart);
   await assert.rejects(facade.listObjectVersions({}), /AWS_TENANT_OBJECT_NAMESPACE_VIOLATION/);
 });
+
+test('tenant storage close drains in-flight operations before destroying its SDK client', async () => {
+  let finish;
+  let destroyed = 0;
+  const pendingResult = new Promise(resolve => { finish = resolve; });
+  const delayedObjects = { ...objects, getObject: async () => pendingResult };
+  const facade = new AwsTenantObjectStorageService(identity, 'o-api-tenant-storage-bucket', delayedObjects, multipart, () => { destroyed += 1; });
+  const pending = facade.getObject({ key: 'slow/object.bin' });
+  assert.equal(facade.isIdle, false);
+  facade.close();
+  assert.equal(facade.isClosing, true);
+  assert.equal(destroyed, 0);
+  await assert.rejects(facade.getObject({ key: 'new/object.bin' }), /AWS_TENANT_STORAGE_CLOSED/);
+  finish({ body: new Uint8Array([1]) });
+  await pending;
+  assert.equal(destroyed, 1);
+  assert.equal(facade.isIdle, true);
+});
+

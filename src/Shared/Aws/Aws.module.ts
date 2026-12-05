@@ -1,7 +1,9 @@
-import { DynamicModule, Module, OnModuleDestroy, Provider } from '@nestjs/common';
-import { KMSClient } from '@aws-sdk/client-kms';
-import { S3Client } from '@aws-sdk/client-s3';
-import { AssumeRoleCommand, STSClient } from '@aws-sdk/client-sts';
+import { Module } from '@nestjs/common';
+import type { DynamicModule, OnModuleDestroy, Provider } from '@nestjs/common';
+import type { KMSClient } from '@aws-sdk/client-kms';
+import type { S3Client } from '@aws-sdk/client-s3';
+import { AssumeRoleCommand } from '@aws-sdk/client-sts';
+import type { STSClient } from '@aws-sdk/client-sts';
 import type { AwsModuleOptions } from './AwsConfig.js';
 import { validateAwsModuleOptions } from './AwsConfig.js';
 import { createAwsClients, destroyAwsClients, type AwsClients } from './AwsClientFactory.js';

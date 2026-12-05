@@ -15,9 +15,8 @@ export type AwsKmsSignOperation = (input: AwsKmsSignInput, signal: AbortSignal) 
 const KEY_ARN = /^arn:[A-Za-z0-9-]+:kms:[a-z0-9-]+:\d{12}:key\/[A-Za-z0-9-]+$/;
 
 /**
- * Inject an AWS SDK v3 operation implemented as (input, signal) =>
- * kmsClient.send(new SignCommand(input), { abortSignal: signal }).
- * Only public GetPublicKey material is loaded in-process; private key material never leaves KMS.
+ * Receives a signing operation supplied by the Shared/Aws facade composition bridge.
+ * This adapter never owns an SDK client; only public GetPublicKey material is loaded in-process.
  */
 export class AwsKmsAuditCryptoProvider implements AuditCryptoProvider {
   readonly activeSignatureAlgorithm = 'AWS_KMS_ECDSA_SHA_256' as const;

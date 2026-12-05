@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { executeAwsRequest } from './AwsRequestExecutor.js';
 
 export interface TrustedTenantIdentity {
   /** Opaque identifier created by the authenticated host boundary, never copied from request input. */
@@ -24,7 +25,7 @@ export interface AwsAssumedRoleCredentials {
 }
 
 /** Adapter contract implemented by the host composition with AWS STS AssumeRoleCommand. */
-export type AwsAssumeRoleOperation = (input: AwsAssumeRoleRequest) => Promise<AwsAssumedRoleCredentials>;
+export type AwsAssumeRoleOperation = (input: AwsAssumeRoleRequest, options: { abortSignal: AbortSignal }) => Promise<AwsAssumedRoleCredentials>;
 export type AwsCredentialProvider = () => Promise<{
   accessKeyId: string;
   secretAccessKey: string;
@@ -38,6 +39,8 @@ export interface AwsTenantRoleCredentialOptions {
   externalId?: string;
   refreshSkewMs?: number;
   maxCacheEntries?: number;
+  maxConcurrentAssumeRole?: number;
+  assumeTimeoutMs?: number;
 }
 
 interface CacheEntry {
@@ -55,6 +58,8 @@ export class AwsTenantRoleCredentialProvider {
   private readonly durationSeconds: number;
   private readonly refreshSkewMs: number;
   private readonly maxCacheEntries: number;
+  private readonly maxConcurrentAssumeRole: number;
+  private readonly assumeTimeoutMs: number;
 
   constructor(
     private readonly options: AwsTenantRoleCredentialOptions,
@@ -68,9 +73,13 @@ export class AwsTenantRoleCredentialProvider {
     this.durationSeconds = options.durationSeconds ?? 900;
     this.refreshSkewMs = options.refreshSkewMs ?? 60_000;
     this.maxCacheEntries = options.maxCacheEntries ?? 10_000;
+    this.maxConcurrentAssumeRole = options.maxConcurrentAssumeRole ?? 50;
+    this.assumeTimeoutMs = options.assumeTimeoutMs ?? 5_000;
     if (!Number.isSafeInteger(this.durationSeconds) || this.durationSeconds < 900 || this.durationSeconds > 3600 ||
         !Number.isSafeInteger(this.refreshSkewMs) || this.refreshSkewMs < 5_000 || this.refreshSkewMs > 300_000 ||
-        !Number.isSafeInteger(this.maxCacheEntries) || this.maxCacheEntries < 1 || this.maxCacheEntries > 100_000) {
+        !Number.isSafeInteger(this.maxCacheEntries) || this.maxCacheEntries < 1 || this.maxCacheEntries > 100_000 ||
+        !Number.isSafeInteger(this.maxConcurrentAssumeRole) || this.maxConcurrentAssumeRole < 1 || this.maxConcurrentAssumeRole > 1_000 ||
+        !Number.isSafeInteger(this.assumeTimeoutMs) || this.assumeTimeoutMs < 100 || this.assumeTimeoutMs > 30_000) {
       throw new TypeError('AWS_TENANT_ROLE_OPTIONS_INVALID');
     }
     if (options.externalId !== undefined &&
@@ -99,6 +108,7 @@ export class AwsTenantRoleCredentialProvider {
     }
     let pending = this.inFlight.get(tenantId);
     if (!pending) {
+      if (this.inFlight.size >= this.maxConcurrentAssumeRole) throw new Error('AWS_TENANT_ROLE_CAPACITY_EXCEEDED');
       pending = this.assume(tenantId);
       this.inFlight.set(tenantId, pending);
     }
@@ -112,14 +122,14 @@ export class AwsTenantRoleCredentialProvider {
 
   private async assume(tenantId: string): Promise<AwsAssumedRoleCredentials> {
     const digest = createHash('sha256').update(tenantId, 'utf8').digest('hex').slice(0, 24);
-    const credentials = await this.assumeRole({
+    const credentials = await executeAwsRequest(signal => this.assumeRole({
       RoleArn: this.options.roleArn,
       RoleSessionName: 'oapi-tenant-' + digest,
       DurationSeconds: this.durationSeconds,
       Tags: [{ Key: 'tenantId', Value: tenantId }],
       TransitiveTagKeys: ['tenantId'],
       ...(this.options.externalId ? { ExternalId: this.options.externalId } : {}),
-    });
+    }, { abortSignal: signal }), this.assumeTimeoutMs, 'AWS_STS_ASSUME_ROLE_TIMEOUT');
     if (!credentials || typeof credentials.AccessKeyId !== 'string' || credentials.AccessKeyId.length < 8 ||
         typeof credentials.SecretAccessKey !== 'string' || credentials.SecretAccessKey.length < 16 ||
         typeof credentials.SessionToken !== 'string' || credentials.SessionToken.length < 16 ||
@@ -142,7 +152,7 @@ export class AwsTenantRoleCredentialProvider {
       accessKeyId: credentials.AccessKeyId,
       secretAccessKey: credentials.SecretAccessKey,
       sessionToken: credentials.SessionToken,
-      expiration: credentials.Expiration,
+      expiration: new Date(credentials.Expiration.getTime()),
     };
   }
 

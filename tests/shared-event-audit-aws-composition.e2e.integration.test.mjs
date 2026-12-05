@@ -178,9 +178,10 @@ test('NestJS EventAudit -> Mongo transaction -> LocalStack KMS -> checkpoint out
     });
     const faultStreamId = createAuditStreamId(faultRecord);
     const faultSession = await faultConnection.startSession();
+    let faultSaved;
     try {
       await faultSession.withTransaction(async () => {
-        await faultStore.append(faultRecord, faultStreamId, faultSession);
+        faultSaved = await faultStore.append(faultRecord, faultStreamId, faultSession);
       });
     } finally {
       await faultSession.endSession();
@@ -205,7 +206,7 @@ test('NestJS EventAudit -> Mongo transaction -> LocalStack KMS -> checkpoint out
     }, 'S3 dependency recovery to publish the pending checkpoint');
     assert.ok(recovered.attempts >= 2, 'recovery must exercise a retry rather than a first-attempt success');
     const recoveredVerification = await faultVerifier.verifyStream(faultStreamId, {
-      sequence: 1, recordHash: faultRecord.recordHash,
+      sequence: 1, recordHash: faultSaved.recordHash,
     });
     assert.equal(recoveredVerification.valid, true);
     assert.equal(recoveredVerification.complete, true);

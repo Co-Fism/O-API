@@ -34,7 +34,8 @@
     "test:shared-aws-iam-policy": "node --test tests/shared-aws-iam-policy.test.mjs",
     "test:shared-aws-multipart": "tsx --test tests/shared-aws-multipart.test.mjs",
     "test:shared-aws-infrastructure": "node --test tests/shared-aws-infrastructure.test.mjs",
-    "test:shared-aws-tenant-credentials": "tsx --test tests/shared-aws-tenant-credentials.test.mjs"
+    "test:shared-aws-tenant-credentials": "tsx --test tests/shared-aws-tenant-credentials.test.mjs",
+    "test:shared-aws-tenant-storage": "tsx --test tests/shared-aws-tenant-storage.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-kms": "^3.1185.0",

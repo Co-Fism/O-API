@@ -5,6 +5,8 @@ set -euo pipefail
 : "${AWS_S3_BUCKET:?AWS_S3_BUCKET is required}"
 : "${AWS_KMS_DATA_KEY_ARN:?AWS_KMS_DATA_KEY_ARN is required}"
 : "${AWS_KMS_SIGNING_KEY_ARN:?AWS_KMS_SIGNING_KEY_ARN is required}"
+: "${AWS_KMS_SIGNING_ROLE_ARN:?AWS_KMS_SIGNING_ROLE_ARN is required}"
+: "${AWS_KMS_VERIFICATION_ROLE_ARN:?AWS_KMS_VERIFICATION_ROLE_ARN is required}"
 : "${AWS_RUNTIME_ROLE_ARN:?AWS_RUNTIME_ROLE_ARN is required}"
 : "${AWS_TENANT_OBJECT_ROLE_ARN:?AWS_TENANT_OBJECT_ROLE_ARN is required}"
 : "${AWS_IDENTITY_BROKER_ROLE_ARN:?AWS_IDENTITY_BROKER_ROLE_ARN is required}"
@@ -35,6 +37,8 @@ data_key="$(aws kms describe-key --key-id "$AWS_KMS_DATA_KEY_ARN" --query KeyMet
 rotation="$(aws kms get-key-rotation-status --key-id "$AWS_KMS_DATA_KEY_ARN" --query KeyRotationEnabled --output text)"
 [[ "$rotation" == "True" || "$rotation" == "true" ]] || fail "Automatic rotation is not enabled for the symmetric data key"
 pass "KMS data key enabled, symmetric and automatic rotation enabled"
+data_key_policy="$(aws kms get-key-policy --key-id "$AWS_KMS_DATA_KEY_ARN" --policy-name default --query Policy --output text)"
+jq -e --arg runtime "$AWS_RUNTIME_ROLE_ARN" '[.Statement[] | select(.Principal.AWS == $runtime)] | length >= 1' <<<"$data_key_policy" >/dev/null || fail "Data key policy does not explicitly scope the configured runtime role"
 
 signing_key="$(aws kms describe-key --key-id "$AWS_KMS_SIGNING_KEY_ARN" --query KeyMetadata --output json)"
 [[ "$(jq -r '.KeyState' <<<"$signing_key")" == "Enabled" ]] || fail "Signing key is not enabled"
@@ -42,6 +46,11 @@ signing_key="$(aws kms describe-key --key-id "$AWS_KMS_SIGNING_KEY_ARN" --query 
 [[ "$(jq -r '.KeySpec' <<<"$signing_key")" == "ECC_NIST_P256" ]] || fail "Signing key spec is not ECC_NIST_P256"
 aws kms get-public-key --key-id "$AWS_KMS_SIGNING_KEY_ARN" >/dev/null
 pass "Asymmetric signing key metadata and public-key access verified"
+signing_policy="$(aws kms get-key-policy --key-id "$AWS_KMS_SIGNING_KEY_ARN" --policy-name default --query Policy --output text)"
+jq -e --arg signer "$AWS_KMS_SIGNING_ROLE_ARN" --arg verifier "$AWS_KMS_VERIFICATION_ROLE_ARN" '
+  ([.Statement[] | select(.Principal.AWS == $signer and (([.Action] | flatten) | index("kms:Sign")) != null)] | length >= 1) and
+  ([.Statement[] | select(.Principal.AWS == $verifier and (([.Action] | flatten) | index("kms:Verify")) != null)] | length >= 1)
+' <<<"$signing_policy" >/dev/null || fail "Signing key policy does not separate the configured signer and verifier roles"
 
 versioning="$(aws s3api get-bucket-versioning --bucket "$AWS_S3_BUCKET" --output json)"
 [[ "$(jq -r '.Status' <<<"$versioning")" == "Enabled" ]] || fail "S3 versioning is not enabled"

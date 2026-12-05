@@ -79,12 +79,21 @@ test('LocalStack KMS and S3 integration: sign/verify, versioned object round-tri
     const loaded = await s3.getObject({ bucket, key: 'integration/round-trip.txt', versionId: stored.versionId, maxBytes: 1024 });
     assert.deepEqual(Buffer.from(loaded.body), Buffer.from(body));
     assert.equal(loaded.versionId, stored.versionId);
+    assert.equal(loaded.checksumVerified, true);
     const head = await s3.headObject({ bucket, key: 'integration/round-trip.txt', versionId: stored.versionId });
     assert.equal(head.versionId, stored.versionId);
     assert.equal(head.contentLength, body.byteLength);
     const versions = await s3.listObjectVersions({ bucket, prefix: 'integration/', maxKeys: 10 });
     assert.equal(versions.versions.length, 1);
     assert.equal(versions.versions[0].versionId, stored.versionId);
+    const repeated = await s3.putObject({
+      bucket, key: 'integration/round-trip.txt', body, contentType: 'text/plain', ifNoneMatch: '*',
+    });
+    assert.equal(repeated.versionId, stored.versionId);
+    await assert.rejects(s3.putObject({
+      bucket, key: 'integration/round-trip.txt', body: new TextEncoder().encode('different-payload'),
+      contentType: 'text/plain', ifNoneMatch: '*',
+    }), error => error?.code === 'AWS_S3_CONDITIONAL_WRITE_CONFLICT');
 
     await assert.rejects(s3.deleteObject({ bucket, key: 'integration/round-trip.txt', versionId: stored.versionId }), error => error?.code === 'AWS_S3_DELETE_DISABLED');
   } finally {

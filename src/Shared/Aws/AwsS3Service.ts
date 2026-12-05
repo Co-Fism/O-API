@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import {
   DeleteObjectCommand, GetObjectLockConfigurationCommand, GetBucketVersioningCommand, GetObjectCommand,
   GetObjectRetentionCommand, HeadBucketCommand, HeadObjectCommand, ListObjectVersionsCommand, PutObjectCommand, type S3Client,
@@ -6,7 +7,7 @@ import { AwsServiceError, normalizeAwsError } from './AwsServiceError.js';
 import { executeAwsRequest } from './AwsRequestExecutor.js';
 const BUCKET = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
 const OBJECT_KEY_MAX = 1024;
-export interface AwsS3Object { body: Uint8Array; versionId: string | null; contentType: string | null; checksumSha256: string | null; etag: string | null; }
+export interface AwsS3Object { body: Uint8Array; versionId: string | null; contentType: string | null; checksumSha256: string | null; checksumVerified: boolean; etag: string | null; }
 export class AwsS3Service {
   constructor(
     private readonly client: S3Client,
@@ -35,24 +36,45 @@ export class AwsS3Service {
     }
     return { versioningEnabled: versioning.Status === 'Enabled', objectLockEnabled };
   }
-  async putObject(input: { bucket: string; key: string; body: Uint8Array; contentType: string; checksumSha256?: string; ifNoneMatch?: '*'; objectLockMode?: 'COMPLIANCE' | 'GOVERNANCE'; retainUntil?: Date }): Promise<{ versionId: string | null; etag: string | null }> {
+  async putObject(input: { bucket: string; key: string; body: Uint8Array; contentType: string; checksumSha256?: string; ifNoneMatch?: '*'; objectLockMode?: 'COMPLIANCE' | 'GOVERNANCE'; retainUntil?: Date }): Promise<{ versionId: string | null; etag: string | null; checksumSha256: string }> {
     this.assertBucket(input.bucket); this.assertKey(input.key);
     if (!(input.body instanceof Uint8Array) || input.body.byteLength > 5 * 1024 * 1024 || typeof input.contentType !== 'string' || input.contentType.length < 1 || input.contentType.length > 150 || /[\r\n\u0000]/.test(input.contentType) ||
       (input.ifNoneMatch !== undefined && input.ifNoneMatch !== '*') || ((input.objectLockMode === undefined) !== (input.retainUntil === undefined)) ||
       (input.retainUntil !== undefined && (!(input.retainUntil instanceof Date) || !Number.isFinite(input.retainUntil.getTime()) || input.retainUntil <= new Date())) ||
       (input.checksumSha256 !== undefined && !/^[A-Za-z0-9+/]{43}=$/.test(input.checksumSha256))) throw new TypeError('AWS_S3_PUT_OBJECT_INPUT_INVALID');
-    const result = await this.send(signal => this.client.send(new PutObjectCommand({
-      Bucket: input.bucket, Key: input.key, Body: input.body, ContentType: input.contentType,
-      ...(input.checksumSha256 ? { ChecksumSHA256: input.checksumSha256 } : {}), ...(input.ifNoneMatch ? { IfNoneMatch: input.ifNoneMatch } : {}),
-      ...(input.objectLockMode ? { ObjectLockMode: input.objectLockMode, ObjectLockRetainUntilDate: input.retainUntil } : {}),
-    }), { abortSignal: signal }));
-    return { versionId: result.VersionId ?? null, etag: result.ETag ?? null };
+    const checksumSha256 = createHash('sha256').update(input.body).digest('base64');
+    if (input.checksumSha256 !== undefined && input.checksumSha256 !== checksumSha256) {
+      throw new TypeError('AWS_S3_CHECKSUM_INPUT_MISMATCH');
+    }
+    let result;
+    try {
+      result = await this.send(signal => this.client.send(new PutObjectCommand({
+        Bucket: input.bucket, Key: input.key, Body: input.body, ContentType: input.contentType,
+        ChecksumSHA256: checksumSha256, ...(input.ifNoneMatch ? { IfNoneMatch: input.ifNoneMatch } : {}),
+        ...(input.objectLockMode ? { ObjectLockMode: input.objectLockMode, ObjectLockRetainUntilDate: input.retainUntil } : {}),
+      }), { abortSignal: signal }));
+    } catch (error) {
+      if (!input.ifNoneMatch || !(error instanceof AwsServiceError) ||
+          (!error.retryable && error.kind !== 'CONFLICT')) throw error;
+      let existing: Awaited<ReturnType<AwsS3Service['headObject']>>;
+      try {
+        existing = await this.headObject({ bucket: input.bucket, key: input.key });
+      } catch (reconciliationError) {
+        if (reconciliationError instanceof AwsServiceError && reconciliationError.kind === 'NOT_FOUND') throw error;
+        throw new AwsServiceError('AWS_S3_WRITE_OUTCOME_UNKNOWN', 'TRANSIENT');
+      }
+      if (existing.checksumSha256 === checksumSha256 && existing.contentLength === input.body.byteLength) {
+        return { versionId: existing.versionId, etag: existing.etag, checksumSha256 };
+      }
+      throw new AwsServiceError('AWS_S3_CONDITIONAL_WRITE_CONFLICT', 'CONFLICT');
+    }
+    return { versionId: result.VersionId ?? null, etag: result.ETag ?? null, checksumSha256 };
   }
   async getObject(input: { bucket: string; key: string; versionId?: string; maxBytes?: number }): Promise<AwsS3Object> {
     this.assertBucket(input.bucket); this.assertKey(input.key);
     const maxBytes = input.maxBytes ?? 5 * 1024 * 1024;
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 20 * 1024 * 1024) throw new TypeError('AWS_S3_READ_LIMIT_INVALID');
-    const result = await this.send(signal => this.client.send(new GetObjectCommand({ Bucket: input.bucket, Key: input.key, ...(input.versionId ? { VersionId: input.versionId } : {}) }), { abortSignal: signal }));
+    const result = await this.send(signal => this.client.send(new GetObjectCommand({ Bucket: input.bucket, Key: input.key, ChecksumMode: 'ENABLED', ...(input.versionId ? { VersionId: input.versionId } : {}) }), { abortSignal: signal }));
     if (!result.Body || !(Symbol.asyncIterator in Object(result.Body))) throw new Error('AWS_S3_OBJECT_BODY_INVALID');
     const body = result.Body as AsyncIterable<Uint8Array> & { destroy?: (error?: Error) => void };
     const chunks: Buffer[] = []; let total = 0; let streamTimedOut = false;
@@ -78,7 +100,18 @@ export class AwsS3Service {
     } finally {
       clearTimeout(streamTimer);
     }
-    return { body: Buffer.concat(chunks, total), versionId: result.VersionId ?? null, contentType: result.ContentType ?? null, checksumSha256: result.ChecksumSHA256 ?? null, etag: result.ETag ?? null };
+    const bodyBytes = Buffer.concat(chunks, total);
+    let checksumVerified = false;
+    if (result.ChecksumSHA256 && result.ChecksumType !== 'COMPOSITE') {
+      const expected = Buffer.from(result.ChecksumSHA256, 'base64');
+      const actual = createHash('sha256').update(bodyBytes).digest();
+      if (expected.byteLength !== actual.byteLength || !timingSafeEqual(expected, actual)) {
+        throw new AwsServiceError('AWS_S3_CHECKSUM_MISMATCH', 'INVALID_REQUEST');
+      }
+      checksumVerified = true;
+    }
+    return { body: bodyBytes, versionId: result.VersionId ?? null, contentType: result.ContentType ?? null,
+      checksumSha256: result.ChecksumSHA256 ?? null, checksumVerified, etag: result.ETag ?? null };
   }
   async headObject(input: { bucket: string; key: string; versionId?: string }): Promise<{ versionId: string | null; contentLength: number | null; checksumSha256: string | null; etag: string | null }> {
     this.assertBucket(input.bucket); this.assertKey(input.key);

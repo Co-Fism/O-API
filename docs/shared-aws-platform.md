@@ -46,6 +46,8 @@ Provisioning permissions belong to a separate deployment identity, not the API r
 
 - SDK clients use the default credential chain in AWS mode; static credentials are not accepted by this module.
 - Requests use bounded SDK retries and an abortable request deadline. Retryability is normalized into safe error categories; provider messages are not returned to callers.
+- S3 writes calculate and send SHA-256 checksums; caller-supplied checksums are verified before transmission. Reads request S3 checksums and verify full-object SHA-256 before returning bytes. Multipart composite checksums are surfaced but are not incorrectly treated as full-object digests.
+- Conditional writes using `If-None-Match: *` reconcile transient/ambiguous outcomes by checking the stored object's checksum and length. Identical content is treated as idempotent success; different content is rejected as a conflict. Without conditional writes, callers must not assume a timed-out write failed.
 - S3 object reads are bounded (5 MiB default, 20 MiB hard maximum). This is an intentionally small-object API, not a multipart/large-file transfer abstraction.
 - Destructive S3 calls are disabled by default. Enabling them is an explicit deployment decision and must still be constrained by IAM.
 - LocalStack integration covers KMS asymmetric sign/verify and S3 versioned-object round trips. It does not prove AWS IAM evaluation, production KMS key policy, S3 Object Lock Compliance enforcement, regional failover, or real AWS service quotas.

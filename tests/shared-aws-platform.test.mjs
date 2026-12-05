@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { validateAwsModuleOptions } from '../src/Shared/Aws/AwsConfig.ts';
 import { AwsServiceError, normalizeAwsError } from '../src/Shared/Aws/AwsServiceError.ts';
 import { executeAwsRequest } from '../src/Shared/Aws/AwsRequestExecutor.ts';
+import { createHash } from 'node:crypto';
 import { AwsS3Service } from '../src/Shared/Aws/AwsS3Service.ts';
 
 test('AWS production configuration rejects custom endpoints and accepts role-based configuration', () => {
@@ -107,4 +108,72 @@ test('S3 object streaming has an independent bounded deadline and aborts the bod
     return true;
   });
   assert.equal(destroyed, true);
+});
+
+test('S3 conditional write reconciles an ambiguous network failure by checksum and size', async () => {
+  const body = Buffer.from('durable-object');
+  const checksum = createHash('sha256').update(body).digest('base64');
+  let stored = false;
+  const client = {
+    send: async command => {
+      if (command.constructor.name === 'PutObjectCommand') {
+        assert.equal(command.input.ChecksumSHA256, checksum);
+        stored = true;
+        throw { name: 'NetworkingError' };
+      }
+      if (command.constructor.name === 'HeadObjectCommand' && stored) {
+        return { ChecksumSHA256: checksum, ContentLength: body.byteLength, VersionId: 'version-1', ETag: 'etag-1' };
+      }
+      throw { name: 'NoSuchKey', $metadata: { httpStatusCode: 404 } };
+    },
+  };
+  const service = new AwsS3Service(client);
+  const result = await service.putObject({
+    bucket: 'tenant-data-bucket', key: 'tenant-a/durable.bin', body, contentType: 'application/octet-stream', ifNoneMatch: '*',
+  });
+  assert.equal(result.versionId, 'version-1');
+  assert.equal(result.checksumSha256, checksum);
+});
+
+test('S3 conditional write rejects a pre-existing object with different content', async () => {
+  const requested = Buffer.from('new-content');
+  const existing = Buffer.from('old-content');
+  const checksum = createHash('sha256').update(existing).digest('base64');
+  const client = {
+    send: async command => {
+      if (command.constructor.name === 'PutObjectCommand') throw { name: 'PreconditionFailed', $metadata: { httpStatusCode: 412 } };
+      if (command.constructor.name === 'HeadObjectCommand') return { ChecksumSHA256: checksum, ContentLength: existing.byteLength };
+      throw new Error('unexpected command');
+    },
+  };
+  const service = new AwsS3Service(client);
+  await assert.rejects(service.putObject({
+    bucket: 'tenant-data-bucket', key: 'tenant-a/durable.bin', body: requested, contentType: 'application/octet-stream', ifNoneMatch: '*',
+  }), error => error?.code === 'AWS_S3_CONDITIONAL_WRITE_CONFLICT');
+});
+
+test('S3 rejects a caller-provided checksum that does not match the object bytes', async () => {
+  let sends = 0;
+  const service = new AwsS3Service({ send: async () => { sends += 1; } });
+  await assert.rejects(service.putObject({
+    bucket: 'tenant-data-bucket', key: 'tenant-a/durable.bin', body: Buffer.from('actual'),
+    contentType: 'application/octet-stream', checksumSha256: Buffer.alloc(32).toString('base64'),
+  }), /AWS_S3_CHECKSUM_INPUT_MISMATCH/);
+  assert.equal(sends, 0);
+});
+
+test('S3 verifies a returned full-object checksum before exposing object bytes', async () => {
+  const body = Buffer.from('trusted-body');
+  const service = new AwsS3Service({
+    send: async () => ({
+      Body: (async function* () { yield body; })(),
+      ChecksumSHA256: Buffer.alloc(32).toString('base64'),
+      ChecksumType: 'FULL_OBJECT',
+    }),
+  });
+  await assert.rejects(service.getObject({ bucket: 'tenant-data-bucket', key: 'tenant-a/object.bin' }), error => {
+    assert.ok(error instanceof AwsServiceError);
+    assert.equal(error.code, 'AWS_S3_CHECKSUM_MISMATCH');
+    return true;
+  });
 });

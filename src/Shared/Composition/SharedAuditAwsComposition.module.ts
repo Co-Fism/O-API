@@ -93,7 +93,7 @@ class AuditCheckpointWorkerLifecycle implements OnModuleInit, OnModuleDestroy {
     this.state = 'STOPPING';
     this.controller.abort();
     await this.runPromise;
-    if (this.state !== 'FAILED') this.state = 'STOPPED';
+    if (this.getStatus().state !== 'FAILED') this.state = 'STOPPED';
   }
 }
 
@@ -139,6 +139,6 @@ export class SharedAuditAwsCompositionModule {
   static registerFromEnvironment(): DynamicModule {
     const options = parseSharedAuditAwsEnvironment();
     if (!options) throw new TypeError('AUDIT_AWS_INTEGRATION_DISABLED');
-    return this.register(options);
+    return SharedAuditAwsCompositionModule.register(options);
   }
 }

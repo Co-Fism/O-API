@@ -12,6 +12,7 @@ import { AwsS3Service } from './AwsS3Service.js';
 import { AwsS3MultipartService } from './AwsS3MultipartService.js';
 import { AwsTenantRoleCredentialProvider, createAwsStsAssumeRoleOperation } from './AwsTenantRoleCredentialProvider.js';
 import { AwsTenantObjectStorageFactory } from './AwsTenantObjectStorageFactory.js';
+import type { TrustedTenantIdentity } from './AwsTenantRoleCredentialProvider.js';
 import { AWS_KMS_CLIENT, AWS_KMS_SERVICE, AWS_MODULE_OPTIONS, AWS_S3_CLIENT, AWS_S3_SERVICE, AWS_S3_MULTIPART_SERVICE, AWS_STS_CLIENT, AWS_TENANT_CREDENTIAL_PROVIDER } from './Aws.tokens.js';
 class AwsClientLifecycle implements OnModuleDestroy {
   constructor(private readonly clients: AwsClients) {}
@@ -19,8 +20,11 @@ class AwsClientLifecycle implements OnModuleDestroy {
 }
 @Module({})
 export class AwsModule {
-  static register(input: AwsModuleOptions): DynamicModule {
+  static register(input: AwsModuleOptions, resolveTenantIdentity?: () => TrustedTenantIdentity): DynamicModule {
     const options = validateAwsModuleOptions(input);
+    if (options.tenantRoleArn && typeof resolveTenantIdentity !== 'function') {
+      throw new TypeError('AWS_TENANT_IDENTITY_RESOLVER_REQUIRED');
+    }
     const clients = createAwsClients(options);
     const providers: Provider[] = [
       { provide: AWS_MODULE_OPTIONS, useValue: options },
@@ -35,7 +39,7 @@ export class AwsModule {
       { provide: AwsKmsService, useExisting: AWS_KMS_SERVICE },
       { provide: AwsS3Service, useExisting: AWS_S3_SERVICE },
     ];
-    const tenantProviders = options.tenantRoleArn ? [
+    const tenantProviders = options.tenantRoleArn && options.tenantBucketName ? [
       {
         provide: AWS_TENANT_CREDENTIAL_PROVIDER,
         useFactory: (client: STSClient) => new AwsTenantRoleCredentialProvider(
@@ -58,13 +62,12 @@ export class AwsModule {
           bucket: options.tenantBucketName!,
           maxAttempts: options.maxAttempts,
           requestTimeoutMs: options.requestTimeoutMs,
-        }, credentials),
+        }, credentials, resolveTenantIdentity!),
         inject: [AWS_TENANT_CREDENTIAL_PROVIDER],
       });
     }
     // SDK clients remain private implementation details; consumers receive guarded service facades only.
     const exports: NonNullable<DynamicModule['exports']> = [AWS_MODULE_OPTIONS, AWS_KMS_SERVICE, AWS_S3_SERVICE, AWS_S3_MULTIPART_SERVICE, AwsKmsService, AwsS3Service, AwsS3MultipartService];
-    if (options.tenantRoleArn) exports.push(AWS_TENANT_CREDENTIAL_PROVIDER, AwsTenantRoleCredentialProvider);
     if (options.tenantRoleArn && options.tenantBucketName && options.mode === 'aws') exports.push(AwsTenantObjectStorageFactory);
     return { module: AwsModule, providers, exports };
   }

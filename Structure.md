@@ -1,7 +1,7 @@
 <h1 align="center">O-API</h1>
-<h2 align="center">Architecture snapshot — integration branch</h2>
+<h2 align="center">Architecture snapshot — main branch</h2>
 
-> This tree is a partial historical layout, not a generated inventory. The module map below is the current high-level view. The repository package version remains v0.26.17; no release is implied.
+> This tree is a partial historical layout, not a generated inventory. The module map below is the current high-level view. Package metadata is `v0.26.18` (unreleased development version); no Git tag or GitHub Release is implied. O-API remains under active development and is not production-ready.
 
 
 <pre>
@@ -212,6 +212,10 @@ The tree above predates several substantial additions and should be treated only
 4. AWS is an infrastructure provider behind shared facades. Domain modules must not create SDK clients or accept caller-controlled role ARNs, tenant tags, buckets, or credentials.
 5. LocalStack validation is not equivalent to real AWS operational acceptance. Real provisioning, KMS/S3 deployment, external checkpoint verification, cross-region recovery, and consumer cutover remain separate gates.
 6. Shared EventAudit composition being present does not imply automatic worker activation or that all consumers have migrated.
+
+## SaaS positioning and maturity
+
+O-API is being developed as a modular backend foundation for SaaS-style and multi-product systems. AWS is a major shared infrastructure boundary (KMS, S3, STS, IAM/CloudFormation); the tenant-scoped storage adapter is not a substitute for a complete SaaS tenant lifecycle or billing system. Request throttling and selected bounded-admission controls exist, but no blanket high-concurrency or production-capacity guarantee is made. See [SaaS platform and concurrency overview](docs/saas-platform-overview.md).
 
 ## Canonical engineering documents
 

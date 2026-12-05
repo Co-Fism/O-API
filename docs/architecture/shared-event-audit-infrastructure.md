@@ -364,3 +364,16 @@ The appender validates the registered event schema and requires exact agreement 
 ### Acceptance tests added
 
 The focused contract tests cover identity mismatch rejection, reuse of the exact caller-owned transaction session, refusal outside a transaction, and normalized secret-key rejection. They do not substitute for MongoDB replica-set integration tests or live KMS/S3 acceptance.
+
+
+### Shared AWS facade composition
+
+The AWS-backed EventAudit persistence adapters are transport/domain adapters only. They do not create AWS SDK clients or import AWS SDK commands. `Persistence/AwsSharedFacadeAdapters.ts` is the explicit composition bridge:
+
+- `createAwsKmsAuditCryptoProvider` loads pinned public verification keys through the exported `AwsKmsService` facade and delegates digest signing to that same facade. Historical public keys remain explicitly configured for signature verification during key rotation.
+- `createAwsS3AuditCheckpointAdapters` maps checkpoint writes, reads, Object Lock retention, bucket readiness and version listing to the exported `AwsS3Service` facade.
+- The bridge translates transport DTOs only. Hash-chain semantics, signature policy, immutable-key conflict decisions and full-chain verification remain in EventAudit.
+- The application composition root must register `AwsModule` once and pass its exported service instances to these factories. `SharedAuditModule` must remain unaware of `AwsModule`; callers explicitly compose both modules and inject the resulting crypto provider and checkpoint publisher.
+- Business modules and EventAudit adapters must not import AWS SDK clients or instantiate credentials. LocalStack and AWS runtime selection remains exclusively owned by `Shared/Aws`.
+
+The facade bridge contract tests are included in `pnpm run test:shared-event-audit`. They validate mapping with facade doubles; they are not the LocalStack end-to-end acceptance test. Real AWS IAM, Object Lock Compliance and production identity acceptance remain separate operational gates.

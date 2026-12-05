@@ -9,6 +9,7 @@ import {
   InboxConsumerPolicySchema,
   MongoDomainEventInboxStore,
 } from '../src/Shared/EventAudit/index.ts';
+import { InboxConsumerCutoverGate } from '../src/Shared/EventAudit/Persistence/InboxConsumerCutoverGate.ts';
 
 const mongoUri = process.env.SELLER_APPLICATION_TEST_MONGO_URI;
 
@@ -54,6 +55,7 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
   await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000, maxPoolSize: 30 });
   const database = mongoose.connection.db;
   const store = new MongoDomainEventInboxStore(mongoose.connection);
+  const cutover = store.cutoverGate;
   const receipts = database.collection('shared_domain_event_inbox');
   const admission = database.collection('shared_domain_event_inbox_admission');
   const capacity = database.collection('shared_domain_event_inbox_capacity');
@@ -71,6 +73,14 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
 
   try {
     await store.ensureIndexes();
+    for (const consumerName of consumers) {
+      await cutover.transition({ consumerName, expectedMode: 'LEGACY', expectedGeneration: 0,
+        nextMode: 'QUIESCED', actor: 'integration-test', reason: 'shared inbox test setup',
+        reconciliationEvidence: 'fixture:isolated-test-consumer' });
+      await cutover.transition({ consumerName, expectedMode: 'QUIESCED', expectedGeneration: 1,
+        nextMode: 'SHARED', actor: 'integration-test', reason: 'shared inbox test setup complete',
+        reconciliationEvidence: 'fixture:isolated-test-consumer' });
+    }
 
     const firstEvent = event();
     effectIds.push(firstEvent.eventId);
@@ -277,6 +287,12 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
       'purging an expired TTL receipt must release lifetime capacity atomically');
 
     const requiredTenantConsumer = 'inbox-tenant-required-' + randomUUID();
+    await cutover.transition({ consumerName: requiredTenantConsumer, expectedMode: 'LEGACY', expectedGeneration: 0,
+      nextMode: 'QUIESCED', actor: 'integration-test', reason: 'shared inbox test setup',
+      reconciliationEvidence: 'fixture:isolated-test-consumer' });
+    await cutover.transition({ consumerName: requiredTenantConsumer, expectedMode: 'QUIESCED', expectedGeneration: 1,
+      nextMode: 'SHARED', actor: 'integration-test', reason: 'shared inbox test setup complete',
+      reconciliationEvidence: 'fixture:isolated-test-consumer' });
     const tenantRequiredEvent = event({ tenantId: undefined });
     await assert.rejects(
       () => store.consume(requiredTenantConsumer, tenantRequiredEvent, policy({ requireTenantId: true }), async () => undefined),
@@ -304,6 +320,8 @@ test('shared Inbox enforces transactional idempotency, identity integrity, quota
     await receipts.deleteMany({ consumerName: { $in: consumers } }).catch(() => undefined);
     await admission.deleteMany({ consumerName: { $in: consumers } }).catch(() => undefined);
     await capacity.deleteMany({ consumerName: { $in: consumers } }).catch(() => undefined);
+    await mongoose.connection.collection('shared_event_inbox_cutover_state').deleteMany({ consumerName: { $in: [...consumers, 'inbox-tenant-required-' ] } }).catch(() => undefined);
+    await mongoose.connection.collection('shared_event_inbox_cutover_audit').deleteMany({ consumerName: { $in: consumers } }).catch(() => undefined);
     await effects.deleteMany({ _id: { $in: effectIds } }).catch(() => undefined);
     await mongoose.disconnect();
   }

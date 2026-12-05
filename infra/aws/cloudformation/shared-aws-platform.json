@@ -26,7 +26,6 @@
     },
     "RetentionDays": {
       "Type": "Number",
-      "Default": 365,
       "MinValue": 1,
       "MaxValue": 3650,
       "Description": "Default S3 Object Lock Compliance retention. Compliance retention cannot be shortened."

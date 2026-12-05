@@ -45,7 +45,7 @@ The identity broker's own IAM permissions must be reviewed separately. It needs 
 
 ## 3. Tenant STS credential-provider contract
 
-AwsTenantRoleCredentialProvider is a host-composition port. The host supplies an AwsAssumeRoleOperation implemented with the AWS SDK STS AssumeRoleCommand. The provider:
+AwsModule creates a private process-scoped STSClient. Configure the fixed tenant role ARN with tenantRoleArn; the module then registers AwsTenantRoleCredentialProvider and wires AssumeRoleCommand internally. Configure tenantBucketName as well to register AwsTenantObjectStorageFactory. The provider:
 - Uses a fixed deployment-configured role ARN, not a request-provided role.
 - Sends exactly one tenantId tag and marks it transitive.
 - Uses a non-identifying SHA-256-derived session name.
@@ -53,7 +53,7 @@ AwsTenantRoleCredentialProvider is a host-composition port. The host supplies an
 - Coalesces concurrent refreshes, refreshes before expiration, and bounds its in-memory LRU cache.
 - Rejects malformed/untrusted tenant contexts and incomplete/near-expiry credentials.
 
-The host must inject this provider only behind its authenticated tenant boundary. The class does not authenticate tenants or decide authorization. The host builds the adapter with createAwsStsAssumeRoleOperation around its AWS SDK STSClient/AssumeRoleCommand, then creates an S3Client whose credentials provider is provider.forTenant(verifiedIdentity). Wrap that client with AwsS3Service, AwsS3MultipartService and AwsTenantObjectStorageService. The tenant facade fixes the bucket, adds the tenant prefix to all keys, strips it from list results and exposes no delete operation. This separation avoids coupling the shared AWS platform to one authentication module.
+The host must call the provider/factory only after its authenticated tenant boundary has produced a verified identity. The shared module does not authenticate tenants or decide authorization. The factory creates per-tenant S3 clients with the provider credentials, caches a bounded number of clients, evicts only idle entries, and closes clients after active operations complete. The tenant facade fixes the bucket, adds the tenant prefix to all keys, strips it from list results and exposes no delete operation. This separation avoids coupling the shared AWS platform to one authentication module.
 
 ## 4. S3 multipart contract
 
@@ -75,6 +75,7 @@ No AWS account or paid resource is needed for these checks:
     pnpm run test:shared-aws-multipart
     pnpm run test:shared-aws-tenant-credentials
 pnpm run test:shared-aws-tenant-storage
+pnpm run test:shared-aws-tenant-storage-factory
     pnpm run test:shared-aws-infrastructure
     pnpm run test:shared-aws-iam-policy
     pnpm run test:shared-aws-localstack

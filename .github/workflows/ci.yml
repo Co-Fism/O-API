@@ -143,6 +143,10 @@ jobs:
         timeout-minutes: 3
         run: pnpm run test:shared-aws-multipart
 
+      - name: Test AWS deployment baseline and operational acceptance gates
+        timeout-minutes: 2
+        run: pnpm run test:shared-aws-infrastructure
+
       - name: Test AWS IAM policy templates
         timeout-minutes: 2
         run: pnpm run test:shared-aws-iam-policy

@@ -73,6 +73,11 @@ policy_status="$(aws s3api get-bucket-policy-status --bucket "$AWS_S3_BUCKET" --
 [[ "$policy_status" == "False" || "$policy_status" == "false" ]] || fail "S3 bucket policy is public"
 bucket_policy="$(aws s3api get-bucket-policy --bucket "$AWS_S3_BUCKET" --query Policy --output text)"
 jq -e '[.Statement[] | select(.Effect == "Deny" and .Condition.Bool["aws:SecureTransport"] == "false")] | length >= 1' <<<"$bucket_policy" >/dev/null || fail "S3 bucket policy does not contain a TLS-only Deny"
+jq -e --arg key "$AWS_KMS_DATA_KEY_ARN" '
+  ([.Statement[] | select(.Sid == "DenyNonKmsEncryption" and .Condition.StringNotEquals["s3:x-amz-server-side-encryption"] == "aws:kms" and .Condition.Null["s3:x-amz-server-side-encryption"] == "false")] | length == 1) and
+  ([.Statement[] | select(.Sid == "DenyWrongKmsKey" and .Condition.StringNotEquals["s3:x-amz-server-side-encryption-aws-kms-key-id"] == $key)] | length == 1) and
+  ([.Statement[] | select(.Sid == "DenySseCustomerEncryption" and .Condition.Null["s3:x-amz-server-side-encryption-customer-algorithm"] == "false")] | length == 1)
+' <<<"$bucket_policy" >/dev/null || fail "S3 bucket policy does not prevent SSE-KMS downgrade, wrong KMS key or SSE-C"
 pass "S3 versioning, Compliance retention, SSE-KMS, public-access block, ownership and TLS policy verified"
 
 tenant_role_name="${AWS_TENANT_OBJECT_ROLE_ARN##*/}"

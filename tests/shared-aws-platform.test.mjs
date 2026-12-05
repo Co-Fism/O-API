@@ -218,6 +218,25 @@ test('S3 conditional write rejects a pre-existing object with different content'
   }), error => error?.code === 'AWS_S3_CONDITIONAL_WRITE_CONFLICT');
 });
 
+test('S3 conditional write rejects matching bytes when existing Content-Type differs', async () => {
+  const body = Buffer.from('same-content-different-metadata');
+  const checksum = createHash('sha256').update(body).digest('base64');
+  const client = {
+    send: async command => {
+      if (command.constructor.name === 'PutObjectCommand') throw { name: 'PreconditionFailed', $metadata: { httpStatusCode: 412 } };
+      if (command.constructor.name === 'HeadObjectCommand') {
+        return { ChecksumSHA256: checksum, ContentLength: body.byteLength, ContentType: 'text/plain' };
+      }
+      throw new Error('unexpected command');
+    },
+  };
+  const service = new AwsS3Service(client);
+  await assert.rejects(service.putObject({
+    bucket: 'tenant-data-bucket', key: 'tenant-a/durable.bin', body,
+    contentType: 'application/octet-stream', ifNoneMatch: '*',
+  }), error => error?.code === 'AWS_S3_CONDITIONAL_WRITE_CONFLICT');
+});
+
 test('S3 rejects a caller-provided checksum that does not match the object bytes', async () => {
   let sends = 0;
   const service = new AwsS3Service({ send: async () => { sends += 1; } });

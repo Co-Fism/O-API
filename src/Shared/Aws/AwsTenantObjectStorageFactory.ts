@@ -32,7 +32,7 @@ export class AwsTenantObjectStorageFactory {
     credentials: AwsTenantRoleCredentialProvider,
     resolveIdentity: () => TrustedTenantIdentity,
   ) {
-    if (!options || typeof options.region !== 'string' || !/^[a-z]{2}(?:-[a-z0-9]+)?-[a-z]+-\d$/.test(options.region)) {
+    if (!options || typeof options.region !== 'string' || !/^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]$/.test(options.region)) {
       throw new TypeError('AWS_CONFIGURATION_INVALID');
     }
     if (typeof options.bucket !== 'string' || !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(options.bucket) ||

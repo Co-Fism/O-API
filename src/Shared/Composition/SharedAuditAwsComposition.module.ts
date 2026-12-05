@@ -1,4 +1,4 @@
-import { DynamicModule, Logger, Module, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { DynamicModule, Injectable, Logger, Module, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { hostname } from 'node:os';
 import { AwsModule, type AwsModuleOptions, AwsKmsService, AwsS3Service } from '../Aws/index.js';
 import { createAwsKmsAuditCryptoProvider, createAwsS3AuditCheckpointAdapters } from '../EventAudit/index.js';
@@ -54,6 +54,7 @@ export function parseSharedAuditAwsEnvironment(env: NodeJS.ProcessEnv = process.
   };
 }
 
+@Injectable()
 class AuditCheckpointWorkerLifecycle implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AuditCheckpointWorkerLifecycle.name);
   private readonly controller = new AbortController();

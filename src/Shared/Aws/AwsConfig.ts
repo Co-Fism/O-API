@@ -25,6 +25,8 @@ export function validateAwsModuleOptions(input: AwsModuleOptions): Readonly<Requ
   const requestTimeoutMs = boundedInteger(input.requestTimeoutMs, 5000, 100, 30000, 'AWS_REQUEST_TIMEOUT_INVALID');
   if (input.mode === 'aws' && input.endpoint !== undefined) throw new TypeError('AWS_CUSTOM_ENDPOINT_FORBIDDEN');
   if (input.mode === 'localstack') {
+    // LocalStack is an explicit development/test provider, never a production fallback.
+    if (process.env.NODE_ENV === 'production') throw new TypeError('AWS_LOCALSTACK_PRODUCTION_FORBIDDEN');
     if (typeof input.endpoint !== 'string') throw new TypeError('AWS_LOCALSTACK_ENDPOINT_REQUIRED');
     let endpoint: URL;
     try { endpoint = new URL(input.endpoint); } catch { throw new TypeError('AWS_LOCALSTACK_ENDPOINT_INVALID'); }

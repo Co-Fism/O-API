@@ -29,6 +29,8 @@ done
 account_id="$(aws sts get-caller-identity --query Account --output text)"
 [[ "$account_id" =~ ^[0-9]{12}$ ]] || fail "AWS caller identity could not be verified"
 printf 'AWS account: %s\nRegion: %s\n' "$account_id" "$AWS_REGION"
+IFS=: read -r _ key_partition key_service key_region key_account _ <<<"$AWS_KMS_DATA_KEY_ARN"
+[[ "$key_service" == "kms" && "$key_region" == "$AWS_REGION" && "$key_account" =~ ^[0-9]{12}$ ]] || fail "Data key ARN partition, service, account or region is invalid"
 
 data_key="$(aws kms describe-key --key-id "$AWS_KMS_DATA_KEY_ARN" --query KeyMetadata --output json)"
 [[ "$(jq -r '.KeyState' <<<"$data_key")" == "Enabled" ]] || fail "Data key is not enabled"
@@ -39,10 +41,9 @@ rotation="$(aws kms get-key-rotation-status --key-id "$AWS_KMS_DATA_KEY_ARN" --q
 pass "KMS data key enabled, symmetric and automatic rotation enabled"
 data_key_policy="$(aws kms get-key-policy --key-id "$AWS_KMS_DATA_KEY_ARN" --policy-name default --query Policy --output text)"
 jq -e --arg runtime "$AWS_RUNTIME_ROLE_ARN" '[.Statement[] | select(.Principal.AWS == $runtime)] | length >= 1' <<<"$data_key_policy" >/dev/null || fail "Data key policy does not explicitly scope the configured runtime role"
-partition="${AWS_KMS_DATA_KEY_ARN#arn:}"
-partition="${partition%%:*}"
+partition="$key_partition"
 expected_bucket_arn="arn:${partition}:s3:::${AWS_S3_BUCKET}"
-jq -e --arg bucket "$expected_bucket_arn" --arg region "$AWS_REGION" --arg account "$account_id" '
+jq -e --arg bucket "$expected_bucket_arn" --arg region "$AWS_REGION" --arg account "$key_account" '
   [.Statement[] | select(
     .Sid == "AllowS3ViaDedicatedBucket" and
     .Condition.StringEquals["kms:CallerAccount"] == $account and

@@ -32,7 +32,7 @@ test('source replication role is absent of replication permissions until explici
   const allActions = statements.flatMap(statement => statement.Action);
   assert.ok(allActions.includes('s3:GetObjectRetention'));
   assert.ok(allActions.includes('s3:GetObjectLegalHold'));
-  assert.deepEqual(statements.find(statement => statement.Sid === 'ReadSourceReplicationConfiguration').Condition.StringLike, { 's3:prefix': 'tenants/*' });
+  assert.deepEqual(conditional[1][0].PolicyDocument.Statement.find(statement => statement.Sid === 'ReadSourceReplicationConfiguration').Condition.StringLike, { 's3:prefix': 'tenants/*' });
   assert.ok(allActions.includes('s3:ReplicateObject'));
   assert.ok(allActions.includes('kms:Decrypt'));
   assert.ok(allActions.includes('kms:Encrypt'));

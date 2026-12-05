@@ -1,0 +1,48 @@
+# Experimental Systems and Operational Boundaries
+
+> **Development and testing only.** The existence of security controls, fault-injection tests, LocalStack coverage, or successful CI does not constitute production readiness, independent security certification, or approval to process real customer data.
+
+This document records the current engineering scope of the integration branch. It is intentionally explicit about implemented foundations versus work that still requires environment-specific acceptance.
+
+## 1. Seller Application
+
+The Seller Application provides a domain-driven onboarding and verification workflow with business-type-specific profile/document policies, contact verification, reviewer decisions, malware scanning, private encrypted document storage, lifecycle audit evidence, upload admission controls, and recovery-oriented operations. Sensitive document access and lifecycle events use bounded evidence rather than storing request bodies, file bytes, credentials, or OTP values in audit records.
+
+## 2. Shared EventAudit
+
+src/Shared/EventAudit is an independent shared capability. Its responsibilities include:
+
+- Validated, versioned event envelopes and schema compatibility rules.
+- Transactional MongoDB outbox persistence and bounded dispatch.
+- Redis Streams transport with at-least-once delivery semantics.
+- Transactional inbox receipts, consumer idempotency, and identity-conflict detection.
+- Fenced leases, bounded retry/backoff, terminal failure disposition, and poison-event isolation.
+- Explicitly authorized and audited replay/recovery operations.
+- Append-only audit evidence, normalized error classification, reliability signals, checkpoint outbox/delivery, and recovery verification.
+- Fault-injection coverage for persistence, Redis, concurrency, replay, checkpoint, and AWS composition failure paths.
+
+**Delivery guarantee:** the system provides at-least-once delivery with idempotent processing controls. It does not claim exactly-once transport.
+
+**Integration boundary:** shared infrastructure and root composition are present, but business-consumer migration/cutover is separately controlled. Do not assume every business module is already publishing or consuming through the shared pipeline. Worker activation and consumer wiring must remain explicit.
+
+## 3. Shared AWS platform
+
+src/Shared/Aws provides infrastructure facades for KMS signing and envelope encryption, S3 object operations with integrity checks, bounded multipart transfer, and tenant-scoped STS credential resolution. IAM policy and CloudFormation templates define a reviewed deployment baseline. EventAudit-specific AWS adapters live at the composition boundary rather than making the generic AWS module depend on audit policy.
+
+LocalStack tests validate local integration behavior; they do not prove real-account permissions, deployed key/bucket posture, workload identity, immutable retention, cross-region replication, or disaster recovery.
+
+## 4. Current non-goals and operational gates
+
+The following are not authorized or implied by this branch's automated test results:
+
+- Connecting to or provisioning a real AWS account.
+- Creating or modifying real KMS keys, S3 buckets, IAM roles, Object Lock retention, or replication resources.
+- Enabling production checkpoint anchoring or declaring external checkpoint admission complete.
+- Deploying to production or switching business consumers to the shared EventAudit pipeline.
+- Declaring production readiness, independent security certification, or regional disaster-recovery readiness.
+
+Before any such step, require explicit approval, least-privilege identity review, account/region verification, non-executing infrastructure change-set review, data-retention/legal review, runbooks and alerting, recovery exercises, and environment-specific acceptance evidence.
+
+## 5. Version status
+
+The package version remains the value in package.json (currently v0.26.17 on this branch). Any proposed milestone such as v0.30.0 is planning context only until package metadata, release notes, Git tag, and GitHub Release are intentionally updated together.

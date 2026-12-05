@@ -1,5 +1,10 @@
 # O-API (E-Commerce Backend)
 
+> [!WARNING]
+> **DEVELOPMENT / TESTING ONLY — NOT APPROVED FOR PRODUCTION WORKLOADS.**
+>
+> The repository contains substantial security, reliability, AWS, and event/audit infrastructure, but successful local tests or CI do not establish production readiness. Real AWS provisioning, KMS/S3 deployment, production identity configuration, external checkpoint acceptance, disaster-recovery validation, and consumer cutover require separate explicit approval and operational evidence. Do not process real customer or payment data with this branch.
+
 <h2 align="center">v0.26.17</h2>
 
 <div align="center">
@@ -111,6 +116,27 @@ The API includes:
 
 Malware scanning is injected through the `SellerDocumentMalwareScannerPort`; ClamAV is the current adapter and can be replaced without changing the application workflow. Docker Compose includes a persistent ClamAV service. Configure `CLAMAV_HOST=clamav` and `CLAMAV_PORT=3310` in the API environment. The first ClamAV startup may take time while virus definitions are initialized; uploads are intentionally unavailable until the scanner responds cleanly. Docker Compose mounts `./private-data/seller-applications` into the API container for persistent encrypted storage. This directory is excluded from Git and Docker build contexts. Before the first container recreation after enabling this mount, preserve any documents already stored in the old container layer: create the host directory, run `docker cp shop-api:/app/private-data/seller-applications/. ./private-data/seller-applications/` in PowerShell, then recreate the API container. Skip the copy only when no documents have previously been uploaded. Keep the private document encryption key stable and back it up separately; losing it makes stored documents unrecoverable.
 
+## Current architecture and engineering status (December 2026)
+
+The repository has moved materially beyond the original e-commerce API and monitoring-only description. The current integration branch includes the following cross-cutting foundations:
+
+- **Seller Application:** domain-driven onboarding and verification workflows, business-type-specific document policy, malware scanning, private encrypted document storage, lifecycle auditing, bounded upload admission, and operational recovery paths.
+- **Shared EventAudit:** a standalone shared event/audit subsystem with versioned event contracts, transactional MongoDB outbox/inbox persistence, Redis Streams delivery, fenced leases, bounded retries, terminal failure handling, authorized/audited replay, append-only audit evidence, reliability signals, checkpoint delivery/recovery, and fault-injection coverage.
+- **Shared AWS platform:** a provider-facing AWS module for KMS signing/envelope encryption, S3 integrity-checked object operations and multipart uploads, tenant-scoped STS credentials, IAM/CloudFormation baselines, and LocalStack integration coverage.
+- **Shared composition:** the EventAudit-to-AWS composition boundary is implemented without silently enabling real AWS access or automatically cutting business consumers over to the shared event pipeline.
+- **Monitoring and operational controls:** structured logging, reliability/incident operations, migration assessment scripts, and explicit acceptance gates.
+
+### Important integration boundaries
+
+- Shared EventAudit is merged into this branch, but business-consumer migration/cutover is a separate controlled phase. Do not infer that every module publishes or consumes through the shared infrastructure.
+- AWS code and LocalStack tests do not mean a real AWS account, IAM role, KMS key, S3 bucket, replica region, or production checkpoint anchor has been provisioned. Real-account testing and deployment remain disabled until separately approved.
+- The presence of replay, recovery, checkpoint, and incident controls does not remove the need for operator authorization, runbooks, alerting, and environment-specific acceptance.
+- Package version remains v0.26.17 unless package metadata and a release are deliberately changed. A proposed milestone is not a published release or Git tag.
+
+See [Experimental Systems and Operational Boundaries](Docs/EXPERIMENTAL-SYSTEMS.md), [Shared EventAudit architecture](docs/architecture/shared-event-audit-infrastructure.md), [Shared AWS platform](docs/shared-aws-platform.md), and [AWS operational acceptance](docs/aws-operational-acceptance.md).
+
+---
+
 ## Architecture Overview
 
 The project is organized into three main layers:
@@ -119,7 +145,7 @@ The project is organized into three main layers:
 - **Application**: Controllers, DTOs, services, and use-case orchestration.
 - **Infrastructure**: MongoDB/Mongoose persistence, Redis repositories, notification providers, and external gateways.
 
-Shared infrastructure under src/Shared contains cross-cutting authentication, configuration, guards, filters, security, Redis, storage, and utility concerns.
+Shared infrastructure under src/Shared also contains the independent AWS platform, EventAudit contracts/persistence/dispatch/inbox/operations, AWS composition adapters, reliability controls, structured monitoring, and their operational boundaries.
 
 ## Tech Stack
 

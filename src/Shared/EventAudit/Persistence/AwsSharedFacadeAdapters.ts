@@ -174,11 +174,11 @@ export function createAwsS3AuditCheckpointAdapters(
   return {
     store: new AwsS3ImmutableAuditCheckpointStore(
       options.bucket, crypto, putObject, getExistingObject, assertBucketReady,
-      { prefix: options.prefix, retentionDays: options.retentionDays },
+      { ...(options.prefix ? { prefix: options.prefix } : {}), retentionDays: options.retentionDays },
     ),
     verifier: new AwsS3AuditCheckpointVerifier(
       options.bucket, crypto, listVersions, readVersion,
-      { prefix: options.prefix, maxCheckpoints: options.maxCheckpoints, maxCheckpointBytes: options.maxCheckpointBytes },
+      { ...(options.prefix ? { prefix: options.prefix } : {}), ...(options.maxCheckpoints !== undefined ? { maxCheckpoints: options.maxCheckpoints } : {}), ...(options.maxCheckpointBytes !== undefined ? { maxCheckpointBytes: options.maxCheckpointBytes } : {}) },
     ),
   };
 }

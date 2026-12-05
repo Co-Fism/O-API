@@ -35,6 +35,8 @@ Review infra/aws/cloudformation/shared-aws-platform.json and all parameters befo
 
     aws cloudformation deploy       --template-file infra/aws/cloudformation/shared-aws-platform.json       --stack-name o-api-shared-aws-platform       --capabilities CAPABILITY_IAM       --parameter-overrides         BucketName="$AWS_S3_BUCKET"         RuntimeRoleArn="$AWS_RUNTIME_ROLE_ARN"         SigningRoleArn="$AWS_KMS_SIGNING_ROLE_ARN"         VerificationRoleArn="$AWS_KMS_VERIFICATION_ROLE_ARN"         TenantIdentityBrokerRoleArn="$AWS_IDENTITY_BROKER_ROLE_ARN"         RetentionDays="$AWS_REQUIRED_RETENTION_DAYS"
 
+After deployment, use the stack outputs TenantObjectAccessRoleArn and BucketName as the application configuration values tenantRoleArn and tenantBucketName. The module registers tenant credentials when tenantRoleArn is present and registers the tenant object-storage factory only when both values are present in AWS mode.
+
 The stack creates:
 - One symmetric KMS key for envelope encryption and S3 SSE-KMS, with automatic key rotation enabled.
 - One asymmetric ECC P-256 signing key. AWS automatic rotation does not apply to this asymmetric key; rotate it by a reviewed key-version rollover.
@@ -53,7 +55,7 @@ AwsModule creates a private process-scoped STSClient. Configure the fixed tenant
 - Coalesces concurrent refreshes, refreshes before expiration, and bounds its in-memory LRU cache.
 - Rejects malformed/untrusted tenant contexts and incomplete/near-expiry credentials.
 
-The host must call the provider/factory only after its authenticated tenant boundary has produced a verified identity. The shared module does not authenticate tenants or decide authorization. The factory creates per-tenant S3 clients with the provider credentials, caches a bounded number of clients, evicts only idle entries, and closes clients after active operations complete. The tenant facade fixes the bucket, adds the tenant prefix to all keys, strips it from list results and exposes no delete operation. This separation avoids coupling the shared AWS platform to one authentication module.
+Configure AwsModule with mode=aws, the target region, the stack's TenantObjectAccessRoleArn as tenantRoleArn, and the stack's BucketName as tenantBucketName. The host must call the provider/factory only after its authenticated tenant boundary has produced a verified identity. The shared module does not authenticate tenants or decide authorization. The factory creates per-tenant S3 clients with the provider credentials, caches a bounded number of clients, evicts only idle entries, and closes clients after active operations complete. The tenant facade fixes the bucket, adds the tenant prefix to all keys, strips it from list results and exposes no delete operation. This separation avoids coupling the shared AWS platform to one authentication module.
 
 ## 4. S3 multipart contract
 

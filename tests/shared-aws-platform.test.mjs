@@ -16,6 +16,20 @@ test('AWS production configuration rejects custom endpoints and accepts role-bas
   assert.throws(() => validateAwsModuleOptions({ mode: 'aws', region: 'eu-central-1', endpoint: 'http://localhost:4566' }), /AWS_CUSTOM_ENDPOINT_FORBIDDEN/);
 });
 
+test('tenant STS role configuration accepts only a fixed IAM role ARN', () => {
+  const roleArn = 'arn:aws:iam::123456789012:role/OApiTenantObjectAccess';
+  const value = validateAwsModuleOptions({ mode: 'aws', region: 'eu-central-1', tenantRoleArn: roleArn });
+  assert.equal(value.tenantRoleArn, roleArn);
+  for (const invalid of [
+    'arn:aws:iam::123456789012:role/*',
+    'arn:aws:iam::123456789012:user/not-a-role',
+    'arn:aws:iam::12345678901:role/short-account',
+    'arn:aws:iam::123456789012:role/role with spaces',
+  ]) {
+    assert.throws(() => validateAwsModuleOptions({ mode: 'aws', region: 'eu-central-1', tenantRoleArn: invalid }), /AWS_TENANT_ROLE_ARN_INVALID/);
+  }
+});
+
 test('AWS partition region validation supports commercial, GovCloud and China partitions', () => {
   for (const region of ['eu-central-1', 'us-gov-west-1', 'cn-north-1', 'us-iso-east-1']) {
     assert.equal(validateAwsModuleOptions({ mode: 'aws', region }).region, region);

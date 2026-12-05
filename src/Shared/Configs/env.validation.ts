@@ -19,7 +19,7 @@ const envSchema = z.object({
     AUDIT_AWS_MODE: z.enum(['aws', 'localstack']).default('localstack'),
     AWS_REGION: z.string().regex(/^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]$/).optional(),
     AWS_ENDPOINT: z.string().url().optional(),
-    AUDIT_AWS_KMS_ACTIVE_KEY_ARN: z.string().regex(/^arn:[a-z0-9-]+:kms:[a-z0-9-]+:\d{12}:key\/[A-Za-z0-9-]+$/).optional(),
+    AUDIT_AWS_KMS_ACTIVE_KEY_ARN: z.string().regex(/^arn:[a-z0-9-]+:kms:[a-z0-9-]+:\\d{12}:key\\/[A-Za-z0-9-]+$/).optional(),
     AUDIT_AWS_KMS_VERIFICATION_KEY_ARNS: z.string().min(1).optional(),
     AUDIT_AWS_S3_BUCKET: z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/).optional(),
     AUDIT_AWS_S3_RETENTION_DAYS: z.coerce.number().int().min(1).max(36500).default(3650),

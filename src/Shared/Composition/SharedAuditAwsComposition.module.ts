@@ -24,7 +24,7 @@ export function parseSharedAuditAwsEnvironment(env: NodeJS.ProcessEnv = process.
     if (!value) throw new TypeError(`AUDIT_AWS_CONFIGURATION_MISSING_${name}`);
     return value;
   };
-  const mode = required('AUDIT_AWS_MODE');
+  const mode = env.AUDIT_AWS_MODE?.trim() || (env.NODE_ENV === 'production' ? 'aws' : 'localstack');
   if (mode !== 'aws' && mode !== 'localstack') throw new TypeError('AUDIT_AWS_MODE_INVALID');
   const region = required('AWS_REGION');
   const activeKeyArn = required('AUDIT_AWS_KMS_ACTIVE_KEY_ARN');

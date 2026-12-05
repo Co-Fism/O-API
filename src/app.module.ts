@@ -66,14 +66,14 @@ class EnvironmentAwareThrottlerGuard extends ThrottlerGuard {
         SentryModule.forRoot(),
         MonitoringModule,
         DomainEventInboxModule,
+        ...(process.env.AUDIT_AWS_ENABLED?.toLowerCase() === 'true'
+            ? [SharedAuditAwsCompositionModule.registerFromEnvironment()]
+            : []),
         // config
         ConfigModule.forRoot({
             isGlobal: true,
             validate: validateEnv,
         }),
-        ...(process.env.AUDIT_AWS_ENABLED?.toLowerCase() === 'true'
-            ? [SharedAuditAwsCompositionModule.registerFromEnvironment()]
-            : []),
 
         // database
         MongooseModule.forRootAsync({

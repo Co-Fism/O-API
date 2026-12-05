@@ -53,7 +53,7 @@ AwsTenantRoleCredentialProvider is a host-composition port. The host supplies an
 - Coalesces concurrent refreshes, refreshes before expiration, and bounds its in-memory LRU cache.
 - Rejects malformed/untrusted tenant contexts and incomplete/near-expiry credentials.
 
-The host must inject this provider only behind its authenticated tenant boundary. The class does not authenticate tenants, does not decide authorization, and does not itself create a concrete STS SDK client; the host adapter must map the SDK's AssumeRole response credentials into AwsAssumedRoleCredentials. This separation avoids coupling the shared AWS platform to one authentication module.
+The host must inject this provider only behind its authenticated tenant boundary. The class does not authenticate tenants or decide authorization. The host builds the adapter with createAwsStsAssumeRoleOperation around its AWS SDK STSClient/AssumeRoleCommand, then creates an S3Client whose credentials provider is provider.forTenant(verifiedIdentity). Wrap that client with AwsS3Service, AwsS3MultipartService and AwsTenantObjectStorageService. The tenant facade fixes the bucket, adds the tenant prefix to all keys, strips it from list results and exposes no delete operation. This separation avoids coupling the shared AWS platform to one authentication module.
 
 ## 4. S3 multipart contract
 
@@ -74,6 +74,7 @@ No AWS account or paid resource is needed for these checks:
 
     pnpm run test:shared-aws-multipart
     pnpm run test:shared-aws-tenant-credentials
+pnpm run test:shared-aws-tenant-storage
     pnpm run test:shared-aws-infrastructure
     pnpm run test:shared-aws-iam-policy
     pnpm run test:shared-aws-localstack

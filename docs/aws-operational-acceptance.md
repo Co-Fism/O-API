@@ -88,9 +88,10 @@ CI runs the unit/contract tests and LocalStack KMS/S3 integration. These tests d
 
 ## 6. Real-account operational acceptance
 
-Only run the preflight after the stack is deployed and the operator has verified the account and resources. The script refuses to run unless AWS_OPERATIONAL_ACCEPTANCE=1 is explicitly set.
+Only run the preflight after the stack is deployed and the operator has verified the account and resources. The script requires the exact expected 12-digit account ID and stops before resource inspection if STS reports a different account. The script refuses to run unless AWS_OPERATIONAL_ACCEPTANCE=1 is explicitly set.
 
 Required environment variables are non-secret identifiers:
+- AWS_EXPECTED_ACCOUNT_ID (exact 12-digit account ID; the preflight refuses any different caller account)
 - AWS_REGION
 - AWS_S3_BUCKET
 - AWS_KMS_DATA_KEY_ARN

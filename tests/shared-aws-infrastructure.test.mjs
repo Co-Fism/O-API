@@ -82,4 +82,7 @@ test('live AWS acceptance is opt-in and fails closed without explicit operator a
   assert.match(script, /kms:ViaService/);
   assert.match(script, /kms_direct_simulation/);
   assert.match(script, /kms_wrong_context/);
+  assert.match(script, /AWS_RUN_LIVE_TENANT_STS/);
+  assert.match(script, /assume-role/);
+  assert.match(script, /list-object-versions/);
 });

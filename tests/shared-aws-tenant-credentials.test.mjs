@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AwsTenantRoleCredentialProvider } from '../src/Shared/Aws/AwsTenantRoleCredentialProvider.ts';
+import { AwsTenantRoleCredentialProvider, createAwsStsAssumeRoleOperation } from '../src/Shared/Aws/AwsTenantRoleCredentialProvider.ts';
 
 const roleArn = 'arn:aws:iam::123456789012:role/OApiTenantObjectAccess';
 const tenantA = { source: 'verified-auth-context', tenantId: 'tnt_abcdefgh12345678' };
@@ -76,4 +76,29 @@ test('tenant STS provider bounds concurrent role assumptions', async () => {
   await assert.rejects(provider.forTenant(tenantB)(), /AWS_TENANT_ROLE_CAPACITY_EXCEEDED/);
   release();
   await pending;
+});
+
+
+test('STS adapter maps the AWS SDK AssumeRole response and forwards abort cancellation', async () => {
+  let receivedCommand;
+  let receivedSignal;
+  const signal = new AbortController().signal;
+  const operation = createAwsStsAssumeRoleOperation({
+    send: async (command, options) => {
+      receivedCommand = command;
+      receivedSignal = options.abortSignal;
+      return { Credentials: credentials() };
+    },
+  }, input => ({ operation: 'AssumeRole', input }));
+  const result = await operation({
+    RoleArn: roleArn,
+    RoleSessionName: 'oapi-tenant-0123456789abcdef01234567',
+    DurationSeconds: 900,
+    Tags: [{ Key: 'tenantId', Value: tenantA.tenantId }],
+    TransitiveTagKeys: ['tenantId'],
+  }, { abortSignal: signal });
+  assert.equal(receivedCommand.operation, 'AssumeRole');
+  assert.equal(receivedCommand.input.RoleArn, roleArn);
+  assert.equal(receivedSignal, signal);
+  assert.equal(result.AccessKeyId, 'ASIA12345678a');
 });

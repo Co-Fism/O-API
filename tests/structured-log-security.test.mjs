@@ -27,11 +27,13 @@ test('redacts normalized credential and personal-data key variants recursively',
         apiKey: 'c',
         api_key: 'd',
         clientSecret: 'e',
+        secretAccessKey: 'f',
+        session_token: 'g',
         authorization: 'Bearer secret',
         nested: [{ private_key: 'f', storageKey: 'g', safeField: 'visible' }],
     });
 
-    for (const key of ['access_token', 'refreshToken', 'apiKey', 'api_key', 'clientSecret', 'authorization']) {
+    for (const key of ['access_token', 'refreshToken', 'apiKey', 'api_key', 'clientSecret', 'secretAccessKey', 'session_token', 'authorization']) {
         assert.equal(sanitized[key], '[REDACTED]', key);
     }
     assert.equal(sanitized.nested[0].private_key, '[REDACTED]');

@@ -1,10 +1,18 @@
 # Shared AWS Platform
 
+> **Major shared infrastructure focus — O-API v0.32.0 development snapshot.** The code provides an independent AWS integration boundary; it does not mean AWS resources have been provisioned in a real account.
+
 ## Scope and dependency direction
 
-`src/Shared/Aws` is the provider-neutral application boundary for AWS infrastructure used by the platform. It owns SDK clients, credential resolution, request deadlines, error normalization, and generic KMS/S3 operations. Domain modules must depend on the exported services, not construct AWS SDK clients or import AWS SDK commands directly.
+`src/Shared/Aws` is the shared AWS application boundary for the platform. It owns SDK clients, credential resolution, request deadlines, error normalization, and KMS/S3/STS operations. Domain modules must depend on exported service facades, not construct AWS SDK clients or import AWS SDK commands directly.
 
-The AWS module is deliberately independent of EventAudit. Audit-specific signing policy, checkpoint formats, retention semantics, and delivery workflows remain outside this package and are not wired here.
+The AWS module is deliberately independent of EventAudit. Audit-specific signing policy, checkpoint formats, retention semantics, and delivery workflows remain outside this package. The separate `SharedAuditAwsCompositionModule` composes the KMS and S3 facades with EventAudit. In the root application this composition is opt-in and is loaded only when `AUDIT_AWS_ENABLED=true`; it is not silently active by default.
+
+## Implemented AWS capabilities
+
+The shared facades currently include KMS asymmetric signing/verification and symmetric encryption/data-key operations; S3 checksum-aware object operations, conditional writes, version/retention inspection and bounded multipart upload; and STS AssumeRole credential resolution for trusted tenant contexts. The tenant object-storage factory fixes the configured bucket and tenant prefix and is registered only when the required tenant role and bucket are configured in AWS mode.
+
+These are reusable infrastructure primitives. The module does not authenticate application users, create a tenant control plane, decide tenant authorization, or provide billing/subscription management.
 
 ## Runtime identity and SaaS tenant boundaries
 

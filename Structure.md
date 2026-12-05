@@ -1,167 +1,39 @@
-<h1 align="center">O-API</h1>
-<h2 align="center">Architecture snapshot — integration branch</h2>
+# O-API — Repository and Architecture Map
 
-> This tree is a partial historical layout, not a generated inventory. The module map below is the current high-level view. The repository package version remains v0.26.17; no release is implied.
+> **Snapshot:** `main` · package target `0.32.0` (development snapshot). O-API remains under active development and is not production-ready. This map reflects current composition, not a claim that every documented bounded context is implemented.
 
+## Application composition
 
-<pre>
-O-API/
-├── .github/
-│   └── workflows/
+```
+O-API
 ├── src/
 │   ├── Modules/
-│   │   ├── Address/
-│   │   │   ├── Application/
-│   │   │   │   ├── Controllers/
-│   │   │   │   ├── Dtos/
-│   │   │   │   └── Services/
-│   │   │   ├── Domain/
-│   │   │   │   ├── Entities/
-│   │   │   │   ├── Exceptions/
-│   │   │   │   ├── Repositories/
-│   │   │   │   └── ValueObjects/
-│   │   │   ├── Infrastructure/
-│   │   │   │   ├── Mappers/
-│   │   │   │   ├── Repositories/
-│   │   │   │   └── Schemas/
-│   │   │   └── Address.module.ts
-│   │   │
+│   │   ├── User/
+│   │   │   └── SellerApplication/       # seller onboarding, verification, documents, audit
+│   │   ├── EnterpriseProductSystem/
+│   │   │   ├── MasterProduct/           # implemented canonical catalog module
+│   │   │   └── Seller/                  # implemented storefront module
+│   │   ├── Bots/
+│   │   │   └── MI/                     # Monitoring Intelligence
 │   │   ├── Auth/
-│   │   │   ├── Application/
-│   │   │   │   ├── Controllers/
-│   │   │   │   ├── Dtos/
-│   │   │   │   └── Services/
-│   │   │   ├── Domain/
-│   │   │   │   ├── Entities/
-│   │   │   │   ├── Enums/
-│   │   │   │   └── Repositories/
-│   │   │   ├── Infrastructure/
-│   │   │   │   └── Repositories/
-│   │   │   └── Auth.module.ts
-│   │   │
+│   │   ├── Product/                    # legacy catalog still used by existing consumers
 │   │   ├── Cart/
-│   │   │   ├── Application/
-│   │   │   │   ├── Controllers/
-│   │   │   │   ├── Dtos/
-│   │   │   │   ├── Mapper/
-│   │   │   │   └── Services/
-│   │   │   ├── Domain/
-│   │   │   │   ├── Entities/
-│   │   │   │   ├── Events/
-│   │   │   │   ├── Exceptions/
-│   │   │   │   ├── Repositories/
-│   │   │   │   └── ValueObjects/
-│   │   │   ├── Infrastructure/
-│   │   │   │   ├── Mapper/
-│   │   │   │   ├── Repositories/
-│   │   │   │   └── Schemas/
-│   │   │   └── Cart.module.ts
-│   │   │
-│   │   ├── Notification/
-│   │   │   ├── Application/
-│   │   │   │   ├── Handlers/
-│   │   │   │   └── Services/
-│   │   │   ├── Domain/
-│   │   │   │   ├── Entities/
-│   │   │   │   ├── Enums/
-│   │   │   │   └── Interfaces/
-│   │   │   ├── Infrastructure/
-│   │   │   │   └── Providers/
-│   │   │   └── Notification.module.ts
-│   │   │
 │   │   ├── Order/
-│   │   │   ├── Application/
-│   │   │   │   ├── Controllers/
-│   │   │   │   ├── Dtos/
-│   │   │   │   └── Services/
-│   │   │   ├── Domain/
-│   │   │   │   ├── Entities/
-│   │   │   │   ├── Enums/
-│   │   │   │   ├── Events/
-│   │   │   │   ├── Exceptions/
-│   │   │   │   ├── Repositories/
-│   │   │   │   └── ValueObjects/
-│   │   │   ├── Infrastructure/
-│   │   │   │   ├── Mappers/
-│   │   │   │   ├── Repositories/
-│   │   │   │   └── Schemas/
-│   │   │   └── Order.module.ts
-│   │   │
 │   │   ├── Payment/
-│   │   │   ├── Application/
-│   │   │   │   ├── Controllers/
-│   │   │   │   ├── Dtos/
-│   │   │   │   └── Services/
-│   │   │   ├── Domain/
-│   │   │   │   ├── Entities/
-│   │   │   │   ├── Enums/
-│   │   │   │   ├── Events/
-│   │   │   │   ├── Exceptions/
-│   │   │   │   ├── Repositories/
-│   │   │   │   └── ValueObjects/
-│   │   │   ├── Infrastructure/
-│   │   │   │   ├── Gateways/
-│   │   │   │   ├── Mappers/
-│   │   │   │   ├── Repositories/
-│   │   │   │   └── Schemas/
-│   │   │   └── Payment.module.ts
-│   │   │
-│   │   ├── Product/
-│   │   │   ├── Application/
-│   │   │   │   ├── Controllers/
-│   │   │   │   ├── Dtos/
-│   │   │   │   ├── Mappers/
-│   │   │   │   └── Services/
-│   │   │   ├── Domain/
-│   │   │   │   ├── Entities/
-│   │   │   │   ├── Enums/
-│   │   │   │   ├── Events/
-│   │   │   │   ├── Exceptions/
-│   │   │   │   ├── Repositories/
-│   │   │   │   └── ValueObjects/
-│   │   │   ├── Infrastructure/
-│   │   │   │   ├── Mappers/
-│   │   │   │   ├── Repositories/
-│   │   │   │   └── Schemas/
-│   │   │   ├── Category.module.ts
-│   │   │   └── Product.module.ts
-│   │   │
 │   │   ├── Reviews/
-│   │   │   ├── Application/
-│   │   │   │   ├── Controllers/
-│   │   │   │   ├── Dtos/
-│   │   │   │   ├── Mappers/
-│   │   │   │   └── Services/
-│   │   │   ├── Domain/
-│   │   │   │   ├── Entities/
-│   │   │   │   ├── Exceptions/
-│   │   │   │   ├── Repositories/
-│   │   │   │   └── ValueObjects/
-│   │   │   ├── Infrastructure/
-│   │   │   │   ├── Mappers/
-│   │   │   │   ├── Repositories/
-│   │   │   │   └── Schemas/
-│   │   │   └── Review.module.ts
-│   │   │
-│   │   └── User/
-│   │       ├── Application/
-│   │       │   ├── Controllers/
-│   │       │   ├── Dtos/
-│   │       │   └── Services/
-│   │       ├── Domain/
-│   │       │   ├── Entities/
-│   │       │   ├── Enums/
-│   │       │   ├── Events/
-│   │       │   ├── Exceptions/
-│   │       │   ├── Repositories/
-│   │       │   └── ValueObjects/
-│   │       ├── Infrastructure/
-│   │       │   ├── Mappers/
-│   │       │   ├── Repositories/
-│   │       │   └── Schemas/
-│   │       └── User.module.ts
-│   │
+│   │   ├── Support/
+│   │   ├── Notification/
+│   │   ├── Address/
+│   │   └── Wallet/
 │   ├── Shared/
+│   │   ├── Aws/                        # KMS, S3, multipart, STS and tenant storage facades
+│   │   ├── Composition/                # opt-in AWS + EventAudit composition
+│   │   ├── EventAudit/                 # shared event contracts, persistence, inbox/outbox, audit
+│   │   ├── Events/                     # existing domain-event inbox integration
+│   │   ├── Monitoring/                 # structured logs, request context, reliability evidence
+│   │   ├── Redis/                      # Redis clients and cross-replica capacity leases
+│   │   ├── Security/
+│   │   ├── AuthShared.module.ts
 │   │   ├── Configs/
 │   │   ├── Decorators/
 │   │   ├── Domain/
@@ -170,56 +42,73 @@ O-API/
 │   │   ├── Guards/
 │   │   ├── Interceptors/
 │   │   ├── Ports/
-│   │   ├── Redis/
 │   │   ├── Storage/
 │   │   ├── Utils/
 │   │   └── Validators/
-│   │
 │   ├── app.module.ts
 │   ├── instrument.ts
 │   └── main.ts
-│
-├── .dockerignore
-├── .editorconfig
-├── .env.example
-├── .gitignore
+├── infra/
+│   └── aws/
+│       ├── cloudformation/
+│       └── iam/
+├── docs/
+│   ├── architecture/
+│   ├── migrations/
+│   ├── shared-aws-platform.md
+│   ├── aws-operational-acceptance.md
+│   ├── monitoring-intelligence.md
+│   └── monitoring-api-load-test.md
+├── tests/
+├── scripts/
 ├── Dockerfile
-├── LICENSE
-├── README.md
-├── Structure.md
 ├── docker-compose.yml
 ├── package.json
 ├── package-lock.json
-├── pnpm-lock.yaml
-└── tsconfig.json
-</pre>
+└── pnpm-lock.yaml
+```
 
-## Current module map (integration branch)
+## What is actually wired
 
-The tree above predates several substantial additions and should be treated only as a partial structural illustration. The current repository includes these principal areas:
+- `AppModule` imports `UserModule`, `EnterpriseProductSystemModule`, `MIModule`, the legacy commerce modules, monitoring, Redis, and the shared inbox module.
+- `UserModule` registers Seller Application controllers, services, MongoDB schemas, private document storage, ClamAV adapter, and lifecycle-audit middleware.
+- `EnterpriseProductSystemModule` currently imports and exports `MasterProductModule` and `SellerModule`.
+- EPS design folders for ProductSubmission, ProductMatching, ProductApproval, ProductAttributes, ProductContent, and SellerProduct are not all implemented/wired workflows.
+- The legacy `ProductModule` remains in the application because Cart, Order, Reviews, and existing workflows still depend on it.
+- `SharedEventInboxModule` is registered, but this does not automatically migrate every producer/consumer or start all background workers.
+- `SharedAuditAwsCompositionModule` is loaded only when `AUDIT_AWS_ENABLED=true`; it is not the default application mode.
 
-- **Business modules:** Address, Auth, Cart, Enterprise Product System, Monitoring Intelligence, Notification, Order, Payment, Product, Reviews, Seller Application, Support, User, and Wallet.
-- **Shared/AWS:** AWS client/configuration boundaries, KMS, S3 and multipart services, tenant STS credentials, IAM/CloudFormation assets, and guarded operational acceptance.
-- **Shared/EventAudit:** contracts and schema registry; transactional outbox and dispatcher; Redis Streams publisher/consumer; MongoDB inbox; append-only audit persistence; checkpoint and reliability operations; recovery/replay controls; and AWS checkpoint/cryptographic adapters.
-- **Shared/Operations:** composition modules, migration assessment and execution scripts, structured logging, security controls, Redis capacity/admission controls, and monitoring infrastructure.
-- **Tests:** unit, integration, fault-injection, LocalStack, MongoDB/Redis-backed, and end-to-end suites. Some integration suites require explicitly configured test-only services and must not silently target developer or production databases.
+## Shared infrastructure boundaries
 
-## Architectural boundaries that matter
+### AWS
 
-1. EventAudit owns transport-neutral event and audit contracts; it does not own business decisions or aggregate state.
-2. Outbox/inbox delivery is at-least-once. Idempotency, fencing, bounded retry, and terminal failure handling are explicit; transport-level exactly-once delivery is not claimed.
-3. Domain mutation and outbox append must share the required MongoDB transaction or atomic aggregate CAS boundary.
-4. AWS is an infrastructure provider behind shared facades. Domain modules must not create SDK clients or accept caller-controlled role ARNs, tenant tags, buckets, or credentials.
-5. LocalStack validation is not equivalent to real AWS operational acceptance. Real provisioning, KMS/S3 deployment, external checkpoint verification, cross-region recovery, and consumer cutover remain separate gates.
-6. Shared EventAudit composition being present does not imply automatic worker activation or that all consumers have migrated.
+`src/Shared/Aws` owns AWS SDK clients and exposes KMS, S3, multipart, STS credential, and tenant object-storage services. AWS-specific code is kept behind this boundary. IAM and CloudFormation templates live under `infra/aws`.
 
-## Canonical engineering documents
+The generic AWS module is independent of EventAudit. `src/Shared/Composition` composes AWS KMS/S3 adapters with EventAudit when explicitly enabled. LocalStack tests do not establish real-account permissions, resource deployment, Object Lock enforcement, or regional recovery.
 
-- [Shared EventAudit architecture](docs/architecture/shared-event-audit-infrastructure.md)
-- [Shared EventAudit consumer integration](docs/architecture/shared-event-consumer-integration.md)
+### EventAudit
+
+`src/Shared/EventAudit` contains versioned event contracts, transactional outbox/inbox adapters, Redis Streams transport, idempotency and fencing controls, bounded retry/replay operations, append-only audit storage, checkpoint operations, and AWS adapters. Delivery is at-least-once, not exactly-once. Business consumer migration is separately gated.
+
+### Concurrency and monitoring
+
+- NestJS global HTTP throttling is configured with 10 requests/second, 100/minute, and 1,000/hour windows.
+- `RedisCapacityLimiter` provides fail-closed, cross-replica capacity leases for selected operations; it is not a universal request semaphore.
+- Seller document scanning has bounded concurrency and fail-closed behavior.
+- Monitoring uses structured request context, Pino, Sentry integration, and bounded/tamper-evident evidence pipelines.
+
+## Version and maturity
+
+The package and Swagger target is `0.32.0` for this development snapshot. No release or Git tag is implied. O-API is a modular monolith under active development; it is not a complete tenant-aware SaaS control plane, independently deployed microservice suite, or production-certified deployment.
+
+## Canonical documentation
+
+- [SaaS direction and boundaries](docs/saas-platform-overview.md)
+- [Seller Application](src/Modules/User/SellerApplication/README.md)
+- [Enterprise Product System](src/Modules/EnterpriseProductSystem/README.md)
 - [Shared AWS platform](docs/shared-aws-platform.md)
-- [AWS deployment and operational acceptance](docs/aws-operational-acceptance.md)
+- [AWS operational acceptance](docs/aws-operational-acceptance.md)
+- [Shared EventAudit](docs/architecture/shared-event-audit-infrastructure.md)
+- [Monitoring Intelligence](docs/monitoring-intelligence.md)
+- [Load testing](docs/monitoring-api-load-test.md)
 - [Experimental systems and operational boundaries](Docs/EXPERIMENTAL-SYSTEMS.md)
-- [Shared EventAudit migrations](docs/migrations/)
-
-See the individual documents in Docs/ and the migration notes in docs/migrations/ for detailed behavior and controlled operational procedures.

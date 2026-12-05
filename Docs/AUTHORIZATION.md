@@ -1,5 +1,7 @@
 # Authorization
-### v0.22.12
+### Documentation snapshot: main (proposed v0.30.0 milestone)
+
+> The currently published package version remains `v0.26.17`. The proposed milestone is not a release or tag.
 ### Co-Fism
 
 ## Overview

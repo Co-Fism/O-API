@@ -5,7 +5,7 @@
 >
 > The repository contains substantial security, reliability, AWS, and event/audit infrastructure, but successful local tests or CI do not establish production readiness. Real AWS provisioning, KMS/S3 deployment, production identity configuration, external checkpoint acceptance, disaster-recovery validation, and consumer cutover require separate explicit approval and operational evidence. Do not process real customer or payment data with this branch.
 
-<h2 align="center">v0.26.17</h2>
+<h2 align="center">Proposed v0.30.0 Milestone</h2>
 
 <div align="center">
 
@@ -49,9 +49,9 @@ A modular REST API for an e-commerce platform, built with **NestJS** and **TypeS
 - **Docker Ready**: Docker Compose loads API environment variables from the root .env file.
 
 
-## v0.26.17 — Reliability & Performance Engineering
+## Reliability & Performance Engineering (v0.26.17 baseline)
 
-This release hardens the monitoring write path and introduces a controlled, measurable HTTP load-testing workflow.
+This baseline documents the monitoring reliability and controlled HTTP load-testing work associated with the published v0.26.17 version. Later integrated work is documented separately below.
 
 ### Four major changes
 
@@ -133,7 +133,7 @@ The repository has moved materially beyond the original e-commerce API and monit
 - The presence of replay, recovery, checkpoint, and incident controls does not remove the need for operator authorization, runbooks, alerting, and environment-specific acceptance.
 - Package version remains v0.26.17 unless package metadata and a release are deliberately changed. A proposed milestone is not a published release or Git tag.
 
-See [Experimental Systems and Operational Boundaries](Docs/EXPERIMENTAL-SYSTEMS.md), [Shared EventAudit architecture](docs/architecture/shared-event-audit-infrastructure.md), [Shared AWS platform](docs/shared-aws-platform.md), and [AWS operational acceptance](docs/aws-operational-acceptance.md).
+See [Monitoring Intelligence](docs/monitoring-intelligence.md), [Experimental Systems and Operational Boundaries](Docs/EXPERIMENTAL-SYSTEMS.md), [Shared EventAudit architecture](docs/architecture/shared-event-audit-infrastructure.md), [Shared AWS platform](docs/shared-aws-platform.md), and [AWS operational acceptance](docs/aws-operational-acceptance.md).
 
 ---
 

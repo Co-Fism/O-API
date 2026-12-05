@@ -198,7 +198,7 @@ O-API/
 
 The tree above predates several substantial additions and should be treated only as a partial structural illustration. The current repository includes these principal areas:
 
-- **Business modules:** Address, Auth, Cart, Enterprise Product System, Notification, Order, Payment, Product, Reviews, Seller Application, Support, User, and Wallet.
+- **Business modules:** Address, Auth, Cart, Enterprise Product System, Monitoring Intelligence, Notification, Order, Payment, Product, Reviews, Seller Application, Support, User, and Wallet.
 - **Shared/AWS:** AWS client/configuration boundaries, KMS, S3 and multipart services, tenant STS credentials, IAM/CloudFormation assets, and guarded operational acceptance.
 - **Shared/EventAudit:** contracts and schema registry; transactional outbox and dispatcher; Redis Streams publisher/consumer; MongoDB inbox; append-only audit persistence; checkpoint and reliability operations; recovery/replay controls; and AWS checkpoint/cryptographic adapters.
 - **Shared/Operations:** composition modules, migration assessment and execution scripts, structured logging, security controls, Redis capacity/admission controls, and monitoring infrastructure.

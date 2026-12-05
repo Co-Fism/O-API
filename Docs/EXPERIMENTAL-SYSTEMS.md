@@ -2,13 +2,25 @@
 
 > **Development and testing only.** The existence of security controls, fault-injection tests, LocalStack coverage, or successful CI does not constitute production readiness, independent security certification, or approval to process real customer data.
 
-This document records the current engineering scope of the integration branch. It is intentionally explicit about implemented foundations versus work that still requires environment-specific acceptance.
+This document records the current engineering scope of the integration branch. It distinguishes implemented foundations from environment-specific acceptance that remains outstanding.
 
-## 1. Seller Application
+## 1. Enterprise Product System
+
+The Enterprise Product System is integrated into application composition and has dedicated integration coverage for enterprise master-product behavior. Its module boundary and tests do not imply that every business workflow has been independently validated for production use.
+
+## 2. Seller Application
 
 The Seller Application provides a domain-driven onboarding and verification workflow with business-type-specific profile/document policies, contact verification, reviewer decisions, malware scanning, private encrypted document storage, lifecycle audit evidence, upload admission controls, and recovery-oriented operations. Sensitive document access and lifecycle events use bounded evidence rather than storing request bodies, file bytes, credentials, or OTP values in audit records.
 
-## 2. Shared EventAudit
+## 3. Monitoring Intelligence and monitoring evidence
+
+Monitoring Intelligence is integrated with the distributed monitoring infrastructure. It reads bounded categorized log evidence, groups using route metadata, redacts identifiers, and can optionally pass bounded aggregates to an external AI provider. Local analysis remains available when the optional provider is disabled or fails. Production AI-provider configuration requires HTTPS.
+
+The monitoring pipeline includes Redis Streams coordination, ordered sequence assignment, fencing-aware write checks, SHA-256 hash-chain evidence, JSONL projections, and rebuild/recovery coverage.
+
+**Integrity limitation:** hash chains provide tamper evidence when checked against a trusted chain head; fencing-aware checks reduce stale-writer risk. A file-backed implementation cannot atomically reject a stale fencing token between validation and a later filesystem write. These controls are not an absolute split-brain guarantee or legal certification.
+
+## 4. Shared EventAudit
 
 src/Shared/EventAudit is an independent shared capability. Its responsibilities include:
 
@@ -25,13 +37,13 @@ src/Shared/EventAudit is an independent shared capability. Its responsibilities 
 
 **Integration boundary:** shared infrastructure and root composition are present, but business-consumer migration/cutover is separately controlled. Do not assume every business module is already publishing or consuming through the shared pipeline. Worker activation and consumer wiring must remain explicit.
 
-## 3. Shared AWS platform
+## 5. Shared AWS platform
 
 src/Shared/Aws provides infrastructure facades for KMS signing and envelope encryption, S3 object operations with integrity checks, bounded multipart transfer, and tenant-scoped STS credential resolution. IAM policy and CloudFormation templates define a reviewed deployment baseline. EventAudit-specific AWS adapters live at the composition boundary rather than making the generic AWS module depend on audit policy.
 
 LocalStack tests validate local integration behavior; they do not prove real-account permissions, deployed key/bucket posture, workload identity, immutable retention, cross-region replication, or disaster recovery.
 
-## 4. Current non-goals and operational gates
+## 6. Current non-goals and operational gates
 
 The following are not authorized or implied by this branch's automated test results:
 
@@ -43,6 +55,6 @@ The following are not authorized or implied by this branch's automated test resu
 
 Before any such step, require explicit approval, least-privilege identity review, account/region verification, non-executing infrastructure change-set review, data-retention/legal review, runbooks and alerting, recovery exercises, and environment-specific acceptance evidence.
 
-## 5. Version status
+## 7. Version status
 
 The package version remains the value in package.json (currently v0.26.17 on this branch). Any proposed milestone such as v0.30.0 is planning context only until package metadata, release notes, Git tag, and GitHub Release are intentionally updated together.

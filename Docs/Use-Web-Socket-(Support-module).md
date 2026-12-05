@@ -1,6 +1,8 @@
 # Support Module API Documentation
 
-### v0.22.12
+### Documentation snapshot: main (proposed v0.30.0 milestone)
+
+> The currently published package version remains `v0.26.17`. The proposed milestone is not a release or tag.
 
 Documentation for using the Support Module in the O-API project with Swagger UI, Postman, and Socket.IO.
 
@@ -422,7 +424,7 @@ The following implementation notes should be considered when using the current v
 
 **End of Support Module Documentation**
 
-## 12. Authentication and Security Notes for v0.22.12
+## 12. Historical Authentication and Security Notes (v0.22.12)
 
 - Obtain the access token through the current OTP-first authentication flow. Password-bearing accounts must complete the password challenge before they receive a JWT.
 - The frontend must use the backend-issued access token and must not manufacture OTP request IDs or login challenge IDs.

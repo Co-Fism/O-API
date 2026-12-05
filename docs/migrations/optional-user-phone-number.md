@@ -84,9 +84,9 @@ If your deployment uses different index names, substitute the names reported by 
 Do not rely on Mongoose `autoIndex` to remove old indexes. Apply and verify this migration explicitly before deploying the new application version.
 
 
-## Authentication hardening in v0.22.12
+## Historical authentication hardening (introduced in v0.22.12)
 
-The current authentication implementation adds request isolation and stronger replay protection:
+The authentication hardening introduced in v0.22.12 added request isolation and stronger replay protection. These notes are retained as historical migration context:
 
 - Each OTP request receives a backend-generated UUID requestId.
 - OTP state is stored per request in Redis and bound to the intended identifier and delivery channel.

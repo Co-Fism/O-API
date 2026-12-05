@@ -333,3 +333,22 @@ test('LocalStack configuration never accepts production endpoint overrides', () 
     else process.env.NODE_ENV = previous;
   }
 });
+
+test('KMS verification treats only an invalid signature response as false and preserves operational errors', async () => {
+  const keyId = 'arn:aws:kms:eu-central-1:123456789012:key/12345678-1234-1234-1234-123456789012';
+  const digest = new Uint8Array(32).fill(9);
+  const signature = new Uint8Array(64).fill(7);
+  const invalidSignatureService = new AwsKmsService({
+    send: async () => { throw { name: 'KMSInvalidSignatureException', $metadata: { httpStatusCode: 400 } }; },
+  });
+  assert.equal(await invalidSignatureService.verify({
+    keyId, digest, signature, signingAlgorithm: 'ECDSA_SHA_256',
+  }), false);
+
+  const deniedService = new AwsKmsService({
+    send: async () => { throw { name: 'AccessDeniedException', $metadata: { httpStatusCode: 403 } }; },
+  });
+  await assert.rejects(deniedService.verify({
+    keyId, digest, signature, signingAlgorithm: 'ECDSA_SHA_256',
+  }), error => error?.code === 'AccessDeniedException' && error?.kind === 'ACCESS_DENIED');
+});

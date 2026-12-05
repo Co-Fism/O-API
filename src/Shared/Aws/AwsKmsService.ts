@@ -1,5 +1,6 @@
 import { DecryptCommand, DescribeKeyCommand, EncryptCommand, GenerateDataKeyCommand, GenerateDataKeyWithoutPlaintextCommand, GetPublicKeyCommand, SignCommand, VerifyCommand, type KMSClient } from '@aws-sdk/client-kms';
 import { executeAwsRequest } from './AwsRequestExecutor.js';
+import { AwsServiceError } from './AwsServiceError.js';
 
 const KEY_ARN = /^arn:[a-z0-9-]+:kms:[a-z0-9-]+:\d{12}:key\/[A-Za-z0-9-]+$/;
 const DIGEST_LENGTH_BY_ALGORITHM: Readonly<Record<string, number>> = Object.freeze({
@@ -39,10 +40,19 @@ export class AwsKmsService {
     if (!(input.signature instanceof Uint8Array) || input.signature.byteLength < 64 || input.signature.byteLength > 1024) {
       throw new TypeError('AWS_KMS_VERIFY_INPUT_INVALID');
     }
-    const result = await this.send(signal => this.#client.send(new VerifyCommand({
-      KeyId: input.keyId, Message: input.digest, MessageType: 'DIGEST', Signature: input.signature,
-      SigningAlgorithm: input.signingAlgorithm as never,
-    }), { abortSignal: signal }));
+    let result: Awaited<ReturnType<KMSClient['send']>>;
+    try {
+      result = await this.send(signal => this.#client.send(new VerifyCommand({
+        KeyId: input.keyId, Message: input.digest, MessageType: 'DIGEST', Signature: input.signature,
+        SigningAlgorithm: input.signingAlgorithm as never,
+      }), { abortSignal: signal }));
+    } catch (error) {
+      // KMS reports a cryptographically invalid signature as an exception on some
+      // compatible providers (including LocalStack), while others return
+      // SignatureValid=false. Both represent the same verification outcome.
+      if (error instanceof AwsServiceError && error.code === 'KMSInvalidSignatureException') return false;
+      throw error;
+    }
     if (result.KeyId !== input.keyId || result.SigningAlgorithm !== input.signingAlgorithm) throw new Error('AWS_KMS_VERIFY_RESPONSE_INVALID');
     return result.SignatureValid === true;
   }

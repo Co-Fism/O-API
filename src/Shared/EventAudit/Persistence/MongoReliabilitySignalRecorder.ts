@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Connection } from 'mongoose';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import { createReliabilitySignal, type CreateReliabilitySignalInput, type ReliabilitySignal } from '../Contracts/ReliabilitySignal.js';
 import { MongoReliabilitySignalStore } from './MongoReliabilitySignalStore.js';
@@ -29,7 +29,7 @@ function sameOccurrence(existing: ReliabilitySignal, candidate: ReliabilitySigna
 export class MongoReliabilitySignalRecorder {
   constructor(
     @InjectConnection() private readonly connection: Connection,
-    private readonly store: MongoReliabilitySignalStore,
+    @Inject(MongoReliabilitySignalStore) private readonly store: MongoReliabilitySignalStore,
   ) {}
 
   async record(input: Omit<CreateReliabilitySignalInput, 'signalId'>, occurrenceKey: string): Promise<ReliabilitySignal> {

@@ -56,7 +56,7 @@ test('record metadata cannot be overwritten by caller data and both sinks receiv
         assert.equal(record.category, 'SECURITY');
         assert.equal(record.event, 'security.test_event');
         assert.notEqual(record.time, 'not-a-time');
-        assert.equal(record.requestId, 'forged-request');
+        assert.equal(record.requestId, 'req-safe');
         assert.equal(record.access_token, '[REDACTED]');
         assert.equal(record.nested.api_key, '[REDACTED]');
     }

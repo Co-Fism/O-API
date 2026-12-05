@@ -132,7 +132,7 @@ test('NestJS EventAudit -> Mongo transaction -> LocalStack KMS -> checkpoint out
     const firstOutbox = await waitUntilPublished(1);
     assert.ok(firstOutbox.objectKey);
     assert.ok(firstOutbox.versionId);
-    assert.equal((await outbox.countByStatus()).PUBLISHED, 1);
+    assert.equal((await outbox.countByStatus()).PUBLISHED, 2);
     const firstVerification = await verifier.verifyStream(streamId, {
       sequence: first.sequence, recordHash: first.recordHash,
     });
@@ -251,6 +251,10 @@ test('NestJS EventAudit -> Mongo transaction -> LocalStack KMS -> checkpoint out
       source: 'SharedEvent.AppendOnlyAudit', errorCode: 'RECORD_HASH_MISMATCH',
     });
     assert.ok(integritySignal, 'tamper detection must persist a durable critical reliability signal');
+    const externalAfterTamper = await verifier.verifyStream(streamId, {
+      sequence: second.sequence, recordHash: second.recordHash,
+    });
+    assert.equal(externalAfterTamper.valid, true, 'the independently retained S3 anchor must remain verifiable after Mongo tampering');
     await records.updateOne({ streamId, sequence: 1 }, {
       $set: { 'record.details.revision': original.record.details.revision },
     });

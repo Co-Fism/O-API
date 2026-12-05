@@ -9,7 +9,7 @@ The AWS module is deliberately independent of EventAudit. Audit-specific signing
 ## Runtime identity and SaaS tenant boundaries
 
 - Production mode uses the AWS SDK default credential provider chain. Prefer workload identity (EKS IRSA/EKS Pod Identity, ECS task role, or EC2 instance profile); do not place long-lived access keys in application configuration, source control, images, or tenant records.
-- LocalStack mode is explicit, accepts only loopback/local endpoints, and uses disposable test credentials. It must never be enabled in production.
+- LocalStack mode is explicit, accepts only loopback/local endpoints, and uses disposable test credentials. Configuration validation rejects `mode: 'localstack'` whenever `NODE_ENV=production`; there is no automatic fallback from AWS to LocalStack. Production mode rejects custom endpoints and uses the AWS SDK default workload-identity credential chain.
 - The AWS account and workload identity are infrastructure-scoped, not selected from an untrusted request parameter.
 - Tenant identity must come from the authenticated, authorization-checked request context. Never accept an arbitrary tenant ID, bucket, key prefix, role ARN, or AWS credential from the client.
 - For multi-tenant object storage, use a tenant namespace such as `tenants/{opaqueTenantId}/...`. Enforce the namespace in a trusted application boundary and, for stronger isolation, use STS session tags/ABAC or separate workload roles and policies per isolation tier. The generic S3 service is a low-level infrastructure primitive; it does not itself authenticate tenant identity or authorize a tenant to a prefix.

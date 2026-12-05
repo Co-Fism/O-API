@@ -54,4 +54,6 @@ test('live AWS acceptance is opt-in and fails closed without explicit operator a
   assert.match(script, /get-public-access-block/);
   assert.match(script, /BucketOwnerEnforced/);
   assert.match(script, /simulate-principal-policy/);
+  assert.match(script, /kms:GenerateDataKey/);
+  assert.match(script, /kms:ScheduleKeyDeletion/);
 });

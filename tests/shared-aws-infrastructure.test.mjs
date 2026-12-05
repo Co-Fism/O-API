@@ -76,6 +76,8 @@ test('AWS baseline creates a private, versioned, Compliance-locked SSE-KMS bucke
 test('live AWS acceptance is opt-in and fails closed without explicit operator acknowledgement', () => {
   const script = readFileSync(new URL('../scripts/aws-operational-acceptance.sh', import.meta.url), 'utf8');
   assert.match(script, /AWS_OPERATIONAL_ACCEPTANCE/);
+  assert.match(script, /AWS_EXPECTED_ACCOUNT_ID/);
+  assert.match(script, /account_id.*AWS_EXPECTED_ACCOUNT_ID/);
   assert.match(script, /AWS_REQUIRED_RETENTION_DAYS/);
   assert.match(script, /get-key-rotation-status/);
   assert.match(script, /get-object-lock-configuration/);

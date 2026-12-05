@@ -12,8 +12,8 @@ export interface AwsAssumeRoleRequest {
   RoleArn: string;
   RoleSessionName: string;
   DurationSeconds: number;
-  Tags: readonly [{ Key: 'tenantId'; Value: string }];
-  TransitiveTagKeys: readonly ['tenantId'];
+  Tags: [{ Key: 'tenantId'; Value: string }];
+  TransitiveTagKeys: ['tenantId'];
   ExternalId?: string;
 }
 

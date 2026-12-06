@@ -71,6 +71,7 @@ Each level is documented separately:
 - [NPCC — Normal Platform Control Center](./NPCC.md)
 - [BPCC — Better Platform Control Center](./BPCC.md)
 - [EPCC — Enterprise Platform Control Center](./EPCC.md)
+- [PCC Roadmap — architecture and mission plan](./PCC-Roadmap.md)
 
 The detailed capability boundaries, policies, and acceptance expectations belong in those level documents. A higher level is cumulative: it includes the lower-level capabilities and adds its own capabilities.
 

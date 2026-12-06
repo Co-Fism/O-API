@@ -27,6 +27,14 @@ O-API is a **NestJS modular monolith today**, not a set of independently deploye
 
 **Status: In development — architecture and scope definition; not implemented or production-ready.** The design and staged mission plan are documented in [EPCC — Enterprise Platform Control Center](src/Modules/PlatformControlCenter/EPCC.md). This is a planned capability, not a claim that the module or its integrations are already wired.
 
+## Planned backend standards and package composition
+
+O-API's future product model is based on five independently selectable backend standards: **PCC** (Platform Control Center), **SA** (Seller Apps), **O-AI** (optional dedicated AI), **O-BOTS** (Bots), and **MP** (Master Product). PCC, SA, O-BOTS, and MP are intended to have **N (Normal), B (Better), and E (Enterprise)** levels. O-AI is optional and uses **NO-AI**, **BO-AI**, and **EO-AI** for its enabled levels, plus **DO-AI** when AI is disabled.
+
+Customers are intended to compose a hybrid package by selecting a level independently for each standard (for example: `BPCC + ESA + DO-AI + BO-BOTS + NMP`). Standard level, feature entitlement, and runtime configuration are separate decisions. Mandatory platform security applies to every package and cannot be disabled or reserved for a paid tier.
+
+**Status: future product/architecture direction only.** The package catalog, entitlement enforcement, billing integration, and all five standards at every level are not claimed to be implemented or commercially available. See [O-API Backend Standards & Package Composition](docs/architecture/o-api-backend-standards.md) for the intended model and boundaries.
+
 ## The two major business capabilities
 
 ### Seller Application
@@ -193,6 +201,7 @@ Use only scripts present in `package.json`. Some integration tests require Docke
 ## Documentation
 
 - [Architecture and repository map](Structure.md)
+- [Backend standards and package composition](docs/architecture/o-api-backend-standards.md)
 - [SaaS direction and implementation boundaries](docs/saas-platform-overview.md)
 - [Seller Application](src/Modules/User/SellerApplication/README.md)
 - [Enterprise Product System](src/Modules/EnterpriseProductSystem/README.md)

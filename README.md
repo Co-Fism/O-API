@@ -21,11 +21,25 @@ O-API began as an e-commerce REST API and is evolving into a **modular commerce 
 
 O-API is a **NestJS modular monolith today**, not a set of independently deployed microservices. Two major business capabilities have been added to the application: **Seller Application** and **Enterprise Product System (EPS)**.
 
-## Planned platform capability — EPCC (in development)
+## Planned platform capability — PCC (Platform Control Center)
 
-**Enterprise Platform Control Center (EPCC)** is a planned self-service control plane intended to let O-API customers manage supported site behavior, campaigns, experience settings, AI/bot capabilities, business policies, and operational configuration without routine developer intervention. Its architecture combines scoped Allow/Deny authorization, configurable execution modes (immediate, verified, or delegated approval), bounded delegation, tenant-aware runtime configuration, workflows, and audit.
+**PCC (Platform Control Center)** is O-API's administrative governance and configuration standard. It is intended for platform administrators, tenant/site administrators, and authorized developers or technical operators. Support personnel, customers/buyers, and general end users use their own dedicated interfaces; they are not direct PCC management users by default.
 
-**Status: In development — architecture and scope definition; not implemented or production-ready.** The design and staged mission plan are documented in [EPCC — Enterprise Platform Control Center](src/Modules/PlatformControlCenter/EPCC.md). This is a planned capability, not a claim that the module or its integrations are already wired.
+PCC governs supported platform policies, access scopes, execution/approval modes, operational configuration, and integrations. It does **not** take ownership of business logic: the owning module remains responsible for its domain rules and execution (for example, the Coupon module validates coupon eligibility and redemption).
+
+PCC has three cumulative levels:
+
+- **NPCC — Normal:** foundational control-plane and governance capabilities.
+- **BPCC — Better:** expanded and more granular governance, automation, and operational controls; includes NPCC.
+- **EPCC — Enterprise:** advanced enterprise governance, assurance, and high-impact operational controls; includes BPCC and NPCC.
+
+The mandatory security baseline applies to every level and cannot be disabled or reserved for a paid tier. These documents define the intended standard and capability boundaries; they do not claim that the complete PCC module, control panel, policy engine, or all integrations are implemented or production-ready.
+
+- [PCC standard overview](src/Modules/PlatformControlCenter/PCC.md)
+- [NPCC — Normal level](src/Modules/PlatformControlCenter/NPCC.md)
+- [BPCC — Better level](src/Modules/PlatformControlCenter/BPCC.md)
+- [EPCC — Enterprise level](src/Modules/PlatformControlCenter/EPCC.md)
+- [PCC Roadmap — architecture and mission plan](src/Modules/PlatformControlCenter/PCC-Roadmap.md)
 
 ## Planned backend standards and package composition
 

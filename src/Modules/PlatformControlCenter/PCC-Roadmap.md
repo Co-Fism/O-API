@@ -1,6 +1,6 @@
-# EPCC — Enterprise Platform Control Center
+# PCC Roadmap — Architecture & Mission Plan
 
-> **Status: In development — architecture and scope definition.** EPCC is a planned platform capability. This document records the agreed product and security direction; it does not claim that the module, UI, policies, integrations, or runtime behavior have already been implemented.
+> **Status: Architecture and planning reference.** This document preserves the original broad EPCC architecture and mission plan as the shared PCC roadmap. EPCC is now the Enterprise level of the PCC standard, not a separate standard. The level-specific capability boundaries are defined in [NPCC](./NPCC.md), [BPCC](./BPCC.md), and [EPCC](./EPCC.md). This roadmap does not claim that the listed modules, UI, policies, integrations, or runtime behavior have already been implemented.
 
 ## 1. Purpose and product value
 

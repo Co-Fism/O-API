@@ -1,4 +1,4 @@
-# EPCC — Enhanced Platform Control Center
+# EPCC — Enterprise Platform Control Center
 
 > **Status: In development — architecture and scope definition.** EPCC is a planned platform capability. This document records the agreed product and security direction; it does not claim that the module, UI, policies, integrations, or runtime behavior have already been implemented.
 

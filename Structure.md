@@ -13,6 +13,8 @@ O-API
 │   │   ├── EnterpriseProductSystem/
 │   │   │   ├── MasterProduct/           # implemented canonical catalog module
 │   │   │   └── Seller/                  # implemented storefront module
+│   │   ├── PlatformControlCenter/      # EPCC architecture document; implementation not started
+│   │   │   └── EPCC.md                 # planned self-service control-plane architecture
 │   │   ├── Bots/
 │   │   │   └── MI/                     # Monitoring Intelligence
 │   │   ├── Auth/
@@ -103,6 +105,7 @@ The package and Swagger target is `0.32.0` for this development snapshot. No rel
 
 ## Canonical documentation
 
+- [EPCC — Enhanced Platform Control Center](src/Modules/PlatformControlCenter/EPCC.md) — planned capability; architecture/scope definition in development
 - [SaaS direction and boundaries](docs/saas-platform-overview.md)
 - [Seller Application](src/Modules/User/SellerApplication/README.md)
 - [Enterprise Product System](src/Modules/EnterpriseProductSystem/README.md)

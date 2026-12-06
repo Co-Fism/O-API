@@ -21,6 +21,12 @@ O-API began as an e-commerce REST API and is evolving into a **modular commerce 
 
 O-API is a **NestJS modular monolith today**, not a set of independently deployed microservices. Two major business capabilities have been added to the application: **Seller Application** and **Enterprise Product System (EPS)**.
 
+## Planned platform capability — EPCC (in development)
+
+**Enhanced Platform Control Center (EPCC)** is a planned self-service control plane intended to let O-API customers manage supported site behavior, campaigns, experience settings, AI/bot capabilities, business policies, and operational configuration without routine developer intervention. Its architecture combines scoped Allow/Deny authorization, configurable execution modes (immediate, verified, or delegated approval), bounded delegation, tenant-aware runtime configuration, workflows, and audit.
+
+**Status: In development — architecture and scope definition; not implemented or production-ready.** The design and staged mission plan are documented in [EPCC — Enhanced Platform Control Center](src/Modules/PlatformControlCenter/EPCC.md). This is a planned capability, not a claim that the module or its integrations are already wired.
+
 ## The two major business capabilities
 
 ### Seller Application

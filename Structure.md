@@ -56,6 +56,7 @@ O-API
 │       └── iam/
 ├── docs/
 │   ├── architecture/
+│   │   └── o-api-backend-standards.md # future standards, levels, and package composition
 │   ├── migrations/
 │   ├── shared-aws-platform.md
 │   ├── aws-operational-acceptance.md
@@ -105,6 +106,7 @@ The package and Swagger target is `0.32.0` for this development snapshot. No rel
 
 ## Canonical documentation
 
+- [O-API Backend Standards & Package Composition](docs/architecture/o-api-backend-standards.md) — future product model; not yet implemented
 - [EPCC — Enhanced Platform Control Center](src/Modules/PlatformControlCenter/EPCC.md) — planned capability; architecture/scope definition in development
 - [SaaS direction and boundaries](docs/saas-platform-overview.md)
 - [Seller Application](src/Modules/User/SellerApplication/README.md)

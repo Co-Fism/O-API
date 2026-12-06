@@ -312,8 +312,10 @@ The following are planning identifiers, not implementation claims. Their exact b
 | EPCC-20 | Analytics and health | Reports, configuration health, audit exploration |
 | EPCC-21 | Consumer integration | Gradual integration with ready modules such as User, Seller Application, and EPS |
 | EPCC-22 | Security and acceptance | Independent, adversarial, concurrency, fault, and end-to-end acceptance |
+| EPCC-23 | Privileged Identity & Trust Boundary | Independently issued, scoped, expiring/revocable cryptographic privileged credentials; no privilege from database Role/Level/Permission edits alone; independent issuance, dual control, and audit |
+| EPCC-24 | Trusted Device & Session Security | Platform-wide device registration/trust and session lifecycle for all users, with EPCC-configurable risk-based profiles and mandatory stronger, non-weakenable controls for privileged accounts |
 
-Recommended order is audit/design first, then the authorization and runtime-configuration foundations, then feature families, then gradual consumer integration. Avoid implementing all feature families in one large branch or changing unrelated business modules before their contracts are understood.
+Recommended order is audit/design first, then the authorization and runtime-configuration foundations (including the privileged identity trust boundary and platform-wide device/session security), then feature families, then gradual consumer integration. Trusted Device & Session Security applies to every user; EPCC may configure risk-based profiles, but platform guardrails must enforce a stricter minimum for privileged identities and must not allow tenant-level weakening. Avoid implementing all feature families in one large branch or changing unrelated business modules before their contracts are understood.
 
 ## 11. Acceptance criteria
 

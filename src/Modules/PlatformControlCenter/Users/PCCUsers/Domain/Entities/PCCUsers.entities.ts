@@ -230,7 +230,7 @@ export class AccessPolicy extends AggregateRoot {
     }));
     return new AccessPolicy(p.id,p.name,p.priority,Object.freeze(rules),p.status,UserId.create(p.createdBy).getValue(),p.version);
   }
-  toSnapshot():{id:string;name:string;priority:number;rules:readonly AccessPolicyRule[];status:AccessPolicyStatus;createdBy:string;version:number}{return {id:this.id,name:this.name,priority:this.priority,rules:this.getRules(),status:this.status,createdBy:this.createdBy,version:this.version};}
+  toSnapshot():{id:string;name:string;priority:number;rules:readonly unknown[];status:AccessPolicyStatus;createdBy:string;version:number}{return {id:this.id,name:this.name,priority:this.priority,rules:this.getRules().map(rule=>({...rule,scopes:rule.scopes.map(scope=>({type:scope.type,resource:scope.resource,resourceId:scope.resourceId}))})),status:this.status,createdBy:this.createdBy,version:this.version};}
   getName():string{return this.name;}getStatus():AccessPolicyStatus{return this.status;}getPriority():number{return this.priority;}
   getRules():readonly AccessPolicyRule[]{return this.rules.map(rule=>({...rule,...(rule.subjectRoles?{subjectRoles:[...rule.subjectRoles]}:{}),...(rule.subjectUserIds?{subjectUserIds:[...rule.subjectUserIds]}:{}),permissionCodes:[...rule.permissionCodes],scopes:[...rule.scopes],...(rule.conditions?{conditions:{...rule.conditions}}:{})}));}
 }

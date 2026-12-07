@@ -54,7 +54,7 @@ export class MongoAccessPolicyRepository implements AccessPolicyRepository {
       expectedVersion: expected, upsert: expected === 0,
       conflictCode: 'PCC_USERS_POLICY_CONFLICT',
       conflictMessage: 'Access policy changed concurrently.',
-      idempotency,
+      ...(idempotency ? { idempotency } : {}),
     });
   }
 }

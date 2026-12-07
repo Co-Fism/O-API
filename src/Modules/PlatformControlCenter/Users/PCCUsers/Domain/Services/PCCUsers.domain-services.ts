@@ -1,7 +1,7 @@
 
 import { AccessDecision, AccountControlStatus, PermissionEffect, AccessPolicyStatus } from '../Enums/PCCUsers.enums.js';
 import { AccessPolicy, DelegationGrant } from '../Entities/PCCUsers.entities.js';
-import { AccessScope } from '../ValueObjects/PCCUsers.value-objects.js';
+import { AccessScope, PermissionCode } from '../ValueObjects/PCCUsers.value-objects.js';
 import { domainError, PCCUsersErrorReason } from '../Shared/DomainCore.js';
 
 export interface DirectPermissionGrant { permissionCode:string; scope:AccessScope; }

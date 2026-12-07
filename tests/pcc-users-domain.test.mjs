@@ -1,0 +1,107 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  AccessDecision,
+  AccessPolicy,
+  AccessScope,
+  AccountControlStatus,
+  ActorContext,
+  AuthorityCeiling,
+  AuthorizationEvaluator,
+  PermissionEffect,
+  RoleDefinition,
+  RoleKind,
+  UserAccessProfile,
+  UserId,
+  PCCUsersDomainException,
+} from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
+
+const scope = AccessScope.create('TENANT', 'orders', 'tenant-1');
+const actor = (id = 'owner-1', overrides = {}) => new ActorContext(
+  UserId.create(id),
+  AuthorityCeiling.create({
+    maxRoleRank: 100,
+    maxLevelRank: 100,
+    permissionCodes: ['orders.read', 'orders.write', 'users.admin.assign'],
+    scopes: [scope],
+    ...overrides,
+  }),
+  new Date(),
+);
+
+test('NPCC capability rejects custom Role definitions', () => {
+  assert.throws(
+    () => RoleDefinition.create({
+      id: 'role-custom', key: 'custom_operator', name: 'Custom Operator',
+      kind: RoleKind.CUSTOM, rank: 10, createdBy: 'owner-1',
+    }, { canCreateCustomRoles: false }),
+    (error) => error instanceof PCCUsersDomainException && error.reason === 'CUSTOM_DEFINITION_NOT_SUPPORTED',
+  );
+});
+
+test('a user cannot assign a Role to their own access profile', () => {
+  const profile = UserAccessProfile.create('owner-1');
+  const role = RoleDefinition.create({
+    id: 'role-support', key: 'support', name: 'Support',
+    kind: RoleKind.BUILT_IN, rank: 5, createdBy: 'system',
+  }, { canCreateCustomRoles: false });
+  assert.throws(
+    () => profile.assignRole(role, actor('owner-1')),
+    (error) => error instanceof PCCUsersDomainException && error.reason === 'SELF_ESCALATION',
+  );
+});
+
+test('Admin appointment requires its dedicated delegated capability', () => {
+  const profile = UserAccessProfile.create('admin-candidate');
+  const adminRole = RoleDefinition.create({
+    id: 'role-admin', key: 'admin', name: 'Admin',
+    kind: RoleKind.BUILT_IN, rank: 20, adminRole: true, createdBy: 'system',
+  }, { canCreateCustomRoles: false });
+  assert.throws(
+    () => profile.assignRole(adminRole, actor('owner-1', { mayAppointAdmins: false })),
+    (error) => error instanceof PCCUsersDomainException && error.code === 'PCC_USERS_ADMIN_APPOINTMENT_DENIED',
+  );
+  assert.doesNotThrow(() => profile.assignRole(adminRole, actor('owner-1', { mayAppointAdmins: true })));
+});
+
+test('authorization fails closed for a non-active account', () => {
+  const evaluator = new AuthorizationEvaluator();
+  const result = evaluator.evaluate({
+    userId: 'user-1', roleIds: ['seller'], rolePermissionCodes: ['orders.read'],
+    directPermissions: [], permissionCode: 'orders.read', resource: 'orders',
+    scope, accountStatus: AccountControlStatus.SUSPENDED,
+  }, []);
+  assert.equal(result.decision, AccessDecision.DENY);
+  assert.equal(result.reason, 'ACCOUNT_NOT_ACTIVE');
+});
+
+test('explicit policy deny overrides Role permission grants', () => {
+  const policy = AccessPolicy.create({
+    id: 'policy-deny-orders', name: 'Deny order reads', priority: 1, createdBy: 'owner-1',
+    rules: [{
+      subjectRoles: ['seller'], permissionCodes: ['orders.read'], resource: 'orders',
+      effect: PermissionEffect.DENY, scopes: [scope],
+    }],
+  });
+  policy.activate('owner-1');
+  const result = new AuthorizationEvaluator().evaluate({
+    userId: 'seller-1', roleIds: ['seller'], rolePermissionCodes: ['orders.read'],
+    directPermissions: [], permissionCode: 'orders.read', resource: 'orders',
+    scope, accountStatus: AccountControlStatus.ACTIVE,
+  }, [policy]);
+  assert.equal(result.decision, AccessDecision.DENY);
+  assert.equal(result.reason, 'EXPLICIT_POLICY_DENY');
+});
+
+test('direct permission grant is limited by the assigned scope', () => {
+  const evaluator = new AuthorizationEvaluator();
+  const result = evaluator.evaluate({
+    userId: 'seller-1', roleIds: ['seller'], rolePermissionCodes: [],
+    directPermissions: [{ permissionCode: 'orders.read', scope }],
+    permissionCode: 'orders.read', resource: 'orders',
+    scope: AccessScope.create('TENANT', 'orders', 'tenant-2'),
+    accountStatus: AccountControlStatus.ACTIVE,
+  }, []);
+  assert.equal(result.decision, AccessDecision.DENY);
+});

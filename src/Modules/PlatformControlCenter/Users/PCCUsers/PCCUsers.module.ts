@@ -12,6 +12,7 @@ import { PCC_USER_ACCESS_PROFILE_REPOSITORY, PCC_PERMISSION_CATALOG_REPOSITORY }
 import { PCCPermissionCatalogSchema,PCCPermissionCatalogSchemaFactory } from './Infrastructure/Schemas/PCCPermissionCatalog.schema.js';
 import { MongoPermissionCatalogRepository } from './Infrastructure/Repositories/MongoPermissionCatalog.repository.js';
 import { GrantUserPermissionUseCase } from './Application/Services/GrantUserPermission.use-case.js';
+import { ReplaceRolePermissionsUseCase } from './Application/Services/ReplaceRolePermissions.use-case.js';
 import { PermissionCatalogValidator } from './Domain/Services/PCCUsers.domain-services.js';
 import { PCCUserGroupSchema,PCCUserGroupSchemaFactory } from './Infrastructure/Schemas/PCCUserGroup.schema.js';
 import { MongoUserGroupRepository } from './Infrastructure/Repositories/MongoUserGroup.repository.js';
@@ -44,8 +45,9 @@ import { MongoLevelDefinitionRepository } from './Infrastructure/Repositories/Mo
     MongoLevelDefinitionRepository,
     {provide:PCC_LEVEL_DEFINITION_REPOSITORY,useExisting:MongoLevelDefinitionRepository},
     {provide:GrantUserPermissionUseCase,useFactory:(profiles:MongoUserAccessProfileRepository,catalog:MongoPermissionCatalogRepository)=>new GrantUserPermissionUseCase(profiles,new PermissionCatalogValidator(catalog)),inject:[PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY]},
+    {provide:ReplaceRolePermissionsUseCase,useFactory:(roles:MongoRoleDefinitionRepository,catalog:MongoPermissionCatalogRepository)=>new ReplaceRolePermissionsUseCase(roles,new PermissionCatalogValidator(catalog)),inject:[PCC_ROLE_DEFINITION_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY]},
     {provide:PCCUsersService,useFactory:(repository:MongoPCCUserProvisioningRepository)=>new PCCUsersService(repository),inject:[PCC_USER_PROVISIONING_REPOSITORY]},
   ],
-  exports:[PCCUsersService,PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY,PCC_USER_GROUP_REPOSITORY,PCC_ROLE_DEFINITION_REPOSITORY,PCC_LEVEL_DEFINITION_REPOSITORY,GrantUserPermissionUseCase],
+  exports:[PCCUsersService,PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY,PCC_USER_GROUP_REPOSITORY,PCC_ROLE_DEFINITION_REPOSITORY,PCC_LEVEL_DEFINITION_REPOSITORY,GrantUserPermissionUseCase,ReplaceRolePermissionsUseCase],
 })
 export class PCCUsersModule {}

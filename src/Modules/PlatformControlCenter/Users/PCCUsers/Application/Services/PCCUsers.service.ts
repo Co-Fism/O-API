@@ -1,7 +1,6 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import { PCCUserTier } from '../../Domain/Enums/PCCUserTier.enum.js';
 import { PCCUserRegistrySchema, PCCUserRegistryDocument } from '../../Infrastructure/Schemas/PCCUserRegistry.schema.js';
 import { PCCUserEventSchema, PCCUserEventDocument } from '../../Infrastructure/Schemas/PCCUserEvent.schema.js';
 
@@ -16,10 +15,8 @@ export class PCCUsersService {
 
     /**
      * Idempotently registers a User identity in the PCC control plane.
-     * Event-first ordering makes an interrupted registration safely retryable:
-     * the deterministic event ID prevents duplicate registration events.
-     *
-     * This does not yet migrate or copy legacy role/status data.
+     * This creates only the identity-to-control-plane registry entry; it does
+     * not assign roles, levels, permissions, account status, or PCC standard tier.
      */
     async registerUser(userId: string, actorId = 'system:user-provisioning'): Promise<PCCUserRegistryDocument> {
         const normalizedUserId = userId?.trim();
@@ -45,7 +42,6 @@ export class PCCUsersService {
                     actorId,
                     occurredAt,
                     payload: {
-                        controlTier: PCCUserTier.NORMAL,
                         schemaVersion: 1,
                         provisioningState: 'REGISTERED',
                     },
@@ -59,7 +55,6 @@ export class PCCUsersService {
             {
                 $setOnInsert: {
                     userId: normalizedUserId,
-                    controlTier: PCCUserTier.NORMAL,
                     schemaVersion: 1,
                     revision: 1,
                     provisioningState: 'REGISTERED',

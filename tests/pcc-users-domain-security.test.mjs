@@ -34,17 +34,17 @@ test('access change approval requires authority and cannot be self-approved',()=
 });
 
 test('scheduled assignments become active and then expire using explicit clock values',()=>{
-  const now=new Date('2026-01-01T00:00:00.000Z');
-  const period=AssignmentPeriod.create(new Date('2026-01-02T00:00:00.000Z'),new Date('2026-01-03T00:00:00.000Z'));
-  const scope=AccessScope.create('TENANT','orders','tenant-1');
+  const start=new Date(Date.now()+60_000);
+  const end=new Date(start.getTime()+60_000);
+  const period=AssignmentPeriod.create(start,end);
   const profile=UserAccessProfile.create('target');
-  const admin=new ActorContext(UserId.create('admin'),AuthorityCeiling.create({maxRoleRank:10,maxLevelRank:10,mayAssignRoles:true}),now);
+  const admin=new ActorContext(UserId.create('admin'),AuthorityCeiling.create({maxRoleRank:10,maxLevelRank:10,mayAssignRoles:true}),new Date());
   const role=RoleDefinition.create({id:'role1',key:'seller',name:'Seller',kind:'BUILT_IN',rank:1,createdBy:'system'},{canCreateCustomRoles:false});
   profile.assignRole(role,admin,period);
   assert.equal(profile.getRoleAssignments()[0].status,'SCHEDULED');
-  assert.equal(profile.refreshAssignmentLifecycle(new Date('2026-01-02T00:00:00.000Z')),1);
+  assert.equal(profile.refreshAssignmentLifecycle(start),1);
   assert.equal(profile.getRoleAssignments()[0].status,'ACTIVE');
-  assert.equal(profile.refreshAssignmentLifecycle(new Date('2026-01-03T00:00:00.000Z')),1);
+  assert.equal(profile.refreshAssignmentLifecycle(end),1);
   assert.equal(profile.getRoleAssignments()[0].status,'EXPIRED');
 });
 

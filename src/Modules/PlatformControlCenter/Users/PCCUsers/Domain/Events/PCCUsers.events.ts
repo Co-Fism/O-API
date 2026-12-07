@@ -55,3 +55,28 @@ export class AccessChangeApprovedEvent extends DomainEvent {
   readonly eventName='pcc.users.access-change-approved'; readonly eventVersion=1;
   constructor(id:string,v:number,readonly approverId:string,readonly approvalCount:number){super(id,v,{approverId,approvalCount});}
 }
+
+export class RoleDefinitionChangedEvent extends DomainEvent {
+  readonly eventName='pcc.users.role-definition-changed'; readonly eventVersion=1;
+  constructor(id:string,v:number,readonly actorId:string,readonly changedFields:readonly string[]){super(id,v,{actorId,changedFields:[...changedFields]});}
+}
+export class RoleDefinitionDeactivatedEvent extends DomainEvent {
+  readonly eventName='pcc.users.role-definition-deactivated'; readonly eventVersion=1;
+  constructor(id:string,v:number,readonly actorId:string){super(id,v,{actorId});}
+}
+export class LevelDefinitionChangedEvent extends DomainEvent {
+  readonly eventName='pcc.users.level-definition-changed'; readonly eventVersion=1;
+  constructor(id:string,v:number,readonly actorId:string,readonly previousRank:number,readonly currentRank:number){super(id,v,{actorId,previousRank,currentRank});}
+}
+export class LevelDefinitionDeactivatedEvent extends DomainEvent {
+  readonly eventName='pcc.users.level-definition-deactivated'; readonly eventVersion=1;
+  constructor(id:string,v:number,readonly actorId:string){super(id,v,{actorId});}
+}
+export class AccessChangeDecisionRecordedEvent extends DomainEvent {
+  readonly eventName='pcc.users.access-change-decision-recorded'; readonly eventVersion=1;
+  constructor(id:string,v:number,readonly approverId:string,readonly decision:'APPROVE'|'REJECT',readonly approvalCount:number,readonly reason:string){super(id,v,{approverId,decision,approvalCount,reason});}
+}
+export class AccessChangeRequestStatusChangedEvent extends DomainEvent {
+  readonly eventName='pcc.users.access-change-status-changed'; readonly eventVersion=1;
+  constructor(id:string,v:number,readonly previous:string,readonly current:string,readonly actorId:string){super(id,v,{previous,current,actorId});}
+}

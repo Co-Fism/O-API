@@ -5,8 +5,8 @@ import { PCCUserProvisioningRepository, PCCUserRegistryRecord } from '../Ports/P
 /** Application orchestration only; no NestJS, Mongoose or database model dependency. */
 export class PCCUsersService {
   constructor(private readonly provisioning:PCCUserProvisioningRepository) {}
-  registerUser(userId:string,actorId='system:user-provisioning'):Promise<PCCUserRegistryRecord> {
-    return this.provisioning.registerUser(UserId.create(userId).getValue(),UserId.create(actorId).getValue());
+  registerUser(userId:string,actorId='system:user-provisioning',idempotencyKey?:string):Promise<PCCUserRegistryRecord> {
+    return this.provisioning.registerUser(UserId.create(userId).getValue(),UserId.create(actorId).getValue(),idempotencyKey);
   }
   findByUserId(userId:string):Promise<PCCUserRegistryRecord|null> {
     return this.provisioning.findByUserId(UserId.create(userId).getValue());

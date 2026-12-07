@@ -9,6 +9,12 @@ const targetUri = process.env.PCC_USERS_RESTORE_TARGET_URI;
 const sourceDb = process.env.PCC_USERS_BACKUP_SOURCE_DB;
 const targetDb = process.env.PCC_USERS_RESTORE_TARGET_DB;
 const requiredTargetPrefix = 'pccusers_restore_verify_';
+const expectedCollections = [
+  'pcc_user_registry', 'pcc_user_events', 'pcc_user_command_idempotency',
+  'pcc_user_access_profiles', 'pcc_permission_catalog', 'pcc_user_groups',
+  'pcc_role_definitions', 'pcc_level_definitions', 'pcc_delegation_grants',
+  'pcc_access_policies', 'pcc_access_change_requests',
+];
 
 if (!sourceUri || !targetUri || !sourceDb || !targetDb) {
   throw new Error('Set PCC_USERS_BACKUP_SOURCE_URI, PCC_USERS_BACKUP_SOURCE_DB, PCC_USERS_RESTORE_TARGET_URI and PCC_USERS_RESTORE_TARGET_DB.');
@@ -59,9 +65,11 @@ try {
   target = await connect(targetUri, targetDb);
 
   const sourceCollections = await source.db.listCollections({}, { nameOnly: true }).toArray();
-  const names = sourceCollections.map(item => item.name).filter(name => name.startsWith('pcc_user_')).sort();
-  if (names.length !== 11) {
-    throw new Error(`Expected 11 PCCUsers collections in source, found ${names.length}. Refusing an incomplete backup rehearsal.`);
+  const existingNames = new Set(sourceCollections.map(item => item.name));
+  const names = expectedCollections.filter(name => existingNames.has(name)).sort();
+  const missingNames = expectedCollections.filter(name => !existingNames.has(name));
+  if (missingNames.length) {
+    throw new Error(`PCCUsers backup source is missing required collections: ${missingNames.join(', ')}. Refusing an incomplete backup rehearsal.`);
   }
 
   const before = new Map();
@@ -75,11 +83,11 @@ try {
 
   runTool('mongodump', [
     `--uri=${sourceUri}`, `--db=${sourceDb}`,
-    `--nsInclude=${sourceDb}.pcc_user_*`,
+    ...names.flatMap(name => ['--nsInclude', `${sourceDb}.${name}`]),
     `--archive=${archive}`, '--gzip',
   ]);
   runTool('mongorestore', [
-    `--uri=${targetUri}`, `--nsInclude=${sourceDb}.pcc_user_*`,
+    `--uri=${targetUri}`, ...names.flatMap(name => ['--nsInclude', `${sourceDb}.${name}`]),
     `--nsFrom=${sourceDb}.*`, `--nsTo=${targetDb}.*`,
     `--archive=${archive}`, '--gzip', '--drop',
   ]);
@@ -98,7 +106,7 @@ try {
     console.log(`[RESTORE_VERIFIED] ${name}: documents=${actualCount}, indexes=${actualIndexes.length}`);
   }
 
-  console.log('[BACKUP_RESTORE_SUCCESS] PCCUsers backup archive restored and all 11 collection counts/index contracts matched.');
+  console.log('[BACKUP_RESTORE_SUCCESS] PCCUsers backup archive restored and all PCCUsers collection counts/index contracts matched.');
 } catch (error) {
   console.error('[BACKUP_RESTORE_FAILED]', error);
   process.exitCode = 1;

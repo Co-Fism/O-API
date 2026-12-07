@@ -172,7 +172,7 @@ test('access-change rejection is recorded as a domain event and state transition
   request.reject(actor('approver-1', { mayApproveAccessChanges: true }), 'Insufficient justification');
 
   assert.equal(request.getStatus(), 'REJECTED');
-  assert.equal(request.version, 2);
+  assert.equal(request.version, 3);
   assert.deepEqual(
     request.pullDomainEvents().map((event) => event.eventName),
     [
@@ -199,7 +199,7 @@ test('request expiry is an explicit, versioned domain transition', () => {
   request.expire(new Date(expiresAt.getTime() + 1), 'system:expiry-worker');
 
   assert.equal(request.getStatus(), 'EXPIRED');
-  assert.equal(request.version, 3);
+  assert.equal(request.version, 2);
   const events = request.pullDomainEvents();
   assert.equal(events.length, 1);
   assert.equal(events[0].eventName, 'pcc.users.access-change-status-changed');

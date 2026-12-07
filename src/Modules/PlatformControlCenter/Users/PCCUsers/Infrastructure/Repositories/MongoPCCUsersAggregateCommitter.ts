@@ -1,6 +1,8 @@
-import { Model, ClientSession } from 'mongoose';
-import { AggregateRoot, DomainEvent } from '../../../../../../Shared/Domain/DomainCore.js';
-import { PCCUserEventDocument } from '../Schemas/PCCUserEvent.schema.js';
+import { Injectable } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import { AggregateRoot, DomainEvent, domainError, PCCUsersErrorReason } from '../../../../../../Shared/Domain/DomainCore.js';
+import { PCCUserEventSchema, PCCUserEventDocument } from '../Schemas/PCCUserEvent.schema.js';
 
 type Snapshot = Record<string, unknown>;
 type Filter = Record<string, unknown>;
@@ -25,12 +27,9 @@ function assertEventSequence(events: readonly DomainEvent[], expectedVersion: nu
   if (version !== nextVersion) throw new Error('Aggregate snapshot version does not match its pending domain events.');
 }
 
-/**
- * Persists aggregate state and pending events atomically. MongoDB must run as
- * a replica set or sharded cluster. There is intentionally no unsafe fallback.
- */
+@Injectable()
 export class MongoPCCUsersAggregateCommitter {
-  constructor(private readonly events: Model<PCCUserEventDocument>) {}
+  constructor(@InjectModel(PCCUserEventSchema.name) private readonly events: Model<PCCUserEventDocument>) {}
 
   async commit<T extends AggregateRoot>(input: {
     stateModel: Model<any>;
@@ -47,20 +46,16 @@ export class MongoPCCUsersAggregateCommitter {
     const pending = input.aggregate.peekDomainEvents();
     assertEventSequence(pending, input.expectedVersion, input.aggregate.version);
     if (pending.length === 0) return;
-
     const session = await input.stateModel.db.startSession();
     let committed = false;
     try {
       await session.withTransaction(async () => {
         const result = await input.stateModel.updateOne(
-          input.filter,
-          { $set: input.snapshot },
+          input.filter, { $set: input.snapshot },
           { upsert: input.upsert ?? false, session },
         ).exec();
         if (result.matchedCount === 0 && result.upsertedCount === 0) {
-          const error = new Error(input.conflictMessage) as Error & { code?: string };
-          error.code = input.conflictCode;
-          throw error;
+          domainError(input.conflictCode, PCCUsersErrorReason.CONFLICT, input.conflictMessage);
         }
         await this.events.insertMany(pending.map((event) => ({
           eventId: event.eventId,

@@ -37,7 +37,7 @@ export class DelegationRevokedEvent extends DomainEvent {
 }
 export class AccessPolicyDisabledEvent extends DomainEvent {
   readonly eventName='pcc.users.access-policy-disabled'; readonly eventVersion=1;
-  constructor(id:string,v:number,readonly policyId:string){super(id,v,{policyId});}
+  constructor(id:string,v:number,readonly policyId:string,readonly actorId:string){super(id,v,{policyId,actorId});}
 }
 export class DelegationGrantedEvent extends DomainEvent {
   readonly eventName='pcc.users.delegation-granted'; readonly eventVersion=1;

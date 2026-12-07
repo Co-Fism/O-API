@@ -338,6 +338,8 @@ test('PCCUsers module registers all eight aggregate repository adapters behind t
     'PCC_DELEGATION_GRANT_REPOSITORY',
     'PCC_ACCESS_POLICY_REPOSITORY',
     'PCC_ACCESS_CHANGE_REQUEST_REPOSITORY',
+    'PCC_USER_PROVISIONING_REPOSITORY',
+    'PCC_USER_COMMAND_IDEMPOTENCY_REPOSITORY',
   ];
   const tokens = new Set(providers.map(provider =>
     typeof provider === 'object' && provider !== null ? provider.provide : provider

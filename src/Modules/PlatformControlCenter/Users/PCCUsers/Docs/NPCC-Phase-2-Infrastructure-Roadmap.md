@@ -177,3 +177,22 @@ Validation:
 4. No production migration, production backup/restore, authorization cutover or deployment has been performed.
 
 Do not mark Phase 2 operationally closed until the staging backup/restore rehearsal and staging migration verification are recorded. The current green CI proves the isolated implementation and test suite, not production readiness.
+
+## Stage 7 — complete adapter lifecycle and dependency-injection acceptance
+
+This stage closes the remaining adapter-specific CI coverage previously listed as outstanding:
+
+- All eight Mongo aggregate repository adapters now have replica-set integration coverage for save/find round-trip and not-found behavior.
+- Duplicate identity creation is rejected for all eight adapters; failed writes retain their pending domain events and do not acknowledge them.
+- Optimistic stale-update races are exercised for all eight adapters. The winning update is persisted, the stale update is rejected, and its domain events remain pending.
+- The module wiring test now verifies all eight aggregate repository port tokens plus user provisioning and the application command-idempotency repository token.
+- The existing mapper, schema/index, migration, transaction failure, socket closure, unknown-commit, primary failover and command idempotency suites remain green.
+
+Validation after Stage 7:
+- CI run `47844428063` on commit `d7c83c70a3b3acc79105d480262066a941625f6e` completed successfully.
+- 73 tests passed, 0 failed, 0 skipped.
+- Full application build and TypeScript type-check passed.
+- Read-only index audit passed.
+- All eight adapter lifecycle tests and PCCUsers module wiring test passed.
+
+This supersedes the earlier Stage 4 note that adapter-specific duplicate and stale-update coverage remained outstanding. The only remaining Phase 2 acceptance items are the external staging backup/restore and staging migration rehearsal, plus the explicitly separate full network-partition/packet-loss and production process-kill/deployment exercises described above.

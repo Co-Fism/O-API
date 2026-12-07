@@ -6,13 +6,13 @@ import { AccessScope, ActorContext, AuthorityCeiling, UserAccessProfile, UserId,
 
 const userId=UserId.create('target-user');
 const actor=new ActorContext(UserId.create('admin'),AuthorityCeiling.create({
-  maxRoleRank:10,maxLevelRank:10,mayGrantPermissions:true,permissionCodes:['orders.read'],
+  maxRoleRank:10,maxLevelRank:10,mayGrantPermissions:true,mayProvisionUserAccessProfile:true,permissionCodes:['orders.read'],
   scopes:[AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','permissions'),AccessScope.create('TENANT','orders','tenant-1')],
 }),new Date());
 const scope=AccessScope.create('TENANT','orders','tenant-1');
 
 test('permission grant use case rejects unknown or non-delegable catalog entries before persistence',async()=>{
-  const profile=UserAccessProfile.create('target-user');let saves=0;
+  const profile=UserAccessProfile.create('target-user',actor);let saves=0;
   const repo={findByUserId:async()=>profile,save:async()=>{saves++;}};
   const validator=new PermissionCatalogValidator({findActive:async()=>null});
   const usecase=new GrantUserPermissionUseCase(repo,validator,new FixedClock(Date.parse('2026-01-01T00:00:00Z')));

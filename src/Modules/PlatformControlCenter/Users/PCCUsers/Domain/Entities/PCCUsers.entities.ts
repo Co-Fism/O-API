@@ -32,7 +32,13 @@ export class RoleDefinition extends AggregateRoot {
     const key=p.key?.trim().toLowerCase(),name=p.name?.trim();if(!key||!/^[a-z][a-z0-9._-]{1,63}$/.test(key)||!name||name.length>100||!Number.isInteger(p.rank)||p.rank<0||!p.createdBy?.trim())domainError('PCC_USERS_INVALID_ROLE',PCCUsersErrorReason.INVALID_VALUE,'Invalid role definition.');
     const role=new RoleDefinition(roleId,key,name,p.description?.trim()??'',p.kind,p.rank,p.protected??p.kind===RoleKind.BUILT_IN,p.adminRole??false,(p.permissions??[]).map(PermissionCode.create),p.createdBy,true);role.recordEvent(v=>new AggregateCreatedEvent(role.id.getValue(),v,'ROLE_DEFINITION',actor.actorId.getValue()));return role;
   }
-  static restore(p:{id:string;key:string;name:string;description?:string;kind:RoleKind;rank:number;protectedRole:boolean;adminRole:boolean;permissions:string[];createdBy:string;active:boolean;version:number}):RoleDefinition{return new RoleDefinition(RoleId.create(p.id),p.key,p.name,p.description??'',p.kind,p.rank,p.protectedRole,p.adminRole,p.permissions.map(PermissionCode.create),p.createdBy,p.active,p.version);}
+  static restore(p:{id:string;key:string;name:string;description?:string;kind:RoleKind;rank:number;protectedRole:boolean;adminRole:boolean;permissions:string[];createdBy:string;active:boolean;version:number}):RoleDefinition{
+    if(!/^[a-z][a-z0-9._-]{1,63}$/.test(p.key)||!p.name?.trim()||!Number.isInteger(p.rank)||p.rank<0||!Number.isInteger(p.version)||p.version<1)domainError('PCC_USERS_INVALID_ROLE_SNAPSHOT',PCCUsersErrorReason.INVALID_VALUE,'Invalid persisted Role definition.');
+    return new RoleDefinition(RoleId.create(p.id),p.key,p.name,p.description??'',p.kind,p.rank,p.protectedRole,p.adminRole,p.permissions.map(PermissionCode.create),UserId.create(p.createdBy).getValue(),p.active,p.version);
+  }
+  toSnapshot():{id:string;key:string;name:string;description:string;kind:RoleKind;rank:number;protectedRole:boolean;adminRole:boolean;permissions:string[];createdBy:string;active:boolean;version:number}{
+    return {id:this.id.getValue(),key:this.key,name:this.name,description:this.description,kind:this.kind,rank:this.rank,protectedRole:this.protectedRole,adminRole:this.adminRole,permissions:this.getPermissionCodes(),createdBy:this.createdBy,active:this.active,version:this.version};
+  }
   replacePermissions(codes:string[],actor:ActorContext):void{
     this.ensureMutable(actor);const next=[...new Set(codes.map(x=>PermissionCode.create(x).getValue()))];
     if(next.some(x=>!actor.authority.canGrant(PermissionCode.create(x))||!actor.authority.canManage(AccessScope.create('RESOURCE','permissions',x))))domainError('PCC_USERS_ROLE_PERMISSION_CEILING',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Role permissions exceed actor delegation ceiling.');
@@ -57,7 +63,13 @@ export class LevelDefinition extends AggregateRoot {
     const key=p.key?.trim().toLowerCase(),name=p.name?.trim();if(!key||!/^[a-z][a-z0-9._-]{1,63}$/.test(key)||!name||name.length>100||!Number.isInteger(p.rank)||p.rank<0)domainError('PCC_USERS_INVALID_LEVEL',PCCUsersErrorReason.INVALID_VALUE,'Invalid level definition.');
     const level=new LevelDefinition(levelId,key,name,p.kind,p.rank,p.protected??p.kind===LevelKind.BUILT_IN,true);level.recordEvent(v=>new AggregateCreatedEvent(level.id.getValue(),v,'LEVEL_DEFINITION',actor.actorId.getValue()));return level;
   }
-  static restore(p:{id:string;key:string;name:string;kind:LevelKind;rank:number;protectedLevel:boolean;active:boolean;version:number}):LevelDefinition{return new LevelDefinition(LevelId.create(p.id),p.key,p.name,p.kind,p.rank,p.protectedLevel,p.active,p.version);}
+  static restore(p:{id:string;key:string;name:string;kind:LevelKind;rank:number;protectedLevel:boolean;active:boolean;version:number}):LevelDefinition{
+    if(!/^[a-z][a-z0-9._-]{1,63}$/.test(p.key)||!p.name?.trim()||!Number.isInteger(p.rank)||p.rank<0||!Number.isInteger(p.version)||p.version<1)domainError('PCC_USERS_INVALID_LEVEL_SNAPSHOT',PCCUsersErrorReason.INVALID_VALUE,'Invalid persisted Level definition.');
+    return new LevelDefinition(LevelId.create(p.id),p.key,p.name,p.kind,p.rank,p.protectedLevel,p.active,p.version);
+  }
+  toSnapshot():{id:string;key:string;name:string;kind:LevelKind;rank:number;protectedLevel:boolean;active:boolean;version:number}{
+    return {id:this.id.getValue(),key:this.key,name:this.name,kind:this.kind,rank:this.rank,protectedLevel:this.protectedLevel,active:this.active,version:this.version};
+  }
   changeRank(rank:number,actor:ActorContext):void{
     this.ensureMutable(actor);if(!Number.isInteger(rank)||rank<0||rank>actor.authority.maxLevelRank)domainError('PCC_USERS_LEVEL_RANK_CEILING',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Level rank exceeds actor authority ceiling.');
     if(rank===this.rank)return;const previous=this.rank;this.rank=rank;this.recordEvent(v=>new LevelDefinitionChangedEvent(this.id.getValue(),v,actor.actorId.getValue(),previous,rank));

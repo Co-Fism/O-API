@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { SystemClock } from '../../../../../../Shared/Time/Clock.js';
 import { AggregateRoot, domainError, PCCUsersErrorReason } from '../Shared/DomainCore.js';
 import { AccessScope, ActorContext, AssignmentPeriod, UserId } from '../ValueObjects/PCCUsers.value-objects.js';
 import { UserGroupMembershipChangedEvent, AggregateCreatedEvent } from '../Events/PCCUsers.events.js';
@@ -44,5 +45,5 @@ export class UserGroup extends AggregateRoot {
     this.recordEvent(v=>new UserGroupMembershipChangedEvent(this.id,v,target,'REMOVED',actor.actorId.getValue()));
   }
   getName():string{return this.name;}
-  getMembers(at=new Date()):readonly UserGroupMember[]{return [...this.members.values()].filter(m=>m.active&&m.period.isActive(at)).map(m=>Object.freeze({...m}));}
+  getMembers(at=new SystemClock().now()):readonly UserGroupMember[]{return [...this.members.values()].filter(m=>m.active&&m.period.isActive(at)).map(m=>Object.freeze({...m}));}
 }

@@ -54,3 +54,12 @@ N/B/E belongs to the PCC installation profile, not to PCCUsers and not to a user
 Implemented: database-independent Domain foundation for core governance aggregates, enums, value objects, domain events, domain exceptions, repository ports and pure authorization/delegation services; Application provisioning service now depends on a repository port; MongoDB provisioning adapter is in Infrastructure; installation tier schema/module is separated from PCCUsers.
 
 Not yet complete: persistence adapters for every aggregate/repository, comprehensive role/level/permission lifecycle operations, user groups, policy attribute contracts with Tag module, policy conflict semantics, authorization integration with existing JWT guards and cross-module consumers, full migration of legacy User role/level/status data, and automated domain/application/integration tests. This is a domain foundation, not a completed production authorization rollout.
+
+## Shared primitives
+
+Reusable domain infrastructure is hosted under `src/Shared` so other modules can depend on it without importing PCCUsers internals:
+
+- `src/Shared/Domain/DomainCore.ts`: framework-independent `AggregateRoot`, `DomainEvent`, and `ValueObject` primitives.
+- `src/Shared/Time/Clock.ts`: `Clock`, `SystemClock`, and `FixedClock` for deterministic time handling.
+
+The former PCCUsers paths remain as compatibility re-exports. PCCUsers-specific exceptions and error reasons remain inside PCCUsers because they are bounded-context concerns, not global contracts.

@@ -84,6 +84,7 @@ export interface AuthorityCapabilities {
   mayCreateCustomRoles:boolean;
   mayCreateCustomLevels:boolean;
   mayManageSystemPermissions:boolean;
+  mayProvisionUserAccessProfile:boolean;
 }
 export class AuthorityCeiling extends ValueObject {
   private constructor(
@@ -98,7 +99,7 @@ export class AuthorityCeiling extends ValueObject {
     mayChangeAccountStatus?:boolean;mayAssignRoles?:boolean;mayAssignLevels?:boolean;
     mayGrantPermissions?:boolean;mayRevokeAccess?:boolean;mayManageRoleDefinitions?:boolean;
     mayManageLevelDefinitions?:boolean;mayAppointAdmins?:boolean;mayManageAdminLevels?:boolean;
-    mayManageAccessPolicies?:boolean;mayManageDelegations?:boolean;mayApproveAccessChanges?:boolean;mayManageUserGroups?:boolean;mayManagePermissionCatalog?:boolean;mayCreateCustomRoles?:boolean;mayCreateCustomLevels?:boolean;mayManageSystemPermissions?:boolean;
+    mayManageAccessPolicies?:boolean;mayManageDelegations?:boolean;mayApproveAccessChanges?:boolean;mayManageUserGroups?:boolean;mayManagePermissionCatalog?:boolean;mayCreateCustomRoles?:boolean;mayCreateCustomLevels?:boolean;mayManageSystemPermissions?:boolean;mayProvisionUserAccessProfile?:boolean;
   }):AuthorityCeiling{
     if(!Number.isInteger(p.maxRoleRank)||p.maxRoleRank<0||!Number.isInteger(p.maxLevelRank)||p.maxLevelRank<0)domainError('PCC_USERS_INVALID_CEILING',PCCUsersErrorReason.INVALID_VALUE,'Invalid authority ceiling.');
     const permissionCodes=Object.freeze([...new Set((p.permissionCodes??[]).map(x=>PermissionCode.create(x).getValue()))]);
@@ -121,6 +122,7 @@ export class AuthorityCeiling extends ValueObject {
       mayCreateCustomRoles:p.mayCreateCustomRoles??false,
       mayCreateCustomLevels:p.mayCreateCustomLevels??false,
       mayManageSystemPermissions:p.mayManageSystemPermissions??false,
+      mayProvisionUserAccessProfile:p.mayProvisionUserAccessProfile??false,
     });
     return new AuthorityCeiling(p.maxRoleRank,p.maxLevelRank,permissionCodes,scopes,capabilities);
   }

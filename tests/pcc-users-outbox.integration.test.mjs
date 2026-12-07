@@ -119,7 +119,8 @@ test('connection boundary rejects state and outbox models from different Mongo c
     assert.equal(await Events.countDocuments({ aggregateType: 'CONNECTION_TEST', aggregateId: 'mismatch-stream' }), 0);
     assert.equal(aggregate.peekDomainEvents().length, 1);
   } finally {
-    await Promise.all([stateConnection.dropDatabase(), eventConnection.close(), stateConnection.close()]);
+    await stateConnection.dropDatabase();
+    await Promise.all([eventConnection.close(), stateConnection.close()]);
   }
 });
 

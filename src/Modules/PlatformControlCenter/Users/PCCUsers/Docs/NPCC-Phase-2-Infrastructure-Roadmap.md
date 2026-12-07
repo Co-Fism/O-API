@@ -91,3 +91,25 @@ Remaining final-stage gates (not yet claimed complete):
 - Successful CI for the latest final-stage commits.
 
 The current race test covers concurrent first creation only. It does not prove all update races, network partition behavior, primary failover, or ambiguous commit acknowledgement. No production/shared database was accessed.
+
+
+## Stage 4 — concurrency, fault injection and persistence contracts
+
+Added to the branch; CI validation is pending:
+
+- Concurrent update test: two independent aggregate instances load the same expected version and race to update it. Exactly one update and its outbox event may commit; the losing aggregate must retain its pending event.
+- Controlled transient transaction failure: a one-shot MongoDB TransientTransactionError is injected into the outbox insert path. The driver transaction helper must retry without duplicating state or events.
+- Non-retryable outbox write failure: the test verifies the preceding aggregate state write is rolled back and pending events remain unacknowledged.
+- Ambiguous commit acknowledgement: a one-shot UnknownTransactionCommitResult is injected at commitTransaction; the driver must resolve the commit without duplicate state/event records.
+- Schema contracts: strict mode, aggregate version fields, identity paths, and unique identity/event indexes are asserted for the PCCUsers persistence schemas.
+- Module wiring contract: all eight aggregate repository tokens must be registered by PCCUsersModule.
+- Added pnpm run audit:pcc-users-persistence, a read-only replica-set/sharded-topology audit. It checks collection presence, schema-declared index parity and duplicate values that would block unique indexes. It never creates, drops, or mutates indexes or records.
+
+Validation boundaries and remaining gates:
+
+- The new tests and audit command are committed code, not a passing result until the latest CI run completes. The index audit has not been run against any shared or production database.
+- These controlled failpoints validate driver retry/rollback paths on the CI replica set. They do not prove a multi-node primary election/step-down, network partition, packet loss, or process crash at every transaction boundary.
+- The eight repository adapters are wired and mapper-backed, but full adapter-specific round-trip/lifecycle tests (save/find, duplicate identity, not-found, stale version and query behavior) remain outstanding.
+- General application-command idempotency remains outstanding: scoped keys, canonical request fingerprints, replay/conflict semantics, durable retention, and atomic coupling with the actual application command transaction are not yet implemented. The provisioning event key is not a substitute.
+- Migration preflight/postflight must be run and reviewed against a dedicated staging replica set with an approved backup/restore procedure before any production migration.
+- Phase 2 remains open until these gates and the full CI workflow are green.

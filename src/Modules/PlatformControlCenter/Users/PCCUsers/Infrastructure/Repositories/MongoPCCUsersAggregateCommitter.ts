@@ -1,4 +1,4 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { AggregateRoot, DomainEvent, domainError, PCCUsersErrorReason } from '../../Domain/Shared/DomainCore.js';
@@ -38,11 +38,7 @@ function idempotencyConflict(): Error {
 
 @Injectable()
 export class MongoPCCUsersAggregateCommitter {
-  constructor(
-    @InjectModel(PCCUserEventSchema.name) private readonly events: Model<PCCUserEventDocument>,
-    @Optional() @InjectModel(PCCUserCommandIdempotencySchema.name)
-    private readonly idempotency?: Model<PCCUserCommandIdempotencyDocument>,
-  ) {}
+  constructor(@InjectModel(PCCUserEventSchema.name) private readonly events: Model<PCCUserEventDocument>) {}
 
   async commit<T extends AggregateRoot>(input: {
     stateModel: Model<any>;
@@ -66,11 +62,12 @@ export class MongoPCCUsersAggregateCommitter {
     if (input.stateModel.db !== this.events.db) {
       throw new Error('PCCUsers state and event models must use the same MongoDB connection.');
     }
+    const idempotencyModel = input.idempotency
+      ? this.events.db.models[PCCUserCommandIdempotencySchema.name] as Model<PCCUserCommandIdempotencyDocument> | undefined
+      : undefined;
     if (input.idempotency) {
-      if (!this.idempotency) throw new Error('PCCUsers command idempotency model is not configured.');
-      if (input.idempotency.db !== this.events.db) {
-        throw new Error('PCCUsers state, event and idempotency models must use the same MongoDB connection.');
-      }
+      if (!idempotencyModel) throw new Error('PCCUsers command idempotency model is not registered on the outbox connection.');
+      if (idempotencyModel.db !== this.events.db) throw new Error('PCCUsers state, event and idempotency models must use the same MongoDB connection.');
     }
 
     const session = await input.stateModel.db.startSession();
@@ -81,10 +78,10 @@ export class MongoPCCUsersAggregateCommitter {
     try {
       try {
         committedResult = await session.withTransaction(async () => {
-          if (input.idempotency && this.idempotency && keyFilter) {
+          if (input.idempotency && idempotencyModel && keyFilter) {
             const now = new Date();
-            await this.idempotency.deleteOne({ ...keyFilter, expiresAt: { $lte: now } }, { session }).exec();
-            const receipt = await this.idempotency.findOne({ ...keyFilter, expiresAt: { $gt: now } }).session(session).lean().exec();
+            await idempotencyModel.deleteOne({ ...keyFilter, expiresAt: { $lte: now } }, { session }).exec();
+            const receipt = await idempotencyModel.findOne({ ...keyFilter, expiresAt: { $gt: now } }).session(session).lean().exec();
             if (receipt) {
               if (receipt.requestFingerprint !== input.idempotency.requestFingerprint) throw idempotencyConflict();
               return { replayed: true, result: receipt.result as Record<string, unknown> };
@@ -117,8 +114,8 @@ export class MongoPCCUsersAggregateCommitter {
             aggregateId: input.aggregateId,
             snapshot: PCCUsersMongoMapper.toPersistence(input.snapshot),
           };
-          if (input.idempotency && this.idempotency) {
-            await this.idempotency.insertMany([{
+          if (input.idempotency && idempotencyModel) {
+            await idempotencyModel.insertMany([{
               ...keyFilter,
               requestFingerprint: input.idempotency.requestFingerprint,
               result,
@@ -132,8 +129,8 @@ export class MongoPCCUsersAggregateCommitter {
           writeConcern: { w: 'majority' },
         });
       } catch (error) {
-        if (!input.idempotency || !this.idempotency || !keyFilter) throw error;
-        const receipt = await this.idempotency.findOne({ ...keyFilter, expiresAt: { $gt: new Date() } }).lean().exec().catch(() => null);
+        if (!input.idempotency || !idempotencyModel || !keyFilter) throw error;
+        const receipt = await idempotencyModel.findOne({ ...keyFilter, expiresAt: { $gt: new Date() } }).lean().exec().catch(() => null);
         if (!receipt) throw error;
         if (receipt.requestFingerprint !== input.idempotency.requestFingerprint) throw idempotencyConflict();
         committedResult = { replayed: true, result: receipt.result as Record<string, unknown> };

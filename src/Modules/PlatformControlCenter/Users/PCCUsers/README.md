@@ -1,49 +1,104 @@
-# PCCUsers — User Control Plane Foundation
+# PCCUsers — NPCC User Governance Core
 
-## Purpose
+## Mission
 
-PCCUsers is the PCC-owned control plane for user governance. PCC is a management surface for authorized Owners, Administrators, and Developers; its policies may affect every platform user, while ordinary customers and sellers do not become direct PCC operators.
+PCCUsers is the user-governance control plane of PCC. NPCC is the mandatory, secure foundation; BPCC and EPCC add capabilities on top of it. The tier describes the capabilities enabled for a PCC installation, never the authority or rank of an individual user.
 
-The User module remains the identity and credential authority. PCCUsers is intended to become the authority for account control status, role and level definitions/assignments, permissions, scopes, and user access policies after a coordinated migration.
+The User/Auth modules remain responsible for identity, credentials, authentication, verification, sessions and JWT issuance. PCCUsers owns the governance model: account control state, role and level assignments, permissions, scopes, tags used by policy, and the authorization decisions built from them after the coordinated migration.
 
-## First implementation boundary
+## Authority boundaries
 
-This foundation introduces:
+- **User/Auth:** who the person is; credential and authentication lifecycle; session and token issuance/revocation.
+- **PCCUsers:** what the person may do; role/level/permission assignments; access scopes; user control status and governance policies.
+- **Seller module:** seller application, eligibility, approval and seller-role lifecycle. PCCUsers does not replace the seller business workflow.
+- **PCC installation profile:** selected PCC standard tier (N/B/E) and its enabled capabilities. This is installation-level data, not a per-user field.
+- **Domain modules:** own their business rules and enforce the applicable domain constraints. PCC policy configures governance; it does not take over domain execution.
 
-- A separate `pcc_user_registry` collection keyed by the immutable User `userId`.
-- An explicit control tier: `N`, `B`, or `E`.
-- Schema and aggregate revision markers to support future evolution and controlled rollback.
-- An append-only, versioned `pcc_user_events` journal.
-- An idempotent registration service that can safely be retried after partial failure.
-- A standalone Nest module registered by the application composition root.
+## NPCC core principles
 
-It intentionally does **not** copy legacy User role, level, or account-status values yet. The existing User model remains the source of truth for those fields until the authorization migration is implemented end-to-end. This avoids dual sources of truth and prevents an incomplete cutover from weakening existing guards.
+1. **Every user is governed.** Customer, seller, support, admin, developer, bot and other account classes may have controlled role/level/permission/tag assignments. Their management paths and eligible actors differ.
+2. **Role, Level and Permission are separate dimensions.**
+   - Role describes the account's platform responsibility/category.
+   - Level describes authority/capability within an applicable role or governance domain.
+   - Permission identifies an exact action, optionally constrained by resource and scope.
+3. **No custom Role or Level creation in NPCC.** NPCC provides managed predefined definitions. Custom Role and Level definition is a BPCC/EPCC capability. Assignment of predefined definitions remains available where policy permits.
+4. **Permission assignment is policy-controlled.** Authorized administrators may manage permissions for users within their granted subject classes, resource scopes and permission ceilings. No actor may grant a permission they do not possess authority to delegate.
+5. **Tags are not permissions.** Tags classify users and may be inputs to an explicit policy. A tag alone never grants access.
+6. **Seller lifecycle remains in Seller module.** Seller approval/activation can establish the Seller role through the Seller workflow. PCCUsers then governs the seller's access profile, level, tags, scoped permissions and account-control policies.
+7. **Admin appointment is Owner-controlled by default.** The Owner may appoint/promote an account to Admin. The Owner may delegate a narrowly scoped admin-appointment capability to selected administrators through an explicit policy, if the active PCC tier and security invariants permit it.
+8. **Admin access and Admin Level are separately governed.** Designated administrators may manage specified admin permissions or levels only within their own delegation ceiling. This does not grant them the ability to appoint an Owner, modify their own authority, or exceed the policy ceiling.
+9. **Policies are configurable, not hard-coded business assumptions.** The Owner may define which administrators can manage which user classes, roles, levels, tags, permissions and scopes. Policy changes are themselves privileged actions and must be authorized, validated and audited.
+10. **No self-escalation.** An actor cannot increase their own role, level, permissions, scopes, delegation ceiling or control status. Self-related changes requiring exceptional handling must use independent approval and cannot be self-approved.
+11. **Fail closed.** Missing policy, invalid scope, unavailable authorization dependencies, ambiguous subject/resource context or failed policy evaluation must not produce an allow decision.
+12. **Security invariants are outside tier feature switches.** No PCC tier or Owner-defined policy may disable server-side authorization, self-escalation protection, scope isolation, privileged-action audit, token/session revocation requirements or default-deny behavior.
 
-## Tier evolution and rollback
+## Delegation and policy model
 
-N/B/E is modeled as a control-plane capability tier, not as three separate implementations or databases. Future capabilities must be registered as versioned capabilities/policies with explicit prerequisites and migrations.
+Delegation is an explicit authority, not an implication of an administrator's title. A delegation policy must constrain at least:
 
-A tier change must not delete data that belongs to a higher tier. Downgrading should deactivate or quarantine unsupported capability assignments while retaining their versioned history, so a later upgrade can restore or migrate them. Destructive removal requires an explicit migration/retention operation and audit trail; it must not happen as a side effect of changing N/B/E.
+- actor or eligible actor group;
+- operation(s) that may be delegated/performed;
+- target user classes or roles;
+- resource/tenant scope;
+- assignable permission set and maximum authority ceiling;
+- whether the operation requires one or more independent approvals;
+- validity window and revocation conditions.
 
-Mandatory security invariants are outside the tier capability matrix. No tier transition may disable server-side authorization, default-deny/fail-closed behavior, tenant/resource isolation, privileged-action audit, or protection against self-escalation.
+Examples:
 
-## Event and audit boundary
+- Owner allows Admin A to appoint Admins, but only up to a specified Admin Level and without Owner-level powers.
+- Owner allows Admin B to manage seller permissions and tags, but not seller approval or admin accounts.
+- Owner allows Admin C to assign a particular tag to a defined seller segment; the tag does not itself grant permissions unless a separate policy references it.
 
-The PCCUsers event journal records domain evolution for the PCCUsers aggregate. It is not a replacement for Shared/EventAudit, which remains the platform-wide audit, reliability, and compliance infrastructure. Sensitive credentials, passwords, OTP values, bearer tokens, and secret material must never be placed in PCCUsers event payloads.
+A policy editor must validate the resulting policy against the actor's own authority, installation tier capabilities, protected roles/levels and mandatory security invariants. Policies cannot create a delegation cycle or let an administrator indirectly grant themselves more authority.
 
-The initial registration event is deterministic and idempotent per User identity. The registry is a rebuildable control-plane projection; the event journal is retained as the evolution history.
+## N/B/E capability boundary
 
-## Next migration steps
+| Capability | NPCC (N) | BPCC (B) | EPCC (E) |
+|---|---|---|---|
+| Predefined Roles and Levels | Yes | Yes | Yes |
+| Assign/manage predefined Roles and Levels within policy | Yes | Yes | Yes |
+| Create custom Roles | No | Yes | Yes |
+| Create custom Levels | No | Yes | Yes |
+| Permission management | Basic and constrained | Advanced | Full/advanced |
+| Per-user scoped access assignment | Basic | Advanced | Advanced |
+| Mandatory security invariants | Always enforced | Always enforced | Always enforced |
 
-1. Inventory all User role/level/status reads and writes, JWT claims, guards, and cross-module consumers.
-2. Define the PCCUsers authorization contract and a compatibility adapter for existing role checks.
-3. Integrate every User creation/recovery path with idempotent PCCUsers registration.
-4. Migrate account control status, role, and level ownership without changing identity/credential ownership.
-5. Switch authorization consumers gradually, with regression tests and token/session revocation where required.
-6. Remove legacy fields only after all consumers and persisted records have completed the verified cutover.
+Tier changes are installation-level, privileged configuration changes, never a self-service user upgrade. Downgrade must not silently delete higher-tier data; unsupported definitions or policies should be disabled/quarantined with their history retained.
 
-## Implementation status
+## Data ownership and migration
 
-Implemented in this branch: registry/event schemas, tier enum, registration service, Nest module, and application module registration.
+The existing User schema currently contains legacy role, status and level fields. They remain the compatibility source until all reads/writes and authorization consumers are migrated. Do not create competing authoritative values during the transition.
 
-Not yet implemented: automatic registration from all User creation paths, role/level/status migration, authorization engine, policy editing, approvals, and N/B/E capability enforcement. This foundation is not by itself production-ready authorization.
+The target ownership is:
+
+- User/Auth: identity, credentials, authentication, verification, sessions and token lifecycle.
+- PCCUsers: role, level, permission, scope, tags, account-control status, delegation and access policies.
+- PCC installation profile: N/B/E standard tier and enabled capabilities.
+
+Legacy JWT role/level claims may remain temporarily for compatibility, but they must not be trusted as the final authorization source after PCC enforcement is enabled. Existing guards and cross-module consumers must be migrated with compatibility adapters, regression tests and token/session revocation.
+
+## Audit requirements
+
+Every privileged change records actor, subject, operation, before/after state, reason, applicable scope, policy/delegation reference, timestamp, approval references and correlation ID. Never store passwords, OTPs, bearer tokens, refresh tokens or secret material in PCC event payloads.
+
+The PCCUsers event journal records aggregate evolution; it does not replace Shared/EventAudit.
+
+## Current implementation status
+
+Implemented in this branch:
+- per-user PCC registry and registration event foundation;
+- idempotent user registration integration in the currently wired User/Auth creation paths;
+- installation-level PCCStandardProfile schema for N/B/E;
+- separation of PCC standard tier from individual user registry records.
+
+Not yet implemented:
+- role/level/permission/tag assignment models and policy engine;
+- delegation ceilings and independent approvals;
+- full coverage of every user creation path;
+- authoritative account-control status migration;
+- JWT/Guard compatibility enforcement and cross-module consumer migration;
+- migration of existing per-user controlTier data from pcc_user_registry;
+- comprehensive security and integration tests.
+
+This foundation is not yet a production-ready authorization system. Do not remove legacy guards or trust PCCUsers as the sole authorization source until the migration and enforcement work is verified end-to-end.

@@ -72,7 +72,7 @@ export class MongoPCCUsersAggregateCommitter {
           actorId: actorFrom(event),
           occurredAt: event.occurredAt,
           payload: event.payload,
-        }))), { session, ordered: true });
+        })), { session, ordered: true });
       }, {
         readPreference: 'primary',
         readConcern: { level: 'snapshot' },

@@ -855,3 +855,39 @@ test('concurrent application commands with the same idempotency key converge to 
     await connection.close();
   }
 });
+
+
+test('socket closure during outbox insert is recovered without duplicate state or events', { skip: !uri }, async () => {
+  const dbName = `pccusers_socket_drop_${process.pid}_${Date.now()}`;
+  const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
+  const connection = await mongoose.createConnection(dbUri.toString(), {
+    serverSelectionTimeoutMS: 15_000, heartbeatFrequencyMS: 500,
+  }).asPromise();
+  try {
+    const State = connection.model('PCCUsersSocketDropState', new mongoose.Schema({
+      aggregateId: { type: String, required: true, unique: true }, version: Number, value: String,
+    }, { versionKey: false, strict: 'throw' }));
+    const Events = connection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory);
+    await Promise.all([State.init(), Events.init()]);
+    await connection.db.admin().command({
+      configureFailPoint: 'failCommand', mode: { times: 1 },
+      data: { failCommands: ['insert'], closeConnection: true },
+    });
+
+    const aggregate = new IntegrationAggregate();
+    aggregate.create('socket-drop-stream');
+    await new MongoPCCUsersAggregateCommitter(Events).commit({
+      stateModel: State, aggregate, aggregateType: 'SOCKET_DROP_TEST', aggregateId: 'socket-drop-stream',
+      snapshot: { aggregateId: 'socket-drop-stream', version: 1, value: 'committed-after-socket-recovery' },
+      filter: { aggregateId: 'socket-drop-stream', version: 0 }, expectedVersion: 0, upsert: true,
+      conflictCode: 'TEST_CONFLICT', conflictMessage: 'socket drop conflict',
+    });
+    assert.equal(await State.countDocuments({ aggregateId: 'socket-drop-stream' }), 1);
+    assert.equal(await Events.countDocuments({ aggregateType: 'SOCKET_DROP_TEST', aggregateId: 'socket-drop-stream' }), 1);
+    assert.equal(aggregate.peekDomainEvents().length, 0);
+  } finally {
+    await connection.db.admin().command({ configureFailPoint: 'failCommand', mode: 'off' }).catch(() => undefined);
+    await connection.dropDatabase();
+    await connection.close();
+  }
+});

@@ -60,30 +60,31 @@ The package script test:pcc-users-domain now includes both the original and new 
 ## Additional hardening completed in the current implementation slice
 
 - Added explicit authority capabilities for Access Policy management, Delegation management, access-change approvals, and UserGroup management; these capabilities are separate from rank and permission ceilings.
-- Access Policy activation/deactivation now requires an authenticated ActorContext with the dedicated policy-management capability.
-- Delegation creation binds the grantor identity to the actor context and requires explicit delegation-management authority; revocation also requires the authorized grantor context.
-- Access-change approve/reject/apply operations now require an ActorContext with explicit approval authority; requester and target self-approval remains forbidden.
+- Access Policy activation/deactivation now requires an authenticated ActorContext, dedicated policy-management capability, and a scope covering the policy resource.
+- Delegation creation binds the grantor identity to the actor context and requires explicit delegation-management authority plus containment of every delegated scope; revocation requires the authorized grantor and delegated-scope coverage.
+- Access-change approve/reject/apply operations now require an ActorContext with explicit approval authority and target-user scope; requester and target self-approval remains forbidden.
 - Added trusted permission-catalog validation port for assignment use cases; unknown, inactive, critical or non-delegable permissions are rejected by the validator.
-- Added a UserGroup aggregate with controlled membership changes, explicit capability checks, self-change protection and versioned membership events. It remains separate from Tag.
-- Role, Level and Permission assignments now start as SCHEDULED when their period begins in the future; an explicit-clock lifecycle reconciliation transitions them to ACTIVE or EXPIRED and emits events.
-- Added security tests for policy, delegation, approval, group membership and scheduled assignment lifecycle.
+- Added a UserGroup aggregate with controlled membership changes, explicit capability checks, both group-resource and target-user scope checks, self-change protection, creation/membership events and versioning. It remains separate from Tag.
+- Role, Level and Permission assignments now start as SCHEDULED when their period begins in the future; explicit-clock reconciliation transitions them to ACTIVE or EXPIRED and emits events. Overlapping active/scheduled assignments are rejected, and scheduled assignments can be revoked.
+- Added resource-bound authorization checks for target-user mutations, policy resources, group membership, delegated scopes and access-change approvals. Change-reason validation now occurs before aggregate mutation, and change payloads reject non-JSON values.
+- Added creation events for RoleDefinition, LevelDefinition, UserAccessProfile, AccessPolicy and UserGroup aggregates; AccessChangeRequest and DelegationGrant already emitted creation events.
 
 ## Important remaining Phase 1 work
 
 - Split the grouped Domain source files into cohesive per-Entity, per-ValueObject, per-Event, per-Enum, per-Exception and per-Repository files without breaking barrel exports.
 - Add creation events and complete version semantics for every aggregate.
-- Complete lifecycle semantics for scheduled/expired assignments.
-- Close remaining actor-authority gaps in policy and delegation mutation APIs.
-- Add trusted permission-catalog validation to assignment use cases.
-- Complete deep defensive restoration for every aggregate and test nested payload edge cases.
-- Introduce deterministic time handling for all time-dependent domain operations.
-- Complete UserGroup and other NPCC-required domain types.
-- Add repository contract and application use-case tests.
+- Split the remaining grouped Domain source files into cohesive per-Entity, per-ValueObject, per-Event, per-Enum, per-Exception and per-Repository files without breaking barrel exports.
+- Wire PermissionCatalogValidator into the permission-grant application use case so a permission cannot be assigned without a live trusted-catalog check; the validator port exists, but integration is not complete.
+- Add explicit actor authority and resource-scope enforcement to PermissionDefinition catalog lifecycle operations.
+- Complete deep defensive restoration and persistence mapping for every aggregate, especially UserGroup, and test nested payload/restore edge cases.
+- Introduce deterministic clock injection across every time-dependent domain operation (some operations still use Date defaults).
+- Add concrete repository adapters, optimistic-concurrency contract tests, and application use-case tests for all PCCUsers aggregate operations.
+- Review and test migration compatibility for legacy User/Auth fields and guards before any authorization cutover.
 
 ## Verification status
 
 - Source changes were committed to the requested working branch.
-- Automated tests have been added. CI execution for the current commits is pending verification.
-- TypeScript build status is pending CI verification.
+- Automated tests have been added. An earlier CI attempt exposed missing approval capabilities in two invariant-test actors; those fixtures were corrected. The latest commits have not yet received a verified CI result.
+- The TypeScript build for the latest commits is pending CI verification.
 - No CI success or production readiness is claimed.
 - Existing User/Auth legacy fields and JWT/Role guards remain in place. No authorization cutover has been performed.

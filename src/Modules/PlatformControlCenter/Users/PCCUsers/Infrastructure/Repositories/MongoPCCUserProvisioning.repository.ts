@@ -21,7 +21,6 @@ function registryRecord(record: any): PCCUserRegistryRecord {
   return {
     userId: record.userId, schemaVersion: record.schemaVersion, revision: record.revision,
     provisioningState: record.provisioningState, lastEventId: record.lastEventId,
-    createdAt: record.createdAt, updatedAt: record.updatedAt,
   };
 }
 

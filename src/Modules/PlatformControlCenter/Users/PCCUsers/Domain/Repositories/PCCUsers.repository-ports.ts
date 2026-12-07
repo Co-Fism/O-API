@@ -1,11 +1,10 @@
-import { PCCUserCommandContext, PCCUserCommandCommitResult } from '../../Application/Ports/PCCUserCommandIdempotency.port.js';
 
 import { UserAccessProfile, RoleDefinition, LevelDefinition, PermissionDefinition, DelegationGrant, AccessPolicy, AccessChangeRequest } from '../Entities/PCCUsers.entities.js';
 import { UserId, RoleId, LevelId, PermissionCode } from '../ValueObjects/PCCUsers.value-objects.js';
 
 export interface UserAccessProfileRepository {
   findByUserId(id:UserId):Promise<UserAccessProfile|null>;
-  save(profile:UserAccessProfile,expectedVersion?:number,idempotency?:PCCUserCommandContext):Promise<void|PCCUserCommandCommitResult>;
+  save(profile:UserAccessProfile,expectedVersion?:number):Promise<void>;
 }
 export const PCC_ROLE_DEFINITION_REPOSITORY=Symbol('PCC_ROLE_DEFINITION_REPOSITORY');
 export const PCC_LEVEL_DEFINITION_REPOSITORY=Symbol('PCC_LEVEL_DEFINITION_REPOSITORY');
@@ -14,7 +13,7 @@ export interface RoleDefinitionRepository {
   findById(id:RoleId):Promise<RoleDefinition|null>;
   findByKey(key:string):Promise<RoleDefinition|null>;
   listActive():Promise<readonly RoleDefinition[]>;
-  save(role:RoleDefinition,expectedVersion?:number,idempotency?:PCCUserCommandContext):Promise<void|PCCUserCommandCommitResult>;
+  save(role:RoleDefinition,expectedVersion?:number):Promise<void>;
 }
 export interface LevelDefinitionRepository {
   findById(id:LevelId):Promise<LevelDefinition|null>;
@@ -41,7 +40,7 @@ export interface DelegationGrantRepository {
 export interface AccessPolicyRepository {
   findById(id:string):Promise<AccessPolicy|null>;
   findActive():Promise<readonly AccessPolicy[]>;
-  save(policy:AccessPolicy,expectedVersion?:number,idempotency?:PCCUserCommandContext):Promise<void|PCCUserCommandCommitResult>;
+  save(policy:AccessPolicy,expectedVersion?:number):Promise<void>;
 }
 export interface AccessChangeRequestRepository {
   findById(id:string):Promise<AccessChangeRequest|null>;

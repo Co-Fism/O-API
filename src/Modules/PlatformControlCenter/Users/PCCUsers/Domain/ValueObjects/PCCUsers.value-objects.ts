@@ -126,6 +126,8 @@ export class AuthorityCeiling extends ValueObject {
     });
     return new AuthorityCeiling(p.maxRoleRank,p.maxLevelRank,permissionCodes,scopes,capabilities);
   }
+  toSnapshot():{maxRoleRank:number;maxLevelRank:number;permissionCodes:string[];scopes:{type:AccessScopeType;resource:string;resourceId:string|null}[];capabilities:AuthorityCapabilities}{return {maxRoleRank:this.maxRoleRank,maxLevelRank:this.maxLevelRank,permissionCodes:[...this.permissionCodes],scopes:this.scopes.map(s=>({type:s.type,resource:s.resource,resourceId:s.resourceId})),capabilities:{...this.capabilities}};}
+  static restore(p:{maxRoleRank:number;maxLevelRank:number;permissionCodes:string[];scopes:{type:AccessScopeType;resource:string;resourceId:string|null}[];capabilities:AuthorityCapabilities}):AuthorityCeiling{return AuthorityCeiling.create({maxRoleRank:p.maxRoleRank,maxLevelRank:p.maxLevelRank,permissionCodes:p.permissionCodes,scopes:p.scopes.map(s=>AccessScope.create(s.type,s.resource,s.resourceId)),...p.capabilities});}
   get mayAppointAdmins():boolean{return this.capabilities.mayAppointAdmins;}
   get mayManageAdminLevels():boolean{return this.capabilities.mayManageAdminLevels;}
   canGrant(code:PermissionCode):boolean{return this.permissionCodes.includes(code.getValue());}

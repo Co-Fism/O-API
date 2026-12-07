@@ -677,3 +677,64 @@ test('concurrent registration commands with the same idempotency key converge to
     await connection.close();
   }
 });
+
+
+test('application command idempotency atomically couples receipt, aggregate and outbox and replays conflicts safely', { skip: !uri }, async () => {
+  const dbName = `pccusers_command_idempotency_${process.pid}_${Date.now()}`;
+  const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
+  const connection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 15_000 }).asPromise();
+  try {
+    const State = connection.model('PCCUsersIdempotencyState', new mongoose.Schema({
+      aggregateId: { type: String, required: true, unique: true },
+      version: { type: Number, required: true },
+      value: { type: String, required: true },
+    }, { versionKey: false, strict: 'throw' }));
+    const Events = connection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory);
+    const Idempotency = connection.model(PCCUserCommandIdempotencySchema.name, PCCUserCommandIdempotencySchemaFactory);
+    await Promise.all([State.init(), Events.init(), Idempotency.init()]);
+    const committer = new MongoPCCUsersAggregateCommitter(Events, Idempotency);
+    const context = {
+      commandName: 'PCC_TEST_COMMAND',
+      idempotencyKey: 'same-command-request-0001',
+      requestFingerprint: 'a'.repeat(64),
+    };
+
+    const first = new IntegrationAggregate();
+    first.create('command-stream-1');
+    const firstResult = await committer.commit({
+      stateModel: State, aggregate: first, aggregateType: 'COMMAND_TEST', aggregateId: 'command-stream-1',
+      snapshot: { aggregateId: 'command-stream-1', version: 1, value: 'committed-once' },
+      filter: { aggregateId: 'command-stream-1', version: 0 }, expectedVersion: 0, upsert: true,
+      conflictCode: 'TEST_CONFLICT', conflictMessage: 'test conflict', idempotency: context,
+    });
+    assert.equal(firstResult.replayed, false);
+    assert.equal(first.peekDomainEvents().length, 0);
+
+    const replay = new IntegrationAggregate();
+    replay.create('command-stream-2');
+    const replayResult = await committer.commit({
+      stateModel: State, aggregate: replay, aggregateType: 'COMMAND_TEST', aggregateId: 'command-stream-2',
+      snapshot: { aggregateId: 'command-stream-2', version: 1, value: 'must-not-write' },
+      filter: { aggregateId: 'command-stream-2', version: 0 }, expectedVersion: 0, upsert: true,
+      conflictCode: 'TEST_CONFLICT', conflictMessage: 'test conflict', idempotency: context,
+    });
+    assert.equal(replayResult.replayed, true);
+    assert.equal(replayResult.result.aggregateId, 'command-stream-1');
+    assert.equal(replay.peekDomainEvents().length, 1);
+
+    await assert.rejects(() => committer.commit({
+      stateModel: State, aggregate: new IntegrationAggregate(), aggregateType: 'COMMAND_TEST', aggregateId: 'command-stream-3',
+      snapshot: { aggregateId: 'command-stream-3', version: 1, value: 'conflicting-request' },
+      filter: { aggregateId: 'command-stream-3', version: 0 }, expectedVersion: 0, upsert: true,
+      conflictCode: 'TEST_CONFLICT', conflictMessage: 'test conflict',
+      idempotency: { ...context, requestFingerprint: 'b'.repeat(64) },
+    }), error => error?.code === 'PCC_USERS_IDEMPOTENCY_CONFLICT');
+
+    assert.equal(await State.countDocuments({}), 1);
+    assert.equal(await Events.countDocuments({ aggregateType: 'COMMAND_TEST' }), 1);
+    assert.equal(await Idempotency.countDocuments({ commandName: context.commandName, idempotencyKey: context.idempotencyKey }), 1);
+  } finally {
+    await connection.dropDatabase();
+    await connection.close();
+  }
+});

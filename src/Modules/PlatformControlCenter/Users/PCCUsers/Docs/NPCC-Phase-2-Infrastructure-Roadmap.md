@@ -78,12 +78,13 @@ Implemented on the branch; validation is pending the workflow run for these comm
 
 - Added `PCCUsersMongoMapper` as an infrastructure-only persistence boundary. It clones plain persistence snapshots, preserves valid Date values, rejects cyclic/unsupported values, and strips Mongo metadata (`_id`, `__v`, timestamps) when mapping documents back to domain-facing records.
 - Routed aggregate state snapshots and outbox event records through the mapper.
+- Routed document-to-domain restoration for all eight aggregate repository adapters (AccessChangeRequest, AccessPolicy, DelegationGrant, LevelDefinition, PermissionCatalog, RoleDefinition, UserAccessProfile and UserGroup) through the same metadata-stripping/deep-cloning boundary.
 - Hardened user provisioning: registry and event models must share the exact same Mongoose connection; the transaction uses primary read preference, snapshot read concern and majority write concern.
 - Added a simultaneous first-write race test. Two independent aggregate instances attempt to create the same identity/version; the required result is exactly one state row, one outbox event, one acknowledged aggregate and one aggregate retaining its pending event.
 - Added mapper boundary tests and a provisioning connection-mismatch test.
 
 Remaining final-stage gates (not yet claimed complete):
-- Adapter-level round-trip and lifecycle coverage for every repository port, including duplicate identity, not-found, stale update and schema/index contracts.
+- Adapter-level round-trip and lifecycle coverage for every repository port, including duplicate identity, not-found, stale update and schema/index contracts. Mapper adoption is in place; full adapter behavior coverage remains open.
 - Application-command idempotency with canonical request fingerprint, replay/conflict behavior and durable storage in the same transaction. The provisioning event key is not a substitute for general command idempotency.
 - Replica Set primary step-down/failover and controlled transient/unknown-commit fault injection.
 - Full DI/module wiring verification and migration/index preflight/postflight checks.

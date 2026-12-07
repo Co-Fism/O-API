@@ -63,13 +63,13 @@ jobs:
         run: |
           docker run -d --name pcc-users-mongo \
             -p 27017:27017 -p 27018:27018 -p 27019:27019 \
-            mongo:7 bash -lc '
+            mongo:7 bash -lc "
               mkdir -p /data/db1 /data/db2 /data/db3
               mongod --replSet rs0 --bind_ip_all --port 27017 --dbpath /data/db1 --setParameter enableTestCommands=1 --fork --logpath /tmp/mongod1.log
               mongod --replSet rs0 --bind_ip_all --port 27018 --dbpath /data/db2 --setParameter enableTestCommands=1 --fork --logpath /tmp/mongod2.log
               mongod --replSet rs0 --bind_ip_all --port 27019 --dbpath /data/db3 --setParameter enableTestCommands=1 --fork --logpath /tmp/mongod3.log
               tail -f /dev/null
-            '
+            "
           ping_ready=false
           for attempt in {1..30}; do
             if docker exec pcc-users-mongo mongosh --quiet --port 27017 --eval "db.adminCommand({ ping: 1 }).ok" | grep -q 1; then ping_ready=true; break; fi

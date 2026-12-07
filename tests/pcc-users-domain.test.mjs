@@ -15,6 +15,8 @@ import {
   UserAccessProfile,
   UserId,
   PCCUsersDomainException,
+  AssignmentPeriod,
+  AssignmentStatus,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
 const scope = AccessScope.create('TENANT', 'orders', 'tenant-1');
@@ -147,4 +149,22 @@ test('shared FixedClock returns defensive timestamps and advances deterministica
   assert.equal(clock.now().getTime(), 1_000);
   clock.advance(250);
   assert.equal(clock.now().getTime(), 1_250);
+});
+
+
+import { FixedClock } from '../src/Shared/Time/Clock.ts';
+
+test('assignment lifecycle is deterministic with an injected fixed timestamp', () => {
+  const clock = new FixedClock(1_000);
+  const profile = UserAccessProfile.create('user-target', actor('system'));
+  const role = RoleDefinition.create({
+    id: 'role-clock-test', key: 'clock_test', name: 'Clock Test',
+    kind: RoleKind.BUILT_IN, rank: 1, createdBy: 'system',
+  }, actor('system'));
+  const future = AssignmentPeriod.create(new Date(2_000));
+  profile.assignRole(role, actor('owner-1'), future, clock.now());
+  assert.equal(profile.toSnapshot().roles[0].status, AssignmentStatus.SCHEDULED);
+  clock.advance(1_000);
+  assert.equal(profile.refreshAssignmentLifecycle(clock.now()), 1);
+  assert.equal(profile.toSnapshot().roles[0].status, AssignmentStatus.ACTIVE);
 });

@@ -13,6 +13,7 @@ import { PCCPermissionCatalogSchema,PCCPermissionCatalogSchemaFactory } from './
 import { MongoPermissionCatalogRepository } from './Infrastructure/Repositories/MongoPermissionCatalog.repository.js';
 import { GrantUserPermissionUseCase } from './Application/Services/GrantUserPermission.use-case.js';
 import { ReplaceRolePermissionsUseCase } from './Application/Services/ReplaceRolePermissions.use-case.js';
+import { CreateAccessPolicyUseCase } from './Application/Services/CreateAccessPolicy.use-case.js';
 import { PermissionCatalogValidator } from './Domain/Services/PCCUsers.domain-services.js';
 import { PCCUserGroupSchema,PCCUserGroupSchemaFactory } from './Infrastructure/Schemas/PCCUserGroup.schema.js';
 import { MongoUserGroupRepository } from './Infrastructure/Repositories/MongoUserGroup.repository.js';
@@ -61,8 +62,9 @@ import { MongoLevelDefinitionRepository } from './Infrastructure/Repositories/Mo
     {provide:PCC_ACCESS_CHANGE_REQUEST_REPOSITORY,useExisting:MongoAccessChangeRequestRepository},
     {provide:GrantUserPermissionUseCase,useFactory:(profiles:MongoUserAccessProfileRepository,catalog:MongoPermissionCatalogRepository)=>new GrantUserPermissionUseCase(profiles,new PermissionCatalogValidator(catalog)),inject:[PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY]},
     {provide:ReplaceRolePermissionsUseCase,useFactory:(roles:MongoRoleDefinitionRepository,catalog:MongoPermissionCatalogRepository)=>new ReplaceRolePermissionsUseCase(roles,new PermissionCatalogValidator(catalog)),inject:[PCC_ROLE_DEFINITION_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY]},
+    {provide:CreateAccessPolicyUseCase,useFactory:(policies:MongoAccessPolicyRepository,catalog:MongoPermissionCatalogRepository)=>new CreateAccessPolicyUseCase(policies,new PermissionCatalogValidator(catalog)),inject:[PCC_ACCESS_POLICY_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY]},
     {provide:PCCUsersService,useFactory:(repository:MongoPCCUserProvisioningRepository)=>new PCCUsersService(repository),inject:[PCC_USER_PROVISIONING_REPOSITORY]},
   ],
-  exports:[PCCUsersService,PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY,PCC_USER_GROUP_REPOSITORY,PCC_ROLE_DEFINITION_REPOSITORY,PCC_LEVEL_DEFINITION_REPOSITORY,PCC_DELEGATION_GRANT_REPOSITORY,PCC_ACCESS_POLICY_REPOSITORY,PCC_ACCESS_CHANGE_REQUEST_REPOSITORY,GrantUserPermissionUseCase,ReplaceRolePermissionsUseCase],
+  exports:[PCCUsersService,PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY,PCC_USER_GROUP_REPOSITORY,PCC_ROLE_DEFINITION_REPOSITORY,PCC_LEVEL_DEFINITION_REPOSITORY,PCC_DELEGATION_GRANT_REPOSITORY,PCC_ACCESS_POLICY_REPOSITORY,PCC_ACCESS_CHANGE_REQUEST_REPOSITORY,GrantUserPermissionUseCase,ReplaceRolePermissionsUseCase,CreateAccessPolicyUseCase],
 })
 export class PCCUsersModule {}

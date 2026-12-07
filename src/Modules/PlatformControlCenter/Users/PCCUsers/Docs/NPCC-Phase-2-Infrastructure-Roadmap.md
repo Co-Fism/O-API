@@ -113,3 +113,24 @@ Validation boundaries and remaining gates:
 - General application-command idempotency remains outstanding: scoped keys, canonical request fingerprints, replay/conflict semantics, durable retention, and atomic coupling with the actual application command transaction are not yet implemented. The provisioning event key is not a substitute.
 - Migration preflight/postflight must be run and reviewed against a dedicated staging replica set with an approved backup/restore procedure before any production migration.
 - Phase 2 remains open until these gates and the full CI workflow are green.
+
+
+## Stage 5 — registration command idempotency and three-member failover validation
+
+Validated by the latest green CI run on commit `f6f27f7d670b2b2acc6f25ed1fd80d9a78f1b219`:
+
+- PCC user registration now accepts a caller idempotency key (with a deterministic default for existing callers).
+- A SHA-256 request fingerprint binds the command name, user ID and actor ID. Reusing the same key and fingerprint replays the stored result; reusing the key with a different request returns `PCC_USERS_IDEMPOTENCY_CONFLICT`.
+- The idempotency receipt, registry projection and outbox event are committed in the same MongoDB transaction. Receipts have a 30-day TTL and a unique `(commandName, idempotencyKey)` index.
+- Tests cover replay, changed-request conflict and concurrent duplicate registration converging to one registry row, one outbox event and one receipt.
+- CI now runs against a three-member MongoDB replica set. A primary step-down/election test verifies that PCCUsers can reconnect and commit state plus outbox after a new primary is elected.
+- The CI persistence audit now checks 11 schema collections, including the idempotency receipt collection.
+- Latest CI: 61 tests passed, 0 failed, 0 skipped; primary failover test passed; read-only index audit passed; full application build/type-check passed.
+
+Remaining Phase 2 acceptance gates — do not mark the phase complete yet:
+
+1. General idempotency must be applied at every application command boundary, not only user registration. In particular, permission grant, role-permission replacement and access-policy creation still need the same key/fingerprint/replay/conflict contract, atomically coupled to their aggregate and outbox writes.
+2. Migration preflight/postflight and backup/restore must be rehearsed on a dedicated staging replica set with a documented recovery point and verified restore. The CI index audit is read-only and does not replace this rehearsal.
+3. Additional operational fault tests for network partition/packet loss and process interruption remain distinct from the failpoint, transaction rollback, ambiguous commit acknowledgement and primary step-down coverage already present.
+
+The current CI green result validates the implemented code and tests; it does not close these outstanding application-command and staging-recovery gates. Phase 2 remains open until they are addressed and a final green CI run is obtained.

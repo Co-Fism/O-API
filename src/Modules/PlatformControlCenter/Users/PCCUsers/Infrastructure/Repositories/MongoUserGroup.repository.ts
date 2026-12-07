@@ -5,12 +5,14 @@ import { UserGroupRepository } from '../../Domain/Repositories/PCCUsers.reposito
 import { UserGroup } from '../../Domain/Entities/UserGroup.entity.js';
 import { PCCUserGroupSchema,PCCUserGroupDocument } from '../Schemas/PCCUserGroup.schema.js';
 import { MongoPCCUsersAggregateCommitter } from './MongoPCCUsersAggregateCommitter.js';
+import { PCCUsersMongoMapper } from '../Mappers/PCCUsersMongoMapper.js';
 @Injectable()
 export class MongoUserGroupRepository implements UserGroupRepository {
   constructor(@InjectModel(PCCUserGroupSchema.name) private readonly model:Model<PCCUserGroupDocument>,private readonly committer:MongoPCCUsersAggregateCommitter){}
   async findById(id:string):Promise<UserGroup|null>{
-    const doc=await this.model.findOne({groupId:id}).lean().exec();
-    return doc?UserGroup.restore({id:doc.groupId,name:doc.name,createdBy:doc.createdBy,version:doc.version,members:doc.members as never}):null;
+    const raw=await this.model.findOne({groupId:id}).lean().exec();
+    if(!raw)return null;const doc=PCCUsersMongoMapper.fromPersistence<any>(raw);
+    return UserGroup.restore({id:doc.groupId,name:doc.name,createdBy:doc.createdBy,version:doc.version,members:doc.members as never});
   }
   async save(group:UserGroup,expectedVersion?:number):Promise<void>{
     const snapshot=group.toSnapshot(),expected=expectedVersion??0;

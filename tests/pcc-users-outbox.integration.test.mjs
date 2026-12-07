@@ -6,6 +6,7 @@ import { PCCUserEventSchema, PCCUserEventSchemaFactory } from '../src/Modules/Pl
 import { MongoPCCUsersAggregateCommitter } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoPCCUsersAggregateCommitter.ts';
 import { PCCUserRegistrySchema, PCCUserRegistrySchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserRegistry.schema.ts';
 import { MongoPCCUserProvisioningRepository } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoPCCUserProvisioning.repository.ts';
+import { PCCUsersMongoMapper } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Mappers/PCCUsersMongoMapper.ts';
 
 const uri = process.env.PCC_USERS_MONGO_URI;
 
@@ -174,5 +175,83 @@ test('failed connection attempt preserves pending events and a fresh connection 
     }
   } finally {
     if (firstConnection.readyState !== 0) await firstConnection.close();
+  }
+});
+
+
+test('PCCUsers Mongo mapper clones snapshots and strips persistence-only metadata', () => {
+  const timestamp = new Date('2026-12-07T10:00:00.000Z');
+  const snapshot = { id: 'mapper-1', version: 3, nested: { dates: [timestamp] } };
+  const persisted = PCCUsersMongoMapper.toPersistence(snapshot);
+  assert.notStrictEqual(persisted, snapshot);
+  assert.notStrictEqual(persisted.nested, snapshot.nested);
+  assert.notStrictEqual(persisted.nested.dates[0], timestamp);
+  const restored = PCCUsersMongoMapper.fromPersistence({
+    ...persisted, _id: 'mongo-id', __v: 7,
+    createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    updatedAt: new Date('2026-12-07T10:00:00.000Z'),
+  });
+  assert.deepEqual(restored, persisted);
+  assert.throws(() => PCCUsersMongoMapper.toPersistence({ invalid: new Date('invalid') }), /Invalid Date/);
+  const cyclic = {}; cyclic.self = cyclic;
+  assert.throws(() => PCCUsersMongoMapper.toPersistence(cyclic), /Cyclic values/);
+});
+
+test('simultaneous first commits for the same aggregate produce one state and one outbox event', {
+  skip: !uri,
+}, async () => {
+  const dbName = `pccusers_concurrency_${process.pid}_${Date.now()}`;
+  const dbUri = new URL(uri);
+  dbUri.pathname = `/${dbName}`;
+  const connection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 10_000 }).asPromise();
+  try {
+    const stateSchema = new mongoose.Schema({
+      aggregateId: { type: String, required: true, unique: true },
+      version: { type: Number, required: true },
+      value: { type: String, required: true },
+    }, { versionKey: false, strict: 'throw' });
+    const State = connection.model('PCCUsersConcurrentState', stateSchema);
+    const Events = connection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory);
+    await Promise.all([State.init(), Events.init()]);
+    const committer = new MongoPCCUsersAggregateCommitter(Events);
+    const aggregates = [new IntegrationAggregate(), new IntegrationAggregate()];
+    aggregates.forEach(aggregate => aggregate.create('racing-stream'));
+    const attempts = await Promise.allSettled(aggregates.map((aggregate, index) => committer.commit({
+      stateModel: State, aggregate, aggregateType: 'CONCURRENCY_TEST', aggregateId: 'racing-stream',
+      snapshot: { aggregateId: 'racing-stream', version: 1, value: `writer-${index}` },
+      filter: { aggregateId: 'racing-stream', version: 0 }, expectedVersion: 0, upsert: true,
+      conflictCode: 'TEST_CONFLICT', conflictMessage: 'concurrent first-write conflict',
+    })));
+    assert.equal(attempts.filter(result => result.status === 'fulfilled').length, 1);
+    assert.equal(attempts.filter(result => result.status === 'rejected').length, 1);
+    assert.equal(await State.countDocuments({ aggregateId: 'racing-stream' }), 1);
+    assert.equal(await Events.countDocuments({ aggregateType: 'CONCURRENCY_TEST', aggregateId: 'racing-stream' }), 1);
+    assert.equal(aggregates.filter(aggregate => aggregate.peekDomainEvents().length === 0).length, 1);
+    assert.equal(aggregates.filter(aggregate => aggregate.peekDomainEvents().length === 1).length, 1);
+  } finally {
+    await connection.dropDatabase();
+    await connection.close();
+  }
+});
+
+test('PCC user provisioning rejects registry and event models from different Mongo connections', {
+  skip: !uri,
+}, async () => {
+  const dbName = `pccusers_provisioning_boundary_${process.pid}_${Date.now()}`;
+  const dbUri = new URL(uri);
+  dbUri.pathname = `/${dbName}`;
+  const registryConnection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 5_000 }).asPromise();
+  const eventConnection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 5_000 }).asPromise();
+  try {
+    const Registry = registryConnection.model(PCCUserRegistrySchema.name, PCCUserRegistrySchemaFactory);
+    const Events = eventConnection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory);
+    await Promise.all([Registry.init(), Events.init()]);
+    const repository = new MongoPCCUserProvisioningRepository(Registry, Events);
+    await assert.rejects(() => repository.registerUser('boundary-user', 'owner-1'), /same MongoDB connection/);
+    assert.equal(await Registry.countDocuments({ userId: 'boundary-user' }), 0);
+    assert.equal(await Events.countDocuments({ aggregateId: 'boundary-user' }), 0);
+  } finally {
+    await registryConnection.dropDatabase();
+    await Promise.all([eventConnection.close(), registryConnection.close()]);
   }
 });

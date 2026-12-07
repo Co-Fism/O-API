@@ -6,13 +6,15 @@ import { UserAccessProfile } from '../../Domain/Entities/PCCUsers.entities.js';
 import { UserId } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
 import { PCCUserAccessProfileSchema,PCCUserAccessProfileDocument } from '../Schemas/PCCUserAccessProfile.schema.js';
 import { MongoPCCUsersAggregateCommitter } from './MongoPCCUsersAggregateCommitter.js';
+import { PCCUsersMongoMapper } from '../Mappers/PCCUsersMongoMapper.js';
 @Injectable()
 export class MongoUserAccessProfileRepository implements UserAccessProfileRepository {
   constructor(@InjectModel(PCCUserAccessProfileSchema.name) private readonly model:Model<PCCUserAccessProfileDocument>,private readonly committer:MongoPCCUsersAggregateCommitter){}
   async findByUserId(id:UserId):Promise<UserAccessProfile|null>{
     const doc=await this.model.findOne({userId:id.getValue()}).lean().exec();
     if(!doc)return null;
-    return UserAccessProfile.restore({userId:doc.userId,status:doc.status as never,roles:doc.roles as never,levels:doc.levels as never,permissions:doc.permissions as never,version:doc.version});
+    const mapped=PCCUsersMongoMapper.fromPersistence<any>(doc);
+    return UserAccessProfile.restore({userId:mapped.userId,status:mapped.status as never,roles:mapped.roles as never,levels:mapped.levels as never,permissions:mapped.permissions as never,version:mapped.version});
   }
   async save(profile:UserAccessProfile,expectedVersion?:number):Promise<void>{
     const snapshot=profile.toSnapshot(),expected=expectedVersion??0;

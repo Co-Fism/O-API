@@ -19,6 +19,23 @@ import { PCCAccessPolicySchemaFactory } from '../src/Modules/PlatformControlCent
 import { PCCAccessChangeRequestSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCAccessChangeRequest.schema.ts';
 import { PCCUsersModule } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/PCCUsers.module.ts';
 
+
+import {
+  RoleDefinition, LevelDefinition, PermissionDefinition, UserAccessProfile, DelegationGrant,
+  AccessPolicy, AccessChangeRequest, RoleKind, LevelKind, PermissionRisk, PermissionEffect,
+  AccessPolicyStatus, DelegationStatus, AccessChangeRequestStatus, AccountControlStatus,
+  AccessScope, AssignmentPeriod, AuthorityCeiling, UserId, ActorContext, PermissionCode, LevelId, RoleId,
+} from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
+import { UserGroup } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/Entities/UserGroup.entity.ts';
+import { MongoAccessChangeRequestRepository } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoAccessChangeRequest.repository.ts';
+import { MongoAccessPolicyRepository } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoAccessPolicy.repository.ts';
+import { MongoDelegationGrantRepository } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoDelegationGrant.repository.ts';
+import { MongoLevelDefinitionRepository } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoLevelDefinition.repository.ts';
+import { MongoPermissionCatalogRepository } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoPermissionCatalog.repository.ts';
+import { MongoRoleDefinitionRepository } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoRoleDefinition.repository.ts';
+import { MongoUserAccessProfileRepository } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoUserAccessProfile.repository.ts';
+import { MongoUserGroupRepository } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoUserGroup.repository.ts';
+
 const uri = process.env.PCC_USERS_MONGO_URI;
 
 class IntegrationEvent extends DomainEvent {
@@ -449,6 +466,126 @@ test('unknown commit acknowledgement is retried without duplicating state or out
     assert.equal(aggregate.peekDomainEvents().length, 0);
   } finally {
     await connection.db.admin().command({ configureFailPoint: 'failCommand', mode: 'off' }).catch(() => undefined);
+    await connection.dropDatabase();
+    await connection.close();
+  }
+});
+
+
+test('all eight Mongo repository adapters round-trip aggregates and enforce stale/duplicate writes', { skip: !uri }, async () => {
+  const dbName = `pccusers_all_adapters_${process.pid}_${Date.now()}`;
+  const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
+  const connection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 10_000 }).asPromise();
+  try {
+    const models = {
+      events: connection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory),
+      profile: connection.model('PCCUserAccessProfileSchema', PCCUserAccessProfileSchemaFactory),
+      permission: connection.model('PCCPermissionCatalogSchema', PCCPermissionCatalogSchemaFactory),
+      group: connection.model('PCCUserGroupSchema', PCCUserGroupSchemaFactory),
+      role: connection.model('PCCRoleDefinitionSchema', PCCRoleDefinitionSchemaFactory),
+      level: connection.model('PCCLevelDefinitionSchema', PCCLevelDefinitionSchemaFactory),
+      delegation: connection.model('PCCDelegationSchema', (await import('../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCDelegation.schema.ts')).PCCDelegationSchemaFactory),
+      policy: connection.model('PCCAccessPolicySchema', (await import('../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCAccessPolicy.schema.ts')).PCCAccessPolicySchemaFactory),
+      request: connection.model('PCCAccessChangeRequestSchema', (await import('../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCAccessChangeRequest.schema.ts')).PCCAccessChangeRequestSchemaFactory),
+    };
+    await Promise.all(Object.values(models).map(model => model.init()));
+    const committer = new MongoPCCUsersAggregateCommitter(models.events);
+    const authority = AuthorityCeiling.create({
+      maxRoleRank: 100, maxLevelRank: 100, permissionCodes: ['orders.read'],
+      scopes: [AccessScope.create('PLATFORM', '*')],
+      mayManageRoleDefinitions: true, mayManageLevelDefinitions: true,
+      mayManagePermissionCatalog: true, mayManageDelegations: true,
+      mayManageAccessPolicies: true, mayProvisionUserAccessProfile: true,
+      mayManageUserGroups: true, mayCreateCustomRoles: true, mayCreateCustomLevels: true,
+    });
+    const owner = new ActorContext(UserId.create('owner-1'), authority, new Date());
+    const role = RoleDefinition.create({
+      id: 'adapter-role', key: 'adapter.role', name: 'Adapter Role',
+      kind: RoleKind.CUSTOM, rank: 10, createdBy: 'owner-1',
+    }, owner);
+    const level = LevelDefinition.create({
+      id: 'adapter-level', key: 'adapter.level', name: 'Adapter Level',
+      kind: LevelKind.CUSTOM, rank: 10,
+    }, owner);
+    const permission = PermissionDefinition.create({
+      code: 'orders.read', resource: 'orders', action: 'read',
+      risk: PermissionRisk.NORMAL, delegable: true,
+    }, owner);
+    const profile = UserAccessProfile.create('adapter-user', owner);
+    const group = UserGroup.create({ id: 'adapter-group', name: 'Adapter Group', createdBy: 'owner-1' }, owner);
+    const period = AssignmentPeriod.create(new Date(Date.now() - 10_000), new Date(Date.now() + 60_000));
+    const delegatedCeiling = AuthorityCeiling.create({
+      maxRoleRank: 1, maxLevelRank: 1, scopes: [AccessScope.create('PLATFORM', 'orders')],
+    });
+    const delegation = DelegationGrant.create({
+      id: 'adapter-delegation', grantorId: 'owner-1', granteeId: 'delegate-1',
+      operations: ['assign'], targetClasses: ['user'], ceiling: delegatedCeiling,
+      scopes: [AccessScope.create('PLATFORM', 'orders')], period,
+    }, owner);
+    const policy = AccessPolicy.create({
+      id: 'adapter-policy', name: 'Adapter Policy', priority: 10, createdBy: 'owner-1',
+      rules: [{
+        permissionCodes: ['orders.read'], resource: 'orders', effect: PermissionEffect.ALLOW,
+        scopes: [AccessScope.create('PLATFORM', 'orders')],
+      }],
+    }, owner);
+    const request = AccessChangeRequest.create({
+      id: 'adapter-request', requesterId: 'owner-1', targetUserId: 'adapter-user',
+      changeType: 'ROLE_ASSIGNMENT', payload: { roleId: 'adapter-role' },
+      reason: 'Adapter round-trip test', requiredApprovals: 1,
+      expiresAt: new Date(Date.now() + 60_000),
+    }, owner);
+
+    const repositories = {
+      role: new MongoRoleDefinitionRepository(models.role, committer),
+      level: new MongoLevelDefinitionRepository(models.level, committer),
+      permission: new MongoPermissionCatalogRepository(models.permission, committer),
+      profile: new MongoUserAccessProfileRepository(models.profile, committer),
+      group: new MongoUserGroupRepository(models.group, committer),
+      delegation: new MongoDelegationGrantRepository(models.delegation, committer),
+      policy: new MongoAccessPolicyRepository(models.policy, committer),
+      request: new MongoAccessChangeRequestRepository(models.request, committer),
+    };
+    await repositories.role.save(role);
+    await repositories.level.save(level);
+    await repositories.permission.save(permission);
+    await repositories.profile.save(profile);
+    await repositories.group.save(group);
+    await repositories.delegation.save(delegation);
+    await repositories.policy.save(policy);
+    await repositories.request.save(request);
+
+    assert.deepEqual((await repositories.role.findById(RoleId.create('adapter-role'))).toSnapshot(), role.toSnapshot());
+    assert.deepEqual((await repositories.level.findById(LevelId.create('adapter-level'))).toSnapshot(), level.toSnapshot());
+    assert.deepEqual((await repositories.permission.findByCode(PermissionCode.create('orders.read'))).toSnapshot(), permission.toSnapshot());
+    assert.deepEqual((await repositories.profile.findByUserId(UserId.create('adapter-user'))).toSnapshot(), profile.toSnapshot());
+    assert.deepEqual((await repositories.group.findById('adapter-group')).toSnapshot(), group.toSnapshot());
+    assert.deepEqual((await repositories.delegation.findById('adapter-delegation')).toSnapshot(), delegation.toSnapshot());
+    assert.deepEqual((await repositories.policy.findById('adapter-policy')).toSnapshot(), policy.toSnapshot());
+    assert.equal((await repositories.request.findById('adapter-request')).getStatus(), AccessChangeRequestStatus.PENDING);
+
+    assert.equal(await repositories.role.findById(RoleId.create('missing-role')), null);
+    assert.equal(await repositories.level.findById(LevelId.create('missing-level')), null);
+    assert.equal(await repositories.permission.findByCode(PermissionCode.create('missing.permission')), null);
+    assert.equal(await repositories.profile.findByUserId(UserId.create('missing-user')), null);
+    assert.equal(await repositories.group.findById('missing-group'), null);
+    assert.equal(await repositories.delegation.findById('missing-delegation'), null);
+    assert.equal(await repositories.policy.findById('missing-policy'), null);
+    assert.equal(await repositories.request.findById('missing-request'), null);
+
+    const duplicateRole = RoleDefinition.create({
+      id: 'adapter-role', key: 'adapter.role.duplicate', name: 'Duplicate',
+      kind: RoleKind.CUSTOM, rank: 10, createdBy: 'owner-1',
+    }, owner);
+    await assert.rejects(() => repositories.role.save(duplicateRole));
+    assert.equal(duplicateRole.peekDomainEvents().length, 1);
+
+    const staleRole = await repositories.role.findById(RoleId.create('adapter-role'));
+    staleRole.rename('Stale Rename', owner);
+    await assert.rejects(() => repositories.role.save(staleRole, 0));
+    assert.equal(staleRole.peekDomainEvents().length, 1);
+    assert.equal((await repositories.role.findById(RoleId.create('adapter-role'))).getName(), 'Adapter Role');
+  } finally {
     await connection.dropDatabase();
     await connection.close();
   }

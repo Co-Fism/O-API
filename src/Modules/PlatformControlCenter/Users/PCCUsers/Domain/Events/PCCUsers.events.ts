@@ -80,3 +80,12 @@ export class AccessChangeRequestStatusChangedEvent extends DomainEvent {
   readonly eventName='pcc.users.access-change-status-changed'; readonly eventVersion=1;
   constructor(id:string,v:number,readonly previous:string,readonly current:string,readonly actorId:string){super(id,v,{previous,current,actorId});}
 }
+
+export class AssignmentLifecycleChangedEvent extends DomainEvent {
+  readonly eventName='pcc.users.assignment-lifecycle-changed'; readonly eventVersion=1;
+  constructor(id:string,v:number,readonly assignmentType:'ROLE'|'LEVEL'|'PERMISSION',readonly assignmentKey:string,readonly previous:string,readonly current:string,readonly actorId:string){super(id,v,{assignmentType,assignmentKey,previous,current,actorId});}
+}
+export class UserGroupMembershipChangedEvent extends DomainEvent {
+  readonly eventName='pcc.users.group-membership-changed'; readonly eventVersion=1;
+  constructor(id:string,v:number,readonly userId:string,readonly action:'ADDED'|'REMOVED',readonly actorId:string){super(id,v,{userId,action,actorId});}
+}

@@ -9,10 +9,11 @@ export interface UserGroupMember { readonly userId:string; readonly addedBy:stri
 export class UserGroup extends AggregateRoot {
   private readonly members = new Map<string,UserGroupMember>();
   private constructor(readonly id:string,private name:string,readonly createdBy:string,version=0){super(version);}
-  static create(input:{id?:string;name:string;createdBy:string}):UserGroup {
+  static create(input:{id?:string;name:string;createdBy:string},actor:ActorContext):UserGroup {
     const name=input.name?.trim(),createdBy=UserId.create(input.createdBy).getValue();
-    if(!name||name.length>100)domainError('PCC_USERS_INVALID_GROUP',PCCUsersErrorReason.INVALID_VALUE,'Invalid user group name.');
-    const group=new UserGroup(input.id??randomUUID(),name,createdBy);group.recordEvent(v=>new AggregateCreatedEvent(group.id,v,'USER_GROUP'));return group;
+    const id=input.id??randomUUID();if(!name||name.length>100)domainError('PCC_USERS_INVALID_GROUP',PCCUsersErrorReason.INVALID_VALUE,'Invalid user group name.');
+    if(actor.actorId.getValue()!==createdBy||!actor.authority.hasCapability('mayManageUserGroups')||!actor.authority.canManage(AccessScope.create('RESOURCE','user-groups',id)))domainError('PCC_USERS_GROUP_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot create this user group.');
+    const group=new UserGroup(id,name,createdBy);group.recordEvent(v=>new AggregateCreatedEvent(group.id,v,'USER_GROUP'));return group;
   }
   static restore(p:{id:string;name:string;createdBy:string;version:number;members:readonly {userId:string;addedBy:string;startsAt:Date|string;endsAt:Date|string|null;active:boolean}[]}):UserGroup {
     const group=new UserGroup(p.id,p.name,UserId.create(p.createdBy).getValue(),p.version);

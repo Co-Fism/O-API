@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { AggregateRoot, domainError, PCCUsersErrorReason } from '../Shared/DomainCore.js';
-import { ActorContext, AssignmentPeriod, UserId } from '../ValueObjects/PCCUsers.value-objects.js';
+import { AccessScope, ActorContext, AssignmentPeriod, UserId } from '../ValueObjects/PCCUsers.value-objects.js';
 import { UserGroupMembershipChangedEvent, AggregateCreatedEvent } from '../Events/PCCUsers.events.js';
 
 export interface UserGroupMember { readonly userId:string; readonly addedBy:string; readonly period:AssignmentPeriod; readonly active:boolean; }
@@ -16,7 +16,7 @@ export class UserGroup extends AggregateRoot {
   }
   addMember(userId:string,actor:ActorContext,period=AssignmentPeriod.create()):void {
     const target=UserId.create(userId).getValue();
-    if(!actor.authority.hasCapability('mayManageUserGroups'))domainError('PCC_USERS_GROUP_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot manage user groups.');
+    if(!actor.authority.hasCapability('mayManageUserGroups')||!actor.authority.canManage(AccessScope.create('RESOURCE','user-groups',this.id)))domainError('PCC_USERS_GROUP_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot manage user groups.');
     if(actor.actorId.getValue()===target)domainError('PCC_USERS_SELF_ESCALATION',PCCUsersErrorReason.SELF_ESCALATION,'Self-membership changes are forbidden.');
     if(this.members.has(target))domainError('PCC_USERS_GROUP_MEMBER_EXISTS',PCCUsersErrorReason.DUPLICATE_ASSIGNMENT,'User is already a group member.');
     this.members.set(target,Object.freeze({userId:target,addedBy:actor.actorId.getValue(),period,active:true}));

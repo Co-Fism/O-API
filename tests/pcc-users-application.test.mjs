@@ -12,13 +12,14 @@ const actor=new ActorContext(UserId.create('admin'),AuthorityCeiling.create({
   scopes:[AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','permissions'),AccessScope.create('PLATFORM','access-policies'),AccessScope.create('TENANT','orders','tenant-1')],
 }),new Date());
 const scope=AccessScope.create('TENANT','orders','tenant-1');
+const idempotency={find:async()=>null};
 
 test('permission grant use case rejects unknown or non-delegable catalog entries before persistence',async()=>{
   const profile=UserAccessProfile.create('target-user',actor);let saves=0;
   const repo={findByUserId:async()=>profile,save:async()=>{saves++;}};
   const validator=new PermissionCatalogValidator({findActive:async()=>null});
-  const usecase=new GrantUserPermissionUseCase(repo,validator,new FixedClock(Date.parse('2026-01-01T00:00:00Z')));
-  await assert.rejects(()=>usecase.execute({userId:'target-user',permissionCode:'orders.read',scope,actor}),e=>e.code==='PCC_USERS_PERMISSION_NOT_ASSIGNABLE');
+  const usecase=new GrantUserPermissionUseCase(repo,validator,idempotency,new FixedClock(Date.parse('2026-01-01T00:00:00Z')));
+  await assert.rejects(()=>usecase.execute({userId:'target-user',permissionCode:'orders.read',scope,actor,idempotencyKey:'grant-test-key-0001'}),e=>e.code==='PCC_USERS_PERMISSION_NOT_ASSIGNABLE');
   assert.equal(saves,0);
 });
 
@@ -26,8 +27,8 @@ test('permission grant use case validates catalog, then persists with optimistic
   const profile=UserAccessProfile.create('target-user',actor);let savedVersion=-1;
   const repo={findByUserId:async()=>profile,save:async(p,expected)=>{savedVersion=expected;assert.equal(p.version,2);}};
   const validator=new PermissionCatalogValidator({findActive:async(code)=>({code,delegable:true,risk:'LOW'})});
-  const usecase=new GrantUserPermissionUseCase(repo,validator,new FixedClock(Date.parse('2026-01-01T00:00:00Z')));
-  await usecase.execute({userId:'target-user',permissionCode:'orders.read',scope,actor});
+  const usecase=new GrantUserPermissionUseCase(repo,validator,idempotency,new FixedClock(Date.parse('2026-01-01T00:00:00Z')));
+  await usecase.execute({userId:'target-user',permissionCode:'orders.read',scope,actor,idempotencyKey:'grant-test-key-0002'});
   assert.equal(savedVersion,1);
   assert.equal(profile.getPermissionAssignments().length,1);
 });
@@ -42,8 +43,8 @@ test('Role permission replacement validates the trusted catalog before saving',a
   let saves=0;
   const repo={findById:async()=>role,save:async()=>{saves++;}};
   const catalog=new PermissionCatalogValidator({findActive:async()=>null});
-  const usecase=new ReplaceRolePermissionsUseCase(repo,catalog);
-  await assert.rejects(()=>usecase.execute({roleId:'role-1',permissionCodes:['orders.read'],actor:roleActor}),e=>e.code==='PCC_USERS_PERMISSION_NOT_ASSIGNABLE');
+  const usecase=new ReplaceRolePermissionsUseCase(repo,catalog,idempotency);
+  await assert.rejects(()=>usecase.execute({roleId:'role-1',permissionCodes:['orders.read'],actor:roleActor,idempotencyKey:'replace-role-test-0001'}),e=>e.code==='PCC_USERS_PERMISSION_NOT_ASSIGNABLE');
   assert.equal(saves,0);
 });
 
@@ -53,7 +54,7 @@ test('Role permission replacement persists only catalog-approved permissions wit
   const repo={findById:async()=>role,save:async(entity,expected)=>{expectedVersion=expected;assert.deepEqual(entity.getPermissionCodes(),['orders.read']);}};
   const catalog=new PermissionCatalogValidator({findActive:async(code)=>({code,delegable:true,risk:'LOW'})});
   const usecase=new ReplaceRolePermissionsUseCase(repo,catalog);
-  await usecase.execute({roleId:'role-2',permissionCodes:['orders.read'],actor:roleActor});
+  await usecase.execute({roleId:'role-2',permissionCodes:['orders.read'],actor:roleActor,idempotencyKey:'replace-role-test-0002'});
   assert.equal(expectedVersion,1);
   assert.equal(role.version,2);
 });
@@ -62,8 +63,8 @@ test('AccessPolicy ALLOW rules require assignable catalog permissions before per
   let saves=0;
   const repo={save:async()=>{saves++;}};
   const catalog=new PermissionCatalogValidator({findActive:async(code)=>({code,delegable:false,risk:'CRITICAL'})});
-  const usecase=new CreateAccessPolicyUseCase(repo,catalog);
-  await assert.rejects(()=>usecase.execute({id:'policy-allow',name:'Allow critical',priority:1,createdBy:'admin',actor,rules:[{permissionCodes:['orders.read'],resource:'orders',effect:'ALLOW',scopes:[scope]}]}),e=>e.code==='PCC_USERS_PERMISSION_NOT_ASSIGNABLE');
+  const usecase=new CreateAccessPolicyUseCase(repo,catalog,idempotency);
+  await assert.rejects(()=>usecase.execute({id:'policy-allow',name:'Allow critical',priority:1,createdBy:'admin',actor,idempotencyKey:'create-policy-test-0001',rules:[{permissionCodes:['orders.read'],resource:'orders',effect:'ALLOW',scopes:[scope]}]}),e=>e.code==='PCC_USERS_PERMISSION_NOT_ASSIGNABLE');
   assert.equal(saves,0);
 });
 
@@ -72,6 +73,6 @@ test('AccessPolicy DENY rules may reference known non-delegable permissions',asy
   const repo={save:async(policy,expected)=>{saved=true;assert.equal(expected,0);assert.equal(policy.getStatus(),'DRAFT');}};
   const catalog=new PermissionCatalogValidator({findActive:async(code)=>({code,delegable:false,risk:'CRITICAL'})});
   const usecase=new CreateAccessPolicyUseCase(repo,catalog);
-  await usecase.execute({id:'policy-deny',name:'Deny critical',priority:1,createdBy:'admin',actor,rules:[{permissionCodes:['orders.read'],resource:'orders',effect:'DENY',scopes:[scope]}]});
+  await usecase.execute({id:'policy-deny',name:'Deny critical',priority:1,createdBy:'admin',actor,idempotencyKey:'create-policy-test-0002',rules:[{permissionCodes:['orders.read'],resource:'orders',effect:'DENY',scopes:[scope]}]});
   assert.equal(saved,true);
 });

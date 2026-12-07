@@ -15,7 +15,11 @@ import { GrantUserPermissionUseCase } from './Application/Services/GrantUserPerm
 import { PermissionCatalogValidator } from './Domain/Services/PCCUsers.domain-services.js';
 import { PCCUserGroupSchema,PCCUserGroupSchemaFactory } from './Infrastructure/Schemas/PCCUserGroup.schema.js';
 import { MongoUserGroupRepository } from './Infrastructure/Repositories/MongoUserGroup.repository.js';
-import { PCC_USER_GROUP_REPOSITORY } from './Domain/Repositories/PCCUsers.repository-ports.js';
+import { PCC_USER_GROUP_REPOSITORY, PCC_ROLE_DEFINITION_REPOSITORY, PCC_LEVEL_DEFINITION_REPOSITORY } from './Domain/Repositories/PCCUsers.repository-ports.js';
+import { PCCRoleDefinitionSchema,PCCRoleDefinitionSchemaFactory } from './Infrastructure/Schemas/PCCRoleDefinition.schema.js';
+import { PCCLevelDefinitionSchema,PCCLevelDefinitionSchemaFactory } from './Infrastructure/Schemas/PCCLevelDefinition.schema.js';
+import { MongoRoleDefinitionRepository } from './Infrastructure/Repositories/MongoRoleDefinition.repository.js';
+import { MongoLevelDefinitionRepository } from './Infrastructure/Repositories/MongoLevelDefinition.repository.js';
 
 @Module({
   imports:[MongooseModule.forFeature([
@@ -24,6 +28,8 @@ import { PCC_USER_GROUP_REPOSITORY } from './Domain/Repositories/PCCUsers.reposi
     {name:PCCUserAccessProfileSchema.name,schema:PCCUserAccessProfileSchemaFactory},
     {name:PCCPermissionCatalogSchema.name,schema:PCCPermissionCatalogSchemaFactory},
     {name:PCCUserGroupSchema.name,schema:PCCUserGroupSchemaFactory},
+    {name:PCCRoleDefinitionSchema.name,schema:PCCRoleDefinitionSchemaFactory},
+    {name:PCCLevelDefinitionSchema.name,schema:PCCLevelDefinitionSchemaFactory},
   ])],
   providers:[
     {provide:PCC_USER_PROVISIONING_REPOSITORY,useClass:MongoPCCUserProvisioningRepository},
@@ -33,9 +39,13 @@ import { PCC_USER_GROUP_REPOSITORY } from './Domain/Repositories/PCCUsers.reposi
     {provide:PCC_PERMISSION_CATALOG_REPOSITORY,useExisting:MongoPermissionCatalogRepository},
     MongoUserGroupRepository,
     {provide:PCC_USER_GROUP_REPOSITORY,useExisting:MongoUserGroupRepository},
+    MongoRoleDefinitionRepository,
+    {provide:PCC_ROLE_DEFINITION_REPOSITORY,useExisting:MongoRoleDefinitionRepository},
+    MongoLevelDefinitionRepository,
+    {provide:PCC_LEVEL_DEFINITION_REPOSITORY,useExisting:MongoLevelDefinitionRepository},
     {provide:GrantUserPermissionUseCase,useFactory:(profiles:MongoUserAccessProfileRepository,catalog:MongoPermissionCatalogRepository)=>new GrantUserPermissionUseCase(profiles,new PermissionCatalogValidator(catalog)),inject:[PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY]},
     {provide:PCCUsersService,useFactory:(repository:MongoPCCUserProvisioningRepository)=>new PCCUsersService(repository),inject:[PCC_USER_PROVISIONING_REPOSITORY]},
   ],
-  exports:[PCCUsersService,PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY,PCC_USER_GROUP_REPOSITORY,GrantUserPermissionUseCase],
+  exports:[PCCUsersService,PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY,PCC_USER_GROUP_REPOSITORY,PCC_ROLE_DEFINITION_REPOSITORY,PCC_LEVEL_DEFINITION_REPOSITORY,GrantUserPermissionUseCase],
 })
 export class PCCUsersModule {}

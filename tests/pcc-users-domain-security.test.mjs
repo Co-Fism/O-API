@@ -38,7 +38,7 @@ test('scheduled assignments become active and then expire using explicit clock v
   const end=new Date(start.getTime()+60_000);
   const period=AssignmentPeriod.create(start,end);
   const profile=UserAccessProfile.create('target');
-  const admin=new ActorContext(UserId.create('admin'),AuthorityCeiling.create({maxRoleRank:10,maxLevelRank:10,mayAssignRoles:true,scopes:[AccessScope.create('PLATFORM','users')]}),new Date());
+  const admin=new ActorContext(UserId.create('admin'),AuthorityCeiling.create({maxRoleRank:10,maxLevelRank:10,mayAssignRoles:true,scopes:[AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','roles')]}),new Date());
   const role=RoleDefinition.create({id:'role1',key:'seller',name:'Seller',kind:'BUILT_IN',rank:1,createdBy:'system'},actor('system'));
   profile.assignRole(role,admin,period);
   assert.equal(profile.getRoleAssignments()[0].status,'SCHEDULED');

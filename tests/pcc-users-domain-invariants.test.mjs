@@ -233,7 +233,7 @@ test('inactive Level definitions cannot be assigned', () => {
     kind: RoleKind.CUSTOM,
     rank: 5,
     createdBy: 'owner-1',
-  }, { canCreateCustomRoles: true });
+  }, actor('owner-1'));
   const level = LevelDefinition.create({
     id: 'inactive-level',
     key: 'inactive.level',
@@ -259,7 +259,7 @@ test('a high rank ceiling alone does not authorize Role assignment', () => {
     kind: RoleKind.CUSTOM,
     rank: 5,
     createdBy: 'owner-1',
-  }, { canCreateCustomRoles: true });
+  }, actor('owner-1'));
   const actorWithoutAssignmentCapability = new ActorContext(
     UserId.create('operator-1'),
     AuthorityCeiling.create({ maxRoleRank: 100, maxLevelRank: 100, scopes:[AccessScope.create('PLATFORM','users')] }),
@@ -280,7 +280,7 @@ test('Role definition mutation requires its dedicated authority capability', () 
     kind: RoleKind.CUSTOM,
     rank: 5,
     createdBy: 'owner-1',
-  }, { canCreateCustomRoles: true });
+  }, actor('owner-1'));
   const actorWithoutDefinitionCapability = new ActorContext(
     UserId.create('operator-1'),
     AuthorityCeiling.create({ maxRoleRank: 100, maxLevelRank: 100 }),

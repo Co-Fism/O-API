@@ -46,7 +46,7 @@ export class MongoUserAccessProfileRepository implements UserAccessProfileReposi
       expectedVersion: expected, upsert: expected === 0,
       conflictCode: 'PCC_USERS_CONCURRENCY_CONFLICT',
       conflictMessage: 'User access profile changed concurrently; reload before retrying.',
-      idempotency,
+      ...(idempotency ? { idempotency } : {}),
     });
   }
 }

@@ -82,7 +82,9 @@ export class MongoPCCUsersAggregateCommitter {
       try {
         committedResult = await session.withTransaction(async () => {
           if (input.idempotency && this.idempotency && keyFilter) {
-            const receipt = await this.idempotency.findOne(keyFilter).session(session).lean().exec();
+            const now = new Date();
+            await this.idempotency.deleteOne({ ...keyFilter, expiresAt: { $lte: now } }, { session }).exec();
+            const receipt = await this.idempotency.findOne({ ...keyFilter, expiresAt: { $gt: now } }).session(session).lean().exec();
             if (receipt) {
               if (receipt.requestFingerprint !== input.idempotency.requestFingerprint) throw idempotencyConflict();
               return { replayed: true, result: receipt.result as Record<string, unknown> };
@@ -131,7 +133,7 @@ export class MongoPCCUsersAggregateCommitter {
         });
       } catch (error) {
         if (!input.idempotency || !this.idempotency || !keyFilter) throw error;
-        const receipt = await this.idempotency.findOne(keyFilter).lean().exec().catch(() => null);
+        const receipt = await this.idempotency.findOne({ ...keyFilter, expiresAt: { $gt: new Date() } }).lean().exec().catch(() => null);
         if (!receipt) throw error;
         if (receipt.requestFingerprint !== input.idempotency.requestFingerprint) throw idempotencyConflict();
         committedResult = { replayed: true, result: receipt.result as Record<string, unknown> };

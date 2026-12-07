@@ -62,13 +62,15 @@ export class LevelDefinition extends AggregateRoot {
   getRank():number{return this.rank;} getKey():string{return this.key;} isActive():boolean{return this.active;}
 }
 
-export class PermissionDefinition {
-  private constructor(readonly code:PermissionCode,readonly resource:string,readonly action:string,readonly risk:PermissionRisk,readonly delegable:boolean,readonly systemOwned:boolean,private active:boolean){}
+export class PermissionDefinition extends AggregateRoot {
+  private constructor(readonly code:PermissionCode,readonly resource:string,readonly action:string,readonly risk:PermissionRisk,readonly delegable:boolean,readonly systemOwned:boolean,private active:boolean,version=0){super(version);}
   static create(p:{code:string;resource:string;action:string;risk:PermissionRisk;delegable:boolean;systemOwned?:boolean}):PermissionDefinition{
     const resource=p.resource?.trim().toLowerCase(),action=p.action?.trim().toLowerCase();if(!resource||!action||p.delegable&&(p.risk===PermissionRisk.CRITICAL||p.systemOwned))domainError('PCC_USERS_INVALID_PERMISSION',PCCUsersErrorReason.INVALID_VALUE,'Invalid or non-delegable permission definition.');
-    return new PermissionDefinition(PermissionCode.create(p.code),resource,action,p.risk,p.delegable,p.systemOwned??false,true);
+    const definition=new PermissionDefinition(PermissionCode.create(p.code),resource,action,p.risk,p.delegable,p.systemOwned??false,true);definition.recordEvent(v=>new AggregateCreatedEvent(definition.code.getValue(),v,'PERMISSION_DEFINITION'));return definition;
   }
-  deactivate(actor:ActorContext):void{if(!actor.authority.hasCapability('mayManagePermissionCatalog')||!actor.authority.canManage(AccessScope.create('RESOURCE','permissions',this.code.getValue())))domainError('PCC_USERS_PERMISSION_CATALOG_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot manage this permission catalog entry.');if(this.systemOwned)domainError('PCC_USERS_SYSTEM_PERMISSION',PCCUsersErrorReason.PROTECTED_DEFINITION,'System permission cannot be deactivated.');if(!this.active)return;this.active=false;}
+  static restore(p:{code:string;resource:string;action:string;risk:PermissionRisk;delegable:boolean;systemOwned:boolean;active:boolean;version:number}):PermissionDefinition{return new PermissionDefinition(PermissionCode.create(p.code),p.resource,p.action,p.risk,p.delegable,p.systemOwned,p.active,p.version);}
+  toSnapshot():{code:string;resource:string;action:string;risk:PermissionRisk;delegable:boolean;systemOwned:boolean;active:boolean;version:number}{return {code:this.code.getValue(),resource:this.resource,action:this.action,risk:this.risk,delegable:this.delegable,systemOwned:this.systemOwned,active:this.active,version:this.version};}
+  deactivate(actor:ActorContext):void{if(!actor.authority.hasCapability('mayManagePermissionCatalog')||!actor.authority.canManage(AccessScope.create('RESOURCE','permissions',this.code.getValue())))domainError('PCC_USERS_PERMISSION_CATALOG_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot manage this permission catalog entry.');if(this.systemOwned)domainError('PCC_USERS_SYSTEM_PERMISSION',PCCUsersErrorReason.PROTECTED_DEFINITION,'System permission cannot be deactivated.');if(!this.active)return;this.active=false;this.recordEvent(v=>new PermissionDefinitionDeactivatedEvent(this.code.getValue(),v,actor.actorId.getValue()));}
   isActive():boolean{return this.active;}
 }
 

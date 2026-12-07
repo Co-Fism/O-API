@@ -85,5 +85,5 @@ test('aggregate factories reject actor spoofing and missing creation authority',
   assert.throws(()=>AccessPolicy.create({id:'spoofed-policy',name:'Spoofed',priority:1,createdBy:'victim',rules:[{permissionCodes:['orders.read'],resource:'orders',effect:'DENY',scopes:[AccessScope.create('TENANT','orders','tenant-1')]}]},actor('attacker',{mayManageAccessPolicies:true})),e=>e.code==='PCC_USERS_POLICY_MANAGEMENT_DENIED');
   assert.throws(()=>AccessChangeRequest.create({id:'spoofed-request',requesterId:'victim',targetUserId:'target',changeType:'ROLE_ASSIGNMENT',payload:{roleId:'seller'},reason:'Business need',requiredApprovals:1,expiresAt:new Date(Date.now()+60000)},actor('attacker')));
   assert.throws(()=>UserGroup.create({id:'unauthorized-group',name:'Unauthorized',createdBy:'operator'},actor('operator')));
-  assert.throws(()=>PermissionDefinition.create({code:'orders.unsafe',resource:'orders',action:'unsafe',risk:PermissionRisk.HIGH,delegable:true},actor('operator')));
+  assert.throws(()=>PermissionDefinition.create({code:'orders.unsafe',resource:'orders',action:'unsafe',risk:PermissionRisk.HIGH,delegable:true},actor('operator',{mayManagePermissionCatalog:false})));
 });

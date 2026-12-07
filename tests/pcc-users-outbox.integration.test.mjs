@@ -5,6 +5,7 @@ import { AggregateRoot, DomainEvent } from '../src/Shared/Domain/DomainCore.ts';
 import { PCCUserEventSchema, PCCUserEventSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserEvent.schema.ts';
 import { MongoPCCUsersAggregateCommitter } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoPCCUsersAggregateCommitter.ts';
 import { PCCUserRegistrySchema, PCCUserRegistrySchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserRegistry.schema.ts';
+import { PCCUserCommandIdempotencySchema, PCCUserCommandIdempotencySchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserCommandIdempotency.schema.ts';
 import { MongoPCCUserProvisioningRepository } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoPCCUserProvisioning.repository.ts';
 import { PCCUsersMongoMapper } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Mappers/PCCUsersMongoMapper.ts';
 
@@ -62,7 +63,8 @@ test('Mongo replica-set transaction commits state and outbox together and rolls 
     const State = connection.model('PCCUsersOutboxIntegrationState', stateSchema);
     const Events = connection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory);
     const Registry = connection.model(PCCUserRegistrySchema.name, PCCUserRegistrySchemaFactory);
-    await Promise.all([State.init(), Events.init(), Registry.init()]);
+    const Idempotency = connection.model(PCCUserCommandIdempotencySchema.name, PCCUserCommandIdempotencySchemaFactory);
+    await Promise.all([State.init(), Events.init(), Registry.init(), Idempotency.init()]);
     const committer = new MongoPCCUsersAggregateCommitter(Events);
 
     const first = new IntegrationAggregate();
@@ -104,11 +106,18 @@ test('Mongo replica-set transaction commits state and outbox together and rolls 
     assert.equal(second.peekDomainEvents().length, 1);
     assert.equal(await Events.countDocuments({ aggregateType: 'INTEGRATION_TEST', aggregateId: 'stream-1' }), 1);
 
-    const provisioning = new MongoPCCUserProvisioningRepository(Registry, Events);
-    const registered = await provisioning.registerUser('new-user-1', 'owner-1');
+    const provisioning = new MongoPCCUserProvisioningRepository(Registry, Events, Idempotency);
+    const registered = await provisioning.registerUser('new-user-1', 'owner-1', 'register-request-0001');
+    const replayed = await provisioning.registerUser('new-user-1', 'owner-1', 'register-request-0001');
     assert.equal(registered.userId, 'new-user-1');
+    assert.deepEqual(replayed, registered);
+    await assert.rejects(
+      () => provisioning.registerUser('new-user-1', 'different-owner', 'register-request-0001'),
+      error => error?.code === 'PCC_USERS_IDEMPOTENCY_CONFLICT',
+    );
     assert.equal(await Registry.countDocuments({ userId: 'new-user-1' }), 1);
     assert.equal(await Events.countDocuments({ aggregateType: 'USER_REGISTRY', aggregateId: 'new-user-1', eventType: 'PCC_USER_REGISTERED' }), 1);
+    assert.equal(await Idempotency.countDocuments({ commandName: 'PCC_USER_REGISTER', idempotencyKey: 'register-request-0001' }), 1);
 
   } finally {
     await connection.close();
@@ -273,8 +282,9 @@ test('PCC user provisioning rejects registry and event models from different Mon
   try {
     const Registry = registryConnection.model(PCCUserRegistrySchema.name, PCCUserRegistrySchemaFactory);
     const Events = eventConnection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory);
-    await Promise.all([Registry.init(), Events.init()]);
-    const repository = new MongoPCCUserProvisioningRepository(Registry, Events);
+    const Idempotency = registryConnection.model(PCCUserCommandIdempotencySchema.name, PCCUserCommandIdempotencySchemaFactory);
+    await Promise.all([Registry.init(), Events.init(), Idempotency.init()]);
+    const repository = new MongoPCCUserProvisioningRepository(Registry, Events, Idempotency);
     await assert.rejects(() => repository.registerUser('boundary-user', 'owner-1'), /same MongoDB connection/);
     assert.equal(await Registry.countDocuments({ userId: 'boundary-user' }), 0);
     assert.equal(await Events.countDocuments({ aggregateId: 'boundary-user' }), 0);
@@ -306,6 +316,9 @@ test('PCCUsers persistence schemas enforce strict versioned records and required
     ), `missing unique identity index: ${indexName}`);
     assert.ok(schema.path('version'), `missing aggregate version path for ${identity}`);
   }
+  const idempotencyIndexes = PCCUserCommandIdempotencySchemaFactory.indexes();
+  assert.ok(idempotencyIndexes.some(([keys, options]) => keys.commandName === 1 && keys.idempotencyKey === 1 && options.unique === true));
+  assert.ok(idempotencyIndexes.some(([keys, options]) => keys.expiresAt === 1 && options.expireAfterSeconds === 0));
   const eventIndexes = PCCUserEventSchemaFactory.indexes();
   assert.ok(eventIndexes.some(([keys, options]) => keys.eventId === 1 && options.unique === true));
   assert.ok(eventIndexes.some(([keys, options]) =>

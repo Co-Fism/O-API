@@ -226,7 +226,7 @@ test('inactive Role definitions cannot be assigned', () => {
 });
 
 test('inactive Level definitions cannot be assigned', () => {
-  const profile = UserAccessProfile.create('target-user');
+  const profile = UserAccessProfile.create('target-user',actor('system'));
   const authority = actor('owner-1');
   const role = RoleDefinition.create({
     id: 'active-role',
@@ -253,7 +253,7 @@ test('inactive Level definitions cannot be assigned', () => {
 });
 
 test('a high rank ceiling alone does not authorize Role assignment', () => {
-  const profile = UserAccessProfile.create('target-user');
+  const profile = UserAccessProfile.create('target-user',actor('system'));
   const role = RoleDefinition.create({
     id: 'role-within-rank',
     key: 'rank.allowed',

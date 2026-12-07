@@ -4,6 +4,7 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { PCCUsersService } from './Application/Services/PCCUsers.service.js';
 import { PCC_USER_PROVISIONING_REPOSITORY } from './Application/Ports/PCCUserProvisioning.port.js';
 import { MongoPCCUserProvisioningRepository } from './Infrastructure/Repositories/MongoPCCUserProvisioning.repository.js';
+import { MongoPCCUsersAggregateCommitter } from './Infrastructure/Repositories/MongoPCCUsersAggregateCommitter.js';
 import { PCCUserRegistrySchema, PCCUserRegistrySchemaFactory } from './Infrastructure/Schemas/PCCUserRegistry.schema.js';
 import { PCCUserEventSchema, PCCUserEventSchemaFactory } from './Infrastructure/Schemas/PCCUserEvent.schema.js';
 import { PCCUserAccessProfileSchema, PCCUserAccessProfileSchemaFactory } from './Infrastructure/Schemas/PCCUserAccessProfile.schema.js';
@@ -43,6 +44,7 @@ import { MongoLevelDefinitionRepository } from './Infrastructure/Repositories/Mo
     {name:PCCAccessChangeRequestSchema.name,schema:PCCAccessChangeRequestSchemaFactory},
   ])],
   providers:[
+    MongoPCCUsersAggregateCommitter,
     {provide:PCC_USER_PROVISIONING_REPOSITORY,useClass:MongoPCCUserProvisioningRepository},
     MongoUserAccessProfileRepository,
     {provide:PCC_USER_ACCESS_PROFILE_REPOSITORY,useExisting:MongoUserAccessProfileRepository},

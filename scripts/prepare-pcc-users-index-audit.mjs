@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { PCCUserRegistrySchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserRegistry.schema.ts';
 import { PCCUserEventSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserEvent.schema.ts';
+import { PCCUserCommandIdempotencySchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserCommandIdempotency.schema.ts';
 import { PCCUserAccessProfileSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserAccessProfile.schema.ts';
 import { PCCPermissionCatalogSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCPermissionCatalog.schema.ts';
 import { PCCUserGroupSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserGroup.schema.ts';
@@ -13,7 +14,7 @@ import { PCCAccessChangeRequestSchemaFactory } from '../src/Modules/PlatformCont
 const uri = process.env.MONGO_URI;
 if (!uri) throw new Error('MONGO_URI is required for the isolated CI index preparation step.');
 const schemas = [
-  PCCUserRegistrySchemaFactory, PCCUserEventSchemaFactory, PCCUserAccessProfileSchemaFactory,
+  PCCUserRegistrySchemaFactory, PCCUserEventSchemaFactory, PCCUserCommandIdempotencySchemaFactory, PCCUserAccessProfileSchemaFactory,
   PCCPermissionCatalogSchemaFactory, PCCUserGroupSchemaFactory, PCCRoleDefinitionSchemaFactory,
   PCCLevelDefinitionSchemaFactory, PCCDelegationSchemaFactory, PCCAccessPolicySchemaFactory,
   PCCAccessChangeRequestSchemaFactory,

@@ -88,7 +88,7 @@ import {
 
 const actor = (id = 'owner-1') => new ActorContext(
   UserId.create(id),
-  AuthorityCeiling.create({ maxRoleRank: 100, maxLevelRank: 100, mayChangeAccountStatus: true, mayAssignRoles: true, mayAssignLevels: true, mayGrantPermissions: true, mayRevokeAccess: true, mayManageRoleDefinitions: true, mayManageLevelDefinitions: true, mayCreateCustomRoles:true, mayCreateCustomLevels:true, mayManagePermissionCatalog:true, mayApproveAccessChanges: true, scopes:[AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','roles'),AccessScope.create('PLATFORM','levels'),AccessScope.create('PLATFORM','permissions')] }),
+  AuthorityCeiling.create({ maxRoleRank: 100, maxLevelRank: 100, mayChangeAccountStatus: true, mayAssignRoles: true, mayAssignLevels: true, mayGrantPermissions: true, mayRevokeAccess: true, mayManageRoleDefinitions: true, mayManageLevelDefinitions: true, mayCreateCustomRoles:true, mayCreateCustomLevels:true, mayManagePermissionCatalog:true, mayProvisionUserAccessProfile:true, mayApproveAccessChanges: true, scopes:[AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','roles'),AccessScope.create('PLATFORM','levels'),AccessScope.create('PLATFORM','permissions')] }),
   new Date(),
 );
 
@@ -208,7 +208,7 @@ test('request expiry is an explicit, versioned domain transition', () => {
 });
 
 test('inactive Role definitions cannot be assigned', () => {
-  const profile = UserAccessProfile.create('target-user');
+  const profile = UserAccessProfile.create('target-user',actor('system'));
   const role = RoleDefinition.create({
     id: 'inactive-role',
     key: 'inactive.role',

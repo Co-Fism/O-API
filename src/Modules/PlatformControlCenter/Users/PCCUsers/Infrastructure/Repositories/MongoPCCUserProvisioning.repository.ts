@@ -46,7 +46,7 @@ export class MongoPCCUserProvisioningRepository implements PCCUserProvisioningRe
       .digest('hex');
     const keyFilter = { commandName: COMMAND_NAME, idempotencyKey };
 
-    const replay = await this.idempotency.findOne(keyFilter).lean().exec();
+    const replay = await this.idempotency.findOne({ ...keyFilter, expiresAt: { $gt: new Date() } }).lean().exec();
     if (replay) {
       if (replay.requestFingerprint !== requestFingerprint) throw idempotencyConflict();
       return registryRecord(replay.result);
@@ -57,7 +57,9 @@ export class MongoPCCUserProvisioningRepository implements PCCUserProvisioningRe
     let result: PCCUserRegistryRecord | undefined;
     try {
       await session.withTransaction(async () => {
-        const existingReceipt = await this.idempotency.findOne(keyFilter).session(session).lean().exec();
+        const now = new Date();
+        await this.idempotency.deleteOne({ ...keyFilter, expiresAt: { $lte: now } }, { session }).exec();
+        const existingReceipt = await this.idempotency.findOne({ ...keyFilter, expiresAt: { $gt: now } }).session(session).lean().exec();
         if (existingReceipt) {
           if (existingReceipt.requestFingerprint !== requestFingerprint) throw idempotencyConflict();
           result = registryRecord(existingReceipt.result);
@@ -94,7 +96,7 @@ export class MongoPCCUserProvisioningRepository implements PCCUserProvisioningRe
     } catch (error) {
       // A concurrent request may win the unique idempotency-key race. Resolve
       // only from its committed receipt; never treat an absent receipt as success.
-      const committedReceipt = await this.idempotency.findOne(keyFilter).lean().exec().catch(() => null);
+      const committedReceipt = await this.idempotency.findOne({ ...keyFilter, expiresAt: { $gt: new Date() } }).lean().exec().catch(() => null);
       if (committedReceipt) {
         if (committedReceipt.requestFingerprint !== requestFingerprint) throw idempotencyConflict();
         return registryRecord(committedReceipt.result);

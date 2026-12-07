@@ -59,8 +59,23 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --config.strict-peer-dependencies=false --config.dangerously-allow-all-builds=true
 
-      - name: Run PCC Users Domain invariant tests
+      - name: Start MongoDB replica set for transactional integration tests
+        run: |
+          docker run -d --name pcc-users-mongo -p 27017:27017 mongo:7 --replSet rs0 --bind_ip_all
+          for attempt in {1..30}; do
+            if docker exec pcc-users-mongo mongosh --quiet --eval "db.adminCommand({ ping: 1 }).ok" | grep -q 1; then break; fi
+            sleep 2
+          done
+          docker exec pcc-users-mongo mongosh --quiet --eval "rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'localhost:27017'}]})"
+          for attempt in {1..30}; do
+            if docker exec pcc-users-mongo mongosh --quiet --eval "try { rs.status().myState === 1 } catch (e) { false }" | grep -q true; then break; fi
+            sleep 2
+          done
+
+      - name: Run PCC Users Domain invariant and persistence tests
         run: pnpm run test:pcc-users-domain
+        env:
+          PCC_USERS_MONGO_URI: mongodb://127.0.0.1:27017/pccusers_test?replicaSet=rs0
 
       - name: Build and type-check the complete application
         run: pnpm run build

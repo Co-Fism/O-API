@@ -31,7 +31,7 @@ const actor = (id = 'owner-1', overrides = {}) => new ActorContext(
     mayManageRoleDefinitions: true,
     mayManageLevelDefinitions: true,
     permissionCodes: ['orders.read', 'orders.write', 'users.admin.assign'],
-    scopes: [scope],
+    scopes: [scope, AccessScope.create('PLATFORM','users'), AccessScope.create('PLATFORM','access-policies'), AccessScope.create('PLATFORM','user-groups')],
     ...overrides,
   }),
   new Date(),

@@ -17,7 +17,7 @@ export class MongoPCCUserProvisioningRepository implements PCCUserProvisioningRe
     const eventId=`pcc-user:registered:${userId}:v1`;
     try {
       await this.events.updateOne({eventId},{$setOnInsert:{
-        eventId,aggregateId:userId,eventType:'PCC_USER_REGISTERED',eventVersion:1,
+        eventId,aggregateType:'USER_REGISTRY',aggregateId:userId,eventType:'PCC_USER_REGISTERED',eventVersion:1,
         aggregateVersion:1,actorId,occurredAt:new Date(),
         payload:{schemaVersion:1,provisioningState:'REGISTERED'},
       }},{upsert:true}).exec();

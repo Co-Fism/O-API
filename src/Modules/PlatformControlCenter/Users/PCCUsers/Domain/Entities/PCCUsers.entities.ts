@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { AggregateRoot, domainError, PCCUsersErrorReason } from '../Shared/DomainCore.js';
 import { AccountControlStatus, RoleKind, LevelKind, PermissionRisk, PermissionEffect, AccessPolicyStatus, DelegationStatus, AccessChangeRequestStatus, AssignmentStatus } from '../Enums/PCCUsers.enums.js';
 import { UserId, RoleId, LevelId, PermissionCode, AccessScope, AssignmentPeriod, AuthorityCeiling, ActorContext, ChangeReason } from '../ValueObjects/PCCUsers.value-objects.js';
-import { AccountControlStatusChangedEvent, UserRoleAssignedEvent, UserLevelAssignedEvent, UserPermissionGrantedEvent, DelegationGrantedEvent, AccessPolicyActivatedEvent, AccessChangeRequestedEvent, AccessChangeApprovedEvent, UserRoleRevokedEvent, UserLevelRevokedEvent, UserPermissionRevokedEvent, DelegationRevokedEvent, AccessPolicyDisabledEvent, RoleDefinitionChangedEvent, RoleDefinitionDeactivatedEvent, LevelDefinitionChangedEvent, LevelDefinitionDeactivatedEvent, AccessChangeDecisionRecordedEvent, AccessChangeRequestStatusChangedEvent } from '../Events/PCCUsers.events.js';
+import { AccountControlStatusChangedEvent, UserRoleAssignedEvent, UserLevelAssignedEvent, UserPermissionGrantedEvent, DelegationGrantedEvent, AccessPolicyActivatedEvent, AccessChangeRequestedEvent, AccessChangeApprovedEvent, UserRoleRevokedEvent, UserLevelRevokedEvent, UserPermissionRevokedEvent, DelegationRevokedEvent, AccessPolicyDisabledEvent, RoleDefinitionChangedEvent, RoleDefinitionDeactivatedEvent, LevelDefinitionChangedEvent, LevelDefinitionDeactivatedEvent, AccessChangeDecisionRecordedEvent, AccessChangeRequestStatusChangedEvent, AssignmentLifecycleChangedEvent } from '../Events/PCCUsers.events.js';
+
+function assignmentStatus(period:AssignmentPeriod,at=new Date()):AssignmentStatus { if(period.isActive(at))return AssignmentStatus.ACTIVE; const start=period.startsAt.getTime(),end=period.endsAt?.getTime()??null; return start>at.getTime()?AssignmentStatus.SCHEDULED:(end!==null&&end<=at.getTime()?AssignmentStatus.EXPIRED:AssignmentStatus.SCHEDULED); }
 
 function immutablePayload(value:unknown,seen=new WeakSet<object>()):unknown{
   if(value===null||typeof value!=='object')return value;
@@ -82,18 +84,18 @@ export class UserAccessProfile extends AggregateRoot {
   assignRole(role:RoleDefinition,actor:ActorContext,period=AssignmentPeriod.create()):void{
     this.ensureNotSelf(actor);if(!actor.authority.hasCapability('mayAssignRoles'))domainError('PCC_USERS_ROLE_ASSIGNMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot assign Roles.');if(!role.isActive())domainError('PCC_USERS_ROLE_INACTIVE',PCCUsersErrorReason.CONFLICT,'Inactive role definitions cannot be assigned.');if(role.isAdminRole()&&!actor.authority.mayAppointAdmins)domainError('PCC_USERS_ADMIN_APPOINTMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor is not authorized to appoint administrators.');if(role.getRank()>actor.authority.maxRoleRank)domainError('PCC_USERS_ROLE_CEILING',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Role exceeds actor authority ceiling.');
     if(this.roles.some(x=>x.roleId===role.id.getValue()&&x.status===AssignmentStatus.ACTIVE&&x.period.isActive()))domainError('PCC_USERS_ROLE_ALREADY_ASSIGNED',PCCUsersErrorReason.DUPLICATE_ASSIGNMENT,'Role already assigned.');
-    this.roles.push({roleId:role.id.getValue(),assignedBy:actor.actorId.getValue(),period,status:AssignmentStatus.ACTIVE});this.recordEvent(v=>new UserRoleAssignedEvent(this.userId.getValue(),v,role.id.getValue(),actor.actorId.getValue()));
+    this.roles.push({roleId:role.id.getValue(),assignedBy:actor.actorId.getValue(),period,status:assignmentStatus(period)});this.recordEvent(v=>new UserRoleAssignedEvent(this.userId.getValue(),v,role.id.getValue(),actor.actorId.getValue()));
   }
   assignLevel(role:RoleDefinition,level:LevelDefinition,actor:ActorContext,period=AssignmentPeriod.create()):void{
     this.ensureNotSelf(actor);if(!actor.authority.hasCapability('mayAssignLevels'))domainError('PCC_USERS_LEVEL_ASSIGNMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot assign Levels.');if(!role.isActive()||!level.isActive())domainError('PCC_USERS_INACTIVE_DEFINITION',PCCUsersErrorReason.CONFLICT,'Inactive Role or Level definitions cannot be assigned.');if(role.isAdminRole()&&!actor.authority.mayManageAdminLevels)domainError('PCC_USERS_ADMIN_LEVEL_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor is not authorized to manage administrator levels.');if(level.getRank()>actor.authority.maxLevelRank)domainError('PCC_USERS_LEVEL_CEILING',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Level exceeds actor authority ceiling.');
     if(!this.roles.some(x=>x.roleId===role.id.getValue()&&x.status===AssignmentStatus.ACTIVE&&x.period.isActive()))domainError('PCC_USERS_LEVEL_REQUIRES_ROLE',PCCUsersErrorReason.INVALID_ROLE_LEVEL,'The corresponding active role assignment must exist first.');
     if(this.levels.some(x=>x.roleId===role.id.getValue()&&x.levelId===level.id.getValue()&&x.status===AssignmentStatus.ACTIVE&&x.period.isActive()))domainError('PCC_USERS_LEVEL_ALREADY_ASSIGNED',PCCUsersErrorReason.DUPLICATE_ASSIGNMENT,'Level already assigned.');
-    this.levels.push({roleId:role.id.getValue(),levelId:level.id.getValue(),assignedBy:actor.actorId.getValue(),period,status:AssignmentStatus.ACTIVE});this.recordEvent(v=>new UserLevelAssignedEvent(this.userId.getValue(),v,role.id.getValue(),level.id.getValue(),actor.actorId.getValue()));
+    this.levels.push({roleId:role.id.getValue(),levelId:level.id.getValue(),assignedBy:actor.actorId.getValue(),period,status:assignmentStatus(period)});this.recordEvent(v=>new UserLevelAssignedEvent(this.userId.getValue(),v,role.id.getValue(),level.id.getValue(),actor.actorId.getValue()));
   }
   grantPermission(code:PermissionCode,scope:AccessScope,actor:ActorContext,period=AssignmentPeriod.create()):void{
     this.ensureNotSelf(actor);if(!actor.authority.hasCapability('mayGrantPermissions')||!actor.authority.canGrant(code)||!actor.authority.canManage(scope))domainError('PCC_USERS_PERMISSION_CEILING',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Permission or scope exceeds actor delegation ceiling.');
     if(this.permissions.some(x=>x.code===code.getValue()&&x.scope.equals(scope)&&x.status===AssignmentStatus.ACTIVE&&x.period.isActive()))domainError('PCC_USERS_PERMISSION_ALREADY_GRANTED',PCCUsersErrorReason.DUPLICATE_ASSIGNMENT,'Permission already granted for this scope.');
-    this.permissions.push({code:code.getValue(),scope,assignedBy:actor.actorId.getValue(),period,status:AssignmentStatus.ACTIVE});this.recordEvent(v=>new UserPermissionGrantedEvent(this.userId.getValue(),v,code.getValue(),scope,actor.actorId.getValue()));
+    this.permissions.push({code:code.getValue(),scope,assignedBy:actor.actorId.getValue(),period,status:assignmentStatus(period)});this.recordEvent(v=>new UserPermissionGrantedEvent(this.userId.getValue(),v,code.getValue(),scope,actor.actorId.getValue()));
   }
   revokeRole(role:RoleId,actor:ActorContext):void {
     this.ensureNotSelf(actor);if(!actor.authority.hasCapability('mayRevokeAccess'))domainError('PCC_USERS_ACCESS_REVOCATION_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot revoke access assignments.');
@@ -116,6 +118,22 @@ export class UserAccessProfile extends AggregateRoot {
     if(!assignment)domainError('PCC_USERS_PERMISSION_ASSIGNMENT_NOT_FOUND',PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND,'Active permission assignment not found.');
     assignment.status=AssignmentStatus.REVOKED;
     this.recordEvent(v=>new UserPermissionRevokedEvent(this.userId.getValue(),v,code.getValue(),actor.actorId.getValue()));
+  }
+  /** Reconcile scheduled and expired assignments using an injected clock value. */
+  refreshAssignmentLifecycle(at=new Date(),actorId='system:assignment-lifecycle'):number {
+    if(!Number.isFinite(at.getTime()))domainError('PCC_USERS_INVALID_TIME',PCCUsersErrorReason.INVALID_VALUE,'Invalid lifecycle timestamp.');
+    let changed=0;
+    const reconcile=(items:Array<{period:AssignmentPeriod;status:AssignmentStatus}>,type:'ROLE'|'LEVEL'|'PERMISSION',key:(item:any)=>string):void=>{
+      for(const item of items){
+        if(item.status===AssignmentStatus.REVOKED||item.status===AssignmentStatus.EXPIRED)continue;
+        const next=assignmentStatus(item.period,at);
+        if(next!==item.status){const previous=item.status;item.status=next;changed++;this.recordEvent(v=>new AssignmentLifecycleChangedEvent(this.userId.getValue(),v,type,key(item),previous,next,actorId));}
+      }
+    };
+    reconcile(this.roles,'ROLE',x=>x.roleId);
+    reconcile(this.levels,'LEVEL',x=>x.roleId+':'+x.levelId);
+    reconcile(this.permissions,'PERMISSION',x=>x.code+':'+x.scope.type+':'+x.scope.resource+':'+(x.scope.resourceId??''));
+    return changed;
   }
   getStatus():AccountControlStatus{return this.status;}
   getRoleAssignments():readonly RoleAssignment[]{return this.roles.map(x=>Object.freeze({...x}));}

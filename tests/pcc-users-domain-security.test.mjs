@@ -6,7 +6,7 @@ import {
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
 const actor=(id,capabilities={})=>new ActorContext(UserId.create(id),AuthorityCeiling.create({
-  maxRoleRank:100,maxLevelRank:100,permissionCodes:['orders.read'],
+  maxRoleRank:100,maxLevelRank:100,mayManageRoleDefinitions:true,mayManageLevelDefinitions:true,mayCreateCustomRoles:true,mayCreateCustomLevels:true,mayManagePermissionCatalog:true,permissionCodes:['orders.read'],
   scopes:[AccessScope.create('TENANT','orders','tenant-1'),AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','access-policies'),AccessScope.create('PLATFORM','user-groups'),AccessScope.create('PLATFORM','roles'),AccessScope.create('PLATFORM','levels'),AccessScope.create('PLATFORM','permissions')],...capabilities,
 }),new Date());
 
@@ -27,7 +27,7 @@ test('delegation creation binds grantor identity and explicit delegation capabil
 });
 
 test('access change approval requires authority and cannot be self-approved',()=>{
-  const req=AccessChangeRequest.create({id:'r1',requesterId:'requester',targetUserId:'target',changeType:'ROLE_ASSIGNMENT',payload:{roleId:'seller'},reason:'Business need',requiredApprovals:1,expiresAt:new Date(Date.now()+60000)});
+  const req=AccessChangeRequest.create({id:'r1',requesterId:'requester',targetUserId:'target',changeType:'ROLE_ASSIGNMENT',payload:{roleId:'seller'},reason:'Business need',requiredApprovals:1,expiresAt:new Date(Date.now()+60000)},actor('requester'));
   assert.throws(()=>req.approve(actor('reviewer'),'Reviewed'),e=>e.code==='PCC_USERS_APPROVAL_AUTHORITY_REQUIRED');
   assert.throws(()=>req.approve(actor('requester',{mayApproveAccessChanges:true}),'Reviewed'),e=>e.code==='PCC_USERS_SELF_APPROVAL');
   assert.doesNotThrow(()=>req.approve(actor('reviewer',{mayApproveAccessChanges:true}),'Reviewed'));
@@ -49,7 +49,7 @@ test('scheduled assignments become active and then expire using explicit clock v
 });
 
 test('group membership requires explicit group-management capability and rejects self changes',()=>{
-  const group=UserGroup.create({id:'g1',name:'Operations',createdBy:'owner'});
+  const group=UserGroup.create({id:'g1',name:'Operations',createdBy:'owner'},actor('owner',{mayManageUserGroups:true}));
   assert.throws(()=>group.addMember('seller',actor('operator')),e=>e.code==='PCC_USERS_GROUP_MANAGEMENT_DENIED');
   assert.throws(()=>group.addMember('owner',actor('owner',{mayManageUserGroups:true})),e=>e.code==='PCC_USERS_SELF_ESCALATION');
   group.addMember('seller',actor('owner',{mayManageUserGroups:true}));
@@ -57,14 +57,14 @@ test('group membership requires explicit group-management capability and rejects
 });
 
 test('permission catalog lifecycle requires explicit authority and bounded scope',()=>{
-  const definition=PermissionDefinition.create({code:'orders.export',resource:'orders',action:'export',risk:PermissionRisk.HIGH,delegable:true});
+  const definition=PermissionDefinition.create({code:'orders.export',resource:'orders',action:'export',risk:PermissionRisk.HIGH,delegable:true},actor('catalog-admin',{mayManagePermissionCatalog:true}));
   assert.throws(()=>definition.deactivate(actor('operator')),e=>e.code==='PCC_USERS_PERMISSION_CATALOG_MANAGEMENT_DENIED');
   assert.doesNotThrow(()=>definition.deactivate(actor('catalog-admin',{mayManagePermissionCatalog:true})));
   assert.equal(definition.isActive(),false);
 });
 
 test('system-owned permission catalog entries cannot be deactivated even by catalog managers',()=>{
-  const definition=PermissionDefinition.create({code:'system.root',resource:'platform',action:'root',risk:PermissionRisk.CRITICAL,delegable:false,systemOwned:true});
+  const definition=PermissionDefinition.create({code:'system.root',resource:'platform',action:'root',risk:PermissionRisk.CRITICAL,delegable:false,systemOwned:true},actor('catalog-admin',{mayManagePermissionCatalog:true,mayManageSystemPermissions:true}));
   assert.throws(()=>definition.deactivate(actor('catalog-admin',{mayManagePermissionCatalog:true})),e=>e.code==='PCC_USERS_SYSTEM_PERMISSION');
 });
 

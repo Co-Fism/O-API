@@ -50,7 +50,7 @@ export class MongoPCCUserProvisioningRepository implements PCCUserProvisioningRe
     const replay = await this.idempotency.findOne(keyFilter).lean().exec();
     if (replay) {
       if (replay.requestFingerprint !== requestFingerprint) throw idempotencyConflict();
-      return PCCUsersMongoMapper.fromPersistence<PCCUserRegistryRecord>(replay.result);
+      return registryRecord(replay.result);
     }
 
     const eventId = `pcc-user:registered:${userId}:v1`;
@@ -61,7 +61,7 @@ export class MongoPCCUserProvisioningRepository implements PCCUserProvisioningRe
         const existingReceipt = await this.idempotency.findOne(keyFilter).session(session).lean().exec();
         if (existingReceipt) {
           if (existingReceipt.requestFingerprint !== requestFingerprint) throw idempotencyConflict();
-          result = PCCUsersMongoMapper.fromPersistence<PCCUserRegistryRecord>(existingReceipt.result);
+          result = registryRecord(existingReceipt.result);
           return;
         }
 
@@ -98,7 +98,7 @@ export class MongoPCCUserProvisioningRepository implements PCCUserProvisioningRe
       const committedReceipt = await this.idempotency.findOne(keyFilter).lean().exec().catch(() => null);
       if (committedReceipt) {
         if (committedReceipt.requestFingerprint !== requestFingerprint) throw idempotencyConflict();
-        return PCCUsersMongoMapper.fromPersistence<PCCUserRegistryRecord>(committedReceipt.result);
+        return registryRecord(committedReceipt.result);
       }
       throw error;
     } finally {

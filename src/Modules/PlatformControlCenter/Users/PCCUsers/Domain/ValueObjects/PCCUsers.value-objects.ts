@@ -1,4 +1,3 @@
-
 import { ValueObject, domainError, PCCUsersErrorReason } from '../Shared/DomainCore.js';
 
 export class UserId extends ValueObject {
@@ -21,15 +20,30 @@ export class PermissionCode extends ValueObject {
   static create(value:string):PermissionCode{const v=value?.trim().toLowerCase();if(!v||v.length>160||!/^[a-z0-9][a-z0-9._:-]*$/.test(v))domainError('PCC_USERS_INVALID_PERMISSION_CODE',PCCUsersErrorReason.INVALID_VALUE,'Invalid permission code.');return new PermissionCode(v);}
   getValue():string{return this.value;} protected components():readonly unknown[]{return [this.value];}
 }
+
 export type AccessScopeType='PLATFORM'|'TENANT'|'RESOURCE'|'SELF'|'OWNED_RESOURCES';
+
+/**
+ * A scope is a bounded resource boundary, not a permission by itself.
+ * PLATFORM scopes may be global or restricted to one resource family.
+ * Non-platform scopes never widen across scope types.
+ */
 export class AccessScope extends ValueObject {
   private constructor(readonly type:AccessScopeType,readonly resource:string,readonly resourceId:string|null){super();}
   static create(type:AccessScopeType,resource='*',resourceId:string|null=null):AccessScope{
     const r=resource?.trim().toLowerCase(),id=resourceId?.trim()||null;
-    if(!r||r.length>120||(id&&id.length>128)||(type==='RESOURCE'&&!id))domainError('PCC_USERS_INVALID_SCOPE',PCCUsersErrorReason.INVALID_VALUE,'Invalid access scope.');
+    if(!r||r.length>120||(id&&id.length>128))domainError('PCC_USERS_INVALID_SCOPE',PCCUsersErrorReason.INVALID_VALUE,'Invalid access scope.');
+    if((type==='TENANT'||type==='RESOURCE')&&!id)domainError('PCC_USERS_INVALID_SCOPE',PCCUsersErrorReason.INVALID_VALUE,'Tenant and resource scopes require a resource identifier.');
+    if((type==='PLATFORM'||type==='SELF'||type==='OWNED_RESOURCES')&&id)domainError('PCC_USERS_INVALID_SCOPE',PCCUsersErrorReason.INVALID_VALUE,'This scope type cannot carry a resource identifier.');
     return new AccessScope(type,r,id);
   }
-  contains(other:AccessScope):boolean{return this.type==='PLATFORM'||(this.type===other.type&&this.resource===other.resource&&(this.resourceId===null||this.resourceId===other.resourceId));}
+  contains(other:AccessScope):boolean{
+    if(this.type==='PLATFORM')return (this.resource==='*'||this.resource===other.resource);
+    if(this.type!==other.type)return false;
+    const resourceMatches=this.resource==='*'||this.resource===other.resource;
+    const idMatches=this.resourceId===null||this.resourceId===other.resourceId;
+    return resourceMatches&&idMatches;
+  }
   protected components():readonly unknown[]{return [this.type,this.resource,this.resourceId];}
 }
 export class ChangeReason extends ValueObject {
@@ -38,16 +52,26 @@ export class ChangeReason extends ValueObject {
   getValue():string{return this.value;} protected components():readonly unknown[]{return [this.value];}
 }
 export class AssignmentPeriod extends ValueObject {
-  private constructor(readonly startsAt:Date,readonly endsAt:Date|null){super();}
-  static create(start=new Date(),end:Date|null=null):AssignmentPeriod{const s=new Date(start),e=end?new Date(end):null;if(!Number.isFinite(s.getTime())||(e&&(!Number.isFinite(e.getTime())||e<=s)))domainError('PCC_USERS_INVALID_PERIOD',PCCUsersErrorReason.INVALID_VALUE,'Invalid assignment period.');return new AssignmentPeriod(s,e);}
-  isActive(at=new Date()):boolean{return this.startsAt<=at&&(!this.endsAt||at<this.endsAt);}
-  protected components():readonly unknown[]{return [this.startsAt.toISOString(),this.endsAt?.toISOString()??null];}
+  private readonly startTimestamp:number;
+  private readonly endTimestamp:number|null;
+  private constructor(startTimestamp:number,endTimestamp:number|null){super();this.startTimestamp=startTimestamp;this.endTimestamp=endTimestamp;}
+  static create(start=new Date(),end:Date|null=null):AssignmentPeriod{
+    const s=new Date(start).getTime(),e=end?new Date(end).getTime():null;
+    if(!Number.isFinite(s)||(e!==null&&(!Number.isFinite(e)||e<=s)))domainError('PCC_USERS_INVALID_PERIOD',PCCUsersErrorReason.INVALID_VALUE,'Invalid assignment period.');
+    return new AssignmentPeriod(s,e);
+  }
+  get startsAt():Date{return new Date(this.startTimestamp);}
+  get endsAt():Date|null{return this.endTimestamp===null?null:new Date(this.endTimestamp);}
+  isActive(at=new Date()):boolean{const timestamp=at.getTime();return Number.isFinite(timestamp)&&this.startTimestamp<=timestamp&&(this.endTimestamp===null||timestamp<this.endTimestamp);}
+  protected components():readonly unknown[]{return [this.startTimestamp,this.endTimestamp];}
 }
 export class AuthorityCeiling extends ValueObject {
   private constructor(readonly maxRoleRank:number,readonly maxLevelRank:number,readonly permissionCodes:readonly string[],readonly scopes:readonly AccessScope[],readonly mayAppointAdmins:boolean,readonly mayManageAdminLevels:boolean){super();}
   static create(p:{maxRoleRank:number;maxLevelRank:number;permissionCodes?:string[];scopes?:AccessScope[];mayAppointAdmins?:boolean;mayManageAdminLevels?:boolean}):AuthorityCeiling{
     if(!Number.isInteger(p.maxRoleRank)||p.maxRoleRank<0||!Number.isInteger(p.maxLevelRank)||p.maxLevelRank<0)domainError('PCC_USERS_INVALID_CEILING',PCCUsersErrorReason.INVALID_VALUE,'Invalid authority ceiling.');
-    return new AuthorityCeiling(p.maxRoleRank,p.maxLevelRank,[...new Set((p.permissionCodes??[]).map(x=>PermissionCode.create(x).getValue()))],[...(p.scopes??[])],p.mayAppointAdmins??false,p.mayManageAdminLevels??false);
+    const permissionCodes=Object.freeze([...new Set((p.permissionCodes??[]).map(x=>PermissionCode.create(x).getValue()))]);
+    const scopes=Object.freeze([...(p.scopes??[])]);
+    return new AuthorityCeiling(p.maxRoleRank,p.maxLevelRank,permissionCodes,scopes,p.mayAppointAdmins??false,p.mayManageAdminLevels??false);
   }
   canGrant(code:PermissionCode):boolean{return this.permissionCodes.includes(code.getValue());}
   canManage(scope:AccessScope):boolean{return this.scopes.some(s=>s.contains(scope));}
@@ -55,6 +79,11 @@ export class AuthorityCeiling extends ValueObject {
   protected components():readonly unknown[]{return [this.maxRoleRank,this.maxLevelRank,this.permissionCodes,this.scopes.map(s=>[s.type,s.resource,s.resourceId]),this.mayAppointAdmins,this.mayManageAdminLevels];}
 }
 export class ActorContext {
-  constructor(readonly actorId:UserId,readonly authority:AuthorityCeiling,readonly authenticatedAt:Date,readonly approvalContextId:string|null=null){if(!Number.isFinite(authenticatedAt.getTime()))domainError('PCC_USERS_INVALID_ACTOR_CONTEXT',PCCUsersErrorReason.INVALID_VALUE,'Invalid actor context.');}
+  private readonly authenticatedAtTimestamp:number;
+  constructor(readonly actorId:UserId,readonly authority:AuthorityCeiling,authenticatedAt:Date,readonly approvalContextId:string|null=null){
+    this.authenticatedAtTimestamp=authenticatedAt.getTime();
+    if(!Number.isFinite(this.authenticatedAtTimestamp))domainError('PCC_USERS_INVALID_ACTOR_CONTEXT',PCCUsersErrorReason.INVALID_VALUE,'Invalid actor context.');
+  }
+  get authenticatedAt():Date{return new Date(this.authenticatedAtTimestamp);}
   isActingOn(userId:UserId):boolean{return this.actorId.equals(userId);}
 }

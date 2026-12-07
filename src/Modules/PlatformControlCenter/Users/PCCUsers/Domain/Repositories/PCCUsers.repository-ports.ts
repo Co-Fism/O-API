@@ -37,6 +37,8 @@ export interface AccessChangeRequestRepository {
   save(request:AccessChangeRequest,expectedVersion?:number):Promise<void>;
 }
 
+export const PCC_USER_ACCESS_PROFILE_REPOSITORY=Symbol('PCC_USER_ACCESS_PROFILE_REPOSITORY');
+
 export interface UserGroupRepository {
   findById(id:string):Promise<import('../Entities/UserGroup.entity.js').UserGroup|null>;
   save(group:import('../Entities/UserGroup.entity.js').UserGroup,expectedVersion?:number):Promise<void>;

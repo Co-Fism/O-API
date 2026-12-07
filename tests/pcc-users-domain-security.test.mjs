@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AccessChangeRequest, AccessPolicy, AccessScope, ActorContext, AssignmentPeriod,
-  AuthorityCeiling, DelegationGrant, PermissionCode, UserGroup, UserId,
+  AuthorityCeiling, DelegationGrant, UserGroup, UserId, UserAccessProfile, RoleDefinition,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
 const actor=(id,capabilities={})=>new ActorContext(UserId.create(id),AuthorityCeiling.create({
@@ -37,10 +37,9 @@ test('scheduled assignments become active and then expire using explicit clock v
   const now=new Date('2026-01-01T00:00:00.000Z');
   const period=AssignmentPeriod.create(new Date('2026-01-02T00:00:00.000Z'),new Date('2026-01-03T00:00:00.000Z'));
   const scope=AccessScope.create('TENANT','orders','tenant-1');
-  const profileModule = await import('../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts');
-  const profile=profileModule.UserAccessProfile.create('target');
+  const profile=UserAccessProfile.create('target');
   const admin=new ActorContext(UserId.create('admin'),AuthorityCeiling.create({maxRoleRank:10,maxLevelRank:10,mayAssignRoles:true}),now);
-  const role=profileModule.RoleDefinition.create({id:'role1',key:'seller',name:'Seller',kind:'BUILT_IN',rank:1,createdBy:'system'},{canCreateCustomRoles:false});
+  const role=RoleDefinition.create({id:'role1',key:'seller',name:'Seller',kind:'BUILT_IN',rank:1,createdBy:'system'},{canCreateCustomRoles:false});
   profile.assignRole(role,admin,period);
   assert.equal(profile.getRoleAssignments()[0].status,'SCHEDULED');
   assert.equal(profile.refreshAssignmentLifecycle(new Date('2026-01-02T00:00:00.000Z')),1);

@@ -590,3 +590,50 @@ test('all eight Mongo repository adapters round-trip aggregates and enforce stal
     await connection.close();
   }
 });
+
+
+test('primary step-down elects a new replica-set member and PCCUsers persistence recovers', { skip: !uri }, async () => {
+  const dbName = `pccusers_primary_failover_${process.pid}_${Date.now()}`;
+  const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
+  const initialConnection = await mongoose.createConnection(dbUri.toString(), {
+    serverSelectionTimeoutMS: 15_000, heartbeatFrequencyMS: 500,
+  }).asPromise();
+  let recoveredConnection;
+  try {
+    const before = await initialConnection.db.admin().command({ hello: 1 });
+    assert.equal(before.isWritablePrimary, true);
+    assert.ok(before.setName);
+    await initialConnection.db.admin().command({ replSetStepDown: 5, force: true }).catch(() => undefined);
+  } finally {
+    await initialConnection.close();
+  }
+
+  recoveredConnection = await mongoose.createConnection(dbUri.toString(), {
+    serverSelectionTimeoutMS: 20_000, heartbeatFrequencyMS: 500,
+  }).asPromise();
+  try {
+    const after = await recoveredConnection.db.admin().command({ hello: 1 });
+    assert.equal(after.isWritablePrimary, true);
+    assert.equal(after.setName, 'rs0');
+
+    const State = recoveredConnection.model('PCCUsersPrimaryFailoverState', new mongoose.Schema({
+      aggregateId: { type: String, required: true, unique: true }, version: Number, value: String,
+    }, { versionKey: false, strict: 'throw' }));
+    const Events = recoveredConnection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory);
+    await Promise.all([State.init(), Events.init()]);
+    const aggregate = new IntegrationAggregate();
+    aggregate.create('failover-stream');
+    await new MongoPCCUsersAggregateCommitter(Events).commit({
+      stateModel: State, aggregate, aggregateType: 'PRIMARY_FAILOVER', aggregateId: 'failover-stream',
+      snapshot: { aggregateId: 'failover-stream', version: 1, value: 'committed-after-election' },
+      filter: { aggregateId: 'failover-stream', version: 0 }, expectedVersion: 0, upsert: true,
+      conflictCode: 'TEST_CONFLICT', conflictMessage: 'primary failover conflict',
+    });
+    assert.equal((await State.findOne({ aggregateId: 'failover-stream' }).lean()).value, 'committed-after-election');
+    assert.equal(await Events.countDocuments({ aggregateType: 'PRIMARY_FAILOVER', aggregateId: 'failover-stream' }), 1);
+    assert.equal(aggregate.peekDomainEvents().length, 0);
+  } finally {
+    await recoveredConnection.dropDatabase();
+    await recoveredConnection.close();
+  }
+});

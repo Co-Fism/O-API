@@ -61,7 +61,7 @@ jobs:
 
       - name: Start MongoDB replica set for transactional integration tests
         run: |
-          docker run -d --name pcc-users-mongo -p 27017:27017 mongo:7 --replSet rs0 --bind_ip_all
+          docker run -d --name pcc-users-mongo -p 27017:27017 mongo:7 --replSet rs0 --bind_ip_all --setParameter enableTestCommands=1
           ping_ready=false
           for attempt in {1..30}; do
             if docker exec pcc-users-mongo mongosh --quiet --eval "db.adminCommand({ ping: 1 }).ok" | grep -q 1; then ping_ready=true; break; fi

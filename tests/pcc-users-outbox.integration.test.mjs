@@ -650,3 +650,30 @@ test('primary step-down elects a new replica-set member and PCCUsers persistence
     await recoveredConnection.close();
   }
 });
+
+
+test('concurrent registration commands with the same idempotency key converge to one committed result', { skip: !uri }, async () => {
+  const dbName = `pccusers_registration_idempotency_race_${process.pid}_${Date.now()}`;
+  const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
+  const connection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 15_000 }).asPromise();
+  try {
+    const Registry = connection.model(PCCUserRegistrySchema.name, PCCUserRegistrySchemaFactory);
+    const Events = connection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory);
+    const Idempotency = connection.model(PCCUserCommandIdempotencySchema.name, PCCUserCommandIdempotencySchemaFactory);
+    await Promise.all([Registry.init(), Events.init(), Idempotency.init()]);
+    const first = new MongoPCCUserProvisioningRepository(Registry, Events, Idempotency);
+    const second = new MongoPCCUserProvisioningRepository(Registry, Events, Idempotency);
+    const key = 'parallel-register-0001';
+    const results = await Promise.all([
+      first.registerUser('parallel-user', 'owner-1', key),
+      second.registerUser('parallel-user', 'owner-1', key),
+    ]);
+    assert.deepEqual(results[0], results[1]);
+    assert.equal(await Registry.countDocuments({ userId: 'parallel-user' }), 1);
+    assert.equal(await Events.countDocuments({ aggregateType: 'USER_REGISTRY', aggregateId: 'parallel-user' }), 1);
+    assert.equal(await Idempotency.countDocuments({ commandName: 'PCC_USER_REGISTER', idempotencyKey: key }), 1);
+  } finally {
+    await connection.dropDatabase();
+    await connection.close();
+  }
+});

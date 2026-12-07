@@ -152,8 +152,6 @@ test('shared FixedClock returns defensive timestamps and advances deterministica
 });
 
 
-import { FixedClock } from '../src/Shared/Time/Clock.ts';
-
 test('assignment lifecycle is deterministic with an injected fixed timestamp', () => {
   const clock = new FixedClock(1_000);
   const profile = UserAccessProfile.create('user-target', actor('system'));

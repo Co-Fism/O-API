@@ -1,7 +1,6 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import { randomUUID } from 'node:crypto';
 import { PCCUserTier } from '../../Domain/Enums/PCCUserTier.enum.js';
 import { PCCUserRegistrySchema, PCCUserRegistryDocument } from '../../Infrastructure/Schemas/PCCUserRegistry.schema.js';
 import { PCCUserEventSchema, PCCUserEventDocument } from '../../Infrastructure/Schemas/PCCUserEvent.schema.js';

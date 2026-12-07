@@ -88,7 +88,7 @@ import {
 
 const actor = (id = 'owner-1') => new ActorContext(
   UserId.create(id),
-  AuthorityCeiling.create({ maxRoleRank: 100, maxLevelRank: 100, mayChangeAccountStatus: true, mayAssignRoles: true, mayAssignLevels: true, mayGrantPermissions: true, mayRevokeAccess: true, mayManageRoleDefinitions: true, mayManageLevelDefinitions: true }),
+  AuthorityCeiling.create({ maxRoleRank: 100, maxLevelRank: 100, mayChangeAccountStatus: true, mayAssignRoles: true, mayAssignLevels: true, mayGrantPermissions: true, mayRevokeAccess: true, mayManageRoleDefinitions: true, mayManageLevelDefinitions: true, mayApproveAccessChanges: true }),
   new Date(),
 );
 

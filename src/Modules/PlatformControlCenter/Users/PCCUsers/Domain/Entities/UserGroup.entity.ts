@@ -1,0 +1,34 @@
+import { randomUUID } from 'node:crypto';
+import { AggregateRoot, domainError, PCCUsersErrorReason } from '../Shared/DomainCore.js';
+import { ActorContext, AssignmentPeriod, UserId } from '../ValueObjects/PCCUsers.value-objects.js';
+import { UserGroupMembershipChangedEvent } from '../Events/PCCUsers.events.js';
+
+export interface UserGroupMember { readonly userId:string; readonly addedBy:string; readonly period:AssignmentPeriod; readonly active:boolean; }
+
+/** Domain ownership for groups remains here; Tags are intentionally not modeled as groups. */
+export class UserGroup extends AggregateRoot {
+  private readonly members = new Map<string,UserGroupMember>();
+  private constructor(readonly id:string,private name:string,readonly createdBy:string,version=0){super(version);}
+  static create(input:{id?:string;name:string;createdBy:string}):UserGroup {
+    const name=input.name?.trim(),createdBy=UserId.create(input.createdBy).getValue();
+    if(!name||name.length>100)domainError('PCC_USERS_INVALID_GROUP',PCCUsersErrorReason.INVALID_VALUE,'Invalid user group name.');
+    return new UserGroup(input.id??randomUUID(),name,createdBy);
+  }
+  addMember(userId:string,actor:ActorContext,period=AssignmentPeriod.create()):void {
+    const target=UserId.create(userId).getValue();
+    if(!actor.authority.hasCapability('mayManageUserGroups'))domainError('PCC_USERS_GROUP_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot manage user groups.');
+    if(actor.actorId.getValue()===target)domainError('PCC_USERS_SELF_ESCALATION',PCCUsersErrorReason.SELF_ESCALATION,'Self-membership changes are forbidden.');
+    if(this.members.has(target))domainError('PCC_USERS_GROUP_MEMBER_EXISTS',PCCUsersErrorReason.DUPLICATE_ASSIGNMENT,'User is already a group member.');
+    this.members.set(target,Object.freeze({userId:target,addedBy:actor.actorId.getValue(),period,active:period.isActive()}));
+    this.recordEvent(v=>new UserGroupMembershipChangedEvent(this.id,v,target,'ADDED',actor.actorId.getValue()));
+  }
+  removeMember(userId:string,actor:ActorContext):void {
+    const target=UserId.create(userId).getValue();
+    if(!actor.authority.hasCapability('mayManageUserGroups'))domainError('PCC_USERS_GROUP_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot manage user groups.');
+    if(actor.actorId.getValue()===target)domainError('PCC_USERS_SELF_ESCALATION',PCCUsersErrorReason.SELF_ESCALATION,'Self-membership changes are forbidden.');
+    if(!this.members.delete(target))domainError('PCC_USERS_GROUP_MEMBER_NOT_FOUND',PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND,'Group member not found.');
+    this.recordEvent(v=>new UserGroupMembershipChangedEvent(this.id,v,target,'REMOVED',actor.actorId.getValue()));
+  }
+  getName():string{return this.name;}
+  getMembers(at=new Date()):readonly UserGroupMember[]{return [...this.members.values()].filter(m=>m.active&&m.period.isActive(at)).map(m=>Object.freeze({...m}));}
+}

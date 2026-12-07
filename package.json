@@ -25,7 +25,7 @@
     "migrate:seller-application-unique-applicant": "node scripts/migrate-seller-application-unique-applicant.mjs",
     "migrate:shared-event-outbox": "node scripts/migrate-shared-event-outbox.mjs",
     "migrate:pcc-users-outbox": "node scripts/migrate-pcc-users-aggregate-outbox.mjs",
-    "migrate:pcc-users-outbox:apply": "PCC_USERS_MIGRATION_APPLY=1 PCC_USERS_BACKUP_VERIFIED=1 node scripts/migrate-pcc-users-aggregate-outbox.mjs",
+    "migrate:pcc-users-outbox:apply": "PCC_USERS_MIGRATION_APPLY=1 node scripts/migrate-pcc-users-aggregate-outbox.mjs",
     "verify:pcc-users-backup-restore": "node scripts/verify-pcc-users-backup-restore.mjs",
     "test:monitoring-intelligence": "tsx --test tests/monitoring-intelligence.test.mjs",
     "test:structured-logging": "tsx --test tests/structured-log-security.test.mjs",
@@ -47,7 +47,7 @@
     "audit:shared-event-inbox-migration": "node scripts/audit-shared-event-inbox-migration.mjs",
     "audit:shared-event-consumers": "node scripts/audit-shared-event-consumers.mjs",
     "test:shared-event-consumer-inventory": "node --test tests/shared-event-consumer-inventory.test.mjs",
-    "test:pcc-users-domain": "tsx --test tests/pcc-users-domain.test.mjs tests/pcc-users-domain-invariants.test.mjs tests/pcc-users-domain-security.test.mjs tests/pcc-users-application.test.mjs tests/pcc-users-outbox.test.mjs tests/pcc-users-outbox.integration.test.mjs",
+    "test:pcc-users-domain": "tsx --test tests/pcc-users-domain.test.mjs tests/pcc-users-domain-invariants.test.mjs tests/pcc-users-domain-security.test.mjs tests/pcc-users-application.test.mjs tests/pcc-users-outbox.test.mjs tests/pcc-users-outbox.integration.test.mjs tests/pcc-users-migration-safety.test.mjs",
     "audit:pcc-users-persistence": "tsx scripts/audit-pcc-users-persistence.mjs",
     "prepare:pcc-users-index-audit": "tsx scripts/prepare-pcc-users-index-audit.mjs"
   },

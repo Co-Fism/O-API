@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
+import { spawnSync } from 'node:child_process';
 import { AggregateRoot, DomainEvent } from '../src/Shared/Domain/DomainCore.ts';
 import { PCCUserEventSchema, PCCUserEventSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserEvent.schema.ts';
 import { MongoPCCUsersAggregateCommitter } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoPCCUsersAggregateCommitter.ts';
@@ -735,6 +736,71 @@ test('application command idempotency atomically couples receipt, aggregate and 
     assert.equal(await State.countDocuments({}), 1);
     assert.equal(await Events.countDocuments({ aggregateType: 'COMMAND_TEST' }), 1);
     assert.equal(await Idempotency.countDocuments({ commandName: context.commandName, idempotencyKey: context.idempotencyKey }), 1);
+  } finally {
+    await connection.dropDatabase();
+    await connection.close();
+  }
+});
+
+
+test('PCCUsers outbox migration dry-run is read-only and apply performs verified preflight/postflight', { skip: !uri }, async () => {
+  const dbName = `pccusers_migration_rehearsal_${process.pid}_${Date.now()}`;
+  const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
+  const connection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 15_000 }).asPromise();
+  try {
+    const events = connection.db.collection('pcc_user_events');
+    await connection.db.createCollection('pcc_user_events');
+    await events.createIndex({ aggregateId: 1, aggregateVersion: 1 }, { unique: true, name: 'uq_pcc_user_event_aggregate_version' });
+    await events.insertMany([
+      { aggregateId: 'legacy-a', aggregateVersion: 1, occurredAt: new Date(), eventType: 'LEGACY_A' },
+      { aggregateId: 'legacy-b', aggregateVersion: 1, occurredAt: new Date(), eventType: 'LEGACY_B' },
+    ]);
+
+    const dryRun = spawnSync(process.execPath, ['scripts/migrate-pcc-users-aggregate-outbox.mjs'], {
+      encoding: 'utf8', timeout: 20_000,
+      env: { ...process.env, MONGO_URI: dbUri.toString(), PCC_USERS_MIGRATION_APPLY: '0', PCC_USERS_BACKUP_VERIFIED: '0' },
+    });
+    assert.equal(dryRun.status, 0, dryRun.stderr || dryRun.stdout);
+    assert.equal(await events.countDocuments({ aggregateType: { $exists: true } }), 0);
+    assert.ok((await events.listIndexes().toArray()).some(index => index.name === 'uq_pcc_user_event_aggregate_version'));
+
+    const apply = spawnSync(process.execPath, ['scripts/migrate-pcc-users-aggregate-outbox.mjs'], {
+      encoding: 'utf8', timeout: 20_000,
+      env: { ...process.env, MONGO_URI: dbUri.toString(), PCC_USERS_MIGRATION_APPLY: '1', PCC_USERS_BACKUP_VERIFIED: '1' },
+    });
+    assert.equal(apply.status, 0, apply.stderr || apply.stdout);
+    assert.match(apply.stdout, /MIGRATION_SUCCESS/);
+    assert.equal(await events.countDocuments({ aggregateType: 'LEGACY_PROVISIONING' }), 2);
+    const indexes = await events.listIndexes().toArray();
+    assert.ok(indexes.some(index => index.name === 'uq_pcc_user_event_aggregate_version_v2' && index.unique));
+    assert.ok(indexes.some(index => index.name === 'ix_pcc_user_event_timeline_v2'));
+    assert.ok(!indexes.some(index => index.name === 'uq_pcc_user_event_aggregate_version'));
+    assert.equal(await events.countDocuments({}), 2);
+  } finally {
+    await connection.dropDatabase();
+    await connection.close();
+  }
+});
+
+test('PCCUsers outbox migration duplicate preflight blocks all writes before namespace changes', { skip: !uri }, async () => {
+  const dbName = `pccusers_migration_duplicate_${process.pid}_${Date.now()}`;
+  const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
+  const connection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 15_000 }).asPromise();
+  try {
+    const events = connection.db.collection('pcc_user_events');
+    await connection.db.createCollection('pcc_user_events');
+    await events.insertMany([
+      { aggregateId: 'duplicate', aggregateVersion: 1, occurredAt: new Date(), eventType: 'LEGACY_A' },
+      { aggregateId: 'duplicate', aggregateVersion: 1, occurredAt: new Date(), eventType: 'LEGACY_B' },
+    ]);
+    const apply = spawnSync(process.execPath, ['scripts/migrate-pcc-users-aggregate-outbox.mjs'], {
+      encoding: 'utf8', timeout: 20_000,
+      env: { ...process.env, MONGO_URI: dbUri.toString(), PCC_USERS_MIGRATION_APPLY: '1', PCC_USERS_BACKUP_VERIFIED: '1' },
+    });
+    assert.notEqual(apply.status, 0);
+    assert.match(apply.stderr, /duplicate aggregate event identity/);
+    assert.equal(await events.countDocuments({ aggregateType: { $exists: true } }), 0);
+    assert.equal((await events.listIndexes().toArray()).some(index => index.name === 'uq_pcc_user_event_aggregate_version_v2'), false);
   } finally {
     await connection.dropDatabase();
     await connection.close();

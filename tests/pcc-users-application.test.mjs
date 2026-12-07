@@ -4,7 +4,7 @@ import { GrantUserPermissionUseCase } from '../src/Modules/PlatformControlCenter
 import { ReplaceRolePermissionsUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/ReplaceRolePermissions.use-case.ts';
 import { CreateAccessPolicyUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/CreateAccessPolicy.use-case.ts';
 import { PermissionCatalogValidator } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/Services/PCCUsers.domain-services.ts';
-import { AccessScope, ActorContext, AuthorityCeiling, UserAccessProfile, UserId, FixedClock, RoleDefinition, RoleKind } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
+import { AccessScope, ActorContext, AuthorityCeiling, UserAccessProfile, UserId, FixedClock, RoleDefinition, RoleKind, AccessPolicy } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
 const userId=UserId.create('target-user');
 const actor=new ActorContext(UserId.create('admin'),AuthorityCeiling.create({
@@ -75,4 +75,50 @@ test('AccessPolicy DENY rules may reference known non-delegable permissions',asy
   const usecase=new CreateAccessPolicyUseCase(repo,catalog,idempotency);
   await usecase.execute({id:'policy-deny',name:'Deny critical',priority:1,createdBy:'admin',actor,idempotencyKey:'create-policy-test-0002',rules:[{permissionCodes:['orders.read'],resource:'orders',effect:'DENY',scopes:[scope]}]});
   assert.equal(saved,true);
+});
+
+
+test('permission grant idempotent replay short-circuits domain mutation and repository access', async () => {
+  let profileReads = 0;
+  let catalogReads = 0;
+  const repo = { findByUserId: async () => { profileReads++; return null; }, saveIdempotent: async () => { throw new Error('must not save on replay'); } };
+  const catalog = new PermissionCatalogValidator({ findActive: async () => { catalogReads++; return null; } });
+  const replayStore = { find: async () => ({ requestFingerprint: 'stored', result: {} }) };
+  const usecase = new GrantUserPermissionUseCase(repo, catalog, replayStore);
+  await usecase.execute({ userId: 'target-user', permissionCode: 'orders.read', scope, actor, idempotencyKey: 'grant-replay-test-0001' });
+  assert.equal(profileReads, 0);
+  assert.equal(catalogReads, 0);
+});
+
+test('idempotency key reuse with a different request is rejected before repository access', async () => {
+  let profileReads = 0;
+  const conflict = new Error('conflicting request');
+  Object.assign(conflict, { code: 'PCC_USERS_IDEMPOTENCY_CONFLICT' });
+  const repo = { findByUserId: async () => { profileReads++; return null; }, saveIdempotent: async () => undefined };
+  const catalog = new PermissionCatalogValidator({ findActive: async code => ({ code, delegable: true, risk: 'LOW' }) });
+  const usecase = new GrantUserPermissionUseCase(repo, catalog, { find: async () => { throw conflict; } });
+  await assert.rejects(
+    () => usecase.execute({ userId: 'target-user', permissionCode: 'orders.read', scope, actor, idempotencyKey: 'grant-conflict-test-0001' }),
+    error => error?.code === 'PCC_USERS_IDEMPOTENCY_CONFLICT',
+  );
+  assert.equal(profileReads, 0);
+});
+
+test('access policy command replay restores the original generated policy identity', async () => {
+  const rules = [{ permissionCodes: ['orders.read'], resource: 'orders', effect: 'DENY', scopes: [scope] }];
+  const original = AccessPolicy.create({ id: 'policy-original', name: 'Replay Policy', priority: 2, createdBy: 'admin', rules }, actor);
+  let saves = 0;
+  let catalogReads = 0;
+  const repo = { saveIdempotent: async () => { saves++; throw new Error('must not save on replay'); } };
+  const catalog = new PermissionCatalogValidator({ findActive: async code => { catalogReads++; return { code, delegable: false, risk: 'CRITICAL' }; } });
+  const usecase = new CreateAccessPolicyUseCase(repo, catalog, {
+    find: async () => ({ requestFingerprint: 'stored', result: { snapshot: original.toSnapshot() } }),
+  });
+  const replay = await usecase.execute({
+    name: 'Replay Policy', priority: 2, createdBy: 'admin', actor,
+    idempotencyKey: 'policy-replay-test-0001', rules,
+  });
+  assert.equal(replay.id, 'policy-original');
+  assert.equal(saves, 0);
+  assert.equal(catalogReads, 0);
 });

@@ -15,7 +15,7 @@ class TestAggregate extends AggregateRoot {
 function harness({ failInsert = false, matchedCount = 1 } = {}) {
   const calls = [];
   const session = {
-    async withTransaction(work) { calls.push('transaction:start'); await work(); calls.push('transaction:commit'); },
+    async withTransaction(work, options) { calls.push({ kind: 'transaction-options', options }); calls.push('transaction:start'); await work(); calls.push('transaction:commit'); },
     async endSession() { calls.push('session:end'); },
   };
   const stateModel = {
@@ -32,6 +32,7 @@ function harness({ failInsert = false, matchedCount = 1 } = {}) {
       return records;
     },
   };
+  eventModel.db = stateModel.db;
   return { calls, stateModel, eventModel };
 }
 
@@ -54,6 +55,10 @@ test('aggregate state and outbox events commit in the same Mongo session', async
   assert.equal(events.records[0].actorId, 'owner-1');
   assert.equal(aggregate.peekDomainEvents().length, 0);
   assert.ok(h.calls.includes('transaction:commit'));
+  const transactionOptions = h.calls.find(x => x.kind === 'transaction-options').options;
+  assert.equal(transactionOptions.readPreference, 'primary');
+  assert.equal(transactionOptions.readConcern.level, 'snapshot');
+  assert.equal(transactionOptions.writeConcern.w, 'majority');
 });
 
 test('outbox failure leaves pending domain events available for a safe retry', async () => {

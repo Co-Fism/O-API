@@ -197,3 +197,48 @@ test('request expiry is an explicit, versioned domain transition', () => {
   assert.equal(events.length, 1);
   assert.equal(events[0].eventName, 'pcc.users.access-change-status-changed');
 });
+
+test('inactive Role definitions cannot be assigned', () => {
+  const profile = UserAccessProfile.create('target-user');
+  const role = RoleDefinition.create({
+    id: 'inactive-role',
+    key: 'inactive.role',
+    name: 'Inactive Role',
+    kind: RoleKind.CUSTOM,
+    rank: 5,
+    createdBy: 'owner-1',
+  }, { canCreateCustomRoles: true });
+  role.deactivate('owner-1');
+
+  assert.throws(
+    () => profile.assignRole(role, actor('owner-1')),
+    (error) => error?.code === 'PCC_USERS_ROLE_INACTIVE',
+  );
+});
+
+test('inactive Level definitions cannot be assigned', () => {
+  const profile = UserAccessProfile.create('target-user');
+  const authority = actor('owner-1');
+  const role = RoleDefinition.create({
+    id: 'active-role',
+    key: 'active.role',
+    name: 'Active Role',
+    kind: RoleKind.CUSTOM,
+    rank: 5,
+    createdBy: 'owner-1',
+  }, { canCreateCustomRoles: true });
+  const level = LevelDefinition.create({
+    id: 'inactive-level',
+    key: 'inactive.level',
+    name: 'Inactive Level',
+    kind: LevelKind.CUSTOM,
+    rank: 5,
+  }, { canCreateCustomLevels: true });
+  profile.assignRole(role, authority);
+  level.deactivate('owner-1');
+
+  assert.throws(
+    () => profile.assignLevel(role, level, authority),
+    (error) => error?.code === 'PCC_USERS_INACTIVE_DEFINITION',
+  );
+});

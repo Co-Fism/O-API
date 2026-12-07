@@ -6,7 +6,7 @@ import {
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
 const actor=(id,capabilities={})=>new ActorContext(UserId.create(id),AuthorityCeiling.create({
-  maxRoleRank:100,maxLevelRank:100,mayManageRoleDefinitions:true,mayManageLevelDefinitions:true,mayCreateCustomRoles:true,mayCreateCustomLevels:true,mayManagePermissionCatalog:true,permissionCodes:['orders.read'],
+  maxRoleRank:100,maxLevelRank:100,mayManageRoleDefinitions:true,mayManageLevelDefinitions:true,mayCreateCustomRoles:true,mayCreateCustomLevels:true,mayManagePermissionCatalog:true,mayProvisionUserAccessProfile:true,permissionCodes:['orders.read'],
   scopes:[AccessScope.create('TENANT','orders','tenant-1'),AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','access-policies'),AccessScope.create('PLATFORM','user-groups'),AccessScope.create('PLATFORM','roles'),AccessScope.create('PLATFORM','levels'),AccessScope.create('PLATFORM','permissions')],...capabilities,
 }),new Date());
 
@@ -37,7 +37,7 @@ test('scheduled assignments become active and then expire using explicit clock v
   const start=new Date(Date.now()+60_000);
   const end=new Date(start.getTime()+60_000);
   const period=AssignmentPeriod.create(start,end);
-  const profile=UserAccessProfile.create('target');
+  const profile=UserAccessProfile.create('target',actor('system'));
   const admin=new ActorContext(UserId.create('admin'),AuthorityCeiling.create({maxRoleRank:10,maxLevelRank:10,mayAssignRoles:true,scopes:[AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','roles')]}),new Date());
   const role=RoleDefinition.create({id:'role1',key:'seller',name:'Seller',kind:'BUILT_IN',rank:1,createdBy:'system'},actor('system'));
   profile.assignRole(role,admin,period);
@@ -69,7 +69,7 @@ test('system-owned permission catalog entries cannot be deactivated even by cata
 });
 
 test('user access profile snapshot restores assignment periods and scopes defensively',async()=>{
-  const profile=UserAccessProfile.create('snapshot-user');
+  const profile=UserAccessProfile.create('snapshot-user',actor('system'));
   const start=new Date(Date.now()-1000);
   const period=AssignmentPeriod.create(start);
   const targetScope=AccessScope.create('TENANT','orders','tenant-1');

@@ -88,7 +88,7 @@ import {
 
 const actor = (id = 'owner-1') => new ActorContext(
   UserId.create(id),
-  AuthorityCeiling.create({ maxRoleRank: 100, maxLevelRank: 100, mayChangeAccountStatus: true, mayAssignRoles: true, mayAssignLevels: true, mayGrantPermissions: true, mayRevokeAccess: true, mayManageRoleDefinitions: true, mayManageLevelDefinitions: true, mayApproveAccessChanges: true, scopes:[AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','roles'),AccessScope.create('PLATFORM','levels'),AccessScope.create('PLATFORM','permissions')] }),
+  AuthorityCeiling.create({ maxRoleRank: 100, maxLevelRank: 100, mayChangeAccountStatus: true, mayAssignRoles: true, mayAssignLevels: true, mayGrantPermissions: true, mayRevokeAccess: true, mayManageRoleDefinitions: true, mayManageLevelDefinitions: true, mayCreateCustomRoles:true, mayCreateCustomLevels:true, mayManagePermissionCatalog:true, mayApproveAccessChanges: true, scopes:[AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','roles'),AccessScope.create('PLATFORM','levels'),AccessScope.create('PLATFORM','permissions')] }),
   new Date(),
 );
 
@@ -100,7 +100,7 @@ test('Role definition mutations advance aggregate version and emit domain events
     kind: RoleKind.CUSTOM,
     rank: 10,
     createdBy: 'owner-1',
-  }, { canCreateCustomRoles: true });
+  }, actor('owner-1'));
 
   role.rename('Operations Operator', actor('owner-1'));
 
@@ -117,7 +117,7 @@ test('Level rank changes advance aggregate version and emit domain events', () =
     name: 'Custom Level',
     kind: LevelKind.CUSTOM,
     rank: 10,
-  }, { canCreateCustomLevels: true });
+  }, actor('owner-1'));
 
   level.changeRank(20, actor('owner-1'));
 
@@ -137,7 +137,7 @@ test('each access-change approval is recorded, not only the final approval', () 
     reason: 'Operational coverage',
     requiredApprovals: 2,
     expiresAt: new Date(Date.now() + 60_000),
-  });
+  }, actor('requester-1'));
   request.pullDomainEvents();
 
   request.approve(actor('approver-1', { mayApproveAccessChanges: true }), 'Reviewed');

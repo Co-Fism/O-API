@@ -95,3 +95,8 @@ test('one reviewer cannot submit multiple decisions on the same access change',(
   assert.throws(()=>request.reject(reviewer,'Changing my vote'),e=>e.code==='PCC_USERS_REJECTION_DENIED');
   assert.equal(request.getStatus(),'PENDING');
 });
+
+test('access profile provisioning requires its dedicated system capability',()=>{
+  assert.throws(()=>UserAccessProfile.create('unprovisioned-user',actor('operator',{mayProvisionUserAccessProfile:false})),e=>e.code==='PCC_USERS_PROFILE_PROVISIONING_DENIED');
+  assert.doesNotThrow(()=>UserAccessProfile.create('provisioned-user',actor('provisioner',{mayProvisionUserAccessProfile:true})));
+});

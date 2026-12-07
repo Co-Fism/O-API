@@ -91,7 +91,7 @@ test('explicit policy deny overrides Role permission grants', () => {
       effect: PermissionEffect.DENY, scopes: [scope],
     }],
   });
-  policy.activate('owner-1');
+  policy.activate(actor('owner-1', { mayManageAccessPolicies: true }));
   const result = new AuthorizationEvaluator().evaluate({
     userId: 'seller-1', roleIds: ['seller'], rolePermissionCodes: ['orders.read'],
     directPermissions: [], permissionCode: 'orders.read', resource: 'orders',

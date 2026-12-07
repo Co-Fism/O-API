@@ -511,8 +511,13 @@ test('all eight Mongo repository adapters round-trip aggregates and enforce stal
       mayManagePermissionCatalog: true, mayManageDelegations: true,
       mayManageAccessPolicies: true, mayProvisionUserAccessProfile: true,
       mayManageUserGroups: true, mayCreateCustomRoles: true, mayCreateCustomLevels: true,
+      mayChangeAccountStatus: true, mayApproveAccessChanges: true,
     });
     const owner = new ActorContext(UserId.create('owner-1'), authority, new Date());
+    const approver = new ActorContext(UserId.create('approver-1'), AuthorityCeiling.create({
+      maxRoleRank: 100, maxLevelRank: 100, scopes: [AccessScope.create('PLATFORM', '*')],
+      mayApproveAccessChanges: true,
+    }), new Date());
     const role = RoleDefinition.create({
       id: 'adapter-role', key: 'adapter.role', name: 'Adapter Role',
       kind: RoleKind.CUSTOM, rank: 10, createdBy: 'owner-1',
@@ -591,14 +596,120 @@ test('all eight Mongo repository adapters round-trip aggregates and enforce stal
       id: 'adapter-role', key: 'adapter.role.duplicate', name: 'Duplicate',
       kind: RoleKind.CUSTOM, rank: 10, createdBy: 'owner-1',
     }, owner);
-    await assert.rejects(() => repositories.role.save(duplicateRole));
-    assert.equal(duplicateRole.peekDomainEvents().length, 1);
+    const duplicateLevel = LevelDefinition.create({
+      id: 'adapter-level', key: 'adapter.level.duplicate', name: 'Duplicate Level',
+      kind: LevelKind.CUSTOM, rank: 11,
+    }, owner);
+    const duplicatePermission = PermissionDefinition.create({
+      code: 'orders.read', resource: 'orders', action: 'read',
+      risk: PermissionRisk.NORMAL, delegable: true,
+    }, owner);
+    const duplicateProfile = UserAccessProfile.create('adapter-user', owner);
+    const duplicateGroup = UserGroup.create({ id: 'adapter-group', name: 'Duplicate Group', createdBy: 'owner-1' }, owner);
+    const duplicateDelegation = DelegationGrant.create({
+      id: 'adapter-delegation', grantorId: 'owner-1', granteeId: 'delegate-2',
+      operations: ['assign'], targetClasses: ['user'], ceiling: delegatedCeiling,
+      scopes: [AccessScope.create('PLATFORM', 'orders')], period,
+    }, owner);
+    const duplicatePolicy = AccessPolicy.create({
+      id: 'adapter-policy', name: 'Duplicate Policy', priority: 11, createdBy: 'owner-1',
+      rules: [{
+        permissionCodes: ['orders.read'], resource: 'orders', effect: PermissionEffect.ALLOW,
+        scopes: [AccessScope.create('PLATFORM', 'orders')],
+      }],
+    }, owner);
+    const duplicateRequest = AccessChangeRequest.create({
+      id: 'adapter-request', requesterId: 'owner-1', targetUserId: 'adapter-user',
+      changeType: 'ROLE_ASSIGNMENT', payload: { roleId: 'adapter-role' },
+      reason: 'Duplicate adapter request', requiredApprovals: 1,
+      expiresAt: new Date(Date.now() + 60_000),
+    }, owner);
+    const duplicateAttempts = [
+      () => repositories.role.save(duplicateRole),
+      () => repositories.level.save(duplicateLevel),
+      () => repositories.permission.save(duplicatePermission),
+      () => repositories.profile.save(duplicateProfile),
+      () => repositories.group.save(duplicateGroup),
+      () => repositories.delegation.save(duplicateDelegation),
+      () => repositories.policy.save(duplicatePolicy),
+      () => repositories.request.save(duplicateRequest),
+    ];
+    await Promise.all(duplicateAttempts.map(attempt => assert.rejects(attempt)));
+    for (const duplicate of [duplicateRole, duplicateLevel, duplicatePermission, duplicateProfile, duplicateGroup, duplicateDelegation, duplicatePolicy, duplicateRequest]) {
+      assert.equal(duplicate.peekDomainEvents().length, 1);
+    }
 
     const staleRole = await repositories.role.findById(RoleId.create('adapter-role'));
-    staleRole.rename('Stale Rename', owner);
-    await assert.rejects(() => repositories.role.save(staleRole, 0));
+    const winningRole = await repositories.role.findById(RoleId.create('adapter-role'));
+    winningRole.rename('Winning Role Rename', owner);
+    await repositories.role.save(winningRole, 1);
+    staleRole.rename('Stale Role Rename', owner);
+    await assert.rejects(() => repositories.role.save(staleRole, 1));
     assert.equal(staleRole.peekDomainEvents().length, 1);
-    assert.equal((await repositories.role.findById(RoleId.create('adapter-role'))).getName(), 'Adapter Role');
+    assert.equal((await repositories.role.findById(RoleId.create('adapter-role'))).getName(), 'Winning Role Rename');
+
+    const staleLevel = await repositories.level.findById(LevelId.create('adapter-level'));
+    const winningLevel = await repositories.level.findById(LevelId.create('adapter-level'));
+    winningLevel.changeRank(11, owner);
+    await repositories.level.save(winningLevel, 1);
+    staleLevel.changeRank(12, owner);
+    await assert.rejects(() => repositories.level.save(staleLevel, 1));
+    assert.equal(staleLevel.peekDomainEvents().length, 1);
+    assert.equal((await repositories.level.findById(LevelId.create('adapter-level'))).getRank(), 11);
+
+    const stalePermission = await repositories.permission.findByCode(PermissionCode.create('orders.read'));
+    const winningPermission = await repositories.permission.findByCode(PermissionCode.create('orders.read'));
+    winningPermission.deactivate(owner);
+    await repositories.permission.save(winningPermission, 1);
+    stalePermission.deactivate(owner);
+    await assert.rejects(() => repositories.permission.save(stalePermission, 1));
+    assert.equal(stalePermission.peekDomainEvents().length, 1);
+    assert.equal((await repositories.permission.findByCode(PermissionCode.create('orders.read'))).isActive(), false);
+
+    const staleProfile = await repositories.profile.findByUserId(UserId.create('adapter-user'));
+    const winningProfile = await repositories.profile.findByUserId(UserId.create('adapter-user'));
+    winningProfile.changeStatus(AccountControlStatus.LOCKED, owner, 'winning status update');
+    await repositories.profile.save(winningProfile, 1);
+    staleProfile.changeStatus(AccountControlStatus.LOCKED, owner, 'stale status update');
+    await assert.rejects(() => repositories.profile.save(staleProfile, 1));
+    assert.equal(staleProfile.peekDomainEvents().length, 1);
+    assert.equal((await repositories.profile.findByUserId(UserId.create('adapter-user'))).getStatus(), AccountControlStatus.LOCKED);
+
+    const staleGroup = await repositories.group.findById('adapter-group');
+    const winningGroup = await repositories.group.findById('adapter-group');
+    winningGroup.addMember('member-1', owner, period);
+    await repositories.group.save(winningGroup, 1);
+    staleGroup.addMember('member-1', owner, period);
+    await assert.rejects(() => repositories.group.save(staleGroup, 1));
+    assert.equal(staleGroup.peekDomainEvents().length, 1);
+    assert.equal((await repositories.group.findById('adapter-group')).getMembers().length, 1);
+
+    const staleDelegation = await repositories.delegation.findById('adapter-delegation');
+    const winningDelegation = await repositories.delegation.findById('adapter-delegation');
+    winningDelegation.revoke(owner);
+    await repositories.delegation.save(winningDelegation, 1);
+    staleDelegation.revoke(owner);
+    await assert.rejects(() => repositories.delegation.save(staleDelegation, 1));
+    assert.equal(staleDelegation.peekDomainEvents().length, 1);
+    assert.equal((await repositories.delegation.findById('adapter-delegation')).toSnapshot().status, DelegationStatus.REVOKED);
+
+    const stalePolicy = await repositories.policy.findById('adapter-policy');
+    const winningPolicy = await repositories.policy.findById('adapter-policy');
+    winningPolicy.activate(owner);
+    await repositories.policy.save(winningPolicy, 1);
+    stalePolicy.activate(owner);
+    await assert.rejects(() => repositories.policy.save(stalePolicy, 1));
+    assert.equal(stalePolicy.peekDomainEvents().length, 1);
+    assert.equal((await repositories.policy.findById('adapter-policy')).getStatus(), AccessPolicyStatus.ACTIVE);
+
+    const staleRequest = await repositories.request.findById('adapter-request');
+    const winningRequest = await repositories.request.findById('adapter-request');
+    winningRequest.approve(approver, 'winning approval');
+    await repositories.request.save(winningRequest, 1);
+    staleRequest.approve(approver, 'stale approval');
+    await assert.rejects(() => repositories.request.save(staleRequest, 1));
+    assert.equal(staleRequest.peekDomainEvents().length, 1);
+    assert.equal((await repositories.request.findById('adapter-request')).getStatus(), AccessChangeRequestStatus.APPROVED);
   } finally {
     await connection.dropDatabase();
     await connection.close();

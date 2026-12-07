@@ -19,6 +19,26 @@ export class UserPermissionGrantedEvent extends DomainEvent {
   readonly eventName='pcc.users.permission-granted'; readonly eventVersion=1;
   constructor(id:string,v:number,readonly permissionCode:string,readonly scope:AccessScope,readonly actorId:string){super(id,v,{permissionCode,scope:{type:scope.type,resource:scope.resource,resourceId:scope.resourceId},actorId});}
 }
+export class UserRoleRevokedEvent extends DomainEvent {
+  readonly eventName='pcc.users.role-revoked'; readonly eventVersion=1;
+  constructor(id:string,v:number,readonly roleId:string,readonly actorId:string){super(id,v,{roleId,actorId});}
+}
+export class UserLevelRevokedEvent extends DomainEvent {
+  readonly eventName='pcc.users.level-revoked'; readonly eventVersion=1;
+  constructor(id:string,v:number,readonly roleId:string,readonly levelId:string,readonly actorId:string){super(id,v,{roleId,levelId,actorId});}
+}
+export class UserPermissionRevokedEvent extends DomainEvent {
+  readonly eventName='pcc.users.permission-revoked'; readonly eventVersion=1;
+  constructor(id:string,v:number,readonly permissionCode:string,readonly actorId:string){super(id,v,{permissionCode,actorId});}
+}
+export class DelegationRevokedEvent extends DomainEvent {
+  readonly eventName='pcc.users.delegation-revoked'; readonly eventVersion=1;
+  constructor(id:string,v:number,readonly grantorId:string,readonly actorId:string){super(id,v,{grantorId,actorId});}
+}
+export class AccessPolicyDisabledEvent extends DomainEvent {
+  readonly eventName='pcc.users.access-policy-disabled'; readonly eventVersion=1;
+  constructor(id:string,v:number,readonly policyId:string){super(id,v,{policyId});}
+}
 export class DelegationGrantedEvent extends DomainEvent {
   readonly eventName='pcc.users.delegation-granted'; readonly eventVersion=1;
   constructor(id:string,v:number,readonly grantorId:string,readonly granteeId:string,readonly operations:readonly string[]){super(id,v,{grantorId,granteeId,operations:[...operations]});}

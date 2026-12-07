@@ -166,7 +166,7 @@ test('access-change rejection is recorded as a domain event and state transition
     reason: 'Temporary support access',
     requiredApprovals: 1,
     expiresAt: new Date(Date.now() + 60_000),
-  });
+  }, actor('requester-1'));
   request.pullDomainEvents();
 
   request.reject(actor('approver-1', { mayApproveAccessChanges: true }), 'Insufficient justification');
@@ -193,7 +193,7 @@ test('request expiry is an explicit, versioned domain transition', () => {
     reason: 'Temporary operational coverage',
     requiredApprovals: 1,
     expiresAt,
-  });
+  }, actor('requester-1'));
   request.pullDomainEvents();
 
   request.expire(new Date(expiresAt.getTime() + 1), 'system:expiry-worker');
@@ -214,7 +214,7 @@ test('inactive Role definitions cannot be assigned', () => {
     kind: RoleKind.CUSTOM,
     rank: 5,
     createdBy: 'owner-1',
-  }, { canCreateCustomRoles: true });
+  }, actor('owner-1'));
   role.deactivate(actor('owner-1'));
 
   assert.throws(
@@ -240,7 +240,7 @@ test('inactive Level definitions cannot be assigned', () => {
     name: 'Inactive Level',
     kind: LevelKind.CUSTOM,
     rank: 5,
-  }, { canCreateCustomLevels: true });
+  }, actor('owner-1'));
   profile.assignRole(role, authority);
   level.deactivate(actor('owner-1'));
 

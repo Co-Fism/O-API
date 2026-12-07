@@ -112,3 +112,39 @@ test('direct permission grant is limited by the assigned scope', () => {
   }, []);
   assert.equal(result.decision, AccessDecision.DENY);
 });
+
+import {
+  AggregateRoot as SharedAggregateRoot,
+  DomainEvent as SharedDomainEvent,
+} from '../src/Shared/Domain/DomainCore.ts';
+import { FixedClock } from '../src/Shared/Time/Clock.ts';
+
+test('shared domain primitives are importable outside PCCUsers and preserve event versions', () => {
+  class TestEvent extends SharedDomainEvent {
+    eventName = 'test.created';
+    eventVersion = 1;
+    constructor(aggregateId, version) {
+      super(aggregateId, version, { actorId: 'test-actor' });
+    }
+  }
+  class TestAggregate extends SharedAggregateRoot {
+    constructor() { super(); }
+    create() { return this.recordEvent((version) => new TestEvent('aggregate-1', version)); }
+  }
+
+  const aggregate = new TestAggregate();
+  aggregate.create();
+  assert.equal(aggregate.version, 1);
+  assert.equal(aggregate.peekDomainEvents().length, 1);
+  assert.equal(aggregate.pullDomainEvents().length, 1);
+  assert.equal(aggregate.peekDomainEvents().length, 0);
+});
+
+test('shared FixedClock returns defensive timestamps and advances deterministically', () => {
+  const clock = new FixedClock(1_000);
+  const first = clock.now();
+  first.setTime(9_999);
+  assert.equal(clock.now().getTime(), 1_000);
+  clock.advance(250);
+  assert.equal(clock.now().getTime(), 1_250);
+});

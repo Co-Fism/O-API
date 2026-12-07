@@ -249,3 +249,46 @@ test('inactive Level definitions cannot be assigned', () => {
     (error) => error?.code === 'PCC_USERS_INACTIVE_DEFINITION',
   );
 });
+
+test('a high rank ceiling alone does not authorize Role assignment', () => {
+  const profile = UserAccessProfile.create('target-user');
+  const role = RoleDefinition.create({
+    id: 'role-within-rank',
+    key: 'rank.allowed',
+    name: 'Rank Allowed',
+    kind: RoleKind.CUSTOM,
+    rank: 5,
+    createdBy: 'owner-1',
+  }, { canCreateCustomRoles: true });
+  const actorWithoutAssignmentCapability = new ActorContext(
+    UserId.create('operator-1'),
+    AuthorityCeiling.create({ maxRoleRank: 100, maxLevelRank: 100 }),
+    new Date(),
+  );
+
+  assert.throws(
+    () => profile.assignRole(role, actorWithoutAssignmentCapability),
+    (error) => error?.code === 'PCC_USERS_ROLE_ASSIGNMENT_DENIED',
+  );
+});
+
+test('Role definition mutation requires its dedicated authority capability', () => {
+  const role = RoleDefinition.create({
+    id: 'role-definition-1',
+    key: 'role.definition',
+    name: 'Role Definition',
+    kind: RoleKind.CUSTOM,
+    rank: 5,
+    createdBy: 'owner-1',
+  }, { canCreateCustomRoles: true });
+  const actorWithoutDefinitionCapability = new ActorContext(
+    UserId.create('operator-1'),
+    AuthorityCeiling.create({ maxRoleRank: 100, maxLevelRank: 100 }),
+    new Date(),
+  );
+
+  assert.throws(
+    () => role.rename('Changed Name', actorWithoutDefinitionCapability),
+    (error) => error?.code === 'PCC_USERS_ROLE_DEFINITION_MANAGEMENT_DENIED',
+  );
+});

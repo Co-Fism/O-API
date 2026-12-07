@@ -102,6 +102,7 @@ test('Role definition mutations advance aggregate version and emit domain events
     createdBy: 'owner-1',
   }, actor('owner-1'));
 
+  role.pullDomainEvents();
   role.rename('Operations Operator', actor('owner-1'));
 
   assert.equal(role.version, 2);
@@ -119,6 +120,7 @@ test('Level rank changes advance aggregate version and emit domain events', () =
     rank: 10,
   }, actor('owner-1'));
 
+  level.pullDomainEvents();
   level.changeRank(20, actor('owner-1'));
 
   assert.equal(level.version, 2);

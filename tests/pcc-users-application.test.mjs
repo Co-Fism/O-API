@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { GrantUserPermissionUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/GrantUserPermission.use-case.ts';
 import { ReplaceRolePermissionsUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/ReplaceRolePermissions.use-case.ts';
+import { CreateAccessPolicyUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/CreateAccessPolicy.use-case.ts';
 import { PermissionCatalogValidator } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/Services/PCCUsers.domain-services.ts';
 import { AccessScope, ActorContext, AuthorityCeiling, UserAccessProfile, UserId, FixedClock, RoleDefinition, RoleKind } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
@@ -55,4 +56,22 @@ test('Role permission replacement persists only catalog-approved permissions wit
   await usecase.execute({roleId:'role-2',permissionCodes:['orders.read'],actor:roleActor});
   assert.equal(expectedVersion,1);
   assert.equal(role.version,2);
+});
+
+test('AccessPolicy ALLOW rules require assignable catalog permissions before persistence',async()=>{
+  let saves=0;
+  const repo={save:async()=>{saves++;}};
+  const catalog=new PermissionCatalogValidator({findActive:async(code)=>({code,delegable:false,risk:'CRITICAL'})});
+  const usecase=new CreateAccessPolicyUseCase(repo,catalog);
+  await assert.rejects(()=>usecase.execute({id:'policy-allow',name:'Allow critical',priority:1,createdBy:'admin',actor,rules:[{permissionCodes:['orders.read'],resource:'orders',effect:'ALLOW',scopes:[scope]}]}),e=>e.code==='PCC_USERS_PERMISSION_NOT_ASSIGNABLE');
+  assert.equal(saves,0);
+});
+
+test('AccessPolicy DENY rules may reference known non-delegable permissions',async()=>{
+  let saved=false;
+  const repo={save:async(policy,expected)=>{saved=true;assert.equal(expected,0);assert.equal(policy.getStatus(),'DRAFT');}};
+  const catalog=new PermissionCatalogValidator({findActive:async(code)=>({code,delegable:false,risk:'CRITICAL'})});
+  const usecase=new CreateAccessPolicyUseCase(repo,catalog);
+  await usecase.execute({id:'policy-deny',name:'Deny critical',priority:1,createdBy:'admin',actor,rules:[{permissionCodes:['orders.read'],resource:'orders',effect:'DENY',scopes:[scope]}]});
+  assert.equal(saved,true);
 });

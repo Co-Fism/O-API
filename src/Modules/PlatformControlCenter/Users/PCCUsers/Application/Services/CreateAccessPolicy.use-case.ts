@@ -1,5 +1,5 @@
 import { AccessPolicy, AccessPolicyRule } from '../../Domain/Entities/PCCUsers.entities.js';
-import { AccessPolicyRepository } from '../../Domain/Repositories/PCCUsers.repository-ports.js';
+import { PCCUserAccessPolicyCommandRepository } from '../Ports/PCCUserCommandRepositories.port.js';
 import { PermissionCatalogValidator } from '../../Domain/Services/PCCUsers.domain-services.js';
 import { ActorContext, PermissionCode } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
 import { PCCUserCommandIdempotencyRepository } from '../Ports/PCCUserCommandIdempotency.port.js';
@@ -7,7 +7,7 @@ import { createPCCUserCommandContext } from './PCCUserCommandContext.js';
 
 export class CreateAccessPolicyUseCase {
   constructor(
-    private readonly policies: AccessPolicyRepository,
+    private readonly policies: PCCUserAccessPolicyCommandRepository,
     private readonly catalog: PermissionCatalogValidator,
     private readonly idempotency: PCCUserCommandIdempotencyRepository,
   ) {}
@@ -57,7 +57,7 @@ export class CreateAccessPolicyUseCase {
       rules: input.rules,
       createdBy: input.createdBy,
     }, input.actor);
-    const committed = await this.policies.save(policy, 0, context);
+    const committed = await this.policies.saveIdempotent(policy, 0, context);
     if (!committed) throw new Error('Idempotent access policy save returned no commit receipt.');
     return this.restoreResult(committed.result);
   }

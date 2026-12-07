@@ -62,7 +62,7 @@ export class MongoRoleDefinitionRepository implements RoleDefinitionRepository {
       expectedVersion: expected, upsert: expected === 0,
       conflictCode: 'PCC_USERS_ROLE_CONCURRENCY_CONFLICT',
       conflictMessage: 'Role definition changed concurrently.',
-      idempotency,
+      ...(idempotency ? { idempotency } : {}),
     });
   }
 }

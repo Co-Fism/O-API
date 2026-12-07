@@ -38,3 +38,13 @@ export class DelegationValidator {
     if(!g.allows(actorId,operation,targetClass,scope,at))domainError('PCC_USERS_DELEGATION_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'No active delegation authorizes this operation.');
   }
 }
+
+/** A trusted catalog is the only source allowed to authorize assignable permission codes. */
+export interface PermissionCatalogPort { findActive(code:string):Promise<{code:string;delegable:boolean;risk:string}|null>; }
+export class PermissionCatalogValidator {
+  constructor(private readonly catalog:PermissionCatalogPort) {}
+  async assertAssignable(code:PermissionCode):Promise<void> {
+    const definition=await this.catalog.findActive(code.getValue());
+    if(!definition||!definition.delegable||definition.risk==='CRITICAL')domainError('PCC_USERS_PERMISSION_NOT_ASSIGNABLE',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Permission is unknown, inactive or non-delegable.');
+  }
+}

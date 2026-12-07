@@ -4,13 +4,16 @@ import { Model } from 'mongoose';
 import { AccessPolicyRepository } from '../../Domain/Repositories/PCCUsers.repository-ports.js';
 import { AccessPolicy } from '../../Domain/Entities/PCCUsers.entities.js';
 import { AccessPolicyStatus } from '../../Domain/Enums/PCCUsers.enums.js';
-import { domainError,PCCUsersErrorReason } from '../../Domain/Shared/DomainCore.js';
 import { PCCAccessPolicySchema,PCCAccessPolicyDocument } from '../Schemas/PCCAccessPolicy.schema.js';
+import { MongoPCCUsersAggregateCommitter } from './MongoPCCUsersAggregateCommitter.js';
 @Injectable()
 export class MongoAccessPolicyRepository implements AccessPolicyRepository {
-  constructor(@InjectModel(PCCAccessPolicySchema.name) private readonly model:Model<PCCAccessPolicyDocument>){}
+  constructor(@InjectModel(PCCAccessPolicySchema.name) private readonly model:Model<PCCAccessPolicyDocument>,private readonly committer:MongoPCCUsersAggregateCommitter){}
   private restore(doc:any):AccessPolicy{return AccessPolicy.restore({id:doc.id,name:doc.name,priority:doc.priority,rules:doc.rules,status:doc.status as AccessPolicyStatus,createdBy:doc.createdBy,version:doc.version});}
   async findById(id:string):Promise<AccessPolicy|null>{const doc=await this.model.findOne({id}).lean().exec();return doc?this.restore(doc):null;}
   async findActive():Promise<readonly AccessPolicy[]>{const docs=await this.model.find({status:AccessPolicyStatus.ACTIVE}).sort({priority:-1}).lean().exec();return docs.map(doc=>this.restore(doc));}
-  async save(policy:AccessPolicy,expectedVersion?:number):Promise<void>{const s=policy.toSnapshot(),expected=expectedVersion??0;const filter=expected===0?{id:s.id,$or:[{version:0},{version:{$exists:false}}]}:{id:s.id,version:expected};const result=await this.model.updateOne(filter,{$set:s},{upsert:expected===0}).exec();if(!result.matchedCount&&!result.upsertedCount)domainError('PCC_USERS_POLICY_CONFLICT',PCCUsersErrorReason.CONFLICT,'Access policy changed concurrently.');}
+  async save(policy:AccessPolicy,expectedVersion?:number):Promise<void>{
+    const s=policy.toSnapshot(),expected=expectedVersion??0;
+    await this.committer.commit({stateModel:this.model,aggregate:policy,aggregateType:'ACCESS_POLICY',aggregateId:s.id,snapshot:s as Record<string,unknown>,filter:expected===0?{id:s.id,$or:[{version:0},{version:{$exists:false}}]}:{id:s.id,version:expected},expectedVersion:expected,upsert:expected===0,conflictCode:'PCC_USERS_POLICY_CONFLICT',conflictMessage:'Access policy changed concurrently.'});
+  }
 }

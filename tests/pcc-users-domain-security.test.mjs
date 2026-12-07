@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AccessChangeRequest, AccessPolicy, AccessScope, ActorContext, AssignmentPeriod,
-  AuthorityCeiling, DelegationGrant, UserGroup, UserId, UserAccessProfile, RoleDefinition,
+  AuthorityCeiling, DelegationGrant, UserGroup, UserId, UserAccessProfile, RoleDefinition, PermissionDefinition, PermissionRisk,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
 const actor=(id,capabilities={})=>new ActorContext(UserId.create(id),AuthorityCeiling.create({
@@ -54,4 +54,28 @@ test('group membership requires explicit group-management capability and rejects
   assert.throws(()=>group.addMember('owner',actor('owner',{mayManageUserGroups:true})),e=>e.code==='PCC_USERS_SELF_ESCALATION');
   group.addMember('seller',actor('owner',{mayManageUserGroups:true}));
   assert.equal(group.getMembers().length,1);
+});
+
+test('permission catalog lifecycle requires explicit authority and bounded scope',()=>{
+  const definition=PermissionDefinition.create({code:'orders.export',resource:'orders',action:'export',risk:PermissionRisk.HIGH,delegable:true});
+  assert.throws(()=>definition.deactivate(actor('operator')),e=>e.code==='PCC_USERS_PERMISSION_CATALOG_MANAGEMENT_DENIED');
+  assert.doesNotThrow(()=>definition.deactivate(actor('catalog-admin',{mayManagePermissionCatalog:true})));
+  assert.equal(definition.isActive(),false);
+});
+
+test('system-owned permission catalog entries cannot be deactivated even by catalog managers',()=>{
+  const definition=PermissionDefinition.create({code:'system.root',resource:'platform',action:'root',risk:PermissionRisk.CRITICAL,delegable:false,systemOwned:true});
+  assert.throws(()=>definition.deactivate(actor('catalog-admin',{mayManagePermissionCatalog:true})),e=>e.code==='PCC_USERS_SYSTEM_PERMISSION');
+});
+
+test('user access profile snapshot restores assignment periods and scopes defensively',async()=>{
+  const profile=UserAccessProfile.create('snapshot-user');
+  const start=new Date(Date.now()-1000);
+  const period=AssignmentPeriod.create(start);
+  const targetScope=AccessScope.create('TENANT','orders','tenant-1');
+  const admin=actor('snapshot-admin',{mayGrantPermissions:true});
+  profile.grantPermission((await import('../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.ts')).PermissionCode.create('orders.read'),targetScope,admin,period);
+  const restored=UserAccessProfile.restore(profile.toSnapshot());
+  assert.equal(restored.getPermissionAssignments()[0].scope.equals(targetScope),true);
+  assert.equal(restored.getPermissionAssignments()[0].period.isActive(),true);
 });

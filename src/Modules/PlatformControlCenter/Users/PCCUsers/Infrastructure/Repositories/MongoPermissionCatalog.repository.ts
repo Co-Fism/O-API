@@ -7,20 +7,23 @@ import { PermissionCode } from '../../Domain/ValueObjects/PCCUsers.value-objects
 import { PermissionRisk } from '../../Domain/Enums/PCCUsers.enums.js';
 import { PCCPermissionCatalogSchema,PCCPermissionCatalogDocument } from '../Schemas/PCCPermissionCatalog.schema.js';
 import { MongoPCCUsersAggregateCommitter } from './MongoPCCUsersAggregateCommitter.js';
+import { PCCUsersMongoMapper } from '../Mappers/PCCUsersMongoMapper.js';
 @Injectable()
 export class MongoPermissionCatalogRepository implements PermissionCatalogRepository {
   constructor(@InjectModel(PCCPermissionCatalogSchema.name) private readonly model:Model<PCCPermissionCatalogDocument>,private readonly committer:MongoPCCUsersAggregateCommitter){}
   async findByCode(code:PermissionCode):Promise<PermissionDefinition|null>{
-    const doc=await this.model.findOne({code:code.getValue()}).lean().exec();
-    return doc?PermissionDefinition.restore({code:doc.code,resource:doc.resource,action:doc.action,risk:doc.risk as PermissionRisk,delegable:doc.delegable,systemOwned:doc.systemOwned,active:doc.active,version:doc.version}):null;
+    const raw=await this.model.findOne({code:code.getValue()}).lean().exec();
+    if(!raw)return null;const doc=PCCUsersMongoMapper.fromPersistence<any>(raw);
+    return PermissionDefinition.restore({code:doc.code,resource:doc.resource,action:doc.action,risk:doc.risk as PermissionRisk,delegable:doc.delegable,systemOwned:doc.systemOwned,active:doc.active,version:doc.version});
   }
   async findActive(code:string):Promise<{code:string;delegable:boolean;risk:string}|null>{
-    const doc=await this.model.findOne({code:PermissionCode.create(code).getValue(),active:true}).lean().exec();
-    return doc?{code:doc.code,delegable:doc.delegable,risk:doc.risk}:null;
+    const raw=await this.model.findOne({code:PermissionCode.create(code).getValue(),active:true}).lean().exec();
+    if(!raw)return null;const doc=PCCUsersMongoMapper.fromPersistence<any>(raw);
+    return {code:doc.code,delegable:doc.delegable,risk:doc.risk};
   }
   async listActive():Promise<readonly PermissionDefinition[]>{
     const docs=await this.model.find({active:true}).lean().exec();
-    return docs.map(doc=>PermissionDefinition.restore({code:doc.code,resource:doc.resource,action:doc.action,risk:doc.risk as PermissionRisk,delegable:doc.delegable,systemOwned:doc.systemOwned,active:doc.active,version:doc.version}));
+    return docs.map(raw=>{const doc=PCCUsersMongoMapper.fromPersistence<any>(raw);return PermissionDefinition.restore({code:doc.code,resource:doc.resource,action:doc.action,risk:doc.risk as PermissionRisk,delegable:doc.delegable,systemOwned:doc.systemOwned,active:doc.active,version:doc.version});});
   }
   async save(definition:PermissionDefinition,expectedVersion?:number):Promise<void>{
     const snapshot=definition.toSnapshot(),expected=expectedVersion??0;

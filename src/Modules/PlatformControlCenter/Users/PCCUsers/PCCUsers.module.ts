@@ -7,6 +7,7 @@ import { MongoPCCUserProvisioningRepository } from './Infrastructure/Repositorie
 import { MongoPCCUsersAggregateCommitter } from './Infrastructure/Repositories/MongoPCCUsersAggregateCommitter.js';
 import { PCCUserRegistrySchema, PCCUserRegistrySchemaFactory } from './Infrastructure/Schemas/PCCUserRegistry.schema.js';
 import { PCCUserEventSchema, PCCUserEventSchemaFactory } from './Infrastructure/Schemas/PCCUserEvent.schema.js';
+import { PCCUserCommandIdempotencySchema, PCCUserCommandIdempotencySchemaFactory } from './Infrastructure/Schemas/PCCUserCommandIdempotency.schema.js';
 import { PCCUserAccessProfileSchema, PCCUserAccessProfileSchemaFactory } from './Infrastructure/Schemas/PCCUserAccessProfile.schema.js';
 import { MongoUserAccessProfileRepository } from './Infrastructure/Repositories/MongoUserAccessProfile.repository.js';
 import { PCC_USER_ACCESS_PROFILE_REPOSITORY, PCC_PERMISSION_CATALOG_REPOSITORY } from './Domain/Repositories/PCCUsers.repository-ports.js';
@@ -34,6 +35,7 @@ import { MongoLevelDefinitionRepository } from './Infrastructure/Repositories/Mo
   imports:[MongooseModule.forFeature([
     {name:PCCUserRegistrySchema.name,schema:PCCUserRegistrySchemaFactory},
     {name:PCCUserEventSchema.name,schema:PCCUserEventSchemaFactory},
+    {name:PCCUserCommandIdempotencySchema.name,schema:PCCUserCommandIdempotencySchemaFactory},
     {name:PCCUserAccessProfileSchema.name,schema:PCCUserAccessProfileSchemaFactory},
     {name:PCCPermissionCatalogSchema.name,schema:PCCPermissionCatalogSchemaFactory},
     {name:PCCUserGroupSchema.name,schema:PCCUserGroupSchemaFactory},

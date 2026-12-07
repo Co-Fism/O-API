@@ -44,6 +44,7 @@ import { UserStatus } from '../../Domain/Enums/Status.enum.js';
 import { IdempotencyService } from '../../../../Shared/Security/Idempotency.service.js';
 import { TokenRevocationService } from '../../../../Shared/Security/TokenRevocation.service.js';
 import { AccountSecurityLogger } from '../../../../Shared/Security/AccountSecurityLogger.service.js';
+import { PCCUsersService } from '../../../PlatformControlCenter/Users/PCCUsers/Application/Services/PCCUsers.service.js';
 
 function hashPurposeOtp(purpose: string, requestId: string, userId: string, target: string, code: string): string {
     const secret = process.env.OTP_HASH_SECRET ?? process.env.JWT_SECRET;
@@ -64,6 +65,7 @@ class UserService {
         private readonly tokenRevocation: TokenRevocationService,
         private readonly securityLogger: AccountSecurityLogger,
         private readonly notificationService: NotificationService,
+        private readonly pccUsers: PCCUsersService,
     ) { }
 
     // helper
@@ -197,6 +199,7 @@ class UserService {
         });
 
         await this.userRepository.save(user);
+        await this.pccUsers.registerUser(user.getId().toString());
         this.publishEvents(user);
         return UserResponseMapper.toResponse(user);
     }

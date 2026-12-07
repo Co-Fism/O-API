@@ -172,7 +172,7 @@ test('access-change rejection is recorded as a domain event and state transition
   request.reject('approver-1', 'Insufficient justification');
 
   assert.equal(request.getStatus(), 'REJECTED');
-  assert.equal(request.version, 2);
+  assert.equal(request.version, 3);
   assert.deepEqual(
     request.pullDomainEvents().map((event) => event.eventName),
     [

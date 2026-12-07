@@ -70,3 +70,23 @@ Validation boundary:
 - Connection recovery is tested through a fresh Mongoose connection after a closed connection. It does not yet simulate network partitions, primary step-down, packet loss, or ambiguous commit acknowledgements.
 - No production/shared database was accessed.
 
+
+
+## Stage 3 — final mapper, transaction-boundary and concurrency hardening
+
+Implemented on the branch; validation is pending the workflow run for these commits:
+
+- Added `PCCUsersMongoMapper` as an infrastructure-only persistence boundary. It clones plain persistence snapshots, preserves valid Date values, rejects cyclic/unsupported values, and strips Mongo metadata (`_id`, `__v`, timestamps) when mapping documents back to domain-facing records.
+- Routed aggregate state snapshots and outbox event records through the mapper.
+- Hardened user provisioning: registry and event models must share the exact same Mongoose connection; the transaction uses primary read preference, snapshot read concern and majority write concern.
+- Added a simultaneous first-write race test. Two independent aggregate instances attempt to create the same identity/version; the required result is exactly one state row, one outbox event, one acknowledged aggregate and one aggregate retaining its pending event.
+- Added mapper boundary tests and a provisioning connection-mismatch test.
+
+Remaining final-stage gates (not yet claimed complete):
+- Adapter-level round-trip and lifecycle coverage for every repository port, including duplicate identity, not-found, stale update and schema/index contracts.
+- Application-command idempotency with canonical request fingerprint, replay/conflict behavior and durable storage in the same transaction. The provisioning event key is not a substitute for general command idempotency.
+- Replica Set primary step-down/failover and controlled transient/unknown-commit fault injection.
+- Full DI/module wiring verification and migration/index preflight/postflight checks.
+- Successful CI for the latest final-stage commits.
+
+The current race test covers concurrent first creation only. It does not prove all update races, network partition behavior, primary failover, or ambiguous commit acknowledgement. No production/shared database was accessed.

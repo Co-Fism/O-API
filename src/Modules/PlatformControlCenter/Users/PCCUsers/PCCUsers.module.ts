@@ -13,6 +13,7 @@ import { PCCPermissionCatalogSchema,PCCPermissionCatalogSchemaFactory } from './
 import { MongoPermissionCatalogRepository } from './Infrastructure/Repositories/MongoPermissionCatalog.repository.js';
 import { GrantUserPermissionUseCase } from './Application/Services/GrantUserPermission.use-case.js';
 import { PermissionCatalogValidator } from './Domain/Services/PCCUsers.domain-services.js';
+import { ReplaceRolePermissionsUseCase } from './Application/Services/ReplaceRolePermissions.use-case.js';
 
 @Module({
   imports:[MongooseModule.forFeature([

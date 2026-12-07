@@ -12,7 +12,7 @@ export class CreateAccessPolicyUseCase {
       if(rule.effect==='ALLOW')await this.catalog.assertAssignable(code);
       else await this.catalog.assertKnown(code);
     }
-    const policy=AccessPolicy.create({id:input.id,name:input.name,priority:input.priority,rules:input.rules,createdBy:input.createdBy},input.actor);
+    const policy=AccessPolicy.create({...((input.id)?{id:input.id}:{}),name:input.name,priority:input.priority,rules:input.rules,createdBy:input.createdBy},input.actor);
     await this.policies.save(policy,0);
     return policy;
   }

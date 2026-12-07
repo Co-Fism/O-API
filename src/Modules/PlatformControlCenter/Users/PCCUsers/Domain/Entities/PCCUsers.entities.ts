@@ -166,6 +166,11 @@ export class AccessChangeRequest extends AggregateRoot {
     const previous=this.status;this.status=AccessChangeRequestStatus.REJECTED;this.recordEvent(v=>new AccessChangeRequestStatusChangedEvent(this.id,v,previous,this.status,approverId));
   }
   markApplied(actorId:string):void{if(this.status!==AccessChangeRequestStatus.APPROVED)domainError('PCC_USERS_REQUEST_NOT_APPROVED',PCCUsersErrorReason.APPROVAL_REQUIRED,'Only approved requests can be applied.');const previous=this.status;this.status=AccessChangeRequestStatus.APPLIED;this.recordEvent(v=>new AccessChangeRequestStatusChangedEvent(this.id,v,previous,this.status,actorId));}
+  expire(at=new Date(),actorId='system:expiry'):void{
+    if(this.status!==AccessChangeRequestStatus.PENDING)domainError('PCC_USERS_REQUEST_NOT_PENDING',PCCUsersErrorReason.CONFLICT,'Only pending requests can expire.');
+    if(at<this.expiresAt)domainError('PCC_USERS_REQUEST_NOT_EXPIRED',PCCUsersErrorReason.CONFLICT,'The request expiry time has not been reached.');
+    const previous=this.status;this.status=AccessChangeRequestStatus.EXPIRED;this.recordEvent(v=>new AccessChangeRequestStatusChangedEvent(this.id,v,previous,this.status,actorId));
+  }
   getStatus():AccessChangeRequestStatus{return this.status;}getApprovals():readonly ApprovalRecord[]{return this.approvals.map(a=>({...a,decidedAt:new Date(a.decidedAt)}));}
-  private ensurePending():void{if(this.status!==AccessChangeRequestStatus.PENDING)domainError('PCC_USERS_REQUEST_NOT_PENDING',PCCUsersErrorReason.CONFLICT,'Request is not pending.');if(new Date()>=this.expiresAt){const previous=this.status;this.status=AccessChangeRequestStatus.EXPIRED;this.recordEvent(v=>new AccessChangeRequestStatusChangedEvent(this.id,v,previous,this.status,'system:expiry'));domainError('PCC_USERS_REQUEST_EXPIRED',PCCUsersErrorReason.EXPIRED,'Access change request expired.');}}
+  private ensurePending():void{if(this.status!==AccessChangeRequestStatus.PENDING)domainError('PCC_USERS_REQUEST_NOT_PENDING',PCCUsersErrorReason.CONFLICT,'Request is not pending.');if(new Date()>=this.expiresAt)domainError('PCC_USERS_REQUEST_EXPIRED',PCCUsersErrorReason.EXPIRED,'Access change request expired.');}
 }

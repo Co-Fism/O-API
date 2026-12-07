@@ -50,6 +50,18 @@ test('Mongo replica-set transaction commits state and outbox together and rolls 
     assert.equal(persistedEvents.length, 1);
     assert.equal(first.peekDomainEvents().length, 0);
 
+    const stale = new IntegrationAggregate();
+    stale.create('stream-1');
+    await assert.rejects(() => committer.commit({
+      stateModel: State, aggregate: stale, aggregateType: 'INTEGRATION_TEST', aggregateId: 'stream-1',
+      snapshot: { aggregateId: 'stream-1', version: 1, value: 'stale-write' },
+      filter: { aggregateId: 'stream-1', version: 999 }, expectedVersion: 0,
+      conflictCode: 'TEST_CONFLICT', conflictMessage: 'test optimistic concurrency conflict',
+    }), /test optimistic concurrency conflict/);
+    assert.equal(stale.peekDomainEvents().length, 1);
+    assert.equal(await Events.countDocuments({ aggregateType: 'INTEGRATION_TEST', aggregateId: 'stream-1' }), 1);
+
+
     const second = new IntegrationAggregate();
     second.create('stream-2');
     second.peekDomainEvents()[0].eventId = persistedEvents[0].eventId;

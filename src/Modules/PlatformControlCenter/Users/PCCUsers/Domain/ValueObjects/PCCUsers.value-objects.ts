@@ -65,18 +65,60 @@ export class AssignmentPeriod extends ValueObject {
   isActive(at=new Date()):boolean{const timestamp=at.getTime();return Number.isFinite(timestamp)&&this.startTimestamp<=timestamp&&(this.endTimestamp===null||timestamp<this.endTimestamp);}
   protected components():readonly unknown[]{return [this.startTimestamp,this.endTimestamp];}
 }
+export interface AuthorityCapabilities {
+  mayChangeAccountStatus:boolean;
+  mayAssignRoles:boolean;
+  mayAssignLevels:boolean;
+  mayGrantPermissions:boolean;
+  mayRevokeAccess:boolean;
+  mayManageRoleDefinitions:boolean;
+  mayManageLevelDefinitions:boolean;
+  mayAppointAdmins:boolean;
+  mayManageAdminLevels:boolean;
+}
 export class AuthorityCeiling extends ValueObject {
-  private constructor(readonly maxRoleRank:number,readonly maxLevelRank:number,readonly permissionCodes:readonly string[],readonly scopes:readonly AccessScope[],readonly mayAppointAdmins:boolean,readonly mayManageAdminLevels:boolean){super();}
-  static create(p:{maxRoleRank:number;maxLevelRank:number;permissionCodes?:string[];scopes?:AccessScope[];mayAppointAdmins?:boolean;mayManageAdminLevels?:boolean}):AuthorityCeiling{
+  private constructor(
+    readonly maxRoleRank:number,
+    readonly maxLevelRank:number,
+    readonly permissionCodes:readonly string[],
+    readonly scopes:readonly AccessScope[],
+    readonly capabilities:Readonly<AuthorityCapabilities>,
+  ){super();}
+  static create(p:{
+    maxRoleRank:number;maxLevelRank:number;permissionCodes?:string[];scopes?:AccessScope[];
+    mayChangeAccountStatus?:boolean;mayAssignRoles?:boolean;mayAssignLevels?:boolean;
+    mayGrantPermissions?:boolean;mayRevokeAccess?:boolean;mayManageRoleDefinitions?:boolean;
+    mayManageLevelDefinitions?:boolean;mayAppointAdmins?:boolean;mayManageAdminLevels?:boolean;
+  }):AuthorityCeiling{
     if(!Number.isInteger(p.maxRoleRank)||p.maxRoleRank<0||!Number.isInteger(p.maxLevelRank)||p.maxLevelRank<0)domainError('PCC_USERS_INVALID_CEILING',PCCUsersErrorReason.INVALID_VALUE,'Invalid authority ceiling.');
     const permissionCodes=Object.freeze([...new Set((p.permissionCodes??[]).map(x=>PermissionCode.create(x).getValue()))]);
     const scopes=Object.freeze([...(p.scopes??[])]);
-    return new AuthorityCeiling(p.maxRoleRank,p.maxLevelRank,permissionCodes,scopes,p.mayAppointAdmins??false,p.mayManageAdminLevels??false);
+    const capabilities=Object.freeze({
+      mayChangeAccountStatus:p.mayChangeAccountStatus??false,
+      mayAssignRoles:p.mayAssignRoles??false,
+      mayAssignLevels:p.mayAssignLevels??false,
+      mayGrantPermissions:p.mayGrantPermissions??false,
+      mayRevokeAccess:p.mayRevokeAccess??false,
+      mayManageRoleDefinitions:p.mayManageRoleDefinitions??false,
+      mayManageLevelDefinitions:p.mayManageLevelDefinitions??false,
+      mayAppointAdmins:p.mayAppointAdmins??false,
+      mayManageAdminLevels:p.mayManageAdminLevels??false,
+    });
+    return new AuthorityCeiling(p.maxRoleRank,p.maxLevelRank,permissionCodes,scopes,capabilities);
   }
+  get mayAppointAdmins():boolean{return this.capabilities.mayAppointAdmins;}
+  get mayManageAdminLevels():boolean{return this.capabilities.mayManageAdminLevels;}
   canGrant(code:PermissionCode):boolean{return this.permissionCodes.includes(code.getValue());}
   canManage(scope:AccessScope):boolean{return this.scopes.some(s=>s.contains(scope));}
-  dominates(other:AuthorityCeiling):boolean{return this.maxRoleRank>=other.maxRoleRank&&this.maxLevelRank>=other.maxLevelRank&&other.permissionCodes.every(p=>this.permissionCodes.includes(p))&&other.scopes.every(s=>this.canManage(s))&&(this.mayAppointAdmins||!other.mayAppointAdmins)&&(this.mayManageAdminLevels||!other.mayManageAdminLevels);}
-  protected components():readonly unknown[]{return [this.maxRoleRank,this.maxLevelRank,this.permissionCodes,this.scopes.map(s=>[s.type,s.resource,s.resourceId]),this.mayAppointAdmins,this.mayManageAdminLevels];}
+  hasCapability(capability:keyof AuthorityCapabilities):boolean{return this.capabilities[capability];}
+  dominates(other:AuthorityCeiling):boolean{
+    const capabilityNames=Object.keys(this.capabilities) as (keyof AuthorityCapabilities)[];
+    return this.maxRoleRank>=other.maxRoleRank&&this.maxLevelRank>=other.maxLevelRank
+      &&other.permissionCodes.every(p=>this.permissionCodes.includes(p))
+      &&other.scopes.every(s=>this.canManage(s))
+      &&capabilityNames.every(name=>this.capabilities[name]||!other.capabilities[name]);
+  }
+  protected components():readonly unknown[]{return [this.maxRoleRank,this.maxLevelRank,this.permissionCodes,this.scopes.map(s=>[s.type,s.resource,s.resourceId]),this.capabilities];}
 }
 export class ActorContext {
   private readonly authenticatedAtTimestamp:number;

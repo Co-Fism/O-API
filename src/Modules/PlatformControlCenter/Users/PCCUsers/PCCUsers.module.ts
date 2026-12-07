@@ -8,6 +8,8 @@ import { MongoPCCUsersAggregateCommitter } from './Infrastructure/Repositories/M
 import { PCCUserRegistrySchema, PCCUserRegistrySchemaFactory } from './Infrastructure/Schemas/PCCUserRegistry.schema.js';
 import { PCCUserEventSchema, PCCUserEventSchemaFactory } from './Infrastructure/Schemas/PCCUserEvent.schema.js';
 import { PCCUserCommandIdempotencySchema, PCCUserCommandIdempotencySchemaFactory } from './Infrastructure/Schemas/PCCUserCommandIdempotency.schema.js';
+import { PCC_USER_COMMAND_IDEMPOTENCY_REPOSITORY } from './Application/Ports/PCCUserCommandIdempotency.port.js';
+import { MongoPCCUserCommandIdempotencyRepository } from './Infrastructure/Repositories/MongoPCCUserCommandIdempotency.repository.js';
 import { PCCUserAccessProfileSchema, PCCUserAccessProfileSchemaFactory } from './Infrastructure/Schemas/PCCUserAccessProfile.schema.js';
 import { MongoUserAccessProfileRepository } from './Infrastructure/Repositories/MongoUserAccessProfile.repository.js';
 import { PCC_USER_ACCESS_PROFILE_REPOSITORY, PCC_PERMISSION_CATALOG_REPOSITORY } from './Domain/Repositories/PCCUsers.repository-ports.js';
@@ -48,6 +50,8 @@ import { MongoLevelDefinitionRepository } from './Infrastructure/Repositories/Mo
   providers:[
     MongoPCCUsersAggregateCommitter,
     {provide:PCC_USER_PROVISIONING_REPOSITORY,useClass:MongoPCCUserProvisioningRepository},
+    MongoPCCUserCommandIdempotencyRepository,
+    {provide:PCC_USER_COMMAND_IDEMPOTENCY_REPOSITORY,useExisting:MongoPCCUserCommandIdempotencyRepository},
     MongoUserAccessProfileRepository,
     {provide:PCC_USER_ACCESS_PROFILE_REPOSITORY,useExisting:MongoUserAccessProfileRepository},
     MongoPermissionCatalogRepository,
@@ -64,9 +68,9 @@ import { MongoLevelDefinitionRepository } from './Infrastructure/Repositories/Mo
     {provide:PCC_ACCESS_POLICY_REPOSITORY,useExisting:MongoAccessPolicyRepository},
     MongoAccessChangeRequestRepository,
     {provide:PCC_ACCESS_CHANGE_REQUEST_REPOSITORY,useExisting:MongoAccessChangeRequestRepository},
-    {provide:GrantUserPermissionUseCase,useFactory:(profiles:MongoUserAccessProfileRepository,catalog:MongoPermissionCatalogRepository)=>new GrantUserPermissionUseCase(profiles,new PermissionCatalogValidator(catalog)),inject:[PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY]},
-    {provide:ReplaceRolePermissionsUseCase,useFactory:(roles:MongoRoleDefinitionRepository,catalog:MongoPermissionCatalogRepository)=>new ReplaceRolePermissionsUseCase(roles,new PermissionCatalogValidator(catalog)),inject:[PCC_ROLE_DEFINITION_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY]},
-    {provide:CreateAccessPolicyUseCase,useFactory:(policies:MongoAccessPolicyRepository,catalog:MongoPermissionCatalogRepository)=>new CreateAccessPolicyUseCase(policies,new PermissionCatalogValidator(catalog)),inject:[PCC_ACCESS_POLICY_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY]},
+    {provide:GrantUserPermissionUseCase,useFactory:(profiles:MongoUserAccessProfileRepository,catalog:MongoPermissionCatalogRepository,idempotency:MongoPCCUserCommandIdempotencyRepository)=>new GrantUserPermissionUseCase(profiles,new PermissionCatalogValidator(catalog),idempotency),inject:[PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY,PCC_USER_COMMAND_IDEMPOTENCY_REPOSITORY]},
+    {provide:ReplaceRolePermissionsUseCase,useFactory:(roles:MongoRoleDefinitionRepository,catalog:MongoPermissionCatalogRepository,idempotency:MongoPCCUserCommandIdempotencyRepository)=>new ReplaceRolePermissionsUseCase(roles,new PermissionCatalogValidator(catalog),idempotency),inject:[PCC_ROLE_DEFINITION_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY,PCC_USER_COMMAND_IDEMPOTENCY_REPOSITORY]},
+    {provide:CreateAccessPolicyUseCase,useFactory:(policies:MongoAccessPolicyRepository,catalog:MongoPermissionCatalogRepository,idempotency:MongoPCCUserCommandIdempotencyRepository)=>new CreateAccessPolicyUseCase(policies,new PermissionCatalogValidator(catalog),idempotency),inject:[PCC_ACCESS_POLICY_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY,PCC_USER_COMMAND_IDEMPOTENCY_REPOSITORY]},
     {provide:PCCUsersService,useFactory:(repository:MongoPCCUserProvisioningRepository)=>new PCCUsersService(repository),inject:[PCC_USER_PROVISIONING_REPOSITORY]},
   ],
   exports:[PCCUsersService,PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY,PCC_USER_GROUP_REPOSITORY,PCC_ROLE_DEFINITION_REPOSITORY,PCC_LEVEL_DEFINITION_REPOSITORY,PCC_DELEGATION_GRANT_REPOSITORY,PCC_ACCESS_POLICY_REPOSITORY,PCC_ACCESS_CHANGE_REQUEST_REPOSITORY,GrantUserPermissionUseCase,ReplaceRolePermissionsUseCase,CreateAccessPolicyUseCase],

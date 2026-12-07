@@ -46,6 +46,10 @@ export class MongoPCCUsersAggregateCommitter {
     const pending = input.aggregate.peekDomainEvents();
     assertEventSequence(pending, input.expectedVersion, input.aggregate.version);
     if (pending.length === 0) return;
+    // State and outbox must participate in the exact same MongoDB transaction.
+    if (input.stateModel.db !== this.events.db) {
+      throw new Error('PCCUsers state and event models must use the same MongoDB connection.');
+    }
     const session = await input.stateModel.db.startSession();
     let committed = false;
     try {
@@ -68,6 +72,10 @@ export class MongoPCCUsersAggregateCommitter {
           occurredAt: event.occurredAt,
           payload: event.payload,
         })), { session, ordered: true });
+      }, {
+        readPreference: 'primary',
+        readConcern: { level: 'snapshot' },
+        writeConcern: { w: 'majority' },
       });
       committed = true;
     } finally {

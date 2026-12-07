@@ -76,3 +76,101 @@ test('ActorContext returns a defensive copy of its authentication timestamp', ()
 
   assert.equal(context.authenticatedAt.toISOString(), '2026-01-01T00:00:00.000Z');
 });
+
+import {
+  LevelDefinition,
+  LevelKind,
+  RoleDefinition,
+  RoleKind,
+  AccessChangeRequest,
+} from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
+
+test('Role definition mutations advance aggregate version and emit domain events', () => {
+  const role = RoleDefinition.create({
+    id: 'custom-role-1',
+    key: 'custom.operator',
+    name: 'Operator',
+    kind: RoleKind.CUSTOM,
+    rank: 10,
+    createdBy: 'owner-1',
+  }, { canCreateCustomRoles: true });
+
+  role.rename('Operations Operator', 'owner-1');
+
+  assert.equal(role.version, 1);
+  const events = role.pullDomainEvents();
+  assert.equal(events.length, 1);
+  assert.equal(events[0].eventName, 'pcc.users.role-definition-changed');
+});
+
+test('Level rank changes advance aggregate version and emit domain events', () => {
+  const level = LevelDefinition.create({
+    id: 'custom-level-1',
+    key: 'custom.level',
+    name: 'Custom Level',
+    kind: LevelKind.CUSTOM,
+    rank: 10,
+  }, { canCreateCustomLevels: true });
+
+  level.changeRank(20, 30, 'owner-1');
+
+  assert.equal(level.version, 1);
+  const events = level.pullDomainEvents();
+  assert.equal(events.length, 1);
+  assert.equal(events[0].eventName, 'pcc.users.level-definition-changed');
+});
+
+test('each access-change approval is recorded, not only the final approval', () => {
+  const request = AccessChangeRequest.create({
+    id: 'request-1',
+    requesterId: 'requester-1',
+    targetUserId: 'target-1',
+    changeType: 'ROLE_ASSIGNMENT',
+    payload: { roleId: 'support' },
+    reason: 'Operational coverage',
+    requiredApprovals: 2,
+    expiresAt: new Date(Date.now() + 60_000),
+  });
+  request.pullDomainEvents();
+
+  request.approve('approver-1', 'Reviewed');
+  assert.equal(request.getStatus(), 'PENDING');
+  assert.equal(request.version, 2);
+
+  request.approve('approver-2', 'Second review');
+  assert.equal(request.getStatus(), 'APPROVED');
+  assert.equal(request.version, 5);
+
+  const events = request.pullDomainEvents();
+  assert.equal(events.length, 4);
+  assert.equal(events[0].eventName, 'pcc.users.access-change-decision-recorded');
+  assert.equal(events[1].eventName, 'pcc.users.access-change-decision-recorded');
+  assert.equal(events[2].eventName, 'pcc.users.access-change-approved');
+  assert.equal(events[3].eventName, 'pcc.users.access-change-status-changed');
+});
+
+test('access-change rejection is recorded as a domain event and state transition', () => {
+  const request = AccessChangeRequest.create({
+    id: 'request-2',
+    requesterId: 'requester-1',
+    targetUserId: 'target-1',
+    changeType: 'PERMISSION_GRANT',
+    payload: { permission: 'orders.read' },
+    reason: 'Temporary support access',
+    requiredApprovals: 1,
+    expiresAt: new Date(Date.now() + 60_000),
+  });
+  request.pullDomainEvents();
+
+  request.reject('approver-1', 'Insufficient justification');
+
+  assert.equal(request.getStatus(), 'REJECTED');
+  assert.equal(request.version, 2);
+  assert.deepEqual(
+    request.pullDomainEvents().map((event) => event.eventName),
+    [
+      'pcc.users.access-change-decision-recorded',
+      'pcc.users.access-change-status-changed',
+    ],
+  );
+});

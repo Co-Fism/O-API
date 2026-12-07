@@ -9,12 +9,12 @@ function immutablePayload(value:unknown,seen=new WeakSet<object>()):unknown{
   if(value===null||typeof value!=='object')return value;
   if(seen.has(value))domainError('PCC_USERS_INVALID_CHANGE_PAYLOAD',PCCUsersErrorReason.INVALID_VALUE,'Cyclic change payloads are not supported.');
   seen.add(value);
-  if(Array.isArray(value))return Object.freeze(value.map(item=>immutablePayload(item,seen)));
+  if(Array.isArray(value)){const copy=value.map(item=>immutablePayload(item,seen));seen.delete(value);return Object.freeze(copy);}
   const prototype=Object.getPrototypeOf(value);
   if(prototype!==Object.prototype&&prototype!==null)domainError('PCC_USERS_INVALID_CHANGE_PAYLOAD',PCCUsersErrorReason.INVALID_VALUE,'Change payloads must contain plain JSON-like objects.');
   const copy:Record<string,unknown>={};
   for(const [key,item] of Object.entries(value))copy[key]=immutablePayload(item,seen);
-  return Object.freeze(copy);
+  seen.delete(value);return Object.freeze(copy);
 }
 
 export class RoleDefinition extends AggregateRoot {
@@ -147,10 +147,10 @@ export class DelegationGrant extends AggregateRoot {
   allows(actor:string,operation:string,targetClass:string,scope:AccessScope,at=new Date()):boolean{return this.status===DelegationStatus.ACTIVE&&this.period.isActive(at)&&this.granteeId.getValue()===actor&&this.operations.includes(operation)&&this.targetClasses.includes(targetClass)&&this.scopes.some(s=>s.contains(scope));}
 }
 
-export interface AccessPolicyRule {subjectRoles?:string[];subjectUserIds?:string[];permissionCodes:string[];resource:string;effect:PermissionEffect;scopes:AccessScope[];conditions?:Readonly<Record<string,string|number|boolean>>;}
+export interface AccessPolicyRule {readonly subjectRoles?:readonly string[];readonly subjectUserIds?:readonly string[];readonly permissionCodes:readonly string[];readonly resource:string;readonly effect:PermissionEffect;readonly scopes:readonly AccessScope[];readonly conditions?:Readonly<Record<string,string|number|boolean>>;}
 export class AccessPolicy extends AggregateRoot {
-  private constructor(readonly id:string,private name:string,private priority:number,private rules:AccessPolicyRule[],private status:AccessPolicyStatus,readonly createdBy:string){super();}
-  static create(p:{id?:string;name:string;priority:number;rules:AccessPolicyRule[];createdBy:string}):AccessPolicy{
+  private constructor(readonly id:string,private name:string,private priority:number,private rules:readonly AccessPolicyRule[],private status:AccessPolicyStatus,readonly createdBy:string){super();}
+  static create(p:{id?:string;name:string;priority:number;rules:readonly AccessPolicyRule[];createdBy:string}):AccessPolicy{
     const name=p.name?.trim();if(!name||!p.rules.length||!Number.isInteger(p.priority)||p.priority<0||!p.createdBy?.trim())domainError('PCC_USERS_INVALID_POLICY',PCCUsersErrorReason.INVALID_POLICY,'Invalid access policy.');
     for(const r of p.rules)if(!r.permissionCodes.length||!r.resource?.trim()||!r.scopes.length)domainError('PCC_USERS_INVALID_POLICY_RULE',PCCUsersErrorReason.INVALID_POLICY,'Each rule requires permissions, resource and scopes.');
     const rules=p.rules.map(rule=>Object.freeze({...(rule.subjectRoles?{subjectRoles:Object.freeze([...rule.subjectRoles])}:{}),...(rule.subjectUserIds?{subjectUserIds:Object.freeze([...rule.subjectUserIds])}:{}),permissionCodes:Object.freeze([...rule.permissionCodes]),resource:rule.resource,effect:rule.effect,scopes:Object.freeze([...rule.scopes]),...(rule.conditions?{conditions:Object.freeze({...rule.conditions})}:{})}));

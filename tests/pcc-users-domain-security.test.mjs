@@ -7,7 +7,7 @@ import {
 
 const actor=(id,capabilities={})=>new ActorContext(UserId.create(id),AuthorityCeiling.create({
   maxRoleRank:100,maxLevelRank:100,permissionCodes:['orders.read'],
-  scopes:[AccessScope.create('TENANT','orders','tenant-1'),AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','access-policies'),AccessScope.create('PLATFORM','user-groups')],...capabilities,
+  scopes:[AccessScope.create('TENANT','orders','tenant-1'),AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','access-policies'),AccessScope.create('PLATFORM','user-groups'),AccessScope.create('PLATFORM','roles'),AccessScope.create('PLATFORM','levels'),AccessScope.create('PLATFORM','permissions')],...capabilities,
 }),new Date());
 
 test('policy activation requires an explicit policy-management capability',()=>{

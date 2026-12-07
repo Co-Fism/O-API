@@ -22,7 +22,7 @@ test('permission grant use case rejects unknown or non-delegable catalog entries
 });
 
 test('permission grant use case validates catalog, then persists with optimistic version',async()=>{
-  const profile=UserAccessProfile.create('target-user');let savedVersion=-1;
+  const profile=UserAccessProfile.create('target-user',actor);let savedVersion=-1;
   const repo={findByUserId:async()=>profile,save:async(p,expected)=>{savedVersion=expected;assert.equal(p.version,2);}};
   const validator=new PermissionCatalogValidator({findActive:async(code)=>({code,delegable:true,risk:'LOW'})});
   const usecase=new GrantUserPermissionUseCase(repo,validator,new FixedClock(Date.parse('2026-01-01T00:00:00Z')));

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { AggregateRoot, domainError, PCCUsersErrorReason } from '../Shared/DomainCore.js';
 import { AccountControlStatus, RoleKind, LevelKind, PermissionRisk, PermissionEffect, AccessPolicyStatus, DelegationStatus, AccessChangeRequestStatus, AssignmentStatus } from '../Enums/PCCUsers.enums.js';
 import { UserId, RoleId, LevelId, PermissionCode, AccessScope, AssignmentPeriod, AuthorityCeiling, ActorContext, ChangeReason } from '../ValueObjects/PCCUsers.value-objects.js';
-import { AccountControlStatusChangedEvent, UserRoleAssignedEvent, UserLevelAssignedEvent, UserPermissionGrantedEvent, DelegationGrantedEvent, AccessPolicyActivatedEvent, AccessChangeRequestedEvent, AccessChangeApprovedEvent } from '../Events/PCCUsers.events.js';
+import { AccountControlStatusChangedEvent, UserRoleAssignedEvent, UserLevelAssignedEvent, UserPermissionGrantedEvent, DelegationGrantedEvent, AccessPolicyActivatedEvent, AccessChangeRequestedEvent, AccessChangeApprovedEvent, UserRoleRevokedEvent, UserLevelRevokedEvent, UserPermissionRevokedEvent, DelegationRevokedEvent, AccessPolicyDisabledEvent } from '../Events/PCCUsers.events.js';
 
 export class RoleDefinition extends AggregateRoot {
   private constructor(readonly id:RoleId,private key:string,private name:string,private description:string,readonly kind:RoleKind,private rank:number,private readonly protectedRole:boolean,private readonly adminRole:boolean,private permissions:PermissionCode[],readonly createdBy:string,private active:boolean,version=0){super(version);}
@@ -50,7 +50,7 @@ export class UserAccessProfile extends AggregateRoot {
   static create(userId:string):UserAccessProfile{return new UserAccessProfile(UserId.create(userId),AccountControlStatus.ACTIVE,[],[],[]);}
   static restore(p:{userId:string;status:AccountControlStatus;roles:RoleAssignment[];levels:LevelAssignment[];permissions:PermissionAssignment[];version:number}):UserAccessProfile{return new UserAccessProfile(UserId.create(p.userId),p.status,[...p.roles],[...p.levels],[...p.permissions],p.version);}
   changeStatus(next:AccountControlStatus,actor:ActorContext,reason:string):void{
-    this.ensureNotSelf(actor);if(this.status===AccountControlStatus.DELETED||this.status===AccountControlStatus.DELETION_PENDING||this.status===next||!this.canTransitionStatus(next))domainError('PCC_USERS_INVALID_STATUS_TRANSITION',PCCUsersErrorReason.INVALID_STATUS_TRANSITION,'Invalid account status transition.');
+    this.ensureNotSelf(actor);if(this.status===AccountControlStatus.DELETED||this.status===next||!this.canTransitionStatus(next))domainError('PCC_USERS_INVALID_STATUS_TRANSITION',PCCUsersErrorReason.INVALID_STATUS_TRANSITION,'Invalid account status transition.');
     const previous=this.status;this.status=next;this.recordEvent(v=>new AccountControlStatusChangedEvent(this.userId.getValue(),v,previous,next,actor.actorId.getValue(),ChangeReason.create(reason).getValue()));
   }
   assignRole(role:RoleDefinition,actor:ActorContext,period=AssignmentPeriod.create()):void{
@@ -75,18 +75,21 @@ export class UserAccessProfile extends AggregateRoot {
     if(!assignment)domainError('PCC_USERS_ROLE_ASSIGNMENT_NOT_FOUND',PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND,'Active role assignment not found.');
     assignment.status=AssignmentStatus.REVOKED;
     this.levels.filter(x=>x.roleId===role.getValue()&&x.status===AssignmentStatus.ACTIVE).forEach(x=>x.status=AssignmentStatus.REVOKED);
+    this.recordEvent(v=>new UserRoleRevokedEvent(this.userId.getValue(),v,role.getValue(),actor.actorId.getValue()));
   }
   revokeLevel(role:RoleId,level:LevelId,actor:ActorContext):void {
     this.ensureNotSelf(actor);
     const assignment=this.levels.find(x=>x.roleId===role.getValue()&&x.levelId===level.getValue()&&x.status===AssignmentStatus.ACTIVE&&x.period.isActive());
     if(!assignment)domainError('PCC_USERS_LEVEL_ASSIGNMENT_NOT_FOUND',PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND,'Active level assignment not found.');
     assignment.status=AssignmentStatus.REVOKED;
+    this.recordEvent(v=>new UserLevelRevokedEvent(this.userId.getValue(),v,role.getValue(),level.getValue(),actor.actorId.getValue()));
   }
   revokePermission(code:PermissionCode,scope:AccessScope,actor:ActorContext):void {
     this.ensureNotSelf(actor);
     const assignment=this.permissions.find(x=>x.code===code.getValue()&&x.scope.equals(scope)&&x.status===AssignmentStatus.ACTIVE&&x.period.isActive());
     if(!assignment)domainError('PCC_USERS_PERMISSION_ASSIGNMENT_NOT_FOUND',PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND,'Active permission assignment not found.');
     assignment.status=AssignmentStatus.REVOKED;
+    this.recordEvent(v=>new UserPermissionRevokedEvent(this.userId.getValue(),v,code.getValue(),actor.actorId.getValue()));
   }
   getStatus():AccountControlStatus{return this.status;} getRoleAssignments():readonly RoleAssignment[]{return [...this.roles];} getLevelAssignments():readonly LevelAssignment[]{return [...this.levels];} getPermissionAssignments():readonly PermissionAssignment[]{return [...this.permissions];}
   private canTransitionStatus(next:AccountControlStatus):boolean {
@@ -111,7 +114,7 @@ export class DelegationGrant extends AggregateRoot {
     const grant=new DelegationGrant(p.id??randomUUID(),grantor,grantee,[...new Set(p.operations)],[...new Set(p.targetClasses)],p.ceiling,[...p.scopes],p.period,DelegationStatus.ACTIVE);
     grant.recordEvent(v=>new DelegationGrantedEvent(grant.id,v,grantor.getValue(),grantee.getValue(),grant.operations));return grant;
   }
-  revoke(actorId:string):void{if(actorId!==this.grantorId.getValue()||this.status!==DelegationStatus.ACTIVE)domainError('PCC_USERS_DELEGATION_REVOKE_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Only grantor may revoke an active delegation.');this.status=DelegationStatus.REVOKED;}
+  revoke(actorId:string):void{if(actorId!==this.grantorId.getValue()||this.status!==DelegationStatus.ACTIVE)domainError('PCC_USERS_DELEGATION_REVOKE_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Only grantor may revoke an active delegation.');this.status=DelegationStatus.REVOKED;this.recordEvent(v=>new DelegationRevokedEvent(this.id,v,this.grantorId.getValue(),actorId));}
   allows(actor:string,operation:string,targetClass:string,scope:AccessScope,at=new Date()):boolean{return this.status===DelegationStatus.ACTIVE&&this.period.isActive(at)&&this.granteeId.getValue()===actor&&this.operations.includes(operation)&&this.targetClasses.includes(targetClass)&&this.scopes.some(s=>s.contains(scope));}
 }
 
@@ -124,7 +127,7 @@ export class AccessPolicy extends AggregateRoot {
     return new AccessPolicy(p.id??randomUUID(),name,p.priority,[...p.rules],AccessPolicyStatus.DRAFT,p.createdBy);
   }
   activate(actorId:string):void{if(this.status===AccessPolicyStatus.ARCHIVED)domainError('PCC_USERS_POLICY_ARCHIVED',PCCUsersErrorReason.INVALID_POLICY,'Archived policy cannot be activated.');this.status=AccessPolicyStatus.ACTIVE;this.recordEvent(v=>new AccessPolicyActivatedEvent(this.id,v,this.id,actorId));}
-  disable():void{if(this.status!==AccessPolicyStatus.ACTIVE)domainError('PCC_USERS_POLICY_NOT_ACTIVE',PCCUsersErrorReason.CONFLICT,'Only active policies can be disabled.');this.status=AccessPolicyStatus.DISABLED;}
+  disable():void{if(this.status!==AccessPolicyStatus.ACTIVE)domainError('PCC_USERS_POLICY_NOT_ACTIVE',PCCUsersErrorReason.CONFLICT,'Only active policies can be disabled.');this.status=AccessPolicyStatus.DISABLED;this.recordEvent(v=>new AccessPolicyDisabledEvent(this.id,v,this.id));}
   getStatus():AccessPolicyStatus{return this.status;}getPriority():number{return this.priority;}getRules():readonly AccessPolicyRule[]{return [...this.rules];}
 }
 

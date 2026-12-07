@@ -72,7 +72,7 @@ The package script test:pcc-users-domain now includes both the original and new 
 ## Important remaining Phase 1 work
 
 - Split the grouped Domain source files into cohesive per-Entity, per-ValueObject, per-Event, per-Enum, per-Exception and per-Repository files without breaking barrel exports.
-- Complete trusted-catalog wiring for policy ALLOW rule creation and any future permission mutation paths. Direct user-permission grants and Role permission replacement are now wired through PermissionCatalogValidator and fail closed.
+- Complete trusted-catalog wiring for policy ALLOW rule creation and any future permission mutation paths. Direct user-permission grants and Role permission replacement are wired through PermissionCatalogValidator and fail closed.
 - Add creation/deactivation authority and resource-scope enforcement to PermissionDefinition; aggregate versioning, events and a Mongo catalog repository are now present.
 - Add transactional persistence/outbox guarantees and integration tests across all aggregate repositories. Mongo adapters and defensive restore/snapshot support now exist for UserAccessProfile, RoleDefinition, LevelDefinition, PermissionDefinition, UserGroup, DelegationGrant, AccessPolicy and AccessChangeRequest.
 - Extend deterministic Clock injection to all remaining time-dependent domain operations; Clock abstraction and application permission-grant use case exist, and AccessChangeRequest supports explicit decision timestamps, but some defaults still use system time.
@@ -84,6 +84,6 @@ The package script test:pcc-users-domain now includes both the original and new 
 
 - Source changes were committed to the requested working branch.
 - Automated domain, security and application tests cover aggregate creation authority, actor identity binding, resource scopes, permission catalog fail-closed behavior, profile restoration, role permission replacement and lifecycle transitions. CI run 47821354659 exposed one outdated permission-catalog test fixture; the fixture was corrected in the subsequent commit and a newer run is pending verification.
-- The TypeScript build for the latest commits is pending CI verification.
-- No CI success or production readiness is claimed.
+- The TypeScript build for the verified branch HEAD passed in CI.
+- CI success is confirmed for the current branch HEAD. This does not imply production readiness or completed authorization migration.
 - Existing User/Auth legacy fields and JWT/Role guards remain in place. No authorization cutover has been performed.

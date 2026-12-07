@@ -13,7 +13,7 @@ const actor=(id,capabilities={})=>new ActorContext(UserId.create(id),AuthorityCe
 test('policy activation requires an explicit policy-management capability',()=>{
   const policy=AccessPolicy.create({id:'p1',name:'Policy',priority:1,createdBy:'owner',rules:[{
     permissionCodes:['orders.read'],resource:'orders',effect:'DENY',scopes:[AccessScope.create('TENANT','orders','tenant-1')],
-  }]});
+  }]},actor('owner',{mayManageAccessPolicies:true}));
   assert.throws(()=>policy.activate(actor('operator')),e=>e.code==='PCC_USERS_POLICY_MANAGEMENT_DENIED');
   assert.doesNotThrow(()=>policy.activate(actor('owner',{mayManageAccessPolicies:true})));
 });
@@ -39,7 +39,7 @@ test('scheduled assignments become active and then expire using explicit clock v
   const period=AssignmentPeriod.create(start,end);
   const profile=UserAccessProfile.create('target');
   const admin=new ActorContext(UserId.create('admin'),AuthorityCeiling.create({maxRoleRank:10,maxLevelRank:10,mayAssignRoles:true,scopes:[AccessScope.create('PLATFORM','users')]}),new Date());
-  const role=RoleDefinition.create({id:'role1',key:'seller',name:'Seller',kind:'BUILT_IN',rank:1,createdBy:'system'},{canCreateCustomRoles:false});
+  const role=RoleDefinition.create({id:'role1',key:'seller',name:'Seller',kind:'BUILT_IN',rank:1,createdBy:'system'},actor('system'));
   profile.assignRole(role,admin,period);
   assert.equal(profile.getRoleAssignments()[0].status,'SCHEDULED');
   assert.equal(profile.refreshAssignmentLifecycle(start),1);

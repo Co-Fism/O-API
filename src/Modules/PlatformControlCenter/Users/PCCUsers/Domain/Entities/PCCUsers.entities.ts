@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { AggregateRoot, domainError, PCCUsersErrorReason } from '../Shared/DomainCore.js';
 import { AccountControlStatus, RoleKind, LevelKind, PermissionRisk, PermissionEffect, AccessPolicyStatus, DelegationStatus, AccessChangeRequestStatus, AssignmentStatus } from '../Enums/PCCUsers.enums.js';
 import { UserId, RoleId, LevelId, PermissionCode, AccessScope, AssignmentPeriod, AuthorityCeiling, ActorContext, ChangeReason } from '../ValueObjects/PCCUsers.value-objects.js';
-import { AccountControlStatusChangedEvent, UserRoleAssignedEvent, UserLevelAssignedEvent, UserPermissionGrantedEvent, DelegationGrantedEvent, AccessPolicyActivatedEvent, AccessChangeRequestedEvent, AccessChangeApprovedEvent, UserRoleRevokedEvent, UserLevelRevokedEvent, UserPermissionRevokedEvent, DelegationRevokedEvent, AccessPolicyDisabledEvent } from '../Events/PCCUsers.events.js';
+import { AccountControlStatusChangedEvent, UserRoleAssignedEvent, UserLevelAssignedEvent, UserPermissionGrantedEvent, DelegationGrantedEvent, AccessPolicyActivatedEvent, AccessChangeRequestedEvent, AccessChangeApprovedEvent, UserRoleRevokedEvent, UserLevelRevokedEvent, UserPermissionRevokedEvent, DelegationRevokedEvent, AccessPolicyDisabledEvent, RoleDefinitionChangedEvent, RoleDefinitionDeactivatedEvent, LevelDefinitionChangedEvent, LevelDefinitionDeactivatedEvent, AccessChangeDecisionRecordedEvent, AccessChangeRequestStatusChangedEvent } from '../Events/PCCUsers.events.js';
 
 export class RoleDefinition extends AggregateRoot {
   private constructor(readonly id:RoleId,private key:string,private name:string,private description:string,readonly kind:RoleKind,private rank:number,private readonly protectedRole:boolean,private readonly adminRole:boolean,private permissions:PermissionCode[],readonly createdBy:string,private active:boolean,version=0){super(version);}
@@ -13,11 +13,19 @@ export class RoleDefinition extends AggregateRoot {
     return new RoleDefinition(RoleId.create(p.id),key,name,p.description?.trim()??'',p.kind,p.rank,p.protected??p.kind===RoleKind.BUILT_IN,p.adminRole??false,(p.permissions??[]).map(PermissionCode.create),p.createdBy,true);
   }
   static restore(p:{id:string;key:string;name:string;description?:string;kind:RoleKind;rank:number;protectedRole:boolean;adminRole:boolean;permissions:string[];createdBy:string;active:boolean;version:number}):RoleDefinition{return new RoleDefinition(RoleId.create(p.id),p.key,p.name,p.description??'',p.kind,p.rank,p.protectedRole,p.adminRole,p.permissions.map(PermissionCode.create),p.createdBy,p.active,p.version);}
-  replacePermissions(codes:string[],ceiling:readonly string[]):void{this.ensureMutable();const next=[...new Set(codes.map(x=>PermissionCode.create(x).getValue()))];if(next.some(x=>!ceiling.includes(x)))domainError('PCC_USERS_ROLE_PERMISSION_CEILING',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Role permissions exceed actor delegation ceiling.');this.permissions=next.map(PermissionCode.create);}
-  rename(name:string):void{this.ensureMutable();const n=name?.trim();if(!n||n.length>100)domainError('PCC_USERS_INVALID_ROLE_NAME',PCCUsersErrorReason.INVALID_VALUE,'Invalid role name.');this.name=n;}
-  deactivate():void{this.ensureMutable();this.active=false;}
+  replacePermissions(codes:string[],ceiling:readonly string[],actorId:string):void{
+    this.ensureMutable();const next=[...new Set(codes.map(x=>PermissionCode.create(x).getValue()))];
+    if(next.some(x=>!ceiling.includes(x)))domainError('PCC_USERS_ROLE_PERMISSION_CEILING',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Role permissions exceed actor delegation ceiling.');
+    if(next.length===this.permissions.length&&next.every(x=>this.permissions.some(p=>p.getValue()===x)))return;
+    this.permissions=next.map(PermissionCode.create);this.recordEvent(v=>new RoleDefinitionChangedEvent(this.id.getValue(),v,actorId,['permissions']));
+  }
+  rename(name:string,actorId:string):void{
+    this.ensureMutable();const n=name?.trim();if(!n||n.length>100)domainError('PCC_USERS_INVALID_ROLE_NAME',PCCUsersErrorReason.INVALID_VALUE,'Invalid role name.');
+    if(n===this.name)return;this.name=n;this.recordEvent(v=>new RoleDefinitionChangedEvent(this.id.getValue(),v,actorId,['name']));
+  }
+  deactivate(actorId:string):void{this.ensureMutable();if(!this.active)return;this.active=false;this.recordEvent(v=>new RoleDefinitionDeactivatedEvent(this.id.getValue(),v,actorId));}
   getRank():number{return this.rank;} getKey():string{return this.key;} getName():string{return this.name;} getPermissionCodes():string[]{return this.permissions.map(p=>p.getValue());} isActive():boolean{return this.active;} isAdminRole():boolean{return this.adminRole;}
-  private ensureMutable():void{if(this.protectedRole)domainError('PCC_USERS_PROTECTED_ROLE',PCCUsersErrorReason.PROTECTED_DEFINITION,'Protected role definitions cannot be modified.');}
+  private ensureMutable():void{if(this.protectedRole)domainError('PCC_USERS_PROTECTED_ROLE',PCCUsersErrorReason.PROTECTED_DEFINITION,'Protected role definitions cannot be modified.');if(!this.active)domainError('PCC_USERS_INACTIVE_ROLE',PCCUsersErrorReason.CONFLICT,'Inactive role definitions cannot be modified.');}
 }
 
 export class LevelDefinition extends AggregateRoot {
@@ -27,8 +35,14 @@ export class LevelDefinition extends AggregateRoot {
     const key=p.key?.trim().toLowerCase(),name=p.name?.trim();if(!key||!/^[a-z][a-z0-9._-]{1,63}$/.test(key)||!name||name.length>100||!Number.isInteger(p.rank)||p.rank<0)domainError('PCC_USERS_INVALID_LEVEL',PCCUsersErrorReason.INVALID_VALUE,'Invalid level definition.');
     return new LevelDefinition(LevelId.create(p.id),key,name,p.kind,p.rank,p.protected??p.kind===LevelKind.BUILT_IN,true);
   }
-  changeRank(rank:number,maxRank:number):void{if(this.protectedLevel)domainError('PCC_USERS_PROTECTED_LEVEL',PCCUsersErrorReason.PROTECTED_DEFINITION,'Protected level cannot be modified.');if(!Number.isInteger(rank)||rank<0||rank>maxRank)domainError('PCC_USERS_LEVEL_RANK_CEILING',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Level rank exceeds actor ceiling.');this.rank=rank;}
-  deactivate():void{if(this.protectedLevel)domainError('PCC_USERS_PROTECTED_LEVEL',PCCUsersErrorReason.PROTECTED_DEFINITION,'Protected level cannot be modified.');this.active=false;}
+  static restore(p:{id:string;key:string;name:string;kind:LevelKind;rank:number;protectedLevel:boolean;active:boolean;version:number}):LevelDefinition{return new LevelDefinition(LevelId.create(p.id),p.key,p.name,p.kind,p.rank,p.protectedLevel,p.active,p.version);}
+  changeRank(rank:number,maxRank:number,actorId:string):void{
+    this.ensureMutable();if(!Number.isInteger(rank)||rank<0||rank>maxRank)domainError('PCC_USERS_LEVEL_RANK_CEILING',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Level rank exceeds actor ceiling.');
+    if(rank===this.rank)return;const previous=this.rank;this.rank=rank;this.recordEvent(v=>new LevelDefinitionChangedEvent(this.id.getValue(),v,actorId,previous,rank));
+  }
+  deactivate(actorId:string):void{this.ensureMutable();if(!this.active)return;this.active=false;this.recordEvent(v=>new LevelDefinitionDeactivatedEvent(this.id.getValue(),v,actorId));}
+  getName():string{return this.name;}
+  private ensureMutable():void{if(this.protectedLevel)domainError('PCC_USERS_PROTECTED_LEVEL',PCCUsersErrorReason.PROTECTED_DEFINITION,'Protected level cannot be modified.');if(!this.active)domainError('PCC_USERS_INACTIVE_LEVEL',PCCUsersErrorReason.CONFLICT,'Inactive level definitions cannot be modified.');}
   getRank():number{return this.rank;} getKey():string{return this.key;} isActive():boolean{return this.active;}
 }
 
@@ -142,10 +156,16 @@ export class AccessChangeRequest extends AggregateRoot {
   }
   approve(approverId:string,reason:string):void{
     this.ensurePending();const id=UserId.create(approverId);if(id.equals(this.requesterId)||id.equals(this.targetUserId))domainError('PCC_USERS_SELF_APPROVAL',PCCUsersErrorReason.SELF_APPROVAL,'Requester and target cannot approve.');if(this.approvals.some(a=>a.approverId===approverId)||!reason?.trim())domainError('PCC_USERS_INVALID_APPROVAL',PCCUsersErrorReason.CONFLICT,'Duplicate approval or missing reason.');
-    this.approvals.push({approverId,decision:'APPROVE',reason:reason.trim(),decidedAt:new Date()});if(this.approvals.filter(a=>a.decision==='APPROVE').length>=this.requiredApprovals){this.status=AccessChangeRequestStatus.APPROVED;this.recordEvent(v=>new AccessChangeApprovedEvent(this.id,v,approverId,this.approvals.length));}
+    const decisionReason=reason.trim();this.approvals.push({approverId,decision:'APPROVE',reason:decisionReason,decidedAt:new Date()});
+    this.recordEvent(v=>new AccessChangeDecisionRecordedEvent(this.id,v,approverId,'APPROVE',this.approvals.length,decisionReason));
+    if(this.approvals.filter(a=>a.decision==='APPROVE').length>=this.requiredApprovals){const previous=this.status;this.status=AccessChangeRequestStatus.APPROVED;this.recordEvent(v=>new AccessChangeApprovedEvent(this.id,v,approverId,this.approvals.length));this.recordEvent(v=>new AccessChangeRequestStatusChangedEvent(this.id,v,previous,this.status,approverId));}
   }
-  reject(approverId:string,reason:string):void{this.ensurePending();const id=UserId.create(approverId);if(id.equals(this.requesterId)||id.equals(this.targetUserId)||!reason?.trim())domainError('PCC_USERS_REJECTION_DENIED',PCCUsersErrorReason.SELF_APPROVAL,'Invalid rejection actor or reason.');this.approvals.push({approverId,decision:'REJECT',reason:reason.trim(),decidedAt:new Date()});this.status=AccessChangeRequestStatus.REJECTED;}
-  markApplied():void{if(this.status!==AccessChangeRequestStatus.APPROVED)domainError('PCC_USERS_REQUEST_NOT_APPROVED',PCCUsersErrorReason.APPROVAL_REQUIRED,'Only approved requests can be applied.');this.status=AccessChangeRequestStatus.APPLIED;}
-  getStatus():AccessChangeRequestStatus{return this.status;}getApprovals():readonly ApprovalRecord[]{return [...this.approvals];}
-  private ensurePending():void{if(this.status!==AccessChangeRequestStatus.PENDING)domainError('PCC_USERS_REQUEST_NOT_PENDING',PCCUsersErrorReason.CONFLICT,'Request is not pending.');if(new Date()>=this.expiresAt){this.status=AccessChangeRequestStatus.EXPIRED;domainError('PCC_USERS_REQUEST_EXPIRED',PCCUsersErrorReason.EXPIRED,'Access change request expired.');}}
+  reject(approverId:string,reason:string):void{
+    this.ensurePending();const id=UserId.create(approverId);if(id.equals(this.requesterId)||id.equals(this.targetUserId)||!reason?.trim())domainError('PCC_USERS_REJECTION_DENIED',PCCUsersErrorReason.SELF_APPROVAL,'Invalid rejection actor or reason.');
+    const decisionReason=reason.trim();this.approvals.push({approverId,decision:'REJECT',reason:decisionReason,decidedAt:new Date()});this.recordEvent(v=>new AccessChangeDecisionRecordedEvent(this.id,v,approverId,'REJECT',this.approvals.length,decisionReason));
+    const previous=this.status;this.status=AccessChangeRequestStatus.REJECTED;this.recordEvent(v=>new AccessChangeRequestStatusChangedEvent(this.id,v,previous,this.status,approverId));
+  }
+  markApplied(actorId:string):void{if(this.status!==AccessChangeRequestStatus.APPROVED)domainError('PCC_USERS_REQUEST_NOT_APPROVED',PCCUsersErrorReason.APPROVAL_REQUIRED,'Only approved requests can be applied.');const previous=this.status;this.status=AccessChangeRequestStatus.APPLIED;this.recordEvent(v=>new AccessChangeRequestStatusChangedEvent(this.id,v,previous,this.status,actorId));}
+  getStatus():AccessChangeRequestStatus{return this.status;}getApprovals():readonly ApprovalRecord[]{return this.approvals.map(a=>({...a,decidedAt:new Date(a.decidedAt)}));}
+  private ensurePending():void{if(this.status!==AccessChangeRequestStatus.PENDING)domainError('PCC_USERS_REQUEST_NOT_PENDING',PCCUsersErrorReason.CONFLICT,'Request is not pending.');if(new Date()>=this.expiresAt){const previous=this.status;this.status=AccessChangeRequestStatus.EXPIRED;this.recordEvent(v=>new AccessChangeRequestStatusChangedEvent(this.id,v,previous,this.status,'system:expiry'));domainError('PCC_USERS_REQUEST_EXPIRED',PCCUsersErrorReason.EXPIRED,'Access change request expired.');}}
 }

@@ -93,7 +93,7 @@ export class UserGroupMembershipChangedEvent extends DomainEvent {
 export class AggregateCreatedEvent extends DomainEvent {
   readonly eventVersion=1;
   readonly eventName:string;
-  constructor(id:string,v:number,readonly aggregateType:'ROLE_DEFINITION'|'LEVEL_DEFINITION'|'PERMISSION_DEFINITION'|'USER_ACCESS_PROFILE'|'ACCESS_POLICY'|'USER_GROUP'){super(id,v,{aggregateType});this.eventName='pcc.users.'+aggregateType.toLowerCase().replace(/_/g,'-')+'.created';}
+  constructor(id:string,v:number,readonly aggregateType:'ROLE_DEFINITION'|'LEVEL_DEFINITION'|'PERMISSION_DEFINITION'|'USER_ACCESS_PROFILE'|'ACCESS_POLICY'|'USER_GROUP',readonly actorId='system:provisioning'){super(id,v,{aggregateType,actorId});this.eventName='pcc.users.'+aggregateType.toLowerCase().replace(/_/g,'-')+'.created';}
 }
 
 export class PermissionDefinitionDeactivatedEvent extends DomainEvent {

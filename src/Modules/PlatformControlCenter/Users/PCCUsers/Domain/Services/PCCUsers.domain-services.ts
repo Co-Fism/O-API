@@ -43,6 +43,7 @@ export class DelegationValidator {
 export interface PermissionCatalogPort { findActive(code:string):Promise<{code:string;delegable:boolean;risk:string}|null>; }
 export class PermissionCatalogValidator {
   constructor(private readonly catalog:PermissionCatalogPort) {}
+  async assertKnown(code:PermissionCode):Promise<void>{const definition=await this.catalog.findActive(code.getValue());if(!definition||definition.code!==code.getValue())domainError('PCC_USERS_PERMISSION_UNKNOWN',PCCUsersErrorReason.INVALID_VALUE,'Permission is unknown or inactive.');}
   async assertAssignable(code:PermissionCode):Promise<void> {
     const definition=await this.catalog.findActive(code.getValue());
     if(!definition||definition.code!==code.getValue()||!definition.delegable||definition.risk==='CRITICAL')domainError('PCC_USERS_PERMISSION_NOT_ASSIGNABLE',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Permission is unknown, inactive or non-delegable.');

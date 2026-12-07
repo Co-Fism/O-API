@@ -3,6 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { AggregateRoot, DomainEvent, domainError, PCCUsersErrorReason } from '../../Domain/Shared/DomainCore.js';
 import { PCCUserEventSchema, PCCUserEventDocument } from '../Schemas/PCCUserEvent.schema.js';
+import { PCCUsersMongoMapper } from '../Mappers/PCCUsersMongoMapper.js';
 
 type Snapshot = Record<string, unknown>;
 type Filter = Record<string, unknown>;
@@ -55,13 +56,13 @@ export class MongoPCCUsersAggregateCommitter {
     try {
       await session.withTransaction(async () => {
         const result = await input.stateModel.updateOne(
-          input.filter, { $set: input.snapshot },
+          input.filter, { $set: PCCUsersMongoMapper.toPersistence(input.snapshot) },
           { upsert: input.upsert ?? false, session },
         ).exec();
         if (result.matchedCount === 0 && result.upsertedCount === 0) {
           domainError(input.conflictCode, PCCUsersErrorReason.CONFLICT, input.conflictMessage);
         }
-        await this.events.insertMany(pending.map((event) => ({
+        await this.events.insertMany(pending.map((event) => PCCUsersMongoMapper.toEventRecord({
           eventId: event.eventId,
           aggregateType: input.aggregateType,
           aggregateId: input.aggregateId,
@@ -71,7 +72,7 @@ export class MongoPCCUsersAggregateCommitter {
           actorId: actorFrom(event),
           occurredAt: event.occurredAt,
           payload: event.payload,
-        })), { session, ordered: true });
+        }))), { session, ordered: true });
       }, {
         readPreference: 'primary',
         readConcern: { level: 'snapshot' },

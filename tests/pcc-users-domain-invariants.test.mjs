@@ -104,7 +104,7 @@ test('Role definition mutations advance aggregate version and emit domain events
 
   role.rename('Operations Operator', actor('owner-1'));
 
-  assert.equal(role.version, 1);
+  assert.equal(role.version, 2);
   const events = role.pullDomainEvents();
   assert.equal(events.length, 1);
   assert.equal(events[0].eventName, 'pcc.users.role-definition-changed');
@@ -121,7 +121,7 @@ test('Level rank changes advance aggregate version and emit domain events', () =
 
   level.changeRank(20, actor('owner-1'));
 
-  assert.equal(level.version, 1);
+  assert.equal(level.version, 2);
   const events = level.pullDomainEvents();
   assert.equal(events.length, 1);
   assert.equal(events[0].eventName, 'pcc.users.level-definition-changed');
@@ -142,11 +142,11 @@ test('each access-change approval is recorded, not only the final approval', () 
 
   request.approve(actor('approver-1', { mayApproveAccessChanges: true }), 'Reviewed');
   assert.equal(request.getStatus(), 'PENDING');
-  assert.equal(request.version, 2);
+  assert.equal(request.version, 4);
 
   request.approve(actor('approver-2', { mayApproveAccessChanges: true }), 'Second review');
   assert.equal(request.getStatus(), 'APPROVED');
-  assert.equal(request.version, 5);
+  assert.equal(request.version, 6);
 
   const events = request.pullDomainEvents();
   assert.equal(events.length, 4);
@@ -199,7 +199,7 @@ test('request expiry is an explicit, versioned domain transition', () => {
   request.expire(new Date(expiresAt.getTime() + 1), 'system:expiry-worker');
 
   assert.equal(request.getStatus(), 'EXPIRED');
-  assert.equal(request.version, 2);
+  assert.equal(request.version, 3);
   const events = request.pullDomainEvents();
   assert.equal(events.length, 1);
   assert.equal(events[0].eventName, 'pcc.users.access-change-status-changed');

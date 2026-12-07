@@ -1,4 +1,4 @@
-import { UserAccessProfileRepository } from '../../Domain/Repositories/PCCUsers.repository-ports.js';
+import { PCCUserAccessProfileCommandRepository } from '../Ports/PCCUserCommandRepositories.port.js';
 import { PermissionCatalogValidator } from '../../Domain/Services/PCCUsers.domain-services.js';
 import { AccessScope, ActorContext, AssignmentPeriod, PermissionCode, UserId } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
 import { domainError, PCCUsersErrorReason } from '../../Domain/Shared/DomainCore.js';
@@ -9,7 +9,7 @@ import { createPCCUserCommandContext } from './PCCUserCommandContext.js';
 /** Trusted-catalog validation and durable command idempotency precede persistence. */
 export class GrantUserPermissionUseCase {
   constructor(
-    private readonly profiles: UserAccessProfileRepository,
+    private readonly profiles: PCCUserAccessProfileCommandRepository,
     private readonly catalog: PermissionCatalogValidator,
     private readonly idempotency: PCCUserCommandIdempotencyRepository,
     private readonly clock: Clock = new SystemClock(),
@@ -44,6 +44,6 @@ export class GrantUserPermissionUseCase {
     await this.catalog.assertAssignable(code);
     const expectedVersion = profile.version;
     profile.grantPermission(code, input.scope, input.actor, input.period ?? AssignmentPeriod.create(this.clock.now()));
-    await this.profiles.save(profile, expectedVersion, context);
+    await this.profiles.saveIdempotent(profile, expectedVersion, context);
   }
 }

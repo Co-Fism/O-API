@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import { AggregateRoot, DomainEvent, domainError, PCCUsersErrorReason } from '../../../../../../Shared/Domain/DomainCore.js';
+import { AggregateRoot, DomainEvent, domainError, PCCUsersErrorReason } from '../../Domain/Shared/DomainCore.js';
 import { PCCUserEventSchema, PCCUserEventDocument } from '../Schemas/PCCUserEvent.schema.js';
 
 type Snapshot = Record<string, unknown>;

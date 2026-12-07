@@ -174,3 +174,26 @@ test('access-change rejection is recorded as a domain event and state transition
     ],
   );
 });
+
+test('request expiry is an explicit, versioned domain transition', () => {
+  const expiresAt = new Date(Date.now() + 60_000);
+  const request = AccessChangeRequest.create({
+    id: 'request-expiry',
+    requesterId: 'requester-1',
+    targetUserId: 'target-1',
+    changeType: 'ROLE_ASSIGNMENT',
+    payload: { roleId: 'support' },
+    reason: 'Temporary operational coverage',
+    requiredApprovals: 1,
+    expiresAt,
+  });
+  request.pullDomainEvents();
+
+  request.expire(new Date(expiresAt.getTime() + 1), 'system:expiry-worker');
+
+  assert.equal(request.getStatus(), 'EXPIRED');
+  assert.equal(request.version, 2);
+  const events = request.pullDomainEvents();
+  assert.equal(events.length, 1);
+  assert.equal(events[0].eventName, 'pcc.users.access-change-status-changed');
+});

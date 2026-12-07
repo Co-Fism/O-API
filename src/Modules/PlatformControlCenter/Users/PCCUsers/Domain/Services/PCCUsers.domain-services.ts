@@ -31,6 +31,10 @@ export class AuthorizationEvaluator {
     if(policyAllow||roleGrant||directGrant)return {decision:AccessDecision.ALLOW,reason:policyAllow?'POLICY_ALLOW':roleGrant?'ROLE_PERMISSION':'DIRECT_PERMISSION'};
     return {decision:AccessDecision.DENY,reason:'NO_GRANT_OR_ALLOW_POLICY'};
   }
+  async assertAllAssignable(codes:readonly PermissionCode[]):Promise<void>{
+    const unique=[...new Map(codes.map(code=>[code.getValue(),code])).values()];
+    for(const code of unique)await this.assertAssignable(code);
+  }
 }
 
 export class DelegationValidator {
@@ -45,6 +49,6 @@ export class PermissionCatalogValidator {
   constructor(private readonly catalog:PermissionCatalogPort) {}
   async assertAssignable(code:PermissionCode):Promise<void> {
     const definition=await this.catalog.findActive(code.getValue());
-    if(!definition||!definition.delegable||definition.risk==='CRITICAL')domainError('PCC_USERS_PERMISSION_NOT_ASSIGNABLE',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Permission is unknown, inactive or non-delegable.');
+    if(!definition||definition.code!==code.getValue()||!definition.delegable||definition.risk==='CRITICAL')domainError('PCC_USERS_PERMISSION_NOT_ASSIGNABLE',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Permission is unknown, inactive or non-delegable.');
   }
 }

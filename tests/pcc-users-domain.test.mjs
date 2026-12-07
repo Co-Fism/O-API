@@ -28,10 +28,10 @@ const actor = (id = 'owner-1', overrides = {}) => new ActorContext(
     mayAssignLevels: true,
     mayGrantPermissions: true,
     mayRevokeAccess: true,
-    mayManageRoleDefinitions: true,
+    mayManageRoleDefinitions: true, mayCreateCustomRoles:true, mayCreateCustomLevels:true, mayManageLevelDefinitions:true, mayManagePermissionCatalog:true,
     mayManageLevelDefinitions: true,
     permissionCodes: ['orders.read', 'orders.write', 'users.admin.assign'],
-    scopes: [scope, AccessScope.create('PLATFORM','users'), AccessScope.create('PLATFORM','access-policies'), AccessScope.create('PLATFORM','user-groups')],
+    scopes: [scope, AccessScope.create('PLATFORM','users'), AccessScope.create('PLATFORM','access-policies'), AccessScope.create('PLATFORM','roles'), AccessScope.create('PLATFORM','levels'), AccessScope.create('PLATFORM','permissions'), AccessScope.create('PLATFORM','user-groups')],
     ...overrides,
   }),
   new Date(),
@@ -52,7 +52,7 @@ test('a user cannot assign a Role to their own access profile', () => {
   const role = RoleDefinition.create({
     id: 'role-support', key: 'support', name: 'Support',
     kind: RoleKind.BUILT_IN, rank: 5, createdBy: 'system',
-  }, { canCreateCustomRoles: false });
+  }, actor('system'));
   assert.throws(
     () => profile.assignRole(role, actor('owner-1')),
     (error) => error instanceof PCCUsersDomainException && error.reason === 'SELF_ESCALATION',
@@ -90,7 +90,7 @@ test('explicit policy deny overrides Role permission grants', () => {
       subjectRoles: ['seller'], permissionCodes: ['orders.read'], resource: 'orders',
       effect: PermissionEffect.DENY, scopes: [scope],
     }],
-  });
+  }, actor('owner-1', { mayManageAccessPolicies: true }));
   policy.activate(actor('owner-1', { mayManageAccessPolicies: true }));
   const result = new AuthorizationEvaluator().evaluate({
     userId: 'seller-1', roleIds: ['seller'], rolePermissionCodes: ['orders.read'],

@@ -28,6 +28,10 @@ export interface PermissionCatalogRepository {
   listActive():Promise<readonly PermissionDefinition[]>;
   save(definition:PermissionDefinition,expectedVersion?:number):Promise<void>;
 }
+export const PCC_DELEGATION_GRANT_REPOSITORY=Symbol('PCC_DELEGATION_GRANT_REPOSITORY');
+export const PCC_ACCESS_POLICY_REPOSITORY=Symbol('PCC_ACCESS_POLICY_REPOSITORY');
+export const PCC_ACCESS_CHANGE_REQUEST_REPOSITORY=Symbol('PCC_ACCESS_CHANGE_REQUEST_REPOSITORY');
+
 export interface DelegationGrantRepository {
   findById(id:string):Promise<DelegationGrant|null>;
   findActiveForGrantee(userId:UserId,at?:Date):Promise<readonly DelegationGrant[]>;

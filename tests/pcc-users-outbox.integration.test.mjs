@@ -806,3 +806,52 @@ test('PCCUsers outbox migration duplicate preflight blocks all writes before nam
     await connection.close();
   }
 });
+
+
+test('concurrent application commands with the same idempotency key converge to one state and outbox commit', { skip: !uri }, async () => {
+  const dbName = `pccusers_command_idempotency_race_${process.pid}_${Date.now()}`;
+  const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
+  const connection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 15_000 }).asPromise();
+  try {
+    const State = connection.model('PCCUsersCommandIdempotencyRaceState', new mongoose.Schema({
+      aggregateId: { type: String, required: true, unique: true },
+      version: { type: Number, required: true },
+      value: { type: String, required: true },
+    }, { versionKey: false, strict: 'throw' }));
+    const Events = connection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory);
+    const Idempotency = connection.model(PCCUserCommandIdempotencySchema.name, PCCUserCommandIdempotencySchemaFactory);
+    await Promise.all([State.init(), Events.init(), Idempotency.init()]);
+    const committer = new MongoPCCUsersAggregateCommitter(Events);
+    const context = {
+      commandName: 'PCC_CONCURRENT_TEST_COMMAND',
+      idempotencyKey: 'concurrent-command-request-0001',
+      requestFingerprint: 'c'.repeat(64),
+    };
+    const createCommand = () => {
+      const aggregate = new IntegrationAggregate();
+      aggregate.create('concurrent-command-stream');
+      return {
+        aggregate,
+        commit: () => committer.commit({
+          stateModel: State, aggregate, aggregateType: 'COMMAND_RACE_TEST', aggregateId: 'concurrent-command-stream',
+          snapshot: { aggregateId: 'concurrent-command-stream', version: 1, value: 'single-commit' },
+          filter: { aggregateId: 'concurrent-command-stream', version: 0 }, expectedVersion: 0, upsert: true,
+          conflictCode: 'TEST_CONFLICT', conflictMessage: 'concurrent command conflict', idempotency: context,
+        }),
+      };
+    };
+    const first = createCommand();
+    const second = createCommand();
+    const results = await Promise.all([first.commit(), second.commit()]);
+    assert.equal(results.filter(result => result.replayed === false).length, 1);
+    assert.equal(results.filter(result => result.replayed === true).length, 1);
+    assert.equal(await State.countDocuments({ aggregateId: 'concurrent-command-stream' }), 1);
+    assert.equal(await Events.countDocuments({ aggregateType: 'COMMAND_RACE_TEST', aggregateId: 'concurrent-command-stream' }), 1);
+    assert.equal(await Idempotency.countDocuments({ commandName: context.commandName, idempotencyKey: context.idempotencyKey }), 1);
+    assert.equal([first.aggregate, second.aggregate].filter(aggregate => aggregate.peekDomainEvents().length === 0).length, 1);
+    assert.equal([first.aggregate, second.aggregate].filter(aggregate => aggregate.peekDomainEvents().length === 1).length, 1);
+  } finally {
+    await connection.dropDatabase();
+    await connection.close();
+  }
+});

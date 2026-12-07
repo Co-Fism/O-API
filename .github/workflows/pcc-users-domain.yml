@@ -13,6 +13,9 @@ on:
       - SuperFauther/UPCC-System
     paths:
       - 'src/Modules/PlatformControlCenter/Users/PCCUsers/**'
+      - 'src/Shared/**'
+      - 'tests/pcc-users-outbox.test.mjs'
+      - 'scripts/migrate-pcc-users-aggregate-outbox.mjs'
       - 'tests/pcc-users-application.test.mjs'
       - 'tests/pcc-users-domain*.test.mjs'
       - 'package.json'

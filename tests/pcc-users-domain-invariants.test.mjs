@@ -262,7 +262,7 @@ test('a high rank ceiling alone does not authorize Role assignment', () => {
   }, { canCreateCustomRoles: true });
   const actorWithoutAssignmentCapability = new ActorContext(
     UserId.create('operator-1'),
-    AuthorityCeiling.create({ maxRoleRank: 100, maxLevelRank: 100 }),
+    AuthorityCeiling.create({ maxRoleRank: 100, maxLevelRank: 100, scopes:[AccessScope.create('PLATFORM','users')] }),
     new Date(),
   );
 

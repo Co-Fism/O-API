@@ -18,9 +18,12 @@ export interface LevelDefinitionRepository {
   listActive():Promise<readonly LevelDefinition[]>;
   save(level:LevelDefinition,expectedVersion?:number):Promise<void>;
 }
+export const PCC_PERMISSION_CATALOG_REPOSITORY=Symbol('PCC_PERMISSION_CATALOG_REPOSITORY');
 export interface PermissionCatalogRepository {
   findByCode(code:PermissionCode):Promise<PermissionDefinition|null>;
+  findActive(code:string):Promise<{code:string;delegable:boolean;risk:string}|null>;
   listActive():Promise<readonly PermissionDefinition[]>;
+  save(definition:PermissionDefinition,expectedVersion?:number):Promise<void>;
 }
 export interface DelegationGrantRepository {
   findById(id:string):Promise<DelegationGrant|null>;

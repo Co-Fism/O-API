@@ -55,14 +55,14 @@ export class AssignmentPeriod extends ValueObject {
   private readonly startTimestamp:number;
   private readonly endTimestamp:number|null;
   private constructor(startTimestamp:number,endTimestamp:number|null){super();this.startTimestamp=startTimestamp;this.endTimestamp=endTimestamp;}
-  static create(start=new Date(),end:Date|null=null):AssignmentPeriod{
+  static create(start=new SystemClock().now(),end:Date|null=null):AssignmentPeriod{
     const s=new Date(start).getTime(),e=end?new Date(end).getTime():null;
     if(!Number.isFinite(s)||(e!==null&&(!Number.isFinite(e)||e<=s)))domainError('PCC_USERS_INVALID_PERIOD',PCCUsersErrorReason.INVALID_VALUE,'Invalid assignment period.');
     return new AssignmentPeriod(s,e);
   }
   get startsAt():Date{return new Date(this.startTimestamp);}
   get endsAt():Date|null{return this.endTimestamp===null?null:new Date(this.endTimestamp);}
-  isActive(at=new Date()):boolean{const timestamp=at.getTime();return Number.isFinite(timestamp)&&this.startTimestamp<=timestamp&&(this.endTimestamp===null||timestamp<this.endTimestamp);}
+  isActive(at=new SystemClock().now()):boolean{const timestamp=at.getTime();return Number.isFinite(timestamp)&&this.startTimestamp<=timestamp&&(this.endTimestamp===null||timestamp<this.endTimestamp);}
   overlaps(other:AssignmentPeriod):boolean{const thisEnd=this.endTimestamp??Number.POSITIVE_INFINITY,otherEnd=other.endTimestamp??Number.POSITIVE_INFINITY;return this.startTimestamp<otherEnd&&other.startTimestamp<thisEnd;}
   protected components():readonly unknown[]{return [this.startTimestamp,this.endTimestamp];}
 }

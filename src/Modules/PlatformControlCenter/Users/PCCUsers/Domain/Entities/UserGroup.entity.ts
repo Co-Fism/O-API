@@ -19,7 +19,7 @@ export class UserGroup extends AggregateRoot {
     if(!actor.authority.hasCapability('mayManageUserGroups'))domainError('PCC_USERS_GROUP_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot manage user groups.');
     if(actor.actorId.getValue()===target)domainError('PCC_USERS_SELF_ESCALATION',PCCUsersErrorReason.SELF_ESCALATION,'Self-membership changes are forbidden.');
     if(this.members.has(target))domainError('PCC_USERS_GROUP_MEMBER_EXISTS',PCCUsersErrorReason.DUPLICATE_ASSIGNMENT,'User is already a group member.');
-    this.members.set(target,Object.freeze({userId:target,addedBy:actor.actorId.getValue(),period,active:period.isActive()}));
+    this.members.set(target,Object.freeze({userId:target,addedBy:actor.actorId.getValue(),period,active:true}));
     this.recordEvent(v=>new UserGroupMembershipChangedEvent(this.id,v,target,'ADDED',actor.actorId.getValue()));
   }
   removeMember(userId:string,actor:ActorContext):void {

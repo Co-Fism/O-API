@@ -23,6 +23,7 @@ on:
       - SuperFauther/UPCC-System
     paths:
       - 'src/Modules/PlatformControlCenter/Users/PCCUsers/**'
+      - 'tests/pcc-users-application.test.mjs'
       - 'tests/pcc-users-domain*.test.mjs'
       - 'package.json'
       - 'pnpm-lock.yaml'

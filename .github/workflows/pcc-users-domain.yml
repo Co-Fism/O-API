@@ -13,6 +13,7 @@ on:
       - SuperFauther/UPCC-System
     paths:
       - 'src/Modules/PlatformControlCenter/Users/PCCUsers/**'
+      - 'tests/pcc-users-application.test.mjs'
       - 'tests/pcc-users-domain*.test.mjs'
       - 'package.json'
       - 'pnpm-lock.yaml'
@@ -32,7 +33,7 @@ jobs:
   domain-validation:
     name: PCC Users Domain tests and type-check
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 21
     steps:
       - name: Checkout
         uses: actions/checkout@v4

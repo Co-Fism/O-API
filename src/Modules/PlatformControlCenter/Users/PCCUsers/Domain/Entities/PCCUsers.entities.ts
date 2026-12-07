@@ -1,0 +1,117 @@
+
+import { randomUUID } from 'node:crypto';
+import { AggregateRoot, domainError, PCCUsersErrorReason } from '../Shared/DomainCore.js';
+import { AccountControlStatus, RoleKind, LevelKind, PermissionRisk, PermissionEffect, AccessPolicyStatus, DelegationStatus, AccessChangeRequestStatus } from '../Enums/PCCUsers.enums.js';
+import { UserId, RoleId, LevelId, PermissionCode, AccessScope, AssignmentPeriod, AuthorityCeiling, ActorContext, ChangeReason } from '../ValueObjects/PCCUsers.value-objects.js';
+import { AccountControlStatusChangedEvent, UserRoleAssignedEvent, UserLevelAssignedEvent, UserPermissionGrantedEvent, DelegationGrantedEvent, AccessPolicyActivatedEvent, AccessChangeRequestedEvent, AccessChangeApprovedEvent } from '../Events/PCCUsers.events.js';
+
+export class RoleDefinition extends AggregateRoot {
+  private constructor(readonly id:RoleId,private key:string,private name:string,private description:string,readonly kind:RoleKind,private rank:number,private readonly protectedRole:boolean,private permissions:PermissionCode[],readonly createdBy:string,private active:boolean,version=0){super(version);}
+  static create(p:{id:string;key:string;name:string;description?:string;kind:RoleKind;rank:number;protected?:boolean;permissions?:string[];createdBy:string},capabilities:{canCreateCustomRoles:boolean}):RoleDefinition{
+    if(p.kind===RoleKind.CUSTOM&&!capabilities.canCreateCustomRoles)domainError('PCC_USERS_CUSTOM_ROLE_UNAVAILABLE',PCCUsersErrorReason.CUSTOM_DEFINITION_NOT_SUPPORTED,'Custom roles are unavailable in this PCC standard.');
+    const key=p.key?.trim().toLowerCase(),name=p.name?.trim();if(!key||!/^[a-z][a-z0-9._-]{1,63}$/.test(key)||!name||name.length>100||!Number.isInteger(p.rank)||p.rank<0||!p.createdBy?.trim())domainError('PCC_USERS_INVALID_ROLE',PCCUsersErrorReason.INVALID_VALUE,'Invalid role definition.');
+    return new RoleDefinition(RoleId.create(p.id),key,name,p.description?.trim()??'',p.kind,p.rank,p.protected??p.kind===RoleKind.BUILT_IN,(p.permissions??[]).map(PermissionCode.create),p.createdBy,true);
+  }
+  static restore(p:{id:string;key:string;name:string;description?:string;kind:RoleKind;rank:number;protectedRole:boolean;permissions:string[];createdBy:string;active:boolean;version:number}):RoleDefinition{return new RoleDefinition(RoleId.create(p.id),p.key,p.name,p.description??'',p.kind,p.rank,p.protectedRole,p.permissions.map(PermissionCode.create),p.createdBy,p.active,p.version);}
+  replacePermissions(codes:string[],ceiling:readonly string[]):void{this.ensureMutable();const next=[...new Set(codes.map(x=>PermissionCode.create(x).getValue()))];if(next.some(x=>!ceiling.includes(x)))domainError('PCC_USERS_ROLE_PERMISSION_CEILING',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Role permissions exceed actor delegation ceiling.');this.permissions=next.map(PermissionCode.create);}
+  rename(name:string):void{this.ensureMutable();const n=name?.trim();if(!n||n.length>100)domainError('PCC_USERS_INVALID_ROLE_NAME',PCCUsersErrorReason.INVALID_VALUE,'Invalid role name.');this.name=n;}
+  deactivate():void{this.ensureMutable();this.active=false;}
+  getRank():number{return this.rank;} getKey():string{return this.key;} getName():string{return this.name;} getPermissionCodes():string[]{return this.permissions.map(p=>p.getValue());} isActive():boolean{return this.active;}
+  private ensureMutable():void{if(this.protectedRole)domainError('PCC_USERS_PROTECTED_ROLE',PCCUsersErrorReason.PROTECTED_DEFINITION,'Protected role definitions cannot be modified.');}
+}
+
+export class LevelDefinition extends AggregateRoot {
+  private constructor(readonly id:LevelId,private key:string,private name:string,readonly kind:LevelKind,private rank:number,private readonly protectedLevel:boolean,private active:boolean,version=0){super(version);}
+  static create(p:{id:string;key:string;name:string;kind:LevelKind;rank:number;protected?:boolean},capabilities:{canCreateCustomLevels:boolean}):LevelDefinition{
+    if(p.kind===LevelKind.CUSTOM&&!capabilities.canCreateCustomLevels)domainError('PCC_USERS_CUSTOM_LEVEL_UNAVAILABLE',PCCUsersErrorReason.CUSTOM_DEFINITION_NOT_SUPPORTED,'Custom levels are unavailable in this PCC standard.');
+    const key=p.key?.trim().toLowerCase(),name=p.name?.trim();if(!key||!/^[a-z][a-z0-9._-]{1,63}$/.test(key)||!name||name.length>100||!Number.isInteger(p.rank)||p.rank<0)domainError('PCC_USERS_INVALID_LEVEL',PCCUsersErrorReason.INVALID_VALUE,'Invalid level definition.');
+    return new LevelDefinition(LevelId.create(p.id),key,name,p.kind,p.rank,p.protected??p.kind===LevelKind.BUILT_IN,true);
+  }
+  changeRank(rank:number,maxRank:number):void{if(this.protectedLevel)domainError('PCC_USERS_PROTECTED_LEVEL',PCCUsersErrorReason.PROTECTED_DEFINITION,'Protected level cannot be modified.');if(!Number.isInteger(rank)||rank<0||rank>maxRank)domainError('PCC_USERS_LEVEL_RANK_CEILING',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Level rank exceeds actor ceiling.');this.rank=rank;}
+  deactivate():void{if(this.protectedLevel)domainError('PCC_USERS_PROTECTED_LEVEL',PCCUsersErrorReason.PROTECTED_DEFINITION,'Protected level cannot be modified.');this.active=false;}
+  getRank():number{return this.rank;} getKey():string{return this.key;} isActive():boolean{return this.active;}
+}
+
+export class PermissionDefinition {
+  private constructor(readonly code:PermissionCode,readonly resource:string,readonly action:string,readonly risk:PermissionRisk,readonly delegable:boolean,readonly systemOwned:boolean,private active:boolean){}
+  static create(p:{code:string;resource:string;action:string;risk:PermissionRisk;delegable:boolean;systemOwned?:boolean}):PermissionDefinition{
+    const resource=p.resource?.trim().toLowerCase(),action=p.action?.trim().toLowerCase();if(!resource||!action||p.delegable&&(p.risk===PermissionRisk.CRITICAL||p.systemOwned))domainError('PCC_USERS_INVALID_PERMISSION',PCCUsersErrorReason.INVALID_VALUE,'Invalid or non-delegable permission definition.');
+    return new PermissionDefinition(PermissionCode.create(p.code),resource,action,p.risk,p.delegable,p.systemOwned??false,true);
+  }
+  deactivate():void{if(this.systemOwned)domainError('PCC_USERS_SYSTEM_PERMISSION',PCCUsersErrorReason.PROTECTED_DEFINITION,'System permission cannot be deactivated.');this.active=false;}
+  isActive():boolean{return this.active;}
+}
+
+export interface RoleAssignment {roleId:string;assignedBy:string;period:AssignmentPeriod;}
+export interface LevelAssignment {roleId:string;levelId:string;assignedBy:string;period:AssignmentPeriod;}
+export interface PermissionAssignment {code:string;scope:AccessScope;assignedBy:string;period:AssignmentPeriod;}
+export class UserAccessProfile extends AggregateRoot {
+  private constructor(readonly userId:UserId,private status:AccountControlStatus,private roles:RoleAssignment[],private levels:LevelAssignment[],private permissions:PermissionAssignment[],version=0){super(version);}
+  static create(userId:string):UserAccessProfile{return new UserAccessProfile(UserId.create(userId),AccountControlStatus.ACTIVE,[],[],[]);}
+  static restore(p:{userId:string;status:AccountControlStatus;roles:RoleAssignment[];levels:LevelAssignment[];permissions:PermissionAssignment[];version:number}):UserAccessProfile{return new UserAccessProfile(UserId.create(p.userId),p.status,[...p.roles],[...p.levels],[...p.permissions],p.version);}
+  changeStatus(next:AccountControlStatus,actor:ActorContext,reason:string):void{
+    this.ensureNotSelf(actor);if(this.status===AccountControlStatus.DELETED||this.status===AccountControlStatus.DELETION_PENDING||this.status===next)domainError('PCC_USERS_INVALID_STATUS_TRANSITION',PCCUsersErrorReason.INVALID_STATUS_TRANSITION,'Invalid account status transition.');
+    const previous=this.status;this.status=next;this.recordEvent(v=>new AccountControlStatusChangedEvent(this.userId.getValue(),v,previous,next,actor.actorId.getValue(),ChangeReason.create(reason).getValue()));
+  }
+  assignRole(role:RoleDefinition,actor:ActorContext,period=AssignmentPeriod.create()):void{
+    this.ensureNotSelf(actor);if(role.getRank()>actor.authority.maxRoleRank)domainError('PCC_USERS_ROLE_CEILING',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Role exceeds actor authority ceiling.');
+    if(this.roles.some(x=>x.roleId===role.id.getValue()&&x.period.isActive()))domainError('PCC_USERS_ROLE_ALREADY_ASSIGNED',PCCUsersErrorReason.DUPLICATE_ASSIGNMENT,'Role already assigned.');
+    this.roles.push({roleId:role.id.getValue(),assignedBy:actor.actorId.getValue(),period});this.recordEvent(v=>new UserRoleAssignedEvent(this.userId.getValue(),v,role.id.getValue(),actor.actorId.getValue()));
+  }
+  assignLevel(role:RoleDefinition,level:LevelDefinition,actor:ActorContext,period=AssignmentPeriod.create()):void{
+    this.ensureNotSelf(actor);if(level.getRank()>actor.authority.maxLevelRank)domainError('PCC_USERS_LEVEL_CEILING',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Level exceeds actor authority ceiling.');
+    if(!this.roles.some(x=>x.roleId===role.id.getValue()&&x.period.isActive()))domainError('PCC_USERS_LEVEL_REQUIRES_ROLE',PCCUsersErrorReason.INVALID_ROLE_LEVEL,'The corresponding role must be assigned first.');
+    if(this.levels.some(x=>x.roleId===role.id.getValue()&&x.levelId===level.id.getValue()&&x.period.isActive()))domainError('PCC_USERS_LEVEL_ALREADY_ASSIGNED',PCCUsersErrorReason.DUPLICATE_ASSIGNMENT,'Level already assigned.');
+    this.levels.push({roleId:role.id.getValue(),levelId:level.id.getValue(),assignedBy:actor.actorId.getValue(),period});this.recordEvent(v=>new UserLevelAssignedEvent(this.userId.getValue(),v,role.id.getValue(),level.id.getValue(),actor.actorId.getValue()));
+  }
+  grantPermission(code:PermissionCode,scope:AccessScope,actor:ActorContext,period=AssignmentPeriod.create()):void{
+    this.ensureNotSelf(actor);if(!actor.authority.canGrant(code)||!actor.authority.canManage(scope))domainError('PCC_USERS_PERMISSION_CEILING',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Permission or scope exceeds actor delegation ceiling.');
+    if(this.permissions.some(x=>x.code===code.getValue()&&x.scope.equals(scope)&&x.period.isActive()))domainError('PCC_USERS_PERMISSION_ALREADY_GRANTED',PCCUsersErrorReason.DUPLICATE_ASSIGNMENT,'Permission already granted for this scope.');
+    this.permissions.push({code:code.getValue(),scope,assignedBy:actor.actorId.getValue(),period});this.recordEvent(v=>new UserPermissionGrantedEvent(this.userId.getValue(),v,code.getValue(),scope,actor.actorId.getValue()));
+  }
+  getStatus():AccountControlStatus{return this.status;} getRoleAssignments():readonly RoleAssignment[]{return [...this.roles];} getLevelAssignments():readonly LevelAssignment[]{return [...this.levels];} getPermissionAssignments():readonly PermissionAssignment[]{return [...this.permissions];}
+  private ensureNotSelf(actor:ActorContext):void{if(actor.isActingOn(this.userId))domainError('PCC_USERS_SELF_ESCALATION',PCCUsersErrorReason.SELF_ESCALATION,'Self-escalation is forbidden.');}
+}
+
+export class DelegationGrant extends AggregateRoot {
+  private constructor(readonly id:string,readonly grantorId:UserId,readonly granteeId:UserId,readonly operations:readonly string[],readonly targetClasses:readonly string[],readonly ceiling:AuthorityCeiling,readonly scopes:readonly AccessScope[],readonly period:AssignmentPeriod,private status:DelegationStatus){super();}
+  static create(p:{id?:string;grantorId:string;granteeId:string;operations:string[];targetClasses:string[];ceiling:AuthorityCeiling;scopes:AccessScope[];period:AssignmentPeriod},grantorCeiling:AuthorityCeiling):DelegationGrant{
+    const grantor=UserId.create(p.grantorId),grantee=UserId.create(p.granteeId);if(grantor.equals(grantee)||!p.operations.length||!p.targetClasses.length||!p.scopes.length||!p.period.isActive()||!grantorCeiling.dominates(p.ceiling)||p.scopes.some(s=>!grantorCeiling.canManage(s)))domainError('PCC_USERS_INVALID_DELEGATION',PCCUsersErrorReason.INVALID_DELEGATION,'Delegation is invalid or exceeds grantor authority.');
+    const grant=new DelegationGrant(p.id??randomUUID(),grantor,grantee,[...new Set(p.operations)],[...new Set(p.targetClasses)],p.ceiling,[...p.scopes],p.period,DelegationStatus.ACTIVE);
+    grant.recordEvent(v=>new DelegationGrantedEvent(grant.id,v,grantor.getValue(),grantee.getValue(),grant.operations));return grant;
+  }
+  revoke(actorId:string):void{if(actorId!==this.grantorId.getValue()||this.status!==DelegationStatus.ACTIVE)domainError('PCC_USERS_DELEGATION_REVOKE_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Only grantor may revoke an active delegation.');this.status=DelegationStatus.REVOKED;}
+  allows(actor:string,operation:string,targetClass:string,scope:AccessScope,at=new Date()):boolean{return this.status===DelegationStatus.ACTIVE&&this.period.isActive(at)&&this.granteeId.getValue()===actor&&this.operations.includes(operation)&&this.targetClasses.includes(targetClass)&&this.scopes.some(s=>s.contains(scope));}
+}
+
+export interface AccessPolicyRule {subjectRoles?:string[];subjectUserIds?:string[];permissionCodes:string[];resource:string;effect:PermissionEffect;scopes:AccessScope[];conditions?:Readonly<Record<string,string|number|boolean>>;}
+export class AccessPolicy extends AggregateRoot {
+  private constructor(readonly id:string,private name:string,private priority:number,private rules:AccessPolicyRule[],private status:AccessPolicyStatus,readonly createdBy:string){super();}
+  static create(p:{id?:string;name:string;priority:number;rules:AccessPolicyRule[];createdBy:string}):AccessPolicy{
+    const name=p.name?.trim();if(!name||!p.rules.length||!Number.isInteger(p.priority)||p.priority<0||!p.createdBy?.trim())domainError('PCC_USERS_INVALID_POLICY',PCCUsersErrorReason.INVALID_POLICY,'Invalid access policy.');
+    for(const r of p.rules)if(!r.permissionCodes.length||!r.resource?.trim()||!r.scopes.length)domainError('PCC_USERS_INVALID_POLICY_RULE',PCCUsersErrorReason.INVALID_POLICY,'Each rule requires permissions, resource and scopes.');
+    return new AccessPolicy(p.id??randomUUID(),name,p.priority,[...p.rules],AccessPolicyStatus.DRAFT,p.createdBy);
+  }
+  activate(actorId:string):void{if(this.status===AccessPolicyStatus.ARCHIVED)domainError('PCC_USERS_POLICY_ARCHIVED',PCCUsersErrorReason.INVALID_POLICY,'Archived policy cannot be activated.');this.status=AccessPolicyStatus.ACTIVE;this.recordEvent(v=>new AccessPolicyActivatedEvent(this.id,v,this.id,actorId));}
+  disable():void{if(this.status!==AccessPolicyStatus.ACTIVE)domainError('PCC_USERS_POLICY_NOT_ACTIVE',PCCUsersErrorReason.CONFLICT,'Only active policies can be disabled.');this.status=AccessPolicyStatus.DISABLED;}
+  getStatus():AccessPolicyStatus{return this.status;}getPriority():number{return this.priority;}getRules():readonly AccessPolicyRule[]{return [...this.rules];}
+}
+
+export interface ApprovalRecord {approverId:string;decision:'APPROVE'|'REJECT';reason:string;decidedAt:Date;}
+export class AccessChangeRequest extends AggregateRoot {
+  private approvals:ApprovalRecord[]=[];private status=AccessChangeRequestStatus.PENDING;
+  private constructor(readonly id:string,readonly requesterId:UserId,readonly targetUserId:UserId,readonly changeType:string,readonly payload:Readonly<Record<string,unknown>>,readonly reason:ChangeReason,private readonly requiredApprovals:number,private readonly expiresAt:Date){super();}
+  static create(p:{id?:string;requesterId:string;targetUserId:string;changeType:string;payload:Record<string,unknown>;reason:string;requiredApprovals:number;expiresAt:Date}):AccessChangeRequest{
+    const requester=UserId.create(p.requesterId),target=UserId.create(p.targetUserId);if(requester.equals(target)||!p.changeType?.trim()||!Number.isInteger(p.requiredApprovals)||p.requiredApprovals<1||p.expiresAt<=new Date())domainError('PCC_USERS_INVALID_CHANGE_REQUEST',PCCUsersErrorReason.INVALID_VALUE,'Invalid access change request.');
+    const request=new AccessChangeRequest(p.id??randomUUID(),requester,target,p.changeType,Object.freeze({...p.payload}),ChangeReason.create(p.reason),p.requiredApprovals,new Date(p.expiresAt));
+    request.recordEvent(v=>new AccessChangeRequestedEvent(request.id,v,requester.getValue(),target.getValue(),request.changeType));return request;
+  }
+  approve(approverId:string,reason:string):void{
+    this.ensurePending();const id=UserId.create(approverId);if(id.equals(this.requesterId)||id.equals(this.targetUserId))domainError('PCC_USERS_SELF_APPROVAL',PCCUsersErrorReason.SELF_APPROVAL,'Requester and target cannot approve.');if(this.approvals.some(a=>a.approverId===approverId)||!reason?.trim())domainError('PCC_USERS_INVALID_APPROVAL',PCCUsersErrorReason.CONFLICT,'Duplicate approval or missing reason.');
+    this.approvals.push({approverId,decision:'APPROVE',reason:reason.trim(),decidedAt:new Date()});if(this.approvals.filter(a=>a.decision==='APPROVE').length>=this.requiredApprovals){this.status=AccessChangeRequestStatus.APPROVED;this.recordEvent(v=>new AccessChangeApprovedEvent(this.id,v,approverId,this.approvals.length));}
+  }
+  reject(approverId:string,reason:string):void{this.ensurePending();const id=UserId.create(approverId);if(id.equals(this.requesterId)||id.equals(this.targetUserId)||!reason?.trim())domainError('PCC_USERS_REJECTION_DENIED',PCCUsersErrorReason.SELF_APPROVAL,'Invalid rejection actor or reason.');this.approvals.push({approverId,decision:'REJECT',reason:reason.trim(),decidedAt:new Date()});this.status=AccessChangeRequestStatus.REJECTED;}
+  markApplied():void{if(this.status!==AccessChangeRequestStatus.APPROVED)domainError('PCC_USERS_REQUEST_NOT_APPROVED',PCCUsersErrorReason.APPROVAL_REQUIRED,'Only approved requests can be applied.');this.status=AccessChangeRequestStatus.APPLIED;}
+  getStatus():AccessChangeRequestStatus{return this.status;}getApprovals():readonly ApprovalRecord[]{return [...this.approvals];}
+  private ensurePending():void{if(this.status!==AccessChangeRequestStatus.PENDING)domainError('PCC_USERS_REQUEST_NOT_PENDING',PCCUsersErrorReason.CONFLICT,'Request is not pending.');if(new Date()>=this.expiresAt){this.status=AccessChangeRequestStatus.EXPIRED;domainError('PCC_USERS_REQUEST_EXPIRED',PCCUsersErrorReason.EXPIRED,'Access change request expired.');}}
+}

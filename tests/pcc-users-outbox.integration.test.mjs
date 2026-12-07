@@ -4,6 +4,8 @@ import mongoose from 'mongoose';
 import { AggregateRoot, DomainEvent } from '../src/Shared/Domain/DomainCore.ts';
 import { PCCUserEventSchema, PCCUserEventSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserEvent.schema.ts';
 import { MongoPCCUsersAggregateCommitter } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoPCCUsersAggregateCommitter.ts';
+import { PCCUserRegistrySchema, PCCUserRegistrySchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserRegistry.schema.ts';
+import { MongoPCCUserProvisioningRepository } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoPCCUserProvisioning.repository.ts';
 
 const uri = process.env.PCC_USERS_MONGO_URI;
 
@@ -30,7 +32,8 @@ test('Mongo replica-set transaction commits state and outbox together and rolls 
     }, { versionKey: false, strict: 'throw' });
     const State = connection.model('PCCUsersOutboxIntegrationState', stateSchema);
     const Events = connection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory);
-    await Promise.all([State.init(), Events.init()]);
+    const Registry = connection.model(PCCUserRegistrySchema.name, PCCUserRegistrySchemaFactory);
+    await Promise.all([State.init(), Events.init(), Registry.init()]);
     const committer = new MongoPCCUsersAggregateCommitter(Events);
 
     const first = new IntegrationAggregate();
@@ -59,6 +62,13 @@ test('Mongo replica-set transaction commits state and outbox together and rolls 
     assert.equal(await State.countDocuments({ aggregateId: 'stream-2' }), 0);
     assert.equal(second.peekDomainEvents().length, 1);
     assert.equal(await Events.countDocuments({ aggregateType: 'INTEGRATION_TEST', aggregateId: 'stream-1' }), 1);
+
+    const provisioning = new MongoPCCUserProvisioningRepository(Registry, Events);
+    const registered = await provisioning.registerUser('new-user-1', 'owner-1');
+    assert.equal(registered.userId, 'new-user-1');
+    assert.equal(await Registry.countDocuments({ userId: 'new-user-1' }), 1);
+    assert.equal(await Events.countDocuments({ aggregateType: 'USER_REGISTRY', aggregateId: 'new-user-1', eventType: 'PCC_USER_REGISTERED' }), 1);
+
   } finally {
     await connection.close();
   }

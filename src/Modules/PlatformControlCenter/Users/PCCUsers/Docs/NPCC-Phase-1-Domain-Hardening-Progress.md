@@ -67,22 +67,20 @@ The package script test:pcc-users-domain now includes both the original and new 
 - Added a UserGroup aggregate with controlled membership changes, explicit capability checks, both group-resource and target-user scope checks, self-change protection, creation/membership events and versioning. It remains separate from Tag.
 - Role, Level and Permission assignments now start as SCHEDULED when their period begins in the future; explicit-clock reconciliation transitions them to ACTIVE or EXPIRED and emits events. Overlapping active/scheduled assignments are rejected, and scheduled assignments can be revoked.
 - Added resource-bound authorization checks for target-user mutations, policy resources, group membership, delegated scopes and access-change approvals. Change-reason validation now occurs before aggregate mutation, and change payloads reject non-JSON values.
-- Added creation events for RoleDefinition, LevelDefinition, UserAccessProfile, AccessPolicy and UserGroup aggregates; AccessChangeRequest and DelegationGrant already emitted creation events.
+- Added creation events for RoleDefinition, LevelDefinition, PermissionDefinition, UserAccessProfile, AccessPolicy and UserGroup aggregates; AccessChangeRequest and DelegationGrant already emitted creation events.
 
 ## Important remaining Phase 1 work
 
 - Split the grouped Domain source files into cohesive per-Entity, per-ValueObject, per-Event, per-Enum, per-Exception and per-Repository files without breaking barrel exports.
-- Trusted-catalog validation is wired for direct user-permission grants, Role permission replacement, and AccessPolicy creation. ALLOW rules require active, delegable, non-critical catalog entries; DENY rules require a known active catalog entry.
-- Add creation/deactivation authority and resource-scope enforcement to PermissionDefinition; aggregate versioning, events and a Mongo catalog repository are now present.
+
 - Add transactional persistence/outbox guarantees and integration tests across all aggregate repositories. Mongo adapters and defensive restore/snapshot support now exist for UserAccessProfile, RoleDefinition, LevelDefinition, PermissionDefinition, UserGroup, DelegationGrant, AccessPolicy and AccessChangeRequest.
 - Extend deterministic Clock injection to all remaining time-dependent domain operations; Clock abstraction and application permission-grant use case exist, and AccessChangeRequest supports explicit decision timestamps, but some defaults still use system time.
 - Add repository contract and Mongo integration tests proving optimistic concurrency, duplicate-key handling and rollback behavior across every adapter. Current adapters use version-checked writes; transactional event append is not yet integrated.
-- Add transactional outbox persistence for aggregate domain events so state changes and event records cannot diverge.
 - Review and test migration compatibility for legacy User/Auth fields and guards before any authorization cutover.
 
 ## Verification status
 
-- Source changes were committed to the requested working branch.
+- Source and documentation changes were committed to the requested working branch.
 - Automated domain, security and application tests cover aggregate creation authority, actor identity binding, resource scopes, permission catalog fail-closed behavior, profile restoration, Role permission replacement, AccessPolicy catalog validation and lifecycle transitions. Latest verified CI run: **47823238023 — success** on branch HEAD `5d7fd21a38c3fed13f4722d56b944a211beb6ad8`.
 - The TypeScript build for the verified branch HEAD passed in CI.
 - CI success is confirmed for the current branch HEAD. This does not imply production readiness or completed authorization migration.

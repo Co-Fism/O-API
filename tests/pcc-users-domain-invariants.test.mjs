@@ -88,7 +88,7 @@ import {
 
 const actor = (id = 'owner-1') => new ActorContext(
   UserId.create(id),
-  AuthorityCeiling.create({ maxRoleRank: 100, maxLevelRank: 100 }),
+  AuthorityCeiling.create({ maxRoleRank: 100, maxLevelRank: 100, mayChangeAccountStatus: true, mayAssignRoles: true, mayAssignLevels: true, mayGrantPermissions: true, mayRevokeAccess: true, mayManageRoleDefinitions: true, mayManageLevelDefinitions: true }),
   new Date(),
 );
 
@@ -102,7 +102,7 @@ test('Role definition mutations advance aggregate version and emit domain events
     createdBy: 'owner-1',
   }, { canCreateCustomRoles: true });
 
-  role.rename('Operations Operator', 'owner-1');
+  role.rename('Operations Operator', actor('owner-1'));
 
   assert.equal(role.version, 1);
   const events = role.pullDomainEvents();
@@ -119,7 +119,7 @@ test('Level rank changes advance aggregate version and emit domain events', () =
     rank: 10,
   }, { canCreateCustomLevels: true });
 
-  level.changeRank(20, 30, 'owner-1');
+  level.changeRank(20, actor('owner-1'));
 
   assert.equal(level.version, 1);
   const events = level.pullDomainEvents();
@@ -215,7 +215,7 @@ test('inactive Role definitions cannot be assigned', () => {
     rank: 5,
     createdBy: 'owner-1',
   }, { canCreateCustomRoles: true });
-  role.deactivate('owner-1');
+  role.deactivate(actor('owner-1'));
 
   assert.throws(
     () => profile.assignRole(role, actor('owner-1')),
@@ -242,7 +242,7 @@ test('inactive Level definitions cannot be assigned', () => {
     rank: 5,
   }, { canCreateCustomLevels: true });
   profile.assignRole(role, authority);
-  level.deactivate('owner-1');
+  level.deactivate(actor('owner-1'));
 
   assert.throws(
     () => profile.assignLevel(role, level, authority),

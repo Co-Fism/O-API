@@ -8,6 +8,17 @@ import { PCCUserRegistrySchema, PCCUserRegistrySchemaFactory } from '../src/Modu
 import { MongoPCCUserProvisioningRepository } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoPCCUserProvisioning.repository.ts';
 import { PCCUsersMongoMapper } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Mappers/PCCUsersMongoMapper.ts';
 
+
+import { PCCUserAccessProfileSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserAccessProfile.schema.ts';
+import { PCCPermissionCatalogSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCPermissionCatalog.schema.ts';
+import { PCCUserGroupSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserGroup.schema.ts';
+import { PCCRoleDefinitionSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCRoleDefinition.schema.ts';
+import { PCCLevelDefinitionSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCLevelDefinition.schema.ts';
+import { PCCDelegationSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCDelegation.schema.ts';
+import { PCCAccessPolicySchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCAccessPolicy.schema.ts';
+import { PCCAccessChangeRequestSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCAccessChangeRequest.schema.ts';
+import { PCCUsersModule } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/PCCUsers.module.ts';
+
 const uri = process.env.PCC_USERS_MONGO_URI;
 
 class IntegrationEvent extends DomainEvent {
@@ -16,7 +27,7 @@ class IntegrationEvent extends DomainEvent {
   constructor(id, version) { super(id, version, { actorId: 'integration-owner' }); }
 }
 class IntegrationAggregate extends AggregateRoot {
-  constructor() { super(); }
+  constructor(version = 0) { super(version); }
   create(id) { this.recordEvent(v => new IntegrationEvent(id, v)); }
 }
 
@@ -253,5 +264,160 @@ test('PCC user provisioning rejects registry and event models from different Mon
   } finally {
     await registryConnection.dropDatabase();
     await Promise.all([eventConnection.close(), registryConnection.close()]);
+  }
+});
+
+
+test('PCCUsers persistence schemas enforce strict versioned records and required identity indexes', () => {
+  const contracts = [
+    [PCCUserAccessProfileSchemaFactory, 'userId', 'uq_pcc_user_access_profile_user'],
+    [PCCPermissionCatalogSchemaFactory, 'code', 'uq_pcc_permission_code'],
+    [PCCUserGroupSchemaFactory, 'groupId', 'uq_pcc_user_group_id'],
+    [PCCRoleDefinitionSchemaFactory, 'id', 'uq_pcc_role_definition_id'],
+    [PCCLevelDefinitionSchemaFactory, 'id', 'uq_pcc_level_definition_id'],
+    [PCCDelegationSchemaFactory, 'id', 'uq_pcc_delegation_id'],
+    [PCCAccessPolicySchemaFactory, 'id', 'uq_pcc_access_policy_id'],
+    [PCCAccessChangeRequestSchemaFactory, 'id', 'uq_pcc_access_change_request_id'],
+  ];
+  for (const [schema, identity, indexName] of contracts) {
+    assert.equal(schema.options.strict, 'throw');
+    assert.equal(schema.options.versionKey, false);
+    assert.ok(schema.path(identity), `missing identity path: ${identity}`);
+    const indexes = schema.indexes();
+    assert.ok(indexes.some(([keys, options]) =>
+      keys[identity] === 1 && options.unique === true && options.name === indexName
+    ), `missing unique identity index: ${indexName}`);
+    assert.ok(schema.path('version'), `missing aggregate version path for ${identity}`);
+  }
+  const eventIndexes = PCCUserEventSchemaFactory.indexes();
+  assert.ok(eventIndexes.some(([keys, options]) => keys.eventId === 1 && options.unique === true));
+  assert.ok(eventIndexes.some(([keys, options]) =>
+    keys.aggregateType === 1 && keys.aggregateId === 1 && keys.aggregateVersion === 1 && options.unique === true
+  ));
+});
+
+test('PCCUsers module registers all eight aggregate repository adapters behind their ports', () => {
+  const providers = Reflect.getMetadata('providers', PCCUsersModule) ?? [];
+  const expectedTokens = [
+    'PCC_USER_ACCESS_PROFILE_REPOSITORY',
+    'PCC_PERMISSION_CATALOG_REPOSITORY',
+    'PCC_USER_GROUP_REPOSITORY',
+    'PCC_ROLE_DEFINITION_REPOSITORY',
+    'PCC_LEVEL_DEFINITION_REPOSITORY',
+    'PCC_DELEGATION_GRANT_REPOSITORY',
+    'PCC_ACCESS_POLICY_REPOSITORY',
+    'PCC_ACCESS_CHANGE_REQUEST_REPOSITORY',
+  ];
+  const tokens = new Set(providers.map(provider =>
+    typeof provider === 'object' && provider !== null ? provider.provide : provider
+  ));
+  for (const tokenName of expectedTokens) {
+    // Tokens are symbols; compare their descriptions to keep this contract readable.
+    assert.ok([...tokens].some(token => typeof token === 'symbol' && token.description === tokenName),
+      `missing provider token ${tokenName}`);
+  }
+});
+
+test('concurrent updates from the same expected version persist exactly one winner', { skip: !uri }, async () => {
+  const dbName = `pccusers_update_race_${process.pid}_${Date.now()}`;
+  const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
+  const connection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 10_000 }).asPromise();
+  try {
+    const stateSchema = new mongoose.Schema({
+      aggregateId: { type: String, required: true, unique: true },
+      version: { type: Number, required: true },
+      value: { type: String, required: true },
+    }, { versionKey: false, strict: 'throw' });
+    const State = connection.model('PCCUsersConcurrentUpdateState', stateSchema);
+    const Events = connection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory);
+    await Promise.all([State.init(), Events.init()]);
+    const committer = new MongoPCCUsersAggregateCommitter(Events);
+    const initial = new IntegrationAggregate();
+    initial.create('update-race');
+    await committer.commit({
+      stateModel: State, aggregate: initial, aggregateType: 'UPDATE_RACE', aggregateId: 'update-race',
+      snapshot: { aggregateId: 'update-race', version: 1, value: 'initial' },
+      filter: { aggregateId: 'update-race', version: 0 }, expectedVersion: 0, upsert: true,
+      conflictCode: 'TEST_CONFLICT', conflictMessage: 'initial conflict',
+    });
+    const writers = [new IntegrationAggregate(1), new IntegrationAggregate(1)];
+    writers.forEach(writer => writer.create('update-race'));
+    const results = await Promise.allSettled(writers.map((aggregate, index) => committer.commit({
+      stateModel: State, aggregate, aggregateType: 'UPDATE_RACE', aggregateId: 'update-race',
+      snapshot: { aggregateId: 'update-race', version: 2, value: `writer-${index}` },
+      filter: { aggregateId: 'update-race', version: 1 }, expectedVersion: 1, upsert: false,
+      conflictCode: 'TEST_CONFLICT', conflictMessage: 'concurrent update conflict',
+    })));
+    assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+    assert.equal(results.filter(result => result.status === 'rejected').length, 1);
+    assert.equal((await State.findOne({ aggregateId: 'update-race' }).lean()).version, 2);
+    assert.equal(await Events.countDocuments({ aggregateType: 'UPDATE_RACE', aggregateId: 'update-race' }), 2);
+    assert.equal(writers.filter(writer => writer.peekDomainEvents().length === 0).length, 1);
+    assert.equal(writers.filter(writer => writer.peekDomainEvents().length === 1).length, 1);
+  } finally {
+    await connection.dropDatabase();
+    await connection.close();
+  }
+});
+
+test('transient outbox write failure is retried atomically by withTransaction', { skip: !uri }, async () => {
+  const dbName = `pccusers_transient_${process.pid}_${Date.now()}`;
+  const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
+  const connection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 10_000 }).asPromise();
+  try {
+    const State = connection.model('PCCUsersTransientState', new mongoose.Schema({
+      aggregateId: { type: String, required: true, unique: true }, version: Number, value: String,
+    }, { versionKey: false, strict: 'throw' }));
+    const Events = connection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory);
+    await Promise.all([State.init(), Events.init()]);
+    await connection.db.admin().command({
+      configureFailPoint: 'failCommand', mode: { times: 1 },
+      data: { failCommands: ['insert'], errorCode: 112, errorLabels: ['TransientTransactionError'] },
+    });
+    const aggregate = new IntegrationAggregate(); aggregate.create('transient-stream');
+    await new MongoPCCUsersAggregateCommitter(Events).commit({
+      stateModel: State, aggregate, aggregateType: 'TRANSIENT_TEST', aggregateId: 'transient-stream',
+      snapshot: { aggregateId: 'transient-stream', version: 1, value: 'committed-after-retry' },
+      filter: { aggregateId: 'transient-stream', version: 0 }, expectedVersion: 0, upsert: true,
+      conflictCode: 'TEST_CONFLICT', conflictMessage: 'transient conflict',
+    });
+    assert.equal(await State.countDocuments({ aggregateId: 'transient-stream' }), 1);
+    assert.equal(await Events.countDocuments({ aggregateType: 'TRANSIENT_TEST', aggregateId: 'transient-stream' }), 1);
+    assert.equal(aggregate.peekDomainEvents().length, 0);
+  } finally {
+    await connection.db.admin().command({ configureFailPoint: 'failCommand', mode: 'off' }).catch(() => undefined);
+    await connection.dropDatabase();
+    await connection.close();
+  }
+});
+
+test('non-retryable outbox failure rolls back aggregate state and retains pending event', { skip: !uri }, async () => {
+  const dbName = `pccusers_abort_${process.pid}_${Date.now()}`;
+  const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
+  const connection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 10_000 }).asPromise();
+  try {
+    const State = connection.model('PCCUsersAbortState', new mongoose.Schema({
+      aggregateId: { type: String, required: true, unique: true }, version: Number, value: String,
+    }, { versionKey: false, strict: 'throw' }));
+    const Events = connection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory);
+    await Promise.all([State.init(), Events.init()]);
+    await connection.db.admin().command({
+      configureFailPoint: 'failCommand', mode: { times: 1 },
+      data: { failCommands: ['insert'], errorCode: 2 },
+    });
+    const aggregate = new IntegrationAggregate(); aggregate.create('abort-stream');
+    await assert.rejects(() => new MongoPCCUsersAggregateCommitter(Events).commit({
+      stateModel: State, aggregate, aggregateType: 'ABORT_TEST', aggregateId: 'abort-stream',
+      snapshot: { aggregateId: 'abort-stream', version: 1, value: 'must-rollback' },
+      filter: { aggregateId: 'abort-stream', version: 0 }, expectedVersion: 0, upsert: true,
+      conflictCode: 'TEST_CONFLICT', conflictMessage: 'abort conflict',
+    }));
+    assert.equal(await State.countDocuments({ aggregateId: 'abort-stream' }), 0);
+    assert.equal(await Events.countDocuments({ aggregateType: 'ABORT_TEST', aggregateId: 'abort-stream' }), 0);
+    assert.equal(aggregate.peekDomainEvents().length, 1);
+  } finally {
+    await connection.db.admin().command({ configureFailPoint: 'failCommand', mode: 'off' }).catch(() => undefined);
+    await connection.dropDatabase();
+    await connection.close();
   }
 });

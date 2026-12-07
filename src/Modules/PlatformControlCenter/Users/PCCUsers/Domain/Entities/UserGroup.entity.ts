@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { AggregateRoot, domainError, PCCUsersErrorReason } from '../Shared/DomainCore.js';
 import { ActorContext, AssignmentPeriod, UserId } from '../ValueObjects/PCCUsers.value-objects.js';
-import { UserGroupMembershipChangedEvent } from '../Events/PCCUsers.events.js';
+import { UserGroupMembershipChangedEvent, AggregateCreatedEvent } from '../Events/PCCUsers.events.js';
 
 export interface UserGroupMember { readonly userId:string; readonly addedBy:string; readonly period:AssignmentPeriod; readonly active:boolean; }
 
@@ -12,7 +12,7 @@ export class UserGroup extends AggregateRoot {
   static create(input:{id?:string;name:string;createdBy:string}):UserGroup {
     const name=input.name?.trim(),createdBy=UserId.create(input.createdBy).getValue();
     if(!name||name.length>100)domainError('PCC_USERS_INVALID_GROUP',PCCUsersErrorReason.INVALID_VALUE,'Invalid user group name.');
-    return new UserGroup(input.id??randomUUID(),name,createdBy);
+    const group=new UserGroup(input.id??randomUUID(),name,createdBy);group.recordEvent(v=>new AggregateCreatedEvent(group.id,v,'USER_GROUP'));return group;
   }
   addMember(userId:string,actor:ActorContext,period=AssignmentPeriod.create()):void {
     const target=UserId.create(userId).getValue();

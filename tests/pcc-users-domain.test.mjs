@@ -28,7 +28,7 @@ const actor = (id = 'owner-1', overrides = {}) => new ActorContext(
     mayAssignLevels: true,
     mayGrantPermissions: true,
     mayRevokeAccess: true,
-    mayManageRoleDefinitions: true, mayCreateCustomRoles:true, mayCreateCustomLevels:true, mayManageLevelDefinitions:true, mayManagePermissionCatalog:true,
+    mayManageRoleDefinitions: true, mayCreateCustomRoles:true, mayCreateCustomLevels:true, mayManageLevelDefinitions:true, mayManagePermissionCatalog:true, mayProvisionUserAccessProfile:true,
     mayManageLevelDefinitions: true,
     permissionCodes: ['orders.read', 'orders.write', 'users.admin.assign'],
     scopes: [scope, AccessScope.create('PLATFORM','users'), AccessScope.create('PLATFORM','access-policies'), AccessScope.create('PLATFORM','roles'), AccessScope.create('PLATFORM','levels'), AccessScope.create('PLATFORM','permissions'), AccessScope.create('PLATFORM','user-groups')],
@@ -48,7 +48,7 @@ test('NPCC capability rejects custom Role definitions', () => {
 });
 
 test('a user cannot assign a Role to their own access profile', () => {
-  const profile = UserAccessProfile.create('owner-1');
+  const profile = UserAccessProfile.create('owner-1',actor('system'));
   const role = RoleDefinition.create({
     id: 'role-support', key: 'support', name: 'Support',
     kind: RoleKind.BUILT_IN, rank: 5, createdBy: 'system',
@@ -60,7 +60,7 @@ test('a user cannot assign a Role to their own access profile', () => {
 });
 
 test('Admin appointment requires its dedicated delegated capability', () => {
-  const profile = UserAccessProfile.create('admin-candidate');
+  const profile = UserAccessProfile.create('admin-candidate',actor('system'));
   const adminRole = RoleDefinition.create({
     id: 'role-admin', key: 'admin', name: 'Admin',
     kind: RoleKind.BUILT_IN, rank: 20, adminRole: true, createdBy: 'system',

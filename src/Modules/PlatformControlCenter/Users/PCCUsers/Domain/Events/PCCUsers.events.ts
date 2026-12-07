@@ -89,3 +89,9 @@ export class UserGroupMembershipChangedEvent extends DomainEvent {
   readonly eventName='pcc.users.group-membership-changed'; readonly eventVersion=1;
   constructor(id:string,v:number,readonly userId:string,readonly action:'ADDED'|'REMOVED',readonly actorId:string){super(id,v,{userId,action,actorId});}
 }
+
+export class AggregateCreatedEvent extends DomainEvent {
+  readonly eventVersion=1;
+  readonly eventName:string;
+  constructor(id:string,v:number,readonly aggregateType:'ROLE_DEFINITION'|'LEVEL_DEFINITION'|'USER_ACCESS_PROFILE'|'ACCESS_POLICY'|'USER_GROUP'){super(id,v,{aggregateType});this.eventName='pcc.users.'+aggregateType.toLowerCase().replaceAll('_','-')+'.created';}
+}

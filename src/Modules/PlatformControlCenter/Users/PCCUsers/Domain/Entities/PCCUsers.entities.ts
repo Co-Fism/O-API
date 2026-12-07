@@ -158,7 +158,7 @@ export class AccessPolicy extends AggregateRoot {
   }
   activate(actorId:string):void{if(this.status===AccessPolicyStatus.ARCHIVED)domainError('PCC_USERS_POLICY_ARCHIVED',PCCUsersErrorReason.INVALID_POLICY,'Archived policy cannot be activated.');this.status=AccessPolicyStatus.ACTIVE;this.recordEvent(v=>new AccessPolicyActivatedEvent(this.id,v,this.id,actorId));}
   disable():void{if(this.status!==AccessPolicyStatus.ACTIVE)domainError('PCC_USERS_POLICY_NOT_ACTIVE',PCCUsersErrorReason.CONFLICT,'Only active policies can be disabled.');this.status=AccessPolicyStatus.DISABLED;this.recordEvent(v=>new AccessPolicyDisabledEvent(this.id,v,this.id));}
-  getStatus():AccessPolicyStatus{return this.status;}getPriority():number{return this.priority;}
+  getName():string{return this.name;}getStatus():AccessPolicyStatus{return this.status;}getPriority():number{return this.priority;}
   getRules():readonly AccessPolicyRule[]{return this.rules.map(rule=>({...rule,...(rule.subjectRoles?{subjectRoles:[...rule.subjectRoles]}:{}),...(rule.subjectUserIds?{subjectUserIds:[...rule.subjectUserIds]}:{}),permissionCodes:[...rule.permissionCodes],scopes:[...rule.scopes],...(rule.conditions?{conditions:{...rule.conditions}}:{})}));}
 }
 

@@ -24,8 +24,16 @@ export class MongoPCCUserProvisioningRepository implements PCCUserProvisioningRe
         userId,schemaVersion:1,revision:1,provisioningState:'REGISTERED',lastEventId:eventId,
       }},{upsert:true}).exec();
     } catch(error) {
-      const existing=await this.registry.findOne({userId}).lean().exec();
-      if(!existing) throw error;
+      const duplicateKey=typeof error==='object'&&error!==null&&'code' in error&&(error as {code?:number}).code===11000;
+      if(!duplicateKey) throw error;
+    }
+    try {
+      await this.registry.updateOne({userId},{$setOnInsert:{
+        userId,schemaVersion:1,revision:1,provisioningState:'REGISTERED',lastEventId:eventId,
+      }},{upsert:true}).exec();
+    } catch(error) {
+      const duplicateKey=typeof error==='object'&&error!==null&&'code' in error&&(error as {code?:number}).code===11000;
+      if(!duplicateKey) throw error;
     }
     const record=await this.registry.findOne({userId}).lean().exec();
     if(!record) throw new Error('PCC user provisioning record was not persisted.');

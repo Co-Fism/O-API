@@ -134,3 +134,46 @@ Remaining Phase 2 acceptance gates — do not mark the phase complete yet:
 3. Additional operational fault tests for network partition/packet loss and process interruption remain distinct from the failpoint, transaction rollback, ambiguous commit acknowledgement and primary step-down coverage already present.
 
 The current CI green result validates the implemented code and tests; it does not close these outstanding application-command and staging-recovery gates. Phase 2 remains open until they are addressed and a final green CI run is obtained.
+
+## Stage 6 — application-command idempotency, migration rehearsal and socket-failure coverage
+
+Implemented and validated on the branch:
+
+- Added a canonical command fingerprint helper. Fingerprints include the command name and normalized request; object key order is stable.
+- Added an application-level idempotency read port and MongoDB adapter.
+- All currently implemented PCCUsers application commands now require and use idempotency keys:
+  - user registration;
+  - permission grant to a user;
+  - role-permission replacement;
+  - access-policy creation.
+- For aggregate commands, the idempotency receipt, aggregate snapshot and outbox events are committed in the same MongoDB transaction with primary routing, snapshot read concern and majority write concern.
+- Replays return the original result; reuse of a key with a different request returns `PCC_USERS_IDEMPOTENCY_CONFLICT`. Access-policy replay restores the original generated policy identity.
+- Concurrent duplicate application commands converge to one aggregate state, one outbox event and one receipt. A losing in-memory aggregate retains its pending event rather than falsely acknowledging it.
+- Expired receipts are removed transactionally before a key is reused; the TTL index remains the asynchronous cleanup mechanism.
+- The migration script is now dry-run by default. It checks malformed event identities and duplicate aggregate-version keys before writes, normalizes missing/null legacy event types, creates and verifies the replacement indexes before dropping the legacy index, and performs postflight count/index checks.
+- Added replica-set integration rehearsals for migration dry-run, successful apply/postflight and duplicate-preflight refusal. The duplicate case proves that no event namespace mutation or replacement index is written before preflight passes.
+- Added a guarded `verify:pcc-users-backup-restore` command. It dumps and restores all 11 PCCUsers collections, checks restored document counts and index contracts, and only permits `--drop` against a target database prefixed `pccusers_restore_verify_`.
+- Added socket-closure fault injection during outbox insertion. The transaction recovers without duplicate state or events.
+- Existing CI also covers transient transaction retry, non-retryable rollback, unknown commit acknowledgement, concurrent first-write/update races, three-member primary step-down/election, fresh-connection recovery, all eight repository adapters, module wiring and schema/index contracts.
+
+Validation:
+- CI run `47842909993` on commit `eb9e6d80829c56075cf642ffe21f92564c69fd94` completed successfully.
+- 73 tests passed, 0 failed, 0 skipped.
+- Full application build and TypeScript type-check passed.
+- Read-only persistence index audit passed for all 11 PCCUsers collections.
+- Migration dry-run/apply and duplicate-preflight integration tests passed on an isolated CI replica set.
+- Socket-closure recovery test passed.
+- No production or shared database was accessed.
+
+## Final Phase 2 acceptance boundary
+
+**Implementation and CI acceptance:** passed for the currently implemented PCCUsers persistence and application-command surface.
+
+**Operational staging acceptance:** still open and must not be inferred from CI:
+
+1. Run `pnpm run verify:pcc-users-backup-restore` against a dedicated staging source and an isolated restore target. The target database must use the `pccusers_restore_verify_` prefix, and the MongoDB Database Tools (`mongodump`, `mongorestore`) must be installed. This rehearsal has not yet been executed because no staging source/target connection was configured for this work.
+2. Run the migration in dry-run mode against staging, review its preflight output, verify a restorable backup, then apply with explicit operator acknowledgement and verify postflight.
+3. Full network partition/packet-loss simulation and production process-kill/deployment rehearsal remain distinct from the tested socket closure, transient error, unknown commit acknowledgement and primary failover cases.
+4. No production migration, production backup/restore, authorization cutover or deployment has been performed.
+
+Do not mark Phase 2 operationally closed until the staging backup/restore rehearsal and staging migration verification are recorded. The current green CI proves the isolated implementation and test suite, not production readiness.

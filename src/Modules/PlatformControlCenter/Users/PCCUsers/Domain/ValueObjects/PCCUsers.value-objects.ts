@@ -80,6 +80,7 @@ export interface AuthorityCapabilities {
   mayManageDelegations:boolean;
   mayApproveAccessChanges:boolean;
   mayManageUserGroups:boolean;
+  mayManagePermissionCatalog:boolean;
 }
 export class AuthorityCeiling extends ValueObject {
   private constructor(
@@ -94,7 +95,7 @@ export class AuthorityCeiling extends ValueObject {
     mayChangeAccountStatus?:boolean;mayAssignRoles?:boolean;mayAssignLevels?:boolean;
     mayGrantPermissions?:boolean;mayRevokeAccess?:boolean;mayManageRoleDefinitions?:boolean;
     mayManageLevelDefinitions?:boolean;mayAppointAdmins?:boolean;mayManageAdminLevels?:boolean;
-    mayManageAccessPolicies?:boolean;mayManageDelegations?:boolean;mayApproveAccessChanges?:boolean;mayManageUserGroups?:boolean;
+    mayManageAccessPolicies?:boolean;mayManageDelegations?:boolean;mayApproveAccessChanges?:boolean;mayManageUserGroups?:boolean;mayManagePermissionCatalog?:boolean;
   }):AuthorityCeiling{
     if(!Number.isInteger(p.maxRoleRank)||p.maxRoleRank<0||!Number.isInteger(p.maxLevelRank)||p.maxLevelRank<0)domainError('PCC_USERS_INVALID_CEILING',PCCUsersErrorReason.INVALID_VALUE,'Invalid authority ceiling.');
     const permissionCodes=Object.freeze([...new Set((p.permissionCodes??[]).map(x=>PermissionCode.create(x).getValue()))]);
@@ -113,6 +114,7 @@ export class AuthorityCeiling extends ValueObject {
       mayManageDelegations:p.mayManageDelegations??false,
       mayApproveAccessChanges:p.mayApproveAccessChanges??false,
       mayManageUserGroups:p.mayManageUserGroups??false,
+      mayManagePermissionCatalog:p.mayManagePermissionCatalog??false,
     });
     return new AuthorityCeiling(p.maxRoleRank,p.maxLevelRank,permissionCodes,scopes,capabilities);
   }

@@ -42,7 +42,7 @@ test('NPCC capability rejects custom Role definitions', () => {
     () => RoleDefinition.create({
       id: 'role-custom', key: 'custom_operator', name: 'Custom Operator',
       kind: RoleKind.CUSTOM, rank: 10, createdBy: 'owner-1',
-    }, { canCreateCustomRoles: false }),
+    }, actor('owner-1',{mayCreateCustomRoles:false})),
     (error) => error instanceof PCCUsersDomainException && error.reason === 'CUSTOM_DEFINITION_NOT_SUPPORTED',
   );
 });
@@ -64,7 +64,7 @@ test('Admin appointment requires its dedicated delegated capability', () => {
   const adminRole = RoleDefinition.create({
     id: 'role-admin', key: 'admin', name: 'Admin',
     kind: RoleKind.BUILT_IN, rank: 20, adminRole: true, createdBy: 'system',
-  }, { canCreateCustomRoles: false });
+  }, actor('system'));
   assert.throws(
     () => profile.assignRole(adminRole, actor('owner-1', { mayAppointAdmins: false })),
     (error) => error instanceof PCCUsersDomainException && error.code === 'PCC_USERS_ADMIN_APPOINTMENT_DENIED',

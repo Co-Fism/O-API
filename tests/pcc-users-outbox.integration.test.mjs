@@ -85,3 +85,93 @@ test('Mongo replica-set transaction commits state and outbox together and rolls 
     await connection.close();
   }
 });
+
+
+test('connection boundary rejects state and outbox models from different Mongo connections', {
+  skip: !uri,
+}, async () => {
+  const dbName = `pccusers_connection_mismatch_${process.pid}_${Date.now()}`;
+  const dbUri = new URL(uri);
+  dbUri.pathname = `/${dbName}`;
+  const stateConnection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 5_000 }).asPromise();
+  const eventConnection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 5_000 }).asPromise();
+  try {
+    const stateSchema = new mongoose.Schema({
+      aggregateId: { type: String, required: true, unique: true },
+      version: { type: Number, required: true },
+      value: { type: String, required: true },
+    }, { versionKey: false, strict: 'throw' });
+    const State = stateConnection.model('PCCUsersConnectionMismatchState', stateSchema);
+    const Events = eventConnection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory);
+    await Promise.all([State.init(), Events.init()]);
+    const aggregate = new IntegrationAggregate();
+    aggregate.create('mismatch-stream');
+    const committer = new MongoPCCUsersAggregateCommitter(Events);
+
+    await assert.rejects(() => committer.commit({
+      stateModel: State, aggregate, aggregateType: 'CONNECTION_TEST', aggregateId: 'mismatch-stream',
+      snapshot: { aggregateId: 'mismatch-stream', version: 1, value: 'must-not-write' },
+      filter: { aggregateId: 'mismatch-stream', version: 0 }, expectedVersion: 0, upsert: true,
+      conflictCode: 'TEST_CONFLICT', conflictMessage: 'test conflict',
+    }), /same MongoDB connection/);
+
+    assert.equal(await State.countDocuments({ aggregateId: 'mismatch-stream' }), 0);
+    assert.equal(await Events.countDocuments({ aggregateType: 'CONNECTION_TEST', aggregateId: 'mismatch-stream' }), 0);
+    assert.equal(aggregate.peekDomainEvents().length, 1);
+  } finally {
+    await Promise.all([stateConnection.dropDatabase(), eventConnection.close(), stateConnection.close()]);
+  }
+});
+
+test('failed connection attempt preserves pending events and a fresh connection can safely retry', {
+  skip: !uri,
+}, async () => {
+  const dbName = `pccusers_connection_retry_${process.pid}_${Date.now()}`;
+  const dbUri = new URL(uri);
+  dbUri.pathname = `/${dbName}`;
+  const firstConnection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 2_000 }).asPromise();
+  const stateSchema = new mongoose.Schema({
+    aggregateId: { type: String, required: true, unique: true },
+    version: { type: Number, required: true },
+    value: { type: String, required: true },
+  }, { versionKey: false, strict: 'throw' });
+  const FirstState = firstConnection.model('PCCUsersConnectionRetryState', stateSchema);
+  const FirstEvents = firstConnection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory);
+  await Promise.all([FirstState.init(), FirstEvents.init()]);
+  const aggregate = new IntegrationAggregate();
+  aggregate.create('retry-stream');
+  await firstConnection.close();
+
+  try {
+    const firstCommitter = new MongoPCCUsersAggregateCommitter(FirstEvents);
+    await assert.rejects(() => firstCommitter.commit({
+      stateModel: FirstState, aggregate, aggregateType: 'CONNECTION_RETRY', aggregateId: 'retry-stream',
+      snapshot: { aggregateId: 'retry-stream', version: 1, value: 'first-attempt' },
+      filter: { aggregateId: 'retry-stream', version: 0 }, expectedVersion: 0, upsert: true,
+      conflictCode: 'TEST_CONFLICT', conflictMessage: 'test conflict',
+    }));
+    assert.equal(aggregate.peekDomainEvents().length, 1);
+
+    const retryConnection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 5_000 }).asPromise();
+    try {
+      const RetryState = retryConnection.model('PCCUsersConnectionRetryState', stateSchema);
+      const RetryEvents = retryConnection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory);
+      await Promise.all([RetryState.init(), RetryEvents.init()]);
+      const retryCommitter = new MongoPCCUsersAggregateCommitter(RetryEvents);
+      await retryCommitter.commit({
+        stateModel: RetryState, aggregate, aggregateType: 'CONNECTION_RETRY', aggregateId: 'retry-stream',
+        snapshot: { aggregateId: 'retry-stream', version: 1, value: 'recovered' },
+        filter: { aggregateId: 'retry-stream', version: 0 }, expectedVersion: 0, upsert: true,
+        conflictCode: 'TEST_CONFLICT', conflictMessage: 'test conflict',
+      });
+      assert.equal((await RetryState.findOne({ aggregateId: 'retry-stream' }).lean()).value, 'recovered');
+      assert.equal(await RetryEvents.countDocuments({ aggregateType: 'CONNECTION_RETRY', aggregateId: 'retry-stream' }), 1);
+      assert.equal(aggregate.peekDomainEvents().length, 0);
+    } finally {
+      await retryConnection.dropDatabase();
+      await retryConnection.close();
+    }
+  } finally {
+    if (firstConnection.readyState !== 0) await firstConnection.close();
+  }
+});

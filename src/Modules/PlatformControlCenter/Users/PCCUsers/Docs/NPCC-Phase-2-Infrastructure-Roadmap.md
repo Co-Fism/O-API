@@ -56,3 +56,17 @@ The aggregate committer now:
 Phase 2 is complete only after all eight repository adapters have adapter-level integration coverage; idempotency is enforced at application-command boundaries; transaction/concurrency/fault-injection tests pass on a replica set; schema migrations are preflighted and verified; and the full build plus relevant CI workflows pass.
 
 No production migration or production-readiness claim is implied by this document.
+
+
+## Stage 2 — MongoDB connection hardening
+
+Implemented on the branch:
+- Integration coverage rejects state and outbox models backed by different Mongoose connections before opening a transaction; it verifies neither collection is written and pending domain events remain available.
+- Integration coverage closes the original Mongo connection before a commit attempt, verifies the failed attempt does not acknowledge pending events, then retries the same aggregate/event identity through a fresh connection and verifies exactly one state record and one outbox event.
+- CI replica-set bootstrap now fails explicitly if MongoDB ping readiness or PRIMARY election does not complete within the bounded wait. It no longer proceeds silently after readiness timeout.
+
+Validation boundary:
+- These are committed tests and CI configuration; they are not reported as passing until the new workflow run completes successfully.
+- Connection recovery is tested through a fresh Mongoose connection after a closed connection. It does not yet simulate network partitions, primary step-down, packet loss, or ambiguous commit acknowledgements.
+- No production/shared database was accessed.
+

@@ -84,7 +84,7 @@ The package script test:pcc-users-domain now includes both the original and new 
 ## Verification status
 
 - Source changes were committed to the requested working branch.
-- Automated tests have been added. An earlier CI attempt exposed missing approval capabilities in two invariant-test actors; those fixtures were corrected. The latest commits have not yet received a verified CI result.
+- Automated tests have been added. An earlier CI attempt exposed missing approval capabilities in two invariant-test actors; those fixtures were corrected. The last CI run found four fixture/expectation failures after new creation-event and target-scope invariants were introduced. The affected fixtures and expected versions were corrected in subsequent commits; a fresh passing run is still required.
 - The TypeScript build for the latest commits is pending CI verification.
 - No CI success or production readiness is claimed.
 - Existing User/Auth legacy fields and JWT/Role guards remain in place. No authorization cutover has been performed.

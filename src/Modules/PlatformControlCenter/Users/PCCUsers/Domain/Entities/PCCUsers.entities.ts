@@ -1,11 +1,12 @@
 
 import { randomUUID } from 'node:crypto';
+import { SystemClock } from '../../../../../../Shared/Time/Clock.js';
 import { AggregateRoot, domainError, PCCUsersErrorReason } from '../Shared/DomainCore.js';
 import { AccountControlStatus, RoleKind, LevelKind, PermissionRisk, PermissionEffect, AccessPolicyStatus, DelegationStatus, AccessChangeRequestStatus, AssignmentStatus } from '../Enums/PCCUsers.enums.js';
 import { UserId, RoleId, LevelId, PermissionCode, AccessScope, AssignmentPeriod, AuthorityCeiling, ActorContext, ChangeReason } from '../ValueObjects/PCCUsers.value-objects.js';
 import { AccountControlStatusChangedEvent, UserRoleAssignedEvent, UserLevelAssignedEvent, UserPermissionGrantedEvent, DelegationGrantedEvent, AccessPolicyActivatedEvent, AccessChangeRequestedEvent, AccessChangeApprovedEvent, UserRoleRevokedEvent, UserLevelRevokedEvent, UserPermissionRevokedEvent, DelegationRevokedEvent, AccessPolicyDisabledEvent, RoleDefinitionChangedEvent, RoleDefinitionDeactivatedEvent, LevelDefinitionChangedEvent, LevelDefinitionDeactivatedEvent, AccessChangeDecisionRecordedEvent, AccessChangeRequestStatusChangedEvent, AssignmentLifecycleChangedEvent, AggregateCreatedEvent, PermissionDefinitionDeactivatedEvent } from '../Events/PCCUsers.events.js';
 
-function assignmentStatus(period:AssignmentPeriod,at=new Date()):AssignmentStatus { if(period.isActive(at))return AssignmentStatus.ACTIVE; const start=period.startsAt.getTime(),end=period.endsAt?.getTime()??null; return start>at.getTime()?AssignmentStatus.SCHEDULED:(end!==null&&end<=at.getTime()?AssignmentStatus.EXPIRED:AssignmentStatus.SCHEDULED); }
+function assignmentStatus(period:AssignmentPeriod,at:Date):AssignmentStatus { if(period.isActive(at))return AssignmentStatus.ACTIVE; const start=period.startsAt.getTime(),end=period.endsAt?.getTime()??null; return start>at.getTime()?AssignmentStatus.SCHEDULED:(end!==null&&end<=at.getTime()?AssignmentStatus.EXPIRED:AssignmentStatus.SCHEDULED); }
 
 function immutablePayload(value:unknown,seen=new WeakSet<object>()):unknown{
   if(value===null||typeof value==='string'||typeof value==='boolean')return value;
@@ -158,7 +159,7 @@ export class UserAccessProfile extends AggregateRoot {
     this.recordEvent(v=>new UserPermissionRevokedEvent(this.userId.getValue(),v,code.getValue(),actor.actorId.getValue()));
   }
   /** Reconcile scheduled and expired assignments using an injected clock value. */
-  refreshAssignmentLifecycle(at=new Date(),actorId='system:assignment-lifecycle'):number {
+  refreshAssignmentLifecycle(at=new SystemClock().now(),actorId='system:assignment-lifecycle'):number {
     if(!Number.isFinite(at.getTime()))domainError('PCC_USERS_INVALID_TIME',PCCUsersErrorReason.INVALID_VALUE,'Invalid lifecycle timestamp.');
     let changed=0;
     const reconcile=(items:Array<{period:AssignmentPeriod;status:AssignmentStatus}>,type:'ROLE'|'LEVEL'|'PERMISSION',key:(item:any)=>string):void=>{
@@ -204,7 +205,7 @@ export class DelegationGrant extends AggregateRoot {
   revoke(actor:ActorContext):void{const actorId=actor.actorId.getValue();if(!actor.actorId.equals(this.grantorId)||!actor.authority.hasCapability('mayManageDelegations')||this.scopes.some(scope=>!actor.authority.canManage(scope))||this.status!==DelegationStatus.ACTIVE)domainError('PCC_USERS_DELEGATION_REVOKE_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Only an authorized grantor may revoke an active delegation.');this.status=DelegationStatus.REVOKED;this.recordEvent(v=>new DelegationRevokedEvent(this.id,v,this.grantorId.getValue(),actorId));}
   static restore(p:{id:string;grantorId:string;granteeId:string;operations:string[];targetClasses:string[];ceiling:ReturnType<AuthorityCeiling['toSnapshot']>;scopes:{type:'PLATFORM'|'TENANT'|'RESOURCE'|'SELF'|'OWNED_RESOURCES';resource:string;resourceId:string|null}[];startsAt:Date|string;endsAt:Date|string|null;status:DelegationStatus;version:number}):DelegationGrant{return new DelegationGrant(p.id,UserId.create(p.grantorId),UserId.create(p.granteeId),Object.freeze([...p.operations]),Object.freeze([...p.targetClasses]),AuthorityCeiling.restore(p.ceiling),Object.freeze(p.scopes.map(s=>AccessScope.create(s.type,s.resource,s.resourceId))),AssignmentPeriod.create(new Date(p.startsAt),p.endsAt?new Date(p.endsAt):null),p.status,p.version);}
   toSnapshot():{id:string;grantorId:string;granteeId:string;operations:string[];targetClasses:string[];ceiling:ReturnType<AuthorityCeiling['toSnapshot']>;scopes:unknown[];startsAt:Date;endsAt:Date|null;status:DelegationStatus;version:number}{return {id:this.id,grantorId:this.grantorId.getValue(),granteeId:this.granteeId.getValue(),operations:[...this.operations],targetClasses:[...this.targetClasses],ceiling:this.ceiling.toSnapshot(),scopes:this.scopes.map(s=>({type:s.type,resource:s.resource,resourceId:s.resourceId})),startsAt:this.period.startsAt,endsAt:this.period.endsAt,status:this.status,version:this.version};}
-  allows(actor:string,operation:string,targetClass:string,scope:AccessScope,at=new Date()):boolean{return this.status===DelegationStatus.ACTIVE&&this.period.isActive(at)&&this.granteeId.getValue()===actor&&this.operations.includes(operation)&&this.targetClasses.includes(targetClass)&&this.scopes.some(s=>s.contains(scope));}
+  allows(actor:string,operation:string,targetClass:string,scope:AccessScope,at=new SystemClock().now()):boolean{return this.status===DelegationStatus.ACTIVE&&this.period.isActive(at)&&this.granteeId.getValue()===actor&&this.operations.includes(operation)&&this.targetClasses.includes(targetClass)&&this.scopes.some(s=>s.contains(scope));}
 }
 
 export interface AccessPolicyRule {readonly subjectRoles?:readonly string[];readonly subjectUserIds?:readonly string[];readonly permissionCodes:readonly string[];readonly resource:string;readonly effect:PermissionEffect;readonly scopes:readonly AccessScope[];readonly conditions?:Readonly<Record<string,string|number|boolean>>;}
@@ -242,7 +243,7 @@ export class AccessChangeRequest extends AggregateRoot {
   private get expiresAt():Date{return new Date(this.expiresAtTimestamp);}
   static create(p:{id?:string;requesterId:string;targetUserId:string;changeType:string;payload:Record<string,unknown>;reason:string;requiredApprovals:number;expiresAt:Date;now?:Date},requesterActor:ActorContext):AccessChangeRequest{
     const requester=UserId.create(p.requesterId),target=UserId.create(p.targetUserId),expiresAt=new Date(p.expiresAt);
-    if(!requesterActor.actorId.equals(requester)||requester.equals(target)||!p.changeType?.trim()||!Number.isInteger(p.requiredApprovals)||p.requiredApprovals<1||!Number.isFinite(expiresAt.getTime())||expiresAt<=(p.now??new Date()))domainError('PCC_USERS_INVALID_CHANGE_REQUEST',PCCUsersErrorReason.INVALID_VALUE,'Invalid access change request.');
+    if(!requesterActor.actorId.equals(requester)||requester.equals(target)||!p.changeType?.trim()||!Number.isInteger(p.requiredApprovals)||p.requiredApprovals<1||!Number.isFinite(expiresAt.getTime())||expiresAt<=(p.now??new SystemClock().now()))domainError('PCC_USERS_INVALID_CHANGE_REQUEST',PCCUsersErrorReason.INVALID_VALUE,'Invalid access change request.');
     const payload=immutablePayload(p.payload) as Readonly<Record<string,unknown>>;
     const request=new AccessChangeRequest(p.id??randomUUID(),requester,target,p.changeType,payload,ChangeReason.create(p.reason),p.requiredApprovals,expiresAt);
     request.recordEvent(v=>new AccessChangeRequestedEvent(request.id,v,requester.getValue(),target.getValue(),request.changeType));return request;
@@ -252,23 +253,23 @@ export class AccessChangeRequest extends AggregateRoot {
     request.approvals=p.approvals.map(a=>({approverId:UserId.create(a.approverId).getValue(),decision:a.decision,reason:ChangeReason.create(a.reason).getValue(),decidedAt:new Date(a.decidedAt)}));request.status=p.status;return request;
   }
   toSnapshot():{id:string;requesterId:string;targetUserId:string;changeType:string;payload:Readonly<Record<string,unknown>>;reason:string;requiredApprovals:number;expiresAt:Date;approvals:readonly ApprovalRecord[];status:AccessChangeRequestStatus;version:number}{return {id:this.id,requesterId:this.requesterId.getValue(),targetUserId:this.targetUserId.getValue(),changeType:this.changeType,payload:this.payload,reason:this.reason.getValue(),requiredApprovals:this.requiredApprovals,expiresAt:this.expiresAt,approvals:this.getApprovals(),status:this.status,version:this.version};}
-  approve(actor:ActorContext,reason:string,at=new Date()):void{
+  approve(actor:ActorContext,reason:string,at=new SystemClock().now()):void{
     this.ensurePending(at);if(!actor.authority.hasCapability('mayApproveAccessChanges')||!actor.authority.canManage(AccessScope.create('RESOURCE','users',this.targetUserId.getValue())))domainError('PCC_USERS_APPROVAL_AUTHORITY_REQUIRED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot approve access changes.');const approverId=actor.actorId.getValue();const id=actor.actorId;if(id.equals(this.requesterId)||id.equals(this.targetUserId))domainError('PCC_USERS_SELF_APPROVAL',PCCUsersErrorReason.SELF_APPROVAL,'Requester and target cannot approve.');if(this.approvals.some(a=>a.approverId===approverId)||!reason?.trim())domainError('PCC_USERS_INVALID_APPROVAL',PCCUsersErrorReason.CONFLICT,'Duplicate approval or missing reason.');
     const decisionReason=reason.trim();this.approvals.push({approverId,decision:'APPROVE',reason:decisionReason,decidedAt:new Date(at)});
     this.recordEvent(v=>new AccessChangeDecisionRecordedEvent(this.id,v,approverId,'APPROVE',this.approvals.length,decisionReason));
     if(this.approvals.filter(a=>a.decision==='APPROVE').length>=this.requiredApprovals){const previous=this.status;this.status=AccessChangeRequestStatus.APPROVED;this.recordEvent(v=>new AccessChangeApprovedEvent(this.id,v,approverId,this.approvals.length));this.recordEvent(v=>new AccessChangeRequestStatusChangedEvent(this.id,v,previous,this.status,approverId));}
   }
-  reject(actor:ActorContext,reason:string,at=new Date()):void{
+  reject(actor:ActorContext,reason:string,at=new SystemClock().now()):void{
     this.ensurePending(at);if(!actor.authority.hasCapability('mayApproveAccessChanges')||!actor.authority.canManage(AccessScope.create('RESOURCE','users',this.targetUserId.getValue())))domainError('PCC_USERS_APPROVAL_AUTHORITY_REQUIRED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot reject access changes.');const approverId=actor.actorId.getValue();const id=actor.actorId;if(id.equals(this.requesterId)||id.equals(this.targetUserId)||this.approvals.some(a=>a.approverId===approverId)||!reason?.trim())domainError('PCC_USERS_REJECTION_DENIED',PCCUsersErrorReason.SELF_APPROVAL,'Invalid rejection actor or reason.');
     const decisionReason=reason.trim();this.approvals.push({approverId,decision:'REJECT',reason:decisionReason,decidedAt:new Date(at)});this.recordEvent(v=>new AccessChangeDecisionRecordedEvent(this.id,v,approverId,'REJECT',this.approvals.length,decisionReason));
     const previous=this.status;this.status=AccessChangeRequestStatus.REJECTED;this.recordEvent(v=>new AccessChangeRequestStatusChangedEvent(this.id,v,previous,this.status,approverId));
   }
   markApplied(actor:ActorContext):void{const actorId=actor.actorId.getValue();if(!actor.authority.hasCapability('mayApproveAccessChanges')||!actor.authority.canManage(AccessScope.create('RESOURCE','users',this.targetUserId.getValue()))||actor.actorId.equals(this.requesterId)||actor.actorId.equals(this.targetUserId))domainError('PCC_USERS_APPLICATION_AUTHORITY_REQUIRED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot mark access changes as applied.');if(this.status!==AccessChangeRequestStatus.APPROVED)domainError('PCC_USERS_REQUEST_NOT_APPROVED',PCCUsersErrorReason.APPROVAL_REQUIRED,'Only approved requests can be applied.');const previous=this.status;this.status=AccessChangeRequestStatus.APPLIED;this.recordEvent(v=>new AccessChangeRequestStatusChangedEvent(this.id,v,previous,this.status,actorId));}
-  expire(at=new Date(),actorId='system:expiry'):void{
+  expire(at=new SystemClock().now(),actorId='system:expiry'):void{
     if(this.status!==AccessChangeRequestStatus.PENDING)domainError('PCC_USERS_REQUEST_NOT_PENDING',PCCUsersErrorReason.CONFLICT,'Only pending requests can expire.');
     if(at<this.expiresAt)domainError('PCC_USERS_REQUEST_NOT_EXPIRED',PCCUsersErrorReason.CONFLICT,'The request expiry time has not been reached.');
     const previous=this.status;this.status=AccessChangeRequestStatus.EXPIRED;this.recordEvent(v=>new AccessChangeRequestStatusChangedEvent(this.id,v,previous,this.status,actorId));
   }
   getStatus():AccessChangeRequestStatus{return this.status;}getApprovals():readonly ApprovalRecord[]{return this.approvals.map(a=>({...a,decidedAt:new Date(a.decidedAt)}));}
-  private ensurePending(at=new Date()):void{if(!Number.isFinite(at.getTime()))domainError('PCC_USERS_INVALID_TIME',PCCUsersErrorReason.INVALID_VALUE,'Invalid decision timestamp.');if(this.status!==AccessChangeRequestStatus.PENDING)domainError('PCC_USERS_REQUEST_NOT_PENDING',PCCUsersErrorReason.CONFLICT,'Request is not pending.');if(at>=this.expiresAt)domainError('PCC_USERS_REQUEST_EXPIRED',PCCUsersErrorReason.EXPIRED,'Access change request expired.');}
+  private ensurePending(at=new SystemClock().now()):void{if(!Number.isFinite(at.getTime()))domainError('PCC_USERS_INVALID_TIME',PCCUsersErrorReason.INVALID_VALUE,'Invalid decision timestamp.');if(this.status!==AccessChangeRequestStatus.PENDING)domainError('PCC_USERS_REQUEST_NOT_PENDING',PCCUsersErrorReason.CONFLICT,'Request is not pending.');if(at>=this.expiresAt)domainError('PCC_USERS_REQUEST_EXPIRED',PCCUsersErrorReason.EXPIRED,'Access change request expired.');}
 }

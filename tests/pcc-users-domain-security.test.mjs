@@ -87,3 +87,11 @@ test('aggregate factories reject actor spoofing and missing creation authority',
   assert.throws(()=>UserGroup.create({id:'unauthorized-group',name:'Unauthorized',createdBy:'operator'},actor('operator')));
   assert.throws(()=>PermissionDefinition.create({code:'orders.unsafe',resource:'orders',action:'unsafe',risk:PermissionRisk.HIGH,delegable:true},actor('operator',{mayManagePermissionCatalog:false})));
 });
+
+test('one reviewer cannot submit multiple decisions on the same access change',()=>{
+  const request=AccessChangeRequest.create({id:'single-reviewer',requesterId:'requester',targetUserId:'target',changeType:'ROLE_ASSIGNMENT',payload:{roleId:'seller'},reason:'Business need',requiredApprovals:2,expiresAt:new Date(Date.now()+60000)},actor('requester'));
+  const reviewer=actor('reviewer',{mayApproveAccessChanges:true});
+  request.approve(reviewer,'First review');
+  assert.throws(()=>request.reject(reviewer,'Changing my vote'),e=>e.code==='PCC_USERS_REJECTION_DENIED');
+  assert.equal(request.getStatus(),'PENDING');
+});

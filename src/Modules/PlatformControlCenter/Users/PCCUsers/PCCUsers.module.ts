@@ -13,6 +13,9 @@ import { PCCPermissionCatalogSchema,PCCPermissionCatalogSchemaFactory } from './
 import { MongoPermissionCatalogRepository } from './Infrastructure/Repositories/MongoPermissionCatalog.repository.js';
 import { GrantUserPermissionUseCase } from './Application/Services/GrantUserPermission.use-case.js';
 import { PermissionCatalogValidator } from './Domain/Services/PCCUsers.domain-services.js';
+import { PCCUserGroupSchema,PCCUserGroupSchemaFactory } from './Infrastructure/Schemas/PCCUserGroup.schema.js';
+import { MongoUserGroupRepository } from './Infrastructure/Repositories/MongoUserGroup.repository.js';
+import { PCC_USER_GROUP_REPOSITORY } from './Domain/Repositories/PCCUsers.repository-ports.js';
 
 @Module({
   imports:[MongooseModule.forFeature([
@@ -20,6 +23,7 @@ import { PermissionCatalogValidator } from './Domain/Services/PCCUsers.domain-se
     {name:PCCUserEventSchema.name,schema:PCCUserEventSchemaFactory},
     {name:PCCUserAccessProfileSchema.name,schema:PCCUserAccessProfileSchemaFactory},
     {name:PCCPermissionCatalogSchema.name,schema:PCCPermissionCatalogSchemaFactory},
+    {name:PCCUserGroupSchema.name,schema:PCCUserGroupSchemaFactory},
   ])],
   providers:[
     {provide:PCC_USER_PROVISIONING_REPOSITORY,useClass:MongoPCCUserProvisioningRepository},
@@ -27,9 +31,11 @@ import { PermissionCatalogValidator } from './Domain/Services/PCCUsers.domain-se
     {provide:PCC_USER_ACCESS_PROFILE_REPOSITORY,useExisting:MongoUserAccessProfileRepository},
     MongoPermissionCatalogRepository,
     {provide:PCC_PERMISSION_CATALOG_REPOSITORY,useExisting:MongoPermissionCatalogRepository},
+    MongoUserGroupRepository,
+    {provide:PCC_USER_GROUP_REPOSITORY,useExisting:MongoUserGroupRepository},
     {provide:GrantUserPermissionUseCase,useFactory:(profiles:MongoUserAccessProfileRepository,catalog:MongoPermissionCatalogRepository)=>new GrantUserPermissionUseCase(profiles,new PermissionCatalogValidator(catalog)),inject:[PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY]},
     {provide:PCCUsersService,useFactory:(repository:MongoPCCUserProvisioningRepository)=>new PCCUsersService(repository),inject:[PCC_USER_PROVISIONING_REPOSITORY]},
   ],
-  exports:[PCCUsersService,PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY,GrantUserPermissionUseCase],
+  exports:[PCCUsersService,PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY,PCC_USER_GROUP_REPOSITORY,GrantUserPermissionUseCase],
 })
 export class PCCUsersModule {}

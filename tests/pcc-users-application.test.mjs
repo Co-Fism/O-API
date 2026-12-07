@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { GrantUserPermissionUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/GrantUserPermission.use-case.ts';
+import { ReplaceRolePermissionsUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/ReplaceRolePermissions.use-case.ts';
 import { PermissionCatalogValidator } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/Services/PCCUsers.domain-services.ts';
-import { AccessScope, ActorContext, AuthorityCeiling, UserAccessProfile, UserId, FixedClock } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
+import { AccessScope, ActorContext, AuthorityCeiling, UserAccessProfile, UserId, FixedClock, RoleDefinition, RoleKind } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
 const userId=UserId.create('target-user');
 const actor=new ActorContext(UserId.create('admin'),AuthorityCeiling.create({
@@ -28,4 +29,30 @@ test('permission grant use case validates catalog, then persists with optimistic
   await usecase.execute({userId:'target-user',permissionCode:'orders.read',scope,actor});
   assert.equal(savedVersion,1);
   assert.equal(profile.getPermissionAssignments().length,1);
+});
+
+const roleActor=new ActorContext(UserId.create('role-admin'),AuthorityCeiling.create({
+  maxRoleRank:10,maxLevelRank:10,mayManageRoleDefinitions:true,mayCreateCustomRoles:true,permissionCodes:['orders.read'],
+  scopes:[AccessScope.create('PLATFORM','roles'),AccessScope.create('PLATFORM','permissions')],
+}),new Date());
+
+test('Role permission replacement validates the trusted catalog before saving',async()=>{
+  const role=RoleDefinition.create({id:'role-1',key:'role.one',name:'Role One',kind:RoleKind.CUSTOM,rank:1,createdBy:'role-admin'},roleActor);
+  let saves=0;
+  const repo={findById:async()=>role,save:async()=>{saves++;}};
+  const catalog=new PermissionCatalogValidator({findActive:async()=>null});
+  const usecase=new ReplaceRolePermissionsUseCase(repo,catalog);
+  await assert.rejects(()=>usecase.execute({roleId:'role-1',permissionCodes:['orders.read'],actor:roleActor}),e=>e.code==='PCC_USERS_PERMISSION_NOT_ASSIGNABLE');
+  assert.equal(saves,0);
+});
+
+test('Role permission replacement persists only catalog-approved permissions with expected version',async()=>{
+  const role=RoleDefinition.create({id:'role-2',key:'role.two',name:'Role Two',kind:RoleKind.CUSTOM,rank:1,createdBy:'role-admin'},roleActor);
+  let expectedVersion=-1;
+  const repo={findById:async()=>role,save:async(entity,expected)=>{expectedVersion=expected;assert.deepEqual(entity.getPermissionCodes(),['orders.read']);}};
+  const catalog=new PermissionCatalogValidator({findActive:async(code)=>({code,delegable:true,risk:'LOW'})});
+  const usecase=new ReplaceRolePermissionsUseCase(repo,catalog);
+  await usecase.execute({roleId:'role-2',permissionCodes:['orders.read'],actor:roleActor});
+  assert.equal(expectedVersion,1);
+  assert.equal(role.version,2);
 });

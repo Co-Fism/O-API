@@ -64,7 +64,7 @@ test('Admin appointment requires its dedicated delegated capability', () => {
   const adminRole = RoleDefinition.create({
     id: 'role-admin', key: 'admin', name: 'Admin',
     kind: RoleKind.BUILT_IN, rank: 20, adminRole: true, createdBy: 'system',
-  }, actor('system'));
+  }, actor('system',{mayAppointAdmins:true}));
   assert.throws(
     () => profile.assignRole(adminRole, actor('owner-1', { mayAppointAdmins: false })),
     (error) => error instanceof PCCUsersDomainException && error.code === 'PCC_USERS_ADMIN_APPOINTMENT_DENIED',

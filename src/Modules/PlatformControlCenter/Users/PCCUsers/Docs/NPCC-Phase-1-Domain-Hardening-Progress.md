@@ -57,6 +57,17 @@ A dedicated invariant test file covers:
 
 The package script test:pcc-users-domain now includes both the original and new invariant suites.
 
+## Additional hardening completed in the current implementation slice
+
+- Added explicit authority capabilities for Access Policy management, Delegation management, access-change approvals, and UserGroup management; these capabilities are separate from rank and permission ceilings.
+- Access Policy activation/deactivation now requires an authenticated ActorContext with the dedicated policy-management capability.
+- Delegation creation binds the grantor identity to the actor context and requires explicit delegation-management authority; revocation also requires the authorized grantor context.
+- Access-change approve/reject/apply operations now require an ActorContext with explicit approval authority; requester and target self-approval remains forbidden.
+- Added trusted permission-catalog validation port for assignment use cases; unknown, inactive, critical or non-delegable permissions are rejected by the validator.
+- Added a UserGroup aggregate with controlled membership changes, explicit capability checks, self-change protection and versioned membership events. It remains separate from Tag.
+- Role, Level and Permission assignments now start as SCHEDULED when their period begins in the future; an explicit-clock lifecycle reconciliation transitions them to ACTIVE or EXPIRED and emits events.
+- Added security tests for policy, delegation, approval, group membership and scheduled assignment lifecycle.
+
 ## Important remaining Phase 1 work
 
 - Split the grouped Domain source files into cohesive per-Entity, per-ValueObject, per-Event, per-Enum, per-Exception and per-Repository files without breaking barrel exports.
@@ -72,7 +83,7 @@ The package script test:pcc-users-domain now includes both the original and new 
 ## Verification status
 
 - Source changes were committed to the requested working branch.
-- Automated tests have been added but have **not** been executed in this environment.
-- TypeScript build has **not** been executed.
+- Automated tests have been added. CI execution for the current commits is pending verification.
+- TypeScript build status is pending CI verification.
 - No CI success or production readiness is claimed.
 - Existing User/Auth legacy fields and JWT/Role guards remain in place. No authorization cutover has been performed.

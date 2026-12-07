@@ -23,6 +23,13 @@ const actor = (id = 'owner-1', overrides = {}) => new ActorContext(
   AuthorityCeiling.create({
     maxRoleRank: 100,
     maxLevelRank: 100,
+    mayChangeAccountStatus: true,
+    mayAssignRoles: true,
+    mayAssignLevels: true,
+    mayGrantPermissions: true,
+    mayRevokeAccess: true,
+    mayManageRoleDefinitions: true,
+    mayManageLevelDefinitions: true,
     permissionCodes: ['orders.read', 'orders.write', 'users.admin.assign'],
     scopes: [scope],
     ...overrides,

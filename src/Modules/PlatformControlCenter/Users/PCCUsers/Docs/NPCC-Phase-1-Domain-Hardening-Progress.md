@@ -72,21 +72,18 @@ The package script test:pcc-users-domain now includes both the original and new 
 ## Important remaining Phase 1 work
 
 - Split the grouped Domain source files into cohesive per-Entity, per-ValueObject, per-Event, per-Enum, per-Exception and per-Repository files without breaking barrel exports.
-- Add creation events and complete version semantics for every aggregate.
-- Split the remaining grouped Domain source files into cohesive per-Entity, per-ValueObject, per-Event, per-Enum, per-Exception and per-Repository files without breaking barrel exports.
-- Complete trusted-catalog wiring for every permission mutation path, including policy ALLOW rules and Role permission replacement; the direct user-permission grant use case is wired and fail-closed, while the Role replacement use case still needs a concrete Role repository and module registration.
+- Complete trusted-catalog wiring for policy ALLOW rule creation and any future permission mutation paths. Direct user-permission grants and Role permission replacement are now wired through PermissionCatalogValidator and fail closed.
 - Add creation/deactivation authority and resource-scope enforcement to PermissionDefinition; aggregate versioning, events and a Mongo catalog repository are now present.
-- Complete persistence/restoration adapters for RoleDefinition, LevelDefinition, DelegationGrant, AccessPolicy and AccessChangeRequest; UserAccessProfile, PermissionDefinition and UserGroup now have defensive snapshots/restoration and Mongo adapters.
+- Add transactional persistence/outbox guarantees and integration tests across all aggregate repositories. Mongo adapters and defensive restore/snapshot support now exist for UserAccessProfile, RoleDefinition, LevelDefinition, PermissionDefinition, UserGroup, DelegationGrant, AccessPolicy and AccessChangeRequest.
 - Extend deterministic Clock injection to all remaining time-dependent domain operations; Clock abstraction and application permission-grant use case exist, and AccessChangeRequest supports explicit decision timestamps, but some defaults still use system time.
-- Add concrete repositories and optimistic-concurrency tests for Role, Level, Delegation, AccessPolicy and AccessChangeRequest; profile, catalog and UserGroup Mongo repositories now use version-checked writes.
-- Register and test the Role permission replacement use case after its repository adapter is available.
+- Add repository contract and Mongo integration tests proving optimistic concurrency, duplicate-key handling and rollback behavior across every adapter. Current adapters use version-checked writes; transactional event append is not yet integrated.
 - Add transactional outbox persistence for aggregate domain events so state changes and event records cannot diverge.
 - Review and test migration compatibility for legacy User/Auth fields and guards before any authorization cutover.
 
 ## Verification status
 
 - Source changes were committed to the requested working branch.
-- Automated domain, security and application tests now cover aggregate creation authority, actor identity binding, resource scopes, permission catalog fail-closed behavior, profile restoration and lifecycle transitions. CI run 47821354659 exposed one outdated permission-catalog test fixture; the fixture was corrected in the subsequent commit and a newer run is pending verification.
+- Automated domain, security and application tests cover aggregate creation authority, actor identity binding, resource scopes, permission catalog fail-closed behavior, profile restoration, role permission replacement and lifecycle transitions. CI run 47821354659 exposed one outdated permission-catalog test fixture; the fixture was corrected in the subsequent commit and a newer run is pending verification.
 - The TypeScript build for the latest commits is pending CI verification.
 - No CI success or production readiness is claimed.
 - Existing User/Auth legacy fields and JWT/Role guards remain in place. No authorization cutover has been performed.

@@ -8,3 +8,4 @@ export * from './Services/PCCUsers.domain-services.js';
 export * from './Repositories/PCCUsers.repository-ports.js';
 export * from './Entities/UserGroup.entity.js';
 export * from './Repositories/PCCUsers.repository-ports.js';
+export * from './Shared/Clock.js';

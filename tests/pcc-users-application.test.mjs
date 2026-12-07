@@ -8,8 +8,8 @@ import { AccessScope, ActorContext, AuthorityCeiling, UserAccessProfile, UserId,
 
 const userId=UserId.create('target-user');
 const actor=new ActorContext(UserId.create('admin'),AuthorityCeiling.create({
-  maxRoleRank:10,maxLevelRank:10,mayGrantPermissions:true,mayProvisionUserAccessProfile:true,permissionCodes:['orders.read'],
-  scopes:[AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','permissions'),AccessScope.create('TENANT','orders','tenant-1')],
+  maxRoleRank:10,maxLevelRank:10,mayGrantPermissions:true,mayProvisionUserAccessProfile:true,mayManageAccessPolicies:true,permissionCodes:['orders.read'],
+  scopes:[AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','permissions'),AccessScope.create('PLATFORM','access-policies'),AccessScope.create('TENANT','orders','tenant-1')],
 }),new Date());
 const scope=AccessScope.create('TENANT','orders','tenant-1');
 

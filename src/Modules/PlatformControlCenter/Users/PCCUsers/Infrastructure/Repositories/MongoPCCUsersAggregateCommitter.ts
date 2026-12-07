@@ -142,6 +142,9 @@ export class MongoPCCUsersAggregateCommitter {
       await session.endSession();
     }
 
+    if (!committedResult && !input.idempotency) {
+      committedResult = { replayed: false, result: { aggregateType: input.aggregateType, aggregateId: input.aggregateId, snapshot: input.snapshot } };
+    }
     if (!committedResult) throw new Error('PCCUsers aggregate commit completed without a durable result.');
     if (!committedResult.replayed && pending.length > 0) input.aggregate.pullDomainEvents();
     return committedResult;

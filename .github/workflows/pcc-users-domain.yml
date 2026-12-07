@@ -2,7 +2,7 @@ name: PCC Users Domain CI
 
 concurrency:
   group: pcc-users-domain-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read

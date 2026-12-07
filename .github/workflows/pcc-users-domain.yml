@@ -1,4 +1,4 @@
-name: PCC Users Domain Validation
+name: PCC Users Domain Checks
 
 concurrency:
   group: pcc-users-domain-${{ github.workflow }}-${{ github.ref }}

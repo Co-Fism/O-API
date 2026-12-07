@@ -7,6 +7,8 @@ import { UserRepositoryImpl } from './Infrastructure/Repositories/User.repsitory
 import { AuthSharedModule } from '../../Shared/AuthShared.module.js';
 import { RedisModule } from '../../Shared/Redis/Redis.module.js';
 import { NotificationModule } from '../Notification/Notification.module.js';
+import { PCCUsersModule } from '../PlatformControlCenter/Users/PCCUsers/PCCUsers.module.js';
+import { PCCUsersService } from '../PlatformControlCenter/Users/PCCUsers/Application/Services/PCCUsers.service.js';
 import { SellerApplicationController } from './SellerApplication/Application/Controllers/SellerApplication.controller.js';
 import { SellerApplicationDocumentsController } from './SellerApplication/Application/Controllers/SellerApplicationDocuments.controller.js';
 import { PrivateSellerDocumentStorage } from './SellerApplication/Infrastructure/Storage/PrivateSellerDocumentStorage.service.js';
@@ -30,6 +32,7 @@ import { SellerApplicationLifecycleAuditMiddleware } from './SellerApplication/I
     AuthSharedModule,
     RedisModule,
     NotificationModule,
+    PCCUsersModule,
   ],
   controllers: [UserController, SellerApplicationController, SellerApplicationDocumentsController],
   providers: [
@@ -41,7 +44,7 @@ import { SellerApplicationLifecycleAuditMiddleware } from './SellerApplication/I
     { provide: SELLER_DOCUMENT_MALWARE_SCANNER, useClass: SellerDocumentMalwareScanner },
     { provide: 'IUserRepository', useClass: UserRepositoryImpl },
   ],
-  exports: [UserService, 'IUserRepository'],
+  exports: [UserService, 'IUserRepository', PCCUsersService],
 })
 export class UserModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {

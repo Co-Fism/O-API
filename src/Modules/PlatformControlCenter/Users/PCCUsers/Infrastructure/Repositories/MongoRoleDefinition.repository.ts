@@ -8,6 +8,7 @@ import { RoleKind } from '../../Domain/Enums/PCCUsers.enums.js';
 import { PCCRoleDefinitionSchema,PCCRoleDefinitionDocument } from '../Schemas/PCCRoleDefinition.schema.js';
 import { MongoPCCUsersAggregateCommitter } from './MongoPCCUsersAggregateCommitter.js';
 import { PCCUsersMongoMapper } from '../Mappers/PCCUsersMongoMapper.js';
+import { PCCUserCommandContext, PCCUserCommandCommitResult } from '../../Application/Ports/PCCUserCommandIdempotency.port.js';
 @Injectable()
 export class MongoRoleDefinitionRepository implements RoleDefinitionRepository {
   constructor(@InjectModel(PCCRoleDefinitionSchema.name) private readonly model:Model<PCCRoleDefinitionDocument>,private readonly committer:MongoPCCUsersAggregateCommitter){}
@@ -15,8 +16,8 @@ export class MongoRoleDefinitionRepository implements RoleDefinitionRepository {
   async findById(id:RoleId):Promise<RoleDefinition|null>{const doc=await this.model.findOne({id:id.getValue()}).lean().exec();return doc?this.restore(doc):null;}
   async findByKey(key:string):Promise<RoleDefinition|null>{const doc=await this.model.findOne({key:key.trim().toLowerCase()}).lean().exec();return doc?this.restore(doc):null;}
   async listActive():Promise<readonly RoleDefinition[]>{const docs=await this.model.find({active:true}).lean().exec();return docs.map(doc=>this.restore(doc));}
-  async save(role:RoleDefinition,expectedVersion?:number):Promise<void>{
+  async save(role:RoleDefinition,expectedVersion?:number,idempotency?:PCCUserCommandContext):Promise<PCCUserCommandCommitResult>{
     const snapshot=role.toSnapshot(),expected=expectedVersion??0;
-    await this.committer.commit({stateModel:this.model,aggregate:role,aggregateType:'ROLE_DEFINITION',aggregateId:snapshot.id,snapshot:snapshot as Record<string,unknown>,filter:expected===0?{id:snapshot.id,$or:[{version:0},{version:{$exists:false}}]}:{id:snapshot.id,version:expected},expectedVersion:expected,upsert:expected===0,conflictCode:'PCC_USERS_ROLE_CONCURRENCY_CONFLICT',conflictMessage:'Role definition changed concurrently.'});
+    return this.committer.commit({stateModel:this.model,aggregate:role,aggregateType:'ROLE_DEFINITION',aggregateId:snapshot.id,snapshot:snapshot as Record<string,unknown>,filter:expected===0?{id:snapshot.id,$or:[{version:0},{version:{$exists:false}}]}:{id:snapshot.id,version:expected},expectedVersion:expected,upsert:expected===0,conflictCode:'PCC_USERS_ROLE_CONCURRENCY_CONFLICT',conflictMessage:'Role definition changed concurrently.',idempotency});
   }
 }

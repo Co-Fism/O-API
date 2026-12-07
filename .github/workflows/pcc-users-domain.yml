@@ -81,5 +81,15 @@ jobs:
         env:
           PCC_USERS_MONGO_URI: mongodb://127.0.0.1:27017/pccusers_test?replicaSet=rs0
 
+      - name: Prepare isolated PCCUsers schema indexes for audit
+        run: pnpm run prepare:pcc-users-index-audit
+        env:
+          MONGO_URI: mongodb://127.0.0.1:27017/pccusers_test?replicaSet=rs0
+
+      - name: Audit PCCUsers persistence indexes and uniqueness preflight
+        run: pnpm run audit:pcc-users-persistence
+        env:
+          MONGO_URI: mongodb://127.0.0.1:27017/pccusers_test?replicaSet=rs0
+
       - name: Build and type-check the complete application
         run: pnpm run build

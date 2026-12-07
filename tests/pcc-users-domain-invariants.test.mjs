@@ -140,11 +140,11 @@ test('each access-change approval is recorded, not only the final approval', () 
   });
   request.pullDomainEvents();
 
-  request.approve('approver-1', 'Reviewed');
+  request.approve(actor('approver-1', { mayApproveAccessChanges: true }), 'Reviewed');
   assert.equal(request.getStatus(), 'PENDING');
   assert.equal(request.version, 2);
 
-  request.approve('approver-2', 'Second review');
+  request.approve(actor('approver-2', { mayApproveAccessChanges: true }), 'Second review');
   assert.equal(request.getStatus(), 'APPROVED');
   assert.equal(request.version, 5);
 
@@ -169,7 +169,7 @@ test('access-change rejection is recorded as a domain event and state transition
   });
   request.pullDomainEvents();
 
-  request.reject('approver-1', 'Insufficient justification');
+  request.reject(actor('approver-1', { mayApproveAccessChanges: true }), 'Insufficient justification');
 
   assert.equal(request.getStatus(), 'REJECTED');
   assert.equal(request.version, 3);

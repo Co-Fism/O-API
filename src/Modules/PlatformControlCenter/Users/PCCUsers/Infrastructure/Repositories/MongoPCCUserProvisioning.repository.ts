@@ -80,12 +80,12 @@ export class MongoPCCUserProvisioningRepository implements PCCUserProvisioningRe
         if (!record) throw new Error('PCC user provisioning record was not persisted.');
         result = registryRecord(record);
 
-        await this.idempotency.create([{
+        await this.idempotency.insertMany([{
           ...keyFilter,
           requestFingerprint,
           result: PCCUsersMongoMapper.toPersistence(result),
           expiresAt: new Date(Date.now() + RECEIPT_RETENTION_MS),
-        }], { session });
+        }], { session, ordered: true });
       }, {
         readPreference: 'primary',
         readConcern: { level: 'snapshot' },

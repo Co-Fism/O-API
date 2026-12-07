@@ -1,15 +1,14 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
-import { PCCUserTier } from '../../Domain/Enums/PCCUserTier.enum.js';
 
 export type PCCUserRegistryDocument = HydratedDocument<PCCUserRegistrySchema>;
 
 /**
  * PCC-owned control-plane projection for a User identity.
  *
- * This first foundation deliberately does not duplicate legacy User role or
- * account status fields. Those remain authoritative until the coordinated
- * migration and authorization cutover are implemented.
+ * Installation capabilities (PCC N/B/E) deliberately do not belong here.
+ * User role, level, account status, permissions and scopes will be migrated
+ * into dedicated PCC governance records in a coordinated authorization cutover.
  */
 @Schema({
     collection: 'pcc_user_registry',
@@ -20,9 +19,6 @@ export type PCCUserRegistryDocument = HydratedDocument<PCCUserRegistrySchema>;
 export class PCCUserRegistrySchema {
     @Prop({ type: String, required: true, immutable: true, trim: true })
     userId!: string;
-
-    @Prop({ type: String, enum: PCCUserTier, default: PCCUserTier.NORMAL, required: true })
-    controlTier!: PCCUserTier;
 
     @Prop({ type: Number, required: true, default: 1, min: 1 })
     schemaVersion!: number;
@@ -42,4 +38,4 @@ export class PCCUserRegistrySchema {
 
 export const PCCUserRegistrySchemaFactory = SchemaFactory.createForClass(PCCUserRegistrySchema);
 PCCUserRegistrySchemaFactory.index({ userId: 1 }, { unique: true, name: 'uq_pcc_user_registry_user_id' });
-PCCUserRegistrySchemaFactory.index({ controlTier: 1, provisioningState: 1 }, { name: 'ix_pcc_user_registry_tier_state' });
+PCCUserRegistrySchemaFactory.index({ provisioningState: 1 }, { name: 'ix_pcc_user_registry_state' });

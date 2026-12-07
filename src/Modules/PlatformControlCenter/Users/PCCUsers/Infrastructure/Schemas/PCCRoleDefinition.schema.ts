@@ -1,5 +1,5 @@
 import { Prop,Schema,SchemaFactory } from '@nestjs/mongoose';
-import { HydratedDocument,Schema as MongooseSchema } from 'mongoose';
+import { HydratedDocument } from 'mongoose';
 export type PCCRoleDefinitionDocument=HydratedDocument<PCCRoleDefinitionSchema>;
 @Schema({collection:'pcc_role_definitions',timestamps:true,versionKey:false,strict:'throw'})
 export class PCCRoleDefinitionSchema {

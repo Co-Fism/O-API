@@ -58,7 +58,7 @@ test('group membership requires explicit group-management capability and rejects
 
 test('permission catalog lifecycle requires explicit authority and bounded scope',()=>{
   const definition=PermissionDefinition.create({code:'orders.export',resource:'orders',action:'export',risk:PermissionRisk.HIGH,delegable:true},actor('catalog-admin',{mayManagePermissionCatalog:true}));
-  assert.throws(()=>definition.deactivate(actor('operator')),e=>e.code==='PCC_USERS_PERMISSION_CATALOG_MANAGEMENT_DENIED');
+  assert.throws(()=>definition.deactivate(actor('operator',{mayManagePermissionCatalog:false})),e=>e.code==='PCC_USERS_PERMISSION_CATALOG_MANAGEMENT_DENIED');
   assert.doesNotThrow(()=>definition.deactivate(actor('catalog-admin',{mayManagePermissionCatalog:true})));
   assert.equal(definition.isActive(),false);
 });

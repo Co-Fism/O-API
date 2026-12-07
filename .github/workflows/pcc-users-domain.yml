@@ -14,7 +14,7 @@ on:
     paths:
       - 'src/Modules/PlatformControlCenter/Users/PCCUsers/**'
       - 'src/Shared/**'
-      - 'tests/pcc-users-outbox.test.mjs'
+      - 'tests/pcc-users-outbox*.test.mjs'
       - 'scripts/migrate-pcc-users-aggregate-outbox.mjs'
       - 'tests/pcc-users-application.test.mjs'
       - 'tests/pcc-users-domain*.test.mjs'
@@ -27,7 +27,7 @@ on:
     paths:
       - 'src/Modules/PlatformControlCenter/Users/PCCUsers/**'
       - 'src/Shared/**'
-      - 'tests/pcc-users-outbox.test.mjs'
+      - 'tests/pcc-users-outbox*.test.mjs'
       - 'scripts/migrate-pcc-users-aggregate-outbox.mjs'
       - 'tests/pcc-users-application.test.mjs'
       - 'tests/pcc-users-domain*.test.mjs'

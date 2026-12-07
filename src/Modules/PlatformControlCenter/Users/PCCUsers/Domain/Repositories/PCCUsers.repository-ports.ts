@@ -6,6 +6,9 @@ export interface UserAccessProfileRepository {
   findByUserId(id:UserId):Promise<UserAccessProfile|null>;
   save(profile:UserAccessProfile,expectedVersion?:number):Promise<void>;
 }
+export const PCC_ROLE_DEFINITION_REPOSITORY=Symbol('PCC_ROLE_DEFINITION_REPOSITORY');
+export const PCC_LEVEL_DEFINITION_REPOSITORY=Symbol('PCC_LEVEL_DEFINITION_REPOSITORY');
+
 export interface RoleDefinitionRepository {
   findById(id:RoleId):Promise<RoleDefinition|null>;
   findByKey(key:string):Promise<RoleDefinition|null>;

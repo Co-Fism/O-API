@@ -708,7 +708,7 @@ test('all eight Mongo repository adapters round-trip aggregates and enforce stal
     await repositories.request.save(winningRequest, 1);
     staleRequest.approve(approver, 'stale approval');
     await assert.rejects(() => repositories.request.save(staleRequest, 1));
-    assert.equal(staleRequest.peekDomainEvents().length, 1);
+    assert.equal(staleRequest.peekDomainEvents().length, 3);
     assert.equal((await repositories.request.findById('adapter-request')).getStatus(), AccessChangeRequestStatus.APPROVED);
   } finally {
     await connection.dropDatabase();

@@ -15,6 +15,7 @@ import { InfrastructureUnavailableFilter } from './Shared/Filters/Infrastructure
 
 // modules
 import { UserModule } from './Modules/User/User.module.js';
+import { PCCUsersModule } from './Modules/PlatformControlCenter/Users/PCCUsers/PCCUsers.module.js';
 import { ProductModule } from './Modules/Product/Product.module.js';
 import { CategoryModule } from './Modules/Product/Category.module.js';
 import { CartModule } from './Modules/Cart/Cart.module.js';
@@ -173,6 +174,7 @@ class EnvironmentAwareThrottlerGuard extends ThrottlerGuard {
 
         // modules
         UserModule,
+        PCCUsersModule,
         ProductModule,
         CategoryModule,
         CartModule,

@@ -36,3 +36,8 @@ export interface AccessChangeRequestRepository {
   findById(id:string):Promise<AccessChangeRequest|null>;
   save(request:AccessChangeRequest,expectedVersion?:number):Promise<void>;
 }
+
+export interface UserGroupRepository {
+  findById(id:string):Promise<import('../Entities/UserGroup.entity.js').UserGroup|null>;
+  save(group:import('../Entities/UserGroup.entity.js').UserGroup,expectedVersion?:number):Promise<void>;
+}

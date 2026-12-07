@@ -8,7 +8,9 @@ import { AccountControlStatusChangedEvent, UserRoleAssignedEvent, UserLevelAssig
 function assignmentStatus(period:AssignmentPeriod,at=new Date()):AssignmentStatus { if(period.isActive(at))return AssignmentStatus.ACTIVE; const start=period.startsAt.getTime(),end=period.endsAt?.getTime()??null; return start>at.getTime()?AssignmentStatus.SCHEDULED:(end!==null&&end<=at.getTime()?AssignmentStatus.EXPIRED:AssignmentStatus.SCHEDULED); }
 
 function immutablePayload(value:unknown,seen=new WeakSet<object>()):unknown{
-  if(value===null||typeof value!=='object')return value;
+  if(value===null||typeof value==='string'||typeof value==='boolean')return value;
+  if(typeof value==='number'){if(!Number.isFinite(value))domainError('PCC_USERS_INVALID_CHANGE_PAYLOAD',PCCUsersErrorReason.INVALID_VALUE,'Payload numbers must be finite.');return value;}
+  if(typeof value!=='object')domainError('PCC_USERS_INVALID_CHANGE_PAYLOAD',PCCUsersErrorReason.INVALID_VALUE,'Payloads must contain JSON-compatible values only.');
   if(seen.has(value))domainError('PCC_USERS_INVALID_CHANGE_PAYLOAD',PCCUsersErrorReason.INVALID_VALUE,'Cyclic change payloads are not supported.');
   seen.add(value);
   if(Array.isArray(value)){const copy=value.map(item=>immutablePayload(item,seen));seen.delete(value);return Object.freeze(copy);}

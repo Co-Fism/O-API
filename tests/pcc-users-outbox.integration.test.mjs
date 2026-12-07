@@ -692,6 +692,8 @@ test('application command idempotency atomically couples receipt, aggregate and 
     const Events = connection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory);
     const Idempotency = connection.model(PCCUserCommandIdempotencySchema.name, PCCUserCommandIdempotencySchemaFactory);
     await Promise.all([State.init(), Events.init(), Idempotency.init()]);
+    assert.strictEqual(State.db, Events.db);
+    assert.strictEqual(Events.db, Idempotency.db);
     const committer = new MongoPCCUsersAggregateCommitter(Events, Idempotency);
     const context = {
       commandName: 'PCC_TEST_COMMAND',

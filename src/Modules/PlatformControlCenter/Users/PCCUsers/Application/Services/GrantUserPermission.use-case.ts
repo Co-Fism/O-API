@@ -11,8 +11,8 @@ export class GrantUserPermissionUseCase {
   constructor(
     private readonly profiles: UserAccessProfileRepository,
     private readonly catalog: PermissionCatalogValidator,
-    private readonly clock: Clock = new SystemClock(),
     private readonly idempotency: PCCUserCommandIdempotencyRepository,
+    private readonly clock: Clock = new SystemClock(),
   ) {}
 
   async execute(input: {

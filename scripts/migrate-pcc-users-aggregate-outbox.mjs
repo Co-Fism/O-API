@@ -43,7 +43,7 @@ async function preflight(collection) {
 }
 
 async function verifyPostflight(collection, expectedCount) {
-  const missingType = await collection.countDocuments({ aggregateType: { $exists: false } });
+  const missingType = await collection.countDocuments({ $or: [{ aggregateType: { $exists: false } }, { aggregateType: null }] });
   if (missingType !== 0) throw new Error(`Postflight failed: ${missingType} events have no aggregateType.`);
   const count = await collection.countDocuments({});
   if (count !== expectedCount) throw new Error(`Postflight failed: event count changed from ${expectedCount} to ${count}.`);
@@ -70,13 +70,14 @@ try {
     if (found.length === 0) { await database.createCollection(collectionName); console.log(`[CREATED] ${collectionName}`); }
     const collection = database.collection(collectionName);
     const { indexes, count } = await preflight(collection);
-    const legacyCount = await collection.countDocuments({ aggregateType: { $exists: false } });
+    const legacyFilter = { $or: [{ aggregateType: { $exists: false } }, { aggregateType: null }] };
+    const legacyCount = await collection.countDocuments(legacyFilter);
     console.log(`[PREFLIGHT_OK] events=${count}, legacyEventsToNamespace=${legacyCount}`);
     if (!apply) {
       console.log(`[DRY_RUN] Would namespace legacy events, create ${aggregateVersionIndex} and ${timelineIndex}, then remove the legacy index.`);
       console.log('[DRY_RUN] No database changes were made.');
     } else {
-      if (legacyCount > 0) await collection.updateMany({ aggregateType: { $exists: false } }, { $set: { aggregateType: legacyType } });
+      if (legacyCount > 0) await collection.updateMany(legacyFilter, { $set: { aggregateType: legacyType } });
       if (!indexes.some(index => index.name === aggregateVersionIndex)) {
         await collection.createIndex({ aggregateType: 1, aggregateId: 1, aggregateVersion: 1 }, { unique: true, name: aggregateVersionIndex });
       }

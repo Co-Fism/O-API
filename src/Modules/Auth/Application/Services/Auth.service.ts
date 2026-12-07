@@ -16,6 +16,7 @@ import { UserTemp } from '../../../User/Domain/Entities/User.entity.js';
 import { UserRole } from '../../../User/Domain/Enums/Role.enum.js';
 import { UserStatus } from '../../../User/Domain/Enums/Status.enum.js';
 import {Redis} from 'ioredis';
+import { PCCUsersService } from '../../../PlatformControlCenter/Users/PCCUsers/Application/Services/PCCUsers.service.js';
 
 @Injectable()
 export class AuthService {
@@ -30,6 +31,7 @@ export class AuthService {
         private readonly jwtService: JwtService,
         private readonly tokenRevocation: TokenRevocationService,
         private readonly securityLogger: AccountSecurityLogger,
+        private readonly pccUsers: PCCUsersService,
     ) {}
 
     async logout(payload: RevocableJwtPayload): Promise<{ message: string }> {
@@ -110,6 +112,7 @@ export class AuthService {
                 status: UserStatus.ACTIVE,
             });
             await this.userRepository.save(user);
+            await this.pccUsers.registerUser(user.getId().toString());
 
             const userIdValue = user.getId().toString();
             const payload = { sub: userIdValue, role: user.getRole().getValue(), adminLevel: user.getAdminLevel(), jti: randomUUID(), ver: await this.tokenRevocation.getCurrentVersion(userIdValue) };
@@ -123,6 +126,9 @@ export class AuthService {
                 message: 'Account created successfully.'
             };
         }
+
+        // Idempotently backfill the PCC control-plane registry for existing OTP users.
+        await this.pccUsers.registerUser(user.getId().toString());
 
         if (!user.canLogin()) {
             throw new UnauthorizedException('Your account is not active. Please contact support.');

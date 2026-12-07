@@ -44,7 +44,7 @@
     "audit:shared-event-inbox-migration": "node scripts/audit-shared-event-inbox-migration.mjs",
     "audit:shared-event-consumers": "node scripts/audit-shared-event-consumers.mjs",
     "test:shared-event-consumer-inventory": "node --test tests/shared-event-consumer-inventory.test.mjs",
-    "test:pcc-users-domain": "tsx --test tests/pcc-users-domain.test.mjs tests/pcc-users-domain-invariants.test.mjs"
+    "test:pcc-users-domain": "tsx --test tests/pcc-users-domain.test.mjs tests/pcc-users-domain-invariants.test.mjs tests/pcc-users-domain-security.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-kms": "^3.1185.0",

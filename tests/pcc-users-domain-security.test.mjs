@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AccessChangeRequest, AccessPolicy, AccessScope, ActorContext, AssignmentPeriod,
-  AuthorityCeiling, DelegationGrant, UserGroup, UserId, UserAccessProfile, RoleDefinition, PermissionDefinition, PermissionRisk,
+  AuthorityCeiling, DelegationGrant, UserGroup, UserId, UserAccessProfile, RoleDefinition, PermissionDefinition, PermissionRisk, PermissionCode,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
 const actor=(id,capabilities={})=>new ActorContext(UserId.create(id),AuthorityCeiling.create({
@@ -74,7 +74,7 @@ test('user access profile snapshot restores assignment periods and scopes defens
   const period=AssignmentPeriod.create(start);
   const targetScope=AccessScope.create('TENANT','orders','tenant-1');
   const admin=actor('snapshot-admin',{mayGrantPermissions:true});
-  profile.grantPermission((await import('../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.ts')).PermissionCode.create('orders.read'),targetScope,admin,period);
+  profile.grantPermission(PermissionCode.create('orders.read'),targetScope,admin,period);
   const restored=UserAccessProfile.restore(profile.toSnapshot());
   assert.equal(restored.getPermissionAssignments()[0].scope.equals(targetScope),true);
   assert.equal(restored.getPermissionAssignments()[0].period.isActive(),true);

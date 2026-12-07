@@ -16,6 +16,8 @@ on:
       - 'src/Shared/**'
       - 'tests/pcc-users-outbox*.test.mjs'
       - 'scripts/migrate-pcc-users-aggregate-outbox.mjs'
+      - 'scripts/verify-pcc-users-backup-restore.mjs'
+      - 'tests/pcc-users-migration-safety.test.mjs'
       - 'tests/pcc-users-application.test.mjs'
       - 'tests/pcc-users-domain*.test.mjs'
       - 'package.json'

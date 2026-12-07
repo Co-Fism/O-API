@@ -1,0 +1,109 @@
+import mongoose from 'mongoose';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const sourceUri = process.env.PCC_USERS_BACKUP_SOURCE_URI;
+const targetUri = process.env.PCC_USERS_RESTORE_TARGET_URI;
+const sourceDb = process.env.PCC_USERS_BACKUP_SOURCE_DB;
+const targetDb = process.env.PCC_USERS_RESTORE_TARGET_DB;
+const requiredTargetPrefix = 'pccusers_restore_verify_';
+
+if (!sourceUri || !targetUri || !sourceDb || !targetDb) {
+  throw new Error('Set PCC_USERS_BACKUP_SOURCE_URI, PCC_USERS_BACKUP_SOURCE_DB, PCC_USERS_RESTORE_TARGET_URI and PCC_USERS_RESTORE_TARGET_DB.');
+}
+if (!targetDb.startsWith(requiredTargetPrefix)) {
+  throw new Error(`Restore target DB must start with "${requiredTargetPrefix}" because mongorestore uses --drop.`);
+}
+if (sourceDb === targetDb) throw new Error('Backup source and restore target databases must be different.');
+
+function runTool(command, args) {
+  const result = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  if (result.error) throw new Error(`Unable to execute ${command}: ${result.error.message}`);
+  if (result.status !== 0) {
+    const safeOutput = (result.stderr || result.stdout || '').replace(/mongodb(?:\+srv)?:\/\/[^\s]+/gi, '[REDACTED_MONGODB_URI]');
+    throw new Error(`${command} failed with exit code ${result.status}: ${safeOutput.slice(-4000)}`);
+  }
+}
+
+async function connect(uri, dbName) {
+  const connection = await mongoose.createConnection(uri, { dbName, serverSelectionTimeoutMS: 15_000 }).asPromise();
+  const hello = await connection.db.admin().command({ hello: 1 });
+  if (!hello.setName && !hello.msg?.includes('isdbgrid')) {
+    await connection.close();
+    throw new Error('Backup/restore verification requires replica-set or sharded MongoDB endpoints.');
+  }
+  return connection;
+}
+
+function indexContract(indexes) {
+  return indexes
+    .filter(index => index.name !== '_id_')
+    .map(index => ({
+      name: index.name,
+      key: Object.entries(index.key ?? {}),
+      unique: Boolean(index.unique),
+      expireAfterSeconds: index.expireAfterSeconds ?? null,
+      sparse: Boolean(index.sparse),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+let source;
+let target;
+const workDir = await mkdtemp(join(tmpdir(), 'pccusers-backup-restore-'));
+const archive = join(workDir, 'pcc-users.archive.gz');
+try {
+  source = await connect(sourceUri, sourceDb);
+  target = await connect(targetUri, targetDb);
+
+  const sourceCollections = await source.db.listCollections({}, { nameOnly: true }).toArray();
+  const names = sourceCollections.map(item => item.name).filter(name => name.startsWith('pcc_user_')).sort();
+  if (names.length !== 11) {
+    throw new Error(`Expected 11 PCCUsers collections in source, found ${names.length}. Refusing an incomplete backup rehearsal.`);
+  }
+
+  const before = new Map();
+  for (const name of names) {
+    const collection = source.db.collection(name);
+    before.set(name, {
+      count: await collection.countDocuments({}),
+      indexes: indexContract(await collection.listIndexes().toArray()),
+    });
+  }
+
+  runTool('mongodump', [
+    `--uri=${sourceUri}`, `--db=${sourceDb}`,
+    `--nsInclude=${sourceDb}.pcc_user_*`,
+    `--archive=${archive}`, '--gzip',
+  ]);
+  runTool('mongorestore', [
+    `--uri=${targetUri}`, `--nsInclude=${sourceDb}.pcc_user_*`,
+    `--nsFrom=${sourceDb}.*`, `--nsTo=${targetDb}.*`,
+    `--archive=${archive}`, '--gzip', '--drop',
+  ]);
+
+  for (const name of names) {
+    const expected = before.get(name);
+    const restored = target.db.collection(name);
+    const actualCount = await restored.countDocuments({});
+    const actualIndexes = indexContract(await restored.listIndexes().toArray());
+    if (actualCount !== expected.count) {
+      throw new Error(`Restore verification failed for ${name}: expected ${expected.count} documents, found ${actualCount}.`);
+    }
+    if (JSON.stringify(actualIndexes) !== JSON.stringify(expected.indexes)) {
+      throw new Error(`Restore verification failed for ${name}: restored index contract differs from source.`);
+    }
+    console.log(`[RESTORE_VERIFIED] ${name}: documents=${actualCount}, indexes=${actualIndexes.length}`);
+  }
+
+  console.log('[BACKUP_RESTORE_SUCCESS] PCCUsers backup archive restored and all 11 collection counts/index contracts matched.');
+} catch (error) {
+  console.error('[BACKUP_RESTORE_FAILED]', error);
+  process.exitCode = 1;
+} finally {
+  if (target) await target.close();
+  if (source) await source.close();
+  await rm(workDir, { recursive: true, force: true });
+}

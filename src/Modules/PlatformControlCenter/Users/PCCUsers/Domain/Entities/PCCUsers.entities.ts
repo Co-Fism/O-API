@@ -41,7 +41,7 @@ export class RoleDefinition extends AggregateRoot {
   }
   deactivate(actor:ActorContext):void{this.ensureMutable(actor);if(!this.active)return;this.active=false;this.recordEvent(v=>new RoleDefinitionDeactivatedEvent(this.id.getValue(),v,actor.actorId.getValue()));}
   getRank():number{return this.rank;} getKey():string{return this.key;} getName():string{return this.name;} getDescription():string{return this.description;} getPermissionCodes():string[]{return this.permissions.map(p=>p.getValue());} isActive():boolean{return this.active;} isAdminRole():boolean{return this.adminRole;}
-  private ensureMutable(actor:ActorContext):void{if(!actor.authority.hasCapability('mayManageRoleDefinitions'))domainError('PCC_USERS_ROLE_DEFINITION_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot manage Role definitions.');if(this.protectedRole)domainError('PCC_USERS_PROTECTED_ROLE',PCCUsersErrorReason.PROTECTED_DEFINITION,'Protected role definitions cannot be modified.');if(!this.active)domainError('PCC_USERS_INACTIVE_ROLE',PCCUsersErrorReason.CONFLICT,'Inactive role definitions cannot be modified.');}
+  private ensureMutable(actor:ActorContext):void{if(!actor.authority.hasCapability('mayManageRoleDefinitions')||!actor.authority.canManage(AccessScope.create('RESOURCE','roles',this.id.getValue())))domainError('PCC_USERS_ROLE_DEFINITION_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot manage this Role definition or its resource scope.');if(this.protectedRole)domainError('PCC_USERS_PROTECTED_ROLE',PCCUsersErrorReason.PROTECTED_DEFINITION,'Protected role definitions cannot be modified.');if(!this.active)domainError('PCC_USERS_INACTIVE_ROLE',PCCUsersErrorReason.CONFLICT,'Inactive role definitions cannot be modified.');}
 }
 
 export class LevelDefinition extends AggregateRoot {
@@ -58,7 +58,7 @@ export class LevelDefinition extends AggregateRoot {
   }
   deactivate(actor:ActorContext):void{this.ensureMutable(actor);if(!this.active)return;this.active=false;this.recordEvent(v=>new LevelDefinitionDeactivatedEvent(this.id.getValue(),v,actor.actorId.getValue()));}
   getName():string{return this.name;}
-  private ensureMutable(actor:ActorContext):void{if(!actor.authority.hasCapability('mayManageLevelDefinitions'))domainError('PCC_USERS_LEVEL_DEFINITION_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot manage Level definitions.');if(this.protectedLevel)domainError('PCC_USERS_PROTECTED_LEVEL',PCCUsersErrorReason.PROTECTED_DEFINITION,'Protected level cannot be modified.');if(!this.active)domainError('PCC_USERS_INACTIVE_LEVEL',PCCUsersErrorReason.CONFLICT,'Inactive level definitions cannot be modified.');}
+  private ensureMutable(actor:ActorContext):void{if(!actor.authority.hasCapability('mayManageLevelDefinitions')||!actor.authority.canManage(AccessScope.create('RESOURCE','levels',this.id.getValue())))domainError('PCC_USERS_LEVEL_DEFINITION_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot manage this Level definition or its resource scope.');if(this.protectedLevel)domainError('PCC_USERS_PROTECTED_LEVEL',PCCUsersErrorReason.PROTECTED_DEFINITION,'Protected level cannot be modified.');if(!this.active)domainError('PCC_USERS_INACTIVE_LEVEL',PCCUsersErrorReason.CONFLICT,'Inactive level definitions cannot be modified.');}
   getRank():number{return this.rank;} getKey():string{return this.key;} isActive():boolean{return this.active;}
 }
 
@@ -68,7 +68,7 @@ export class PermissionDefinition {
     const resource=p.resource?.trim().toLowerCase(),action=p.action?.trim().toLowerCase();if(!resource||!action||p.delegable&&(p.risk===PermissionRisk.CRITICAL||p.systemOwned))domainError('PCC_USERS_INVALID_PERMISSION',PCCUsersErrorReason.INVALID_VALUE,'Invalid or non-delegable permission definition.');
     return new PermissionDefinition(PermissionCode.create(p.code),resource,action,p.risk,p.delegable,p.systemOwned??false,true);
   }
-  deactivate():void{if(this.systemOwned)domainError('PCC_USERS_SYSTEM_PERMISSION',PCCUsersErrorReason.PROTECTED_DEFINITION,'System permission cannot be deactivated.');this.active=false;}
+  deactivate(actor:ActorContext):void{if(!actor.authority.hasCapability('mayManagePermissionCatalog')||!actor.authority.canManage(AccessScope.create('RESOURCE','permissions',this.code.getValue())))domainError('PCC_USERS_PERMISSION_CATALOG_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot manage this permission catalog entry.');if(this.systemOwned)domainError('PCC_USERS_SYSTEM_PERMISSION',PCCUsersErrorReason.PROTECTED_DEFINITION,'System permission cannot be deactivated.');if(!this.active)return;this.active=false;}
   isActive():boolean{return this.active;}
 }
 
@@ -90,7 +90,7 @@ export class UserAccessProfile extends AggregateRoot {
   }
   assignLevel(role:RoleDefinition,level:LevelDefinition,actor:ActorContext,period=AssignmentPeriod.create()):void{
     this.ensureNotSelf(actor);this.ensureTargetScope(actor);if(!actor.authority.hasCapability('mayAssignLevels'))domainError('PCC_USERS_LEVEL_ASSIGNMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot assign Levels.');if(!role.isActive()||!level.isActive())domainError('PCC_USERS_INACTIVE_DEFINITION',PCCUsersErrorReason.CONFLICT,'Inactive Role or Level definitions cannot be assigned.');if(role.isAdminRole()&&!actor.authority.mayManageAdminLevels)domainError('PCC_USERS_ADMIN_LEVEL_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor is not authorized to manage administrator levels.');if(level.getRank()>actor.authority.maxLevelRank)domainError('PCC_USERS_LEVEL_CEILING',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Level exceeds actor authority ceiling.');
-    if(!this.roles.some(x=>x.roleId===role.id.getValue()&&x.status===AssignmentStatus.ACTIVE&&x.period.isActive()))domainError('PCC_USERS_LEVEL_REQUIRES_ROLE',PCCUsersErrorReason.INVALID_ROLE_LEVEL,'The corresponding active role assignment must exist first.');
+    if(!this.roles.some(x=>x.roleId===role.id.getValue()&&(x.status===AssignmentStatus.ACTIVE||x.status===AssignmentStatus.SCHEDULED)&&x.period.overlaps(period)))domainError('PCC_USERS_LEVEL_REQUIRES_ROLE',PCCUsersErrorReason.INVALID_ROLE_LEVEL,'The corresponding active role assignment must exist first.');
     if(this.levels.some(x=>x.roleId===role.id.getValue()&&x.levelId===level.id.getValue()&&(x.status===AssignmentStatus.ACTIVE||x.status===AssignmentStatus.SCHEDULED)&&x.period.overlaps(period)))domainError('PCC_USERS_LEVEL_ALREADY_ASSIGNED',PCCUsersErrorReason.DUPLICATE_ASSIGNMENT,'Level already assigned.');
     this.levels.push({roleId:role.id.getValue(),levelId:level.id.getValue(),assignedBy:actor.actorId.getValue(),period,status:assignmentStatus(period)});this.recordEvent(v=>new UserLevelAssignedEvent(this.userId.getValue(),v,role.id.getValue(),level.id.getValue(),actor.actorId.getValue()));
   }
@@ -108,7 +108,7 @@ export class UserAccessProfile extends AggregateRoot {
     this.recordEvent(v=>new UserRoleRevokedEvent(this.userId.getValue(),v,role.getValue(),actor.actorId.getValue()));
   }
   revokeLevel(role:RoleId,level:LevelId,actor:ActorContext):void {
-    this.ensureNotSelf(actor);if(!actor.authority.hasCapability('mayRevokeAccess'))domainError('PCC_USERS_ACCESS_REVOCATION_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot revoke access assignments.');
+    this.ensureNotSelf(actor);this.ensureTargetScope(actor);if(!actor.authority.hasCapability('mayRevokeAccess')||!actor.authority.canManage(AccessScope.create('RESOURCE','roles',role.getValue()))||!actor.authority.canManage(AccessScope.create('RESOURCE','levels',level.getValue())))domainError('PCC_USERS_ACCESS_REVOCATION_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot revoke this Level assignment.');
     const assignment=this.levels.find(x=>x.roleId===role.getValue()&&x.levelId===level.getValue()&&(x.status===AssignmentStatus.ACTIVE||x.status===AssignmentStatus.SCHEDULED));
     if(!assignment)domainError('PCC_USERS_LEVEL_ASSIGNMENT_NOT_FOUND',PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND,'Active level assignment not found.');
     assignment.status=AssignmentStatus.REVOKED;

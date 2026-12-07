@@ -5,6 +5,18 @@ import { AccountControlStatus, RoleKind, LevelKind, PermissionRisk, PermissionEf
 import { UserId, RoleId, LevelId, PermissionCode, AccessScope, AssignmentPeriod, AuthorityCeiling, ActorContext, ChangeReason } from '../ValueObjects/PCCUsers.value-objects.js';
 import { AccountControlStatusChangedEvent, UserRoleAssignedEvent, UserLevelAssignedEvent, UserPermissionGrantedEvent, DelegationGrantedEvent, AccessPolicyActivatedEvent, AccessChangeRequestedEvent, AccessChangeApprovedEvent, UserRoleRevokedEvent, UserLevelRevokedEvent, UserPermissionRevokedEvent, DelegationRevokedEvent, AccessPolicyDisabledEvent, RoleDefinitionChangedEvent, RoleDefinitionDeactivatedEvent, LevelDefinitionChangedEvent, LevelDefinitionDeactivatedEvent, AccessChangeDecisionRecordedEvent, AccessChangeRequestStatusChangedEvent } from '../Events/PCCUsers.events.js';
 
+function immutablePayload(value:unknown,seen=new WeakSet<object>()):unknown{
+  if(value===null||typeof value!=='object')return value;
+  if(seen.has(value))domainError('PCC_USERS_INVALID_CHANGE_PAYLOAD',PCCUsersErrorReason.INVALID_VALUE,'Cyclic change payloads are not supported.');
+  seen.add(value);
+  if(Array.isArray(value))return Object.freeze(value.map(item=>immutablePayload(item,seen)));
+  const prototype=Object.getPrototypeOf(value);
+  if(prototype!==Object.prototype&&prototype!==null)domainError('PCC_USERS_INVALID_CHANGE_PAYLOAD',PCCUsersErrorReason.INVALID_VALUE,'Change payloads must contain plain JSON-like objects.');
+  const copy:Record<string,unknown>={};
+  for(const [key,item] of Object.entries(value))copy[key]=immutablePayload(item,seen);
+  return Object.freeze(copy);
+}
+
 export class RoleDefinition extends AggregateRoot {
   private constructor(readonly id:RoleId,private key:string,private name:string,private description:string,readonly kind:RoleKind,private rank:number,private readonly protectedRole:boolean,private readonly adminRole:boolean,private permissions:PermissionCode[],readonly createdBy:string,private active:boolean,version=0){super(version);}
   static create(p:{id:string;key:string;name:string;description?:string;kind:RoleKind;rank:number;protected?:boolean;adminRole?:boolean;permissions?:string[];createdBy:string},capabilities:{canCreateCustomRoles:boolean}):RoleDefinition{
@@ -60,7 +72,7 @@ export interface RoleAssignment {roleId:string;assignedBy:string;period:Assignme
 export interface LevelAssignment {roleId:string;levelId:string;assignedBy:string;period:AssignmentPeriod;status:AssignmentStatus;}
 export interface PermissionAssignment {code:string;scope:AccessScope;assignedBy:string;period:AssignmentPeriod;status:AssignmentStatus;}
 export class UserAccessProfile extends AggregateRoot {
-  private constructor(readonly userId:UserId,private status:AccountControlStatus,private roles:RoleAssignment[],private levels:LevelAssignment[],private permissions:PermissionAssignment[],version=0){super(version);}
+  private constructor(readonly userId:UserId,private status:AccountControlStatus,private roles:RoleAssignment[],private levels:LevelAssignment[],private permissions:PermissionAssignment[],version=0){super(version);this.roles=roles.map(x=>({...x}));this.levels=levels.map(x=>({...x}));this.permissions=permissions.map(x=>({...x}));}
   static create(userId:string):UserAccessProfile{return new UserAccessProfile(UserId.create(userId),AccountControlStatus.ACTIVE,[],[],[]);}
   static restore(p:{userId:string;status:AccountControlStatus;roles:RoleAssignment[];levels:LevelAssignment[];permissions:PermissionAssignment[];version:number}):UserAccessProfile{return new UserAccessProfile(UserId.create(p.userId),p.status,[...p.roles],[...p.levels],[...p.permissions],p.version);}
   changeStatus(next:AccountControlStatus,actor:ActorContext,reason:string):void{
@@ -105,7 +117,10 @@ export class UserAccessProfile extends AggregateRoot {
     assignment.status=AssignmentStatus.REVOKED;
     this.recordEvent(v=>new UserPermissionRevokedEvent(this.userId.getValue(),v,code.getValue(),actor.actorId.getValue()));
   }
-  getStatus():AccountControlStatus{return this.status;} getRoleAssignments():readonly RoleAssignment[]{return [...this.roles];} getLevelAssignments():readonly LevelAssignment[]{return [...this.levels];} getPermissionAssignments():readonly PermissionAssignment[]{return [...this.permissions];}
+  getStatus():AccountControlStatus{return this.status;}
+  getRoleAssignments():readonly RoleAssignment[]{return this.roles.map(x=>Object.freeze({...x}));}
+  getLevelAssignments():readonly LevelAssignment[]{return this.levels.map(x=>Object.freeze({...x}));}
+  getPermissionAssignments():readonly PermissionAssignment[]{return this.permissions.map(x=>Object.freeze({...x}));}
   private canTransitionStatus(next:AccountControlStatus):boolean {
     const allowed:Record<AccountControlStatus,readonly AccountControlStatus[]> = {
       [AccountControlStatus.ACTIVE]:[AccountControlStatus.LOCKED,AccountControlStatus.SUSPENDED,AccountControlStatus.RESTRICTED,AccountControlStatus.DISABLED,AccountControlStatus.DELETION_PENDING],
@@ -122,7 +137,7 @@ export class UserAccessProfile extends AggregateRoot {
 }
 
 export class DelegationGrant extends AggregateRoot {
-  private constructor(readonly id:string,readonly grantorId:UserId,readonly granteeId:UserId,readonly operations:readonly string[],readonly targetClasses:readonly string[],readonly ceiling:AuthorityCeiling,readonly scopes:readonly AccessScope[],readonly period:AssignmentPeriod,private status:DelegationStatus){super();}
+  private constructor(readonly id:string,readonly grantorId:UserId,readonly granteeId:UserId,readonly operations:readonly string[],readonly targetClasses:readonly string[],readonly ceiling:AuthorityCeiling,readonly scopes:readonly AccessScope[],readonly period:AssignmentPeriod,private status:DelegationStatus){super();Object.freeze(this.operations);Object.freeze(this.targetClasses);Object.freeze(this.scopes);}
   static create(p:{id?:string;grantorId:string;granteeId:string;operations:string[];targetClasses:string[];ceiling:AuthorityCeiling;scopes:AccessScope[];period:AssignmentPeriod},grantorCeiling:AuthorityCeiling):DelegationGrant{
     const grantor=UserId.create(p.grantorId),grantee=UserId.create(p.granteeId);if(grantor.equals(grantee)||!p.operations.length||!p.targetClasses.length||!p.scopes.length||!p.period.isActive()||!grantorCeiling.dominates(p.ceiling)||p.scopes.some(s=>!grantorCeiling.canManage(s)))domainError('PCC_USERS_INVALID_DELEGATION',PCCUsersErrorReason.INVALID_DELEGATION,'Delegation is invalid or exceeds grantor authority.');
     const grant=new DelegationGrant(p.id??randomUUID(),grantor,grantee,[...new Set(p.operations)],[...new Set(p.targetClasses)],p.ceiling,[...p.scopes],p.period,DelegationStatus.ACTIVE);
@@ -138,11 +153,13 @@ export class AccessPolicy extends AggregateRoot {
   static create(p:{id?:string;name:string;priority:number;rules:AccessPolicyRule[];createdBy:string}):AccessPolicy{
     const name=p.name?.trim();if(!name||!p.rules.length||!Number.isInteger(p.priority)||p.priority<0||!p.createdBy?.trim())domainError('PCC_USERS_INVALID_POLICY',PCCUsersErrorReason.INVALID_POLICY,'Invalid access policy.');
     for(const r of p.rules)if(!r.permissionCodes.length||!r.resource?.trim()||!r.scopes.length)domainError('PCC_USERS_INVALID_POLICY_RULE',PCCUsersErrorReason.INVALID_POLICY,'Each rule requires permissions, resource and scopes.');
-    return new AccessPolicy(p.id??randomUUID(),name,p.priority,[...p.rules],AccessPolicyStatus.DRAFT,p.createdBy);
+    const rules=p.rules.map(rule=>Object.freeze({...(rule.subjectRoles?{subjectRoles:Object.freeze([...rule.subjectRoles])}:{}),...(rule.subjectUserIds?{subjectUserIds:Object.freeze([...rule.subjectUserIds])}:{}),permissionCodes:Object.freeze([...rule.permissionCodes]),resource:rule.resource,effect:rule.effect,scopes:Object.freeze([...rule.scopes]),...(rule.conditions?{conditions:Object.freeze({...rule.conditions})}:{})}));
+    return new AccessPolicy(p.id??randomUUID(),name,p.priority,rules,AccessPolicyStatus.DRAFT,p.createdBy);
   }
   activate(actorId:string):void{if(this.status===AccessPolicyStatus.ARCHIVED)domainError('PCC_USERS_POLICY_ARCHIVED',PCCUsersErrorReason.INVALID_POLICY,'Archived policy cannot be activated.');this.status=AccessPolicyStatus.ACTIVE;this.recordEvent(v=>new AccessPolicyActivatedEvent(this.id,v,this.id,actorId));}
   disable():void{if(this.status!==AccessPolicyStatus.ACTIVE)domainError('PCC_USERS_POLICY_NOT_ACTIVE',PCCUsersErrorReason.CONFLICT,'Only active policies can be disabled.');this.status=AccessPolicyStatus.DISABLED;this.recordEvent(v=>new AccessPolicyDisabledEvent(this.id,v,this.id));}
-  getStatus():AccessPolicyStatus{return this.status;}getPriority():number{return this.priority;}getRules():readonly AccessPolicyRule[]{return [...this.rules];}
+  getStatus():AccessPolicyStatus{return this.status;}getPriority():number{return this.priority;}
+  getRules():readonly AccessPolicyRule[]{return this.rules.map(rule=>({...rule,...(rule.subjectRoles?{subjectRoles:[...rule.subjectRoles]}:{}),...(rule.subjectUserIds?{subjectUserIds:[...rule.subjectUserIds]}:{}),permissionCodes:[...rule.permissionCodes],scopes:[...rule.scopes],...(rule.conditions?{conditions:{...rule.conditions}}:{})}));}
 }
 
 export interface ApprovalRecord {approverId:string;decision:'APPROVE'|'REJECT';reason:string;decidedAt:Date;}
@@ -150,8 +167,10 @@ export class AccessChangeRequest extends AggregateRoot {
   private approvals:ApprovalRecord[]=[];private status=AccessChangeRequestStatus.PENDING;
   private constructor(readonly id:string,readonly requesterId:UserId,readonly targetUserId:UserId,readonly changeType:string,readonly payload:Readonly<Record<string,unknown>>,readonly reason:ChangeReason,private readonly requiredApprovals:number,private readonly expiresAt:Date){super();}
   static create(p:{id?:string;requesterId:string;targetUserId:string;changeType:string;payload:Record<string,unknown>;reason:string;requiredApprovals:number;expiresAt:Date}):AccessChangeRequest{
-    const requester=UserId.create(p.requesterId),target=UserId.create(p.targetUserId);if(requester.equals(target)||!p.changeType?.trim()||!Number.isInteger(p.requiredApprovals)||p.requiredApprovals<1||p.expiresAt<=new Date())domainError('PCC_USERS_INVALID_CHANGE_REQUEST',PCCUsersErrorReason.INVALID_VALUE,'Invalid access change request.');
-    const request=new AccessChangeRequest(p.id??randomUUID(),requester,target,p.changeType,Object.freeze({...p.payload}),ChangeReason.create(p.reason),p.requiredApprovals,new Date(p.expiresAt));
+    const requester=UserId.create(p.requesterId),target=UserId.create(p.targetUserId),expiresAt=new Date(p.expiresAt);
+    if(requester.equals(target)||!p.changeType?.trim()||!Number.isInteger(p.requiredApprovals)||p.requiredApprovals<1||!Number.isFinite(expiresAt.getTime())||expiresAt<=new Date())domainError('PCC_USERS_INVALID_CHANGE_REQUEST',PCCUsersErrorReason.INVALID_VALUE,'Invalid access change request.');
+    const payload=immutablePayload(p.payload) as Readonly<Record<string,unknown>>;
+    const request=new AccessChangeRequest(p.id??randomUUID(),requester,target,p.changeType,payload,ChangeReason.create(p.reason),p.requiredApprovals,expiresAt);
     request.recordEvent(v=>new AccessChangeRequestedEvent(request.id,v,requester.getValue(),target.getValue(),request.changeType));return request;
   }
   approve(approverId:string,reason:string):void{

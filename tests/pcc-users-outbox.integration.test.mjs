@@ -421,3 +421,35 @@ test('non-retryable outbox failure rolls back aggregate state and retains pendin
     await connection.close();
   }
 });
+
+
+test('unknown commit acknowledgement is retried without duplicating state or outbox events', { skip: !uri }, async () => {
+  const dbName = `pccusers_unknown_commit_${process.pid}_${Date.now()}`;
+  const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
+  const connection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 10_000 }).asPromise();
+  try {
+    const State = connection.model('PCCUsersUnknownCommitState', new mongoose.Schema({
+      aggregateId: { type: String, required: true, unique: true }, version: Number, value: String,
+    }, { versionKey: false, strict: 'throw' }));
+    const Events = connection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory);
+    await Promise.all([State.init(), Events.init()]);
+    await connection.db.admin().command({
+      configureFailPoint: 'failCommand', mode: { times: 1 },
+      data: { failCommands: ['commitTransaction'], errorCode: 91, errorLabels: ['UnknownTransactionCommitResult'] },
+    });
+    const aggregate = new IntegrationAggregate(); aggregate.create('unknown-commit-stream');
+    await new MongoPCCUsersAggregateCommitter(Events).commit({
+      stateModel: State, aggregate, aggregateType: 'UNKNOWN_COMMIT_TEST', aggregateId: 'unknown-commit-stream',
+      snapshot: { aggregateId: 'unknown-commit-stream', version: 1, value: 'committed-once' },
+      filter: { aggregateId: 'unknown-commit-stream', version: 0 }, expectedVersion: 0, upsert: true,
+      conflictCode: 'TEST_CONFLICT', conflictMessage: 'unknown commit conflict',
+    });
+    assert.equal(await State.countDocuments({ aggregateId: 'unknown-commit-stream' }), 1);
+    assert.equal(await Events.countDocuments({ aggregateType: 'UNKNOWN_COMMIT_TEST', aggregateId: 'unknown-commit-stream' }), 1);
+    assert.equal(aggregate.peekDomainEvents().length, 0);
+  } finally {
+    await connection.db.admin().command({ configureFailPoint: 'failCommand', mode: 'off' }).catch(() => undefined);
+    await connection.dropDatabase();
+    await connection.close();
+  }
+});

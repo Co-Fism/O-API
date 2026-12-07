@@ -83,7 +83,14 @@ import {
   RoleDefinition,
   RoleKind,
   AccessChangeRequest,
+  UserAccessProfile,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
+
+const actor = (id = 'owner-1') => new ActorContext(
+  UserId.create(id),
+  AuthorityCeiling.create({ maxRoleRank: 100, maxLevelRank: 100 }),
+  new Date(),
+);
 
 test('Role definition mutations advance aggregate version and emit domain events', () => {
   const role = RoleDefinition.create({

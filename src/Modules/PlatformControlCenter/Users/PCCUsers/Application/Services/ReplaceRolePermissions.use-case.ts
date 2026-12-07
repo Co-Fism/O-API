@@ -1,4 +1,4 @@
-import { RoleDefinitionRepository } from '../../Domain/Repositories/PCCUsers.repository-ports.js';
+import { PCCUserRoleDefinitionCommandRepository } from '../Ports/PCCUserCommandRepositories.port.js';
 import { PermissionCatalogValidator } from '../../Domain/Services/PCCUsers.domain-services.js';
 import { ActorContext, PermissionCode, RoleId } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
 import { domainError, PCCUsersErrorReason } from '../../Domain/Shared/DomainCore.js';
@@ -7,7 +7,7 @@ import { createPCCUserCommandContext } from './PCCUserCommandContext.js';
 
 export class ReplaceRolePermissionsUseCase {
   constructor(
-    private readonly roles: RoleDefinitionRepository,
+    private readonly roles: PCCUserRoleDefinitionCommandRepository,
     private readonly catalog: PermissionCatalogValidator,
     private readonly idempotency: PCCUserCommandIdempotencyRepository,
   ) {}
@@ -33,6 +33,6 @@ export class ReplaceRolePermissionsUseCase {
     await this.catalog.assertAllAssignable(codes);
     const expectedVersion = role.version;
     role.replacePermissions(codes.map(code => code.getValue()), input.actor);
-    await this.roles.save(role, expectedVersion, context);
+    await this.roles.saveIdempotent(role, expectedVersion, context);
   }
 }

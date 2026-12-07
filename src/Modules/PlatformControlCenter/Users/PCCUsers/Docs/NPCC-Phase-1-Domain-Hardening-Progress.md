@@ -1,87 +1,65 @@
-# NPCC Phase 1 — Domain Hardening Progress
+# NPCC Phase 1 — Domain Foundation Completion
 
-**Branch:** SuperFauther/UPCC-System  
-**Started from:** c5a83b6987beddbd949b0b783fdded9ec35b965f  
-**Status:** In progress; not a completed Domain foundation.
+**Branch:** `SuperFauther/UPCC-System`  
+**Status:** Domain foundation implementation complete; authorization cutover is explicitly not included.
 
-## Completed in the initial implementation slice
+## Completed domain capabilities
 
-### 1. Bounded Access Scope semantics
-- A PLATFORM scope restricted to a resource family no longer matches a different resource family.
-- A global PLATFORM scope (resource = *) can contain bounded scopes.
-- Non-platform scopes do not widen across scope types.
-- TENANT and RESOURCE scopes require an explicit resource identifier.
-- Added invariant tests for cross-resource and cross-tenant containment.
+### 1. Access scope and immutable value objects
+- PLATFORM, TENANT, RESOURCE, SELF and OWNED_RESOURCES scopes use bounded containment rules; scopes cannot widen across unrelated resource families or tenants.
+- Assignment periods, actor timestamps, authority ceilings, aggregate snapshots, policy rules and change payloads use defensive copies or immutable snapshots.
+- Invalid, cyclic and non-JSON access-change payloads are rejected.
 
-### 2. Value-object immutability
-- AssignmentPeriod stores timestamps internally and returns defensive Date copies.
-- ActorContext stores its authentication timestamp and returns defensive Date copies.
-- AuthorityCeiling defensively freezes permission and scope collections.
-- AuthorityCeiling now models explicit mutation capabilities separately from rank and permission ceilings.
+### 2. Explicit authority and lifecycle invariants
+- Mutation capabilities are separate from Role/Level rank and permission ceilings.
+- Status changes, Role/Level assignment, permission grant/revocation, definition management, Admin appointment, policy management, delegation, access-change approval and UserGroup management each require their dedicated capabilities and resource-bound scopes.
+- Self-escalation and self-approval are rejected.
+- Permission assignment is checked against the trusted catalog; unknown, inactive, critical or non-delegable permissions cannot be granted. Policy ALLOW rules require assignable permissions; DENY rules require a known active permission.
+- Scheduled assignments, activation, expiry, revocation and approval/rejection transitions are versioned and emit domain events.
 
-### 3. Explicit actor capabilities
-The Domain mutation methods now distinguish these capabilities:
-- changing account control status;
-- assigning Roles;
-- assigning Levels;
-- granting Permissions;
-- revoking access;
-- managing Role definitions;
-- managing Level definitions;
-- appointing Admins;
-- managing Admin Levels.
+### 3. Domain aggregates and repositories
+- UserAccessProfile, RoleDefinition, LevelDefinition, PermissionDefinition, UserGroup, DelegationGrant, AccessPolicy and AccessChangeRequest have explicit aggregate lifecycles, snapshots, restoration and optimistic versions.
+- UserGroup remains a separate domain concept; it does not take ownership of Tag.
+- Repository adapters use optimistic concurrency checks and the shared PCCUsers aggregate committer.
 
-A high rank ceiling alone no longer authorizes a Role assignment. Role/Level definition mutations require their dedicated capabilities, and Level rank changes use the actor's own maximum Level rank rather than a caller-supplied ceiling.
+### 4. Transactional event persistence
+- Added `MongoPCCUsersAggregateCommitter`; all eight aggregate repositories persist state and pending domain events in the same MongoDB transaction.
+- Event sequence must match the expected aggregate version. State changes without corresponding events are rejected.
+- In-memory events are acknowledged only after Mongo confirms transaction commit. On rollback or conflict, pending events remain available for retry.
+- MongoDB without replica-set/sharded transaction support fails closed; there is no non-transactional fallback.
+- User registry provisioning now writes its initial registry record and registration event atomically.
+- Event streams are namespaced by aggregate type to prevent collisions between aggregates that happen to share the same identifier.
 
-### 4. Definition and approval lifecycle events
-- Role definition rename, permission replacement and deactivation emit versioned Domain Events.
-- Level rank change and deactivation emit versioned Domain Events.
-- Every access-change approval/rejection is recorded, not only the final approval.
-- Approval, rejection, application and explicit expiry produce status-transition events.
-- Request expiry is an explicit domain operation; a failed approval attempt no longer mutates the request before throwing.
+### 5. Shared domain primitives and deterministic time
+- Framework-independent `AggregateRoot`, `DomainEvent` and `ValueObject` live in `src/Shared/Domain`.
+- `Clock`, `SystemClock` and `FixedClock` live in `src/Shared/Time`.
+- PCCUsers retains compatibility re-exports for the former paths. PCCUsers-specific exceptions remain within its bounded context.
+- Time-sensitive assignment and approval operations accept explicit timestamps and use the shared clock for defaults.
 
-### 5. Defensive aggregate snapshots
-- UserAccessProfile restore and read paths copy assignment records.
-- Delegation collections are frozen.
-- AccessPolicy stores copied/frozen rule structures and returns defensive rule snapshots.
-- Access-change payloads are copied into immutable JSON-like snapshots and reject cyclic or non-plain objects.
+## Verification
 
-### 6. Tests added
-A dedicated invariant test file covers:
-- Scope containment and identifier requirements;
-- defensive Date and collection behavior;
-- Role/Level definition event/version changes;
-- approval, rejection and expiry event behavior;
-- inactive definition assignment rejection;
-- explicit mutation capability enforcement.
+Latest verified run: **47827279536 — success**.
 
-The package script test:pcc-users-domain now includes both the original and new invariant suites.
+- PCCUsers domain, security, application and outbox tests: **47 passed, 0 failed, 0 skipped**.
+- A real MongoDB replica-set integration test verifies:
+  - aggregate state and outbox event commit together;
+  - a duplicate event causes transaction rollback of aggregate state;
+  - optimistic concurrency conflicts do not append events or clear pending events;
+  - User registry provisioning persists its initial record and event atomically.
+- Complete TypeScript build and type-check: passed.
 
-## Additional hardening completed in the current implementation slice
+## Operational prerequisite
 
-- Added explicit authority capabilities for Access Policy management, Delegation management, access-change approvals, and UserGroup management; these capabilities are separate from rank and permission ceilings.
-- Access Policy activation/deactivation now requires an authenticated ActorContext, dedicated policy-management capability, and a scope covering the policy resource.
-- Delegation creation binds the grantor identity to the actor context and requires explicit delegation-management authority plus containment of every delegated scope; revocation requires the authorized grantor and delegated-scope coverage.
-- Access-change approve/reject/apply operations now require an ActorContext with explicit approval authority and target-user scope; requester and target self-approval remains forbidden.
-- Added trusted permission-catalog validation port for assignment use cases; unknown, inactive, critical or non-delegable permissions are rejected by the validator.
-- Added a UserGroup aggregate with controlled membership changes, explicit capability checks, both group-resource and target-user scope checks, self-change protection, creation/membership events and versioning. It remains separate from Tag.
-- Role, Level and Permission assignments now start as SCHEDULED when their period begins in the future; explicit-clock reconciliation transitions them to ACTIVE or EXPIRED and emits events. Overlapping active/scheduled assignments are rejected, and scheduled assignments can be revoked.
-- Added resource-bound authorization checks for target-user mutations, policy resources, group membership, delegated scopes and access-change approvals. Change-reason validation now occurs before aggregate mutation, and change payloads reject non-JSON values.
-- Added creation events for RoleDefinition, LevelDefinition, PermissionDefinition, UserAccessProfile, AccessPolicy and UserGroup aggregates; AccessChangeRequest and DelegationGrant already emitted creation events.
+Before deploying this schema change to an existing database, run:
 
-## Important remaining Phase 1 work
+```bash
+pnpm run migrate:pcc-users-outbox
+```
 
-- Split the grouped Domain source files into cohesive per-Entity, per-ValueObject, per-Event, per-Enum, per-Exception and per-Repository files without breaking barrel exports.
+The command requires `MONGO_URI`, verifies transaction-capable MongoDB topology, labels legacy event records, creates the aggregate-type-scoped unique index, and then removes the former unscoped aggregate/version index. The migration was added and exercised indirectly by the clean-database integration tests, but it has **not** been run against a production or shared environment in this task.
 
-- Add transactional persistence/outbox guarantees and integration tests across all aggregate repositories. Mongo adapters and defensive restore/snapshot support now exist for UserAccessProfile, RoleDefinition, LevelDefinition, PermissionDefinition, UserGroup, DelegationGrant, AccessPolicy and AccessChangeRequest.
-- Extend deterministic Clock injection to all remaining time-dependent domain operations; Clock abstraction and application permission-grant use case exist, and AccessChangeRequest supports explicit decision timestamps, but some defaults still use system time.
-- Add repository contract and Mongo integration tests proving optimistic concurrency, duplicate-key handling and rollback behavior across every adapter. Current adapters use version-checked writes; transactional event append is not yet integrated.
-- Review and test migration compatibility for legacy User/Auth fields and guards before any authorization cutover.
+## Explicitly outside this completed Domain foundation
 
-## Verification status
-
-- Source and documentation changes were committed to the requested working branch.
-- Automated domain, security and application tests cover aggregate creation authority, actor identity binding, resource scopes, permission catalog fail-closed behavior, profile restoration, Role permission replacement, AccessPolicy catalog validation and lifecycle transitions. Latest verified CI run: **47823238023 — success** on branch HEAD `5d7fd21a38c3fed13f4722d56b944a211beb6ad8`.
-- The TypeScript build for the verified branch HEAD passed in CI.
-- CI success is confirmed for the current branch HEAD. This does not imply production readiness or completed authorization migration.
-- Existing User/Auth legacy fields and JWT/Role guards remain in place. No authorization cutover has been performed.
+- Legacy User/Auth field migration, JWT/Role guard replacement and authorization cutover remain separate controlled work. Existing authorization paths have not been switched over.
+- Production rollout must wait until the outbox index migration is run and deployment-specific data/backfill checks are completed.
+- The grouped Domain source files are retained for now; splitting them into one file per type is a maintainability refactor, not a missing domain invariant or runtime capability.

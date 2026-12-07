@@ -1,0 +1,58 @@
+name: PCC Users Domain
+
+concurrency:
+  group: pcc-users-domain-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches:
+      - SuperFauther/UPCC-System
+    paths:
+      - 'src/Modules/PlatformControlCenter/Users/PCCUsers/**'
+      - 'tests/pcc-users-domain*.test.mjs'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/pcc-users-domain.yml'
+  pull_request:
+    branches:
+      - SuperFauther/UPCC-System
+    paths:
+      - 'src/Modules/PlatformControlCenter/Users/PCCUsers/**'
+      - 'tests/pcc-users-domain*.test.mjs'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/pcc-users-domain.yml'
+  workflow_dispatch:
+
+jobs:
+  domain-validation:
+    name: PCC Users Domain tests and type-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.16.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --config.strict-peer-dependencies=false --config.dangerously-allow-all-builds=true
+
+      - name: Run PCC Users Domain invariant tests
+        run: pnpm run test:pcc-users-domain
+
+      - name: Build and type-check the complete application
+        run: pnpm run build

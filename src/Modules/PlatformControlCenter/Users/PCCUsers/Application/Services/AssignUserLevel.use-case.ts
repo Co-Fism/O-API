@@ -5,6 +5,7 @@ import { domainError, PCCUsersErrorReason } from '../../Domain/Shared/DomainCore
 import { PCCUserAccessProfileCommandRepository } from '../Ports/PCCUserCommandRepositories.port.js';
 import { PCCUserCommandIdempotencyRepository } from '../Ports/PCCUserCommandIdempotency.port.js';
 import { createPCCUserCommandContext } from './PCCUserCommandContext.js';
+import { assertTargetAuthorityHierarchy } from './PCCUserTargetAuthority.js';
 
 type PeriodInput = { startsAt?: Date | string; endsAt?: Date | string | null };
 function toDate(value: Date | string): Date { return value instanceof Date ? new Date(value.getTime()) : new Date(value); }
@@ -63,6 +64,7 @@ export class AssignUserLevelUseCase {
     if (!level) domainError('PCC_USERS_LEVEL_DEFINITION_NOT_FOUND', PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND, 'Level definition was not found.');
     if (profile.version !== input.expectedVersion) domainError('PCC_USERS_CONCURRENCY_CONFLICT', PCCUsersErrorReason.CONFLICT, 'User access profile version does not match the command expectation.');
     const expectedVersion = profile.version;
+    await assertTargetAuthorityHierarchy(input.actor, profile, this.roles, this.levels);
     profile.assignLevel(role, level, input.actor, period, undefined, reason);
     const committed = await this.profiles.saveIdempotent(profile, expectedVersion, context);
     return { replayed: committed.replayed, profile: committed.result.snapshot as ReturnType<UserAccessProfile['toSnapshot']> };

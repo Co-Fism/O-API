@@ -132,9 +132,11 @@ export class AuthService {
         }
 
         // Backfill only identities not yet registered in PCCUsers. Existing profile state is never reset on login.
-        const existingPccRecord = await this.pccUsers.findByUserId(user.getId().toString());
-        if (!existingPccRecord) {
-            await this.pccUsers.registerUser(user.getId().toString(), toAccountControlStatus(user.getStatus().getValue()));
+        const userIdForPcc = user.getId().toString();
+        const existingPccRecord = await this.pccUsers.findByUserId(userIdForPcc);
+        const hasPccProfile = await this.pccUsers.hasAccessProfile(userIdForPcc);
+        if (!existingPccRecord || !hasPccProfile) {
+            await this.pccUsers.registerUser(userIdForPcc, toAccountControlStatus(user.getStatus().getValue()));
         }
         if (!(await this.userRepository.markPccProvisioningReady(user.getId().toString()))) {
             throw new Error('PCC user provisioning state could not be finalized; recovery is pending.');

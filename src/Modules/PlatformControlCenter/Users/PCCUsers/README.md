@@ -54,7 +54,7 @@ N/B/E belongs to the PCC installation profile, not to PCCUsers and not to a user
 
 Implemented: database-independent Domain foundation for core governance aggregates, enums, value objects, domain events, domain exceptions, repository ports and pure authorization/delegation services; Application provisioning service now depends on a repository port; MongoDB provisioning adapter is in Infrastructure; installation tier schema/module is separated from PCCUsers.
 
-Not yet complete: persistence adapters for every aggregate/repository, comprehensive role/level/permission lifecycle operations, user groups, policy attribute contracts with Tag module, policy conflict semantics, authorization integration with existing JWT guards and cross-module consumers, full migration of legacy User role/level/status data, and automated domain/application/integration tests. This is a domain foundation, not a completed production authorization rollout.
+Not yet complete: user groups, policy attribute contracts with the Tag module, policy conflict semantics, authorization integration with all existing JWT guards and cross-module consumers, full migration of legacy User role/level/status data, and public API/controller surfaces for governance commands. This is not a completed production authorization rollout.
 
 ## Shared primitives
 
@@ -73,3 +73,19 @@ The immutable NPCC catalog is declared in `Domain/Catalog/NPCCStandardAccessCata
 Stable PCC identifiers are namespaced (for example `pcc.role.admin` and `pcc.level.admin.owner`). A Level's `roleKey` is part of its identity contract; a Level belonging to Customer cannot be attached to Seller or Admin. Customer and Seller business tiers have no administrative authority rank. Only Admin Levels carry the ordered administrative rank.
 
 BOT and DEVELOPER are catalogued as non-assignable through the ordinary access-profile assignment path. A separate trusted provisioning workflow is required. Catalog declaration alone does not provision users, grant permissions, appoint administrators, or imply production readiness. Safe idempotent catalog seeding and drift detection remain part of the Phase 4.1 acceptance work.
+
+
+## NPCC Role/Level assignment lifecycle (Phase 4.2)
+
+The Application layer exposes dedicated command use cases for assigning and revoking a Role and a Role-owned Level. They operate on an existing `UserAccessProfile`; provisioning a profile remains a separate operation.
+
+- Every command requires a trusted `ActorContext`, a target-user scope, a non-self target, a bounded reason, an idempotency key, and the expected aggregate version.
+- Role assignment checks the Role definition, active state, assignability, rank ceiling and `mayAssignRoles`. Admin Role appointment additionally requires `mayAppointAdmins`. Seller, BOT and DEVELOPER cannot be assigned through the generic Role command; their trusted lifecycle/provisioning paths remain separate.
+- Level assignment requires the corresponding Role assignment to cover the full requested Level period, an active Role and Level definition, matching `roleKey`, rank ceiling and `mayAssignLevels`.
+- A Role may have at most one active or scheduled Level over any instant. Moving between Levels requires revoking the current assignment before assigning the next; non-overlapping historical/future periods remain valid.
+- Admin Level assignment and revocation both require `mayManageAdminLevels`; this capability is independent from `mayAppointAdmins`.
+- Revoking a Role revokes its active/scheduled dependent Levels in the same profile mutation. Revoking a Level checks its owning Role and the Admin-specific authority rule.
+- The aggregate profile update, version check, domain outbox events and command idempotency receipt are committed in one MongoDB transaction. Replays return the original committed snapshot; reuse of a key for a different request is rejected.
+- Commands use optimistic concurrency. Stale expected versions fail with a conflict; no last-write-wins behavior is permitted.
+
+The command use cases are exported from `PCCUsersModule` for internal application integration. This phase does not expose an unauthenticated or direct HTTP mutation surface and does not replace the legacy User/JWT/guard consumers. Those integrations and migration remain separate acceptance work.

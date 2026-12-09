@@ -11,4 +11,7 @@ export class PCCUsersService {
   findByUserId(userId:string):Promise<PCCUserRegistryRecord|null> {
     return this.provisioning.findByUserId(UserId.create(userId).getValue());
   }
+  hasAccessProfile(userId:string):Promise<boolean> {
+    return this.provisioning.hasAccessProfile(UserId.create(userId).getValue());
+  }
 }

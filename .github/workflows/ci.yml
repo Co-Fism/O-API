@@ -137,6 +137,18 @@ jobs:
           PCC_USERS_MONGO_URI: mongodb://127.0.0.1:27017/pccusers_ci?replicaSet=rs0
         run: pnpm run test:pcc-users-domain
 
+      - name: Prepare PCCUsers schema indexes in isolated CI database
+        timeout-minutes: 3
+        env:
+          MONGO_URI: mongodb://127.0.0.1:27017/pccusers_index_audit_ci?replicaSet=rs0
+        run: pnpm run prepare:pcc-users-index-audit
+
+      - name: Audit PCCUsers persistence indexes and duplicate unique keys
+        timeout-minutes: 3
+        env:
+          MONGO_URI: mongodb://127.0.0.1:27017/pccusers_index_audit_ci?replicaSet=rs0
+        run: pnpm run audit:pcc-users-persistence
+
       - name: Test Shared Event and Audit contracts
         timeout-minutes: 3
         run: pnpm run test:shared-event-audit

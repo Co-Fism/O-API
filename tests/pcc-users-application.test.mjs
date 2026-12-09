@@ -126,7 +126,7 @@ test('access policy command replay restores the original generated policy identi
 
 
 const statusActor = new ActorContext(UserId.create('status-admin'), AuthorityCeiling.create({
-  maxRoleRank: 10, maxLevelRank: 10, mayChangeAccountStatus: true,
+  maxRoleRank: 10, maxLevelRank: 10, mayChangeAccountStatus: true, mayProvisionUserAccessProfile: true,
   scopes: [AccessScope.create('PLATFORM', 'users')],
 }), new Date());
 

@@ -197,9 +197,12 @@ The inventory:
 - Requires the four expected collections to exist; a missing collection is an error, not an empty result.
 - Requires a healthy replica-set PRIMARY and runs its reads in a snapshot transaction.
 - Reads User status/provisioning metadata, PCC access profiles, PCC registry records, and Seller Application lifecycle states.
-- Reports missing/duplicate profile and registry assignments, orphan PCC/Seller Application records, provisioning marker inconsistencies, expired provisioning leases, unmapped statuses, and legacy-to-PCC status mismatches.
+- Reports missing/duplicate profile and registry assignments, orphan PCC/Seller Application records, malformed control references, provisioning marker inconsistencies, expired provisioning leases, unmapped statuses, and legacy-to-PCC status mismatches.
+- Reports legacy User role/level distributions and Seller Application lifecycle/current-state distributions as separate inventory dimensions; it does not migrate Role/Level ownership.
+- Emits a read-only migration classification: already governed, eligible-by-status candidates, deferred durable provisioning, and every partial/duplicate/unknown/mismatched blocker.
+- Defers PENDING/PROCESSING records to the existing lease-based reconciler, never overwrites an existing profile, and blocks READY-without-control-records.
 - Prints aggregate counts only. It does not print user IDs, names, email addresses, phone numbers, passwords, tokens, document metadata, or other personal data.
-- Contains no insert, update, replace, delete, or migration operation.
+- Contains no insert, update, replace, delete, or migration operation. This classification is not an apply-capable migration command.
 
 The status mapping in the report is comparison-only: `ACTIVE→ACTIVE`, `BLOCKED→LOCKED`, `SUSPENDED→SUSPENDED`, `INACTIVE→DISABLED`, `PENDING→DISABLED`, `DELETED→DELETED`. It does not authorize applying that mapping to existing users. Seller Application states are reported separately.
 

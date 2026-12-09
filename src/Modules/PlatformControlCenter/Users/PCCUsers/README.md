@@ -22,7 +22,7 @@ The Domain foundation has its own aggregate/event/value-object primitives. Repos
 
 - UserAccessProfile: one aggregate per User identity; owns control status and role, level and direct permission assignments.
 - RoleDefinition: predefined or custom role definition, including permission composition and protected-role invariants.
-- LevelDefinition: predefined or custom level definition and rank.
+- LevelDefinition: predefined or custom level definition, role ownership and rank. Built-in levels are bound to exactly one Role key; legacy unbound custom definitions remain transitional only.
 - PermissionDefinition: canonical action/resource permission metadata, risk and delegability.
 - AccessPolicy: ordered allow/deny rules, subject selectors, resources, scopes and externally supplied policy attributes.
 - DelegationGrant: explicit grantor-to-grantee authority with operation, target class, scope, time window and authority ceiling.
@@ -36,14 +36,15 @@ Tag is intentionally absent from these aggregates. If a policy needs Tag-derived
 2. Self-escalation is denied. A user cannot grant themselves a higher Role, Level, Permission, Scope or delegation.
 3. Admin appointment and Admin Level management are distinct capabilities and are never inferred from a generic admin permission.
 4. An actor cannot grant permissions, ranks or scopes beyond their own delegation ceiling.
-5. Protected built-in definitions cannot be modified through ordinary definition-management operations.
+5. Protected built-in definitions cannot be modified through ordinary definition-management operations. Built-in Levels must declare their owning Role, and assignment rejects a Role/Level ownership mismatch.
+6. BOT and DEVELOPER are present in the standard catalog but cannot be granted through ordinary Role assignment; they require a trusted provisioning path.
 6. NPCC cannot create custom Role or Level definitions. The active PCC installation capability profile enables custom definitions only for BPCC/EPCC.
-7. Tag values are not permissions. A Tag affects access only when an explicit policy consumes trusted Tag-module attributes.
-8. Missing policy, invalid scope, inactive/locked/suspended account, failed evaluation or unavailable authorization dependencies must fail closed.
-9. Sensitive changes may require independent approvals. Requester and target cannot approve their own change.
-10. Every persisted aggregate mutation emits versioned domain events. Event payloads must never contain passwords, OTPs, access/refresh tokens or secrets.
-11. JWT proves identity/session validity; role/permission claims are compatibility hints only and cannot become the final authorization source after PCC cutover.
-12. User/Auth legacy fields and guards remain until all consumers have been migrated and verified; no partial cutover may create two competing sources of truth.
+8. Tag values are not permissions. A Tag affects access only when an explicit policy consumes trusted Tag-module attributes.
+9. Missing policy, invalid scope, inactive/locked/suspended account, failed evaluation or unavailable authorization dependencies must fail closed.
+10. Sensitive changes may require independent approvals. Requester and target cannot approve their own change.
+11. Every persisted aggregate mutation emits versioned domain events. Event payloads must never contain passwords, OTPs, access/refresh tokens or secrets.
+12. JWT proves identity/session validity; role/permission claims are compatibility hints only and cannot become the final authorization source after PCC cutover.
+13. User/Auth legacy fields and guards remain until all consumers have been migrated and verified; no partial cutover may create two competing sources of truth.
 
 ## N/B/E
 
@@ -63,3 +64,12 @@ Reusable domain infrastructure is hosted under `src/Shared` so other modules can
 - `src/Shared/Time/Clock.ts`: `Clock`, `SystemClock`, and `FixedClock` for deterministic time handling.
 
 The former PCCUsers paths remain as compatibility re-exports. PCCUsers-specific exceptions and error reasons remain inside PCCUsers because they are bounded-context concerns, not global contracts.
+
+
+## NPCC standard Role/Level catalog (Phase 4.1)
+
+The immutable NPCC catalog is declared in `Domain/Catalog/NPCCStandardAccessCatalog.ts`. It preserves the legacy Role keys (`USER`, `CUSTOMER`, `SELLER`, `ADMIN`, `SUPPORT`, `BOT`, `DEVELOPER`) and the currently defined legacy Level values.
+
+Stable PCC identifiers are namespaced (for example `pcc.role.admin` and `pcc.level.admin.owner`). A Level's `roleKey` is part of its identity contract; a Level belonging to Customer cannot be attached to Seller or Admin. Customer and Seller business tiers have no administrative authority rank. Only Admin Levels carry the ordered administrative rank.
+
+BOT and DEVELOPER are catalogued as non-assignable through the ordinary access-profile assignment path. A separate trusted provisioning workflow is required. Catalog declaration alone does not provision users, grant permissions, appoint administrators, or imply production readiness. Safe idempotent catalog seeding and drift detection remain part of the Phase 4.1 acceptance work.

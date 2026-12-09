@@ -7,6 +7,10 @@ import { PCCUserRegistrySchema, PCCUserRegistryDocument } from '../Schemas/PCCUs
 import { PCCUserEventSchema, PCCUserEventDocument } from '../Schemas/PCCUserEvent.schema.js';
 import { PCCUserCommandIdempotencySchema, PCCUserCommandIdempotencyDocument } from '../Schemas/PCCUserCommandIdempotency.schema.js';
 import { PCCUsersMongoMapper } from '../Mappers/PCCUsersMongoMapper.js';
+import { PCCUserAccessProfileSchema, PCCUserAccessProfileDocument } from '../Schemas/PCCUserAccessProfile.schema.js';
+import { UserAccessProfile } from '../../Domain/Entities/PCCUsers.entities.js';
+import { AccountControlStatus } from '../../Domain/Enums/PCCUsers.enums.js';
+import { AccessScope, ActorContext, AuthorityCeiling, UserId } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
 
 const COMMAND_NAME = 'PCC_USER_REGISTER';
 const RECEIPT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -30,10 +34,11 @@ export class MongoPCCUserProvisioningRepository implements PCCUserProvisioningRe
     @InjectModel(PCCUserRegistrySchema.name) private readonly registry: Model<PCCUserRegistryDocument>,
     @InjectModel(PCCUserEventSchema.name) private readonly events: Model<PCCUserEventDocument>,
     @InjectModel(PCCUserCommandIdempotencySchema.name) private readonly idempotency: Model<PCCUserCommandIdempotencyDocument>,
+    @InjectModel(PCCUserAccessProfileSchema.name) private readonly profiles: Model<PCCUserAccessProfileDocument>,
   ) {}
 
-  async registerUser(userId: string, actorId: string, requestedKey?: string): Promise<PCCUserRegistryRecord> {
-    if (this.registry.db !== this.events.db || this.registry.db !== this.idempotency.db) {
+  async registerUser(userId: string, actorId: string, initialStatus: AccountControlStatus, requestedKey?: string): Promise<PCCUserRegistryRecord> {
+    if (this.registry.db !== this.events.db || this.registry.db !== this.idempotency.db || this.registry.db !== this.profiles.db) {
       throw new Error('PCCUsers registry, event and idempotency models must use the same MongoDB connection.');
     }
 
@@ -42,17 +47,24 @@ export class MongoPCCUserProvisioningRepository implements PCCUserProvisioningRe
       throw new Error('PCCUsers idempotency key must contain between 8 and 200 characters.');
     }
     const requestFingerprint = createHash('sha256')
-      .update(JSON.stringify({ commandName: COMMAND_NAME, userId, actorId }))
+      .update(JSON.stringify({ commandName: COMMAND_NAME, userId, actorId, initialStatus }))
       .digest('hex');
     const keyFilter = { commandName: COMMAND_NAME, idempotencyKey };
 
     const replay = await this.idempotency.findOne({ ...keyFilter, expiresAt: { $gt: new Date() } }).lean().exec();
     if (replay) {
       if (replay.requestFingerprint !== requestFingerprint) throw idempotencyConflict();
+      if (!(await this.profiles.exists({ userId }))) throw new Error('PCC user registration receipt exists without its access profile; reconciliation is required.');
       return registryRecord(replay.result);
     }
 
     const eventId = `pcc-user:registered:${userId}:v1`;
+    const profileActor = new ActorContext(
+      UserId.create(actorId),
+      AuthorityCeiling.create({ maxRoleRank: 0, maxLevelRank: 0, mayProvisionUserAccessProfile: true, scopes: [AccessScope.create('PLATFORM', 'users')] }),
+      new Date(),
+    );
+    const accessProfile = UserAccessProfile.create(userId, profileActor, initialStatus);
     const session = await this.registry.db.startSession();
     let result: PCCUserRegistryRecord | undefined;
     try {
@@ -62,6 +74,7 @@ export class MongoPCCUserProvisioningRepository implements PCCUserProvisioningRe
         const existingReceipt = await this.idempotency.findOne({ ...keyFilter, expiresAt: { $gt: now } }).session(session).lean().exec();
         if (existingReceipt) {
           if (existingReceipt.requestFingerprint !== requestFingerprint) throw idempotencyConflict();
+          if (!(await this.profiles.findOne({ userId }).session(session).lean().exec())) throw new Error('PCC user registration receipt exists without its access profile; reconciliation is required.');
           result = registryRecord(existingReceipt.result);
           return;
         }
@@ -81,6 +94,28 @@ export class MongoPCCUserProvisioningRepository implements PCCUserProvisioningRe
         const record = await this.registry.findOne({ userId }).session(session).lean().exec();
         if (!record) throw new Error('PCC user provisioning record was not persisted.');
         result = registryRecord(record);
+
+        const existingProfile = await this.profiles.findOne({ userId }).session(session).lean().exec();
+        if (!existingProfile) {
+          const profileSnapshot = accessProfile.toSnapshot();
+          const profileInsert = await this.profiles.updateOne(
+            { userId },
+            { $setOnInsert: PCCUsersMongoMapper.toPersistence(profileSnapshot) },
+            { upsert: true, session },
+          ).exec();
+          if (profileInsert.upsertedCount !== 1) throw new Error('PCC user access profile was not provisioned.');
+          await this.events.insertMany(accessProfile.peekDomainEvents().map(event => PCCUsersMongoMapper.toEventRecord({
+            eventId: event.eventId,
+            aggregateType: 'USER_ACCESS_PROFILE',
+            aggregateId: userId,
+            eventType: event.eventName,
+            eventVersion: event.eventVersion,
+            aggregateVersion: event.aggregateVersion,
+            actorId,
+            occurredAt: event.occurredAt,
+            payload: event.payload,
+          })), { session, ordered: true });
+        }
 
         await this.idempotency.insertMany([{
           ...keyFilter,

@@ -1,10 +1,12 @@
-import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
+import { CanActivate, ExecutionContext, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { TokenRevocationService } from '../Security/TokenRevocation.service.js';
+import { PCCUsersService } from '../../Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/PCCUsers.service.js';
+import { AccountControlStatus } from '../../Modules/PlatformControlCenter/Users/PCCUsers/Domain/Enums/PCCUsers.enums.js';
 
 @Injectable()
 class OptionalJwtAuthGuard implements CanActivate {
-    constructor(private readonly jwtService: JwtService, private readonly tokenRevocation: TokenRevocationService) {}
+    constructor(private readonly jwtService: JwtService, private readonly tokenRevocation: TokenRevocationService, private readonly pccUsers: PCCUsersService) {}
     async canActivate(context: ExecutionContext): Promise<boolean> {
         const request = context.switchToHttp().getRequest();
         const authHeader = request.headers.authorization;
@@ -28,6 +30,15 @@ class OptionalJwtAuthGuard implements CanActivate {
             jti: payload.jti,
             ver: payload.ver,
         })) return true;
+        let controlProfile;
+        try {
+            controlProfile = await this.pccUsers.getAccountControlProfile(payload.sub);
+        } catch {
+            throw new ServiceUnavailableException('PCC account-control service is unavailable');
+        }
+        // Optional authentication may fall back to anonymous access, but must
+        // never attach a blocked or ungoverned identity to the request.
+        if (!controlProfile || controlProfile.status !== AccountControlStatus.ACTIVE) return true;
         request.user = payload;
         return true;
     }

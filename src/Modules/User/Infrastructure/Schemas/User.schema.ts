@@ -41,6 +41,26 @@ class UserSchema {
     @Prop({ type: String, enum: UserStatus, default: UserStatus.PENDING })
     status!: UserStatus;
 
+    // Durable saga marker: a newly inserted identity is not considered PCC-governed
+    // until the PCC profile + registry transaction has committed.
+    @Prop({ type: String, enum: ['PENDING', 'PROCESSING', 'READY'], default: 'PENDING' })
+    pccProvisioningState!: 'PENDING' | 'PROCESSING' | 'READY';
+
+    @Prop({ type: Number, min: 0, default: 0 })
+    pccProvisioningAttempts!: number;
+
+    @Prop({ type: Date, default: () => new Date(0) })
+    pccProvisioningNextAttemptAt!: Date;
+
+    @Prop({ type: Date, default: null })
+    pccProvisioningLeaseUntil?: Date | null;
+
+    @Prop({ type: String, default: null })
+    pccProvisioningLeaseId?: string | null;
+
+    @Prop({ type: String, default: null, maxlength: 100 })
+    pccProvisioningLastErrorCode?: string | null;
+
     @Prop({ type: String, enum: CustomerLevel, default: null })
     customerLevel?: CustomerLevel;
 

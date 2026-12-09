@@ -52,7 +52,7 @@ test('NPCC capability rejects custom Role definitions', () => {
 test('a user cannot assign a Role to their own access profile', () => {
   const profile = UserAccessProfile.create('owner-1',actor('system'), 'ACTIVE');
   const role = RoleDefinition.create({
-    id: 'role-support', key: 'support', name: 'Support',
+    id: 'pcc.role.support', key: 'support', name: 'Support',
     kind: RoleKind.BUILT_IN, rank: 5, createdBy: 'system',
   }, actor('system'));
   assert.throws(
@@ -64,7 +64,7 @@ test('a user cannot assign a Role to their own access profile', () => {
 test('Admin appointment requires its dedicated delegated capability', () => {
   const profile = UserAccessProfile.create('admin-candidate',actor('system'), 'ACTIVE');
   const adminRole = RoleDefinition.create({
-    id: 'role-admin', key: 'admin', name: 'Admin',
+    id: 'pcc.role.admin', key: 'admin', name: 'Admin',
     kind: RoleKind.BUILT_IN, rank: 20, adminRole: true, createdBy: 'system',
   }, actor('system',{mayAppointAdmins:true}));
   assert.throws(

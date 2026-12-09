@@ -137,18 +137,22 @@ export class UserAccessProfile extends AggregateRoot {
     if(this.permissions.some(x=>x.code===code.getValue()&&x.scope.equals(scope)&&(x.status===AssignmentStatus.ACTIVE||x.status===AssignmentStatus.SCHEDULED)&&x.period.overlaps(period)))domainError('PCC_USERS_PERMISSION_ALREADY_GRANTED',PCCUsersErrorReason.DUPLICATE_ASSIGNMENT,'Permission already granted for this scope.');
     this.permissions.push({code:code.getValue(),scope,assignedBy:actor.actorId.getValue(),period,status:assignmentStatus(period,at)});this.recordEvent(v=>new UserPermissionGrantedEvent(this.userId.getValue(),v,code.getValue(),scope,actor.actorId.getValue()));
   }
-  revokeRole(role:RoleId,actor:ActorContext,reason:string):void {
-    this.ensureNotSelf(actor);this.ensureTargetScope(actor);if(!actor.authority.hasCapability('mayRevokeAccess')||!actor.authority.canManage(AccessScope.create('RESOURCE','roles',role.getValue()))||this.levels.some(x=>x.roleId===role.getValue()&&(x.status===AssignmentStatus.ACTIVE||x.status===AssignmentStatus.SCHEDULED)&&!actor.authority.canManage(AccessScope.create('RESOURCE','levels',x.levelId))))domainError('PCC_USERS_ACCESS_REVOCATION_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot revoke this Role and its dependent Level assignments.');
-    const validatedReason=ChangeReason.create(reason).getValue();
-    const assignments=this.roles.filter(x=>x.roleId===role.getValue()&&(x.status===AssignmentStatus.ACTIVE||x.status===AssignmentStatus.SCHEDULED));
+  revokeRole(role:RoleDefinition,actor:ActorContext,reason:string):void {
+    this.ensureNotSelf(actor);this.ensureTargetScope(actor);
+    const roleId=role.id.getValue();
+    if(!actor.authority.hasCapability('mayRevokeAccess')||!actor.authority.canManage(AccessScope.create('RESOURCE','roles',roleId))||this.levels.some(x=>x.roleId===roleId&&(x.status===AssignmentStatus.ACTIVE||x.status===AssignmentStatus.SCHEDULED)&&!actor.authority.canManage(AccessScope.create('RESOURCE','levels',x.levelId))))domainError('PCC_USERS_ACCESS_REVOCATION_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot revoke this Role and its dependent Level assignments.');
+    const assignments=this.roles.filter(x=>x.roleId===roleId&&(x.status===AssignmentStatus.ACTIVE||x.status===AssignmentStatus.SCHEDULED));
     if(assignments.length===0)domainError('PCC_USERS_ROLE_ASSIGNMENT_NOT_FOUND',PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND,'Active role assignment not found.');
-    const dependentLevels=this.levels.filter(x=>x.roleId===role.getValue()&&(x.status===AssignmentStatus.ACTIVE||x.status===AssignmentStatus.SCHEDULED));
+    const dependentLevels=this.levels.filter(x=>x.roleId===roleId&&(x.status===AssignmentStatus.ACTIVE||x.status===AssignmentStatus.SCHEDULED));
+    if(role.isAdminRole()&&!actor.authority.mayAppointAdmins)domainError('PCC_USERS_ADMIN_APPOINTMENT_REVOCATION_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor is not authorized to remove administrator appointments.');
+    if(role.isAdminRole()&&dependentLevels.length>0&&!actor.authority.mayManageAdminLevels)domainError('PCC_USERS_ADMIN_LEVEL_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Removing this administrator also revokes Admin Levels and requires Admin Level management authority.');
+    const validatedReason=ChangeReason.create(reason).getValue();
     assignments.forEach(assignment=>assignment.status=AssignmentStatus.REVOKED);
     for(const level of dependentLevels){
       level.status=AssignmentStatus.REVOKED;
-      this.recordEvent(v=>new UserLevelRevokedEvent(this.userId.getValue(),v,role.getValue(),level.levelId,actor.actorId.getValue(),validatedReason));
+      this.recordEvent(v=>new UserLevelRevokedEvent(this.userId.getValue(),v,roleId,level.levelId,actor.actorId.getValue(),validatedReason));
     }
-    this.recordEvent(v=>new UserRoleRevokedEvent(this.userId.getValue(),v,role.getValue(),actor.actorId.getValue(),validatedReason));
+    this.recordEvent(v=>new UserRoleRevokedEvent(this.userId.getValue(),v,roleId,actor.actorId.getValue(),validatedReason));
   }
   revokeLevel(role:RoleDefinition,level:LevelDefinition,actor:ActorContext,reason:string):void {
     this.ensureNotSelf(actor);this.ensureTargetScope(actor);

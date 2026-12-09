@@ -497,7 +497,7 @@ async function setup() {
   process.env.CLAMAV_HOST = '127.0.0.1';
   process.env.CLAMAV_PORT = String(clamavPort);
 
-  const [{ AppModule }, { RedisModule }, { UserModule }, { ProductModule }, { ReviewModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationService }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }, { DomainEventInboxModule }, { MongoDomainEventInboxService }, { PCCUsersService }, { AccountControlStatus }, { TokenRevocationService }] = await Promise.all([
+  const [{ AppModule }, { RedisModule }, { UserModule }, { ProductModule }, { ReviewModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationService }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }, { DomainEventInboxModule }, { MongoDomainEventInboxService }, { PCCUsersService }, { NPCCStandardCatalogSeeder }, { AccountControlStatus }, { ActorContext, AuthorityCeiling, UserId, AccessScope }, { TokenRevocationService }] = await Promise.all([
     import('../dist/app.module.js'),
     import('../dist/Shared/Redis/Redis.module.js'),
     import('../dist/Modules/User/User.module.js'),
@@ -517,7 +517,9 @@ async function setup() {
     import('../dist/Shared/Events/DomainEventInbox.module.js'),
     import('../dist/Shared/Events/MongoDomainEventInbox.service.js'),
     import('../dist/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/PCCUsers.service.js'),
+    import('../dist/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/NPCCStandardCatalogSeeder.js'),
     import('../dist/Modules/PlatformControlCenter/Users/PCCUsers/Domain/Enums/PCCUsers.enums.js'),
+    import('../dist/Modules/PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.js'),
     import('../dist/Shared/Security/TokenRevocation.service.js'),
   ]);
   RedisCapacityLimiterClass = RedisCapacityLimiter;
@@ -556,6 +558,21 @@ async function setup() {
     throw error;
   }
   console.error('[SELLER_E2E] Nest application initialized');
+  // Explicit test-only bootstrap: production never seeds the canonical catalog
+  // automatically or invents a platform Owner.
+  const catalogSeeder = app.get(NPCCStandardCatalogSeeder, { strict: false });
+  const catalogActor = new ActorContext(
+    UserId.create('system:seller-e2e-catalog-bootstrap'),
+    AuthorityCeiling.create({
+      maxRoleRank: 1000,
+      maxLevelRank: 1000,
+      mayManageRoleDefinitions: true,
+      mayManageLevelDefinitions: true,
+      scopes: [AccessScope.create('PLATFORM', '*')],
+    }),
+    new Date(),
+  );
+  await catalogSeeder.execute(catalogActor);
   // Inspect Nest's actual module graph. ModuleRef.get({ strict: false }) searches
   // application-wide and does not prove which imported module owns a provider.
   const modulesContainer = app.get(ModulesContainer);

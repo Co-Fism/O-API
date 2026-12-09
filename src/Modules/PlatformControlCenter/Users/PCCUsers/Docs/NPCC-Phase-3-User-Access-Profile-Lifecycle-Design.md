@@ -124,3 +124,24 @@ Phase 3 is not complete until:
 - Enabling arbitrary custom Role/Level/Permission management.
 - Production cutover before shadow comparison, backup verification, and rollback planning.
 - Claiming exactly-once event delivery; consumers must be idempotent.
+
+
+## 12. Implementation progress — 2026-12-09
+
+For execution tracking, the existing Phase 3 scope is split into two parallel-compatible slices:
+
+### Phase 3.1 — Access profile foundation
+- Existing UserAccessProfile aggregate, transition matrix, actor/scope checks, domain event, Mongo schema, optimistic repository, and transactional outbox are reused.
+- Profile creation now requires an explicit AccountControlStatus; there is no implicit ACTIVE default.
+- Existing domain and integration fixtures declare their initial status explicitly.
+- **Not yet complete:** new User registration is still only provisioning the PCC user registry. Atomic creation of the access profile alongside registry/provisioning state, and lifecycle-aware initial-status selection, remain to be implemented and tested.
+
+### Phase 3.2 — Account-control command and history
+- Added ChangeUserAccountControlStatusUseCase: trusted ActorContext, bounded reason, canonical idempotency fingerprint, profile existence check, domain transition validation, and optimistic/idempotent aggregate commit.
+- Registered the status-change use case in PCCUsersModule.
+- Added a bounded, descending-version status-history query port, Mongo read adapter over immutable pcc_user_events, and query use case.
+- Registered the history query in PCCUsersModule.
+- Added unit coverage for status transition persistence, missing-profile fail-closed behavior, idempotent replay, reason validation, and bounded history pagination.
+- **Not yet complete:** no public controller/API is wired; trusted User-to-PCC authority-context construction is not implemented; legacy User status commands still mutate User.status; no auth guard yet enforces PCC status. Do not claim cutover or end-to-end account control.
+
+The two slices are implementation-in-progress, not accepted. Required domain, application, build, Mongo Replica Set, concurrency, and auth-regression checks must pass with zero skipped tests before acceptance.

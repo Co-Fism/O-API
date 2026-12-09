@@ -320,15 +320,15 @@ class UserService {
         if (Number(challengeConsumed) !== 1) {
             throw new UnauthorizedException('You must verify your OTP before logging in with a password.');
         }
-        if (!user.canLogin()) {
-            throw new UnauthorizedException('Your account is not active. Please contact support.');
-        }
+        // PCCUsers is the authority for account-control status; User.status is compatibility data.
 
-        // A JWT must never be issued while the identity is missing or denied by PCC.
-        await this.ensurePccProvisioned(user);
+        // Legacy identities are not silently migrated during login. Phase 3.3 inventory
+        // and the reviewed migration gate must decide how missing PCC records are handled.
+        const pccRegistry = await this.pccUsers.findByUserId(userId);
+        const hasPccProfile = await this.pccUsers.hasAccessProfile(userId);
         const pccControl = await this.pccUsers.getAccountControlProfile(userId);
-        if (!pccControl || pccControl.status !== AccountControlStatus.ACTIVE) {
-            throw new UnauthorizedException('Your account is not active under PCC account-control policy.');
+        if (!pccRegistry || !hasPccProfile || !pccControl || pccControl.status !== AccountControlStatus.ACTIVE) {
+            throw new UnauthorizedException('Your account is not provisioned or active under PCC account-control policy.');
         }
 
         const userIdValue = user.getId().toString();

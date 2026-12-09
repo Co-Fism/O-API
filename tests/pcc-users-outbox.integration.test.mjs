@@ -111,7 +111,7 @@ test('Mongo replica-set transaction commits state and outbox together and rolls 
 
     const provisioning = new MongoPCCUserProvisioningRepository(Registry, Events, Idempotency, Profiles);
     const registered = await provisioning.registerUser('new-user-1', 'owner-1', AccountControlStatus.DISABLED, 'register-request-0001');
-    const replayed = await provisioning.registerUser('new-user-1', 'owner-1', 'register-request-0001');
+    const replayed = await provisioning.registerUser('new-user-1', 'owner-1', AccountControlStatus.DISABLED, 'register-request-0001');
     assert.equal(registered.userId, 'new-user-1');
     assert.deepEqual(replayed, registered);
     await assert.rejects(

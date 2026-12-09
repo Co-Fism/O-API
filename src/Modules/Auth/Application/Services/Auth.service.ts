@@ -15,7 +15,7 @@ import { Email } from '../../../User/Domain/ValueObjects/Email.vo.js';
 import { UserTemp } from '../../../User/Domain/Entities/User.entity.js';
 import { UserRole } from '../../../User/Domain/Enums/Role.enum.js';
 import { UserStatus } from '../../../User/Domain/Enums/Status.enum.js';
-import { toAccountControlStatus } from '../../../User/Domain/Policies/UserAccountControlStatus.mapper.js';
+import { toAccountControlStatus } from '../../../User/Application/Mappers/UserAccountControlStatus.mapper.js';
 import {Redis} from 'ioredis';
 import { PCCUsersService } from '../../../PlatformControlCenter/Users/PCCUsers/Application/Services/PCCUsers.service.js';
 

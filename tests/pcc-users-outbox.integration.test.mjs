@@ -525,7 +525,7 @@ test('all eight Mongo repository adapters round-trip aggregates and enforce stal
       code: 'orders.read', resource: 'orders', action: 'read',
       risk: PermissionRisk.NORMAL, delegable: true,
     }, owner);
-    const profile = UserAccessProfile.create('adapter-user', owner);
+    const profile = UserAccessProfile.create('adapter-user', owner, 'ACTIVE');
     const group = UserGroup.create({ id: 'adapter-group', name: 'Adapter Group', createdBy: 'owner-1' }, owner);
     const period = AssignmentPeriod.create(new Date(Date.now() - 10_000), new Date(Date.now() + 60_000));
     const delegatedCeiling = AuthorityCeiling.create({
@@ -599,7 +599,7 @@ test('all eight Mongo repository adapters round-trip aggregates and enforce stal
       code: 'orders.read', resource: 'orders', action: 'read',
       risk: PermissionRisk.NORMAL, delegable: true,
     }, owner);
-    const duplicateProfile = UserAccessProfile.create('adapter-user', owner);
+    const duplicateProfile = UserAccessProfile.create('adapter-user', owner, 'ACTIVE');
     const duplicateGroup = UserGroup.create({ id: 'adapter-group', name: 'Duplicate Group', createdBy: 'owner-1' }, owner);
     const duplicateDelegation = DelegationGrant.create({
       id: 'adapter-delegation', grantorId: 'owner-1', granteeId: 'delegate-2',

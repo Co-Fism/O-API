@@ -48,7 +48,7 @@ import { PCCUsersService } from '../../../PlatformControlCenter/Users/PCCUsers/A
 import { toAccountControlStatus } from '../Mappers/UserAccountControlStatus.mapper.js';
 import { ChangeUserAccountControlStatusUseCase } from '../../../PlatformControlCenter/Users/PCCUsers/Application/Services/ChangeUserAccountControlStatus.use-case.js';
 import { GetUserAccountControlStatusHistoryUseCase } from '../../../PlatformControlCenter/Users/PCCUsers/Application/Services/GetUserAccountControlStatusHistory.use-case.js';
-import { AccessScope, PermissionCode } from '../../../PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.js';
+import { AccessScope, ActorContext, PermissionCode, UserId as PCCUserId } from '../../../PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.js';
 import { PCCActorContextFactory } from '../../../PlatformControlCenter/Users/PCCUsers/Application/Services/PCCActorContextFactory.js';
 import { AccountControlStatus } from '../../../PlatformControlCenter/Users/PCCUsers/Domain/Enums/PCCUsers.enums.js';
 

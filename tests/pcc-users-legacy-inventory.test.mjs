@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { UnauthorizedException } from '@nestjs/common';
+import { UserService } from '../src/Modules/User/Application/Services/User.service.ts';
+import { AuthService } from '../src/Modules/Auth/Application/Services/Auth.service.ts';
+import { OtpChannel } from '../src/Modules/Auth/Domain/Enums/OtpChannel.enum.ts';
 import {
   buildUserInventoryPipeline,
   mapLegacyUserStatus,
@@ -39,4 +43,58 @@ test('inventory joins User identities to PCC records using the immutable string 
   assert.ok(pipeline.some(stage => stage.$addFields?._inventoryUserId?.$toString === '$_id'));
   assert.ok(pipeline.some(stage => stage.$lookup?.from === 'pcc_user_access_profiles'));
   assert.ok(pipeline.some(stage => stage.$lookup?.from === 'pcc_user_registry'));
+});
+
+
+test('password login does not silently backfill a missing legacy PCC profile', async () => {
+  const service = Object.create(UserService.prototype);
+  let registerCalls = 0;
+  service.redis = { eval: async () => 1 };
+  service.securityLogger = { securityFailure: () => undefined };
+  service.pccUsers = {
+    findByUserId: async () => null,
+    hasAccessProfile: async () => false,
+    getAccountControlProfile: async () => null,
+    registerUser: async () => { registerCalls += 1; },
+  };
+  const user = {
+    getPassword: () => ({ compare: async () => true }),
+    getId: () => ({ toString: () => 'legacy-user-id' }),
+  };
+
+  await assert.rejects(
+    () => service.handlePasswordLogin(user, 'valid-password', 'verified-challenge'),
+    error => error instanceof UnauthorizedException,
+  );
+  assert.equal(registerCalls, 0, 'legacy password login must not create PCC records');
+});
+
+test('existing-user OTP verification denies missing PCC governance without backfill', async () => {
+  const service = Object.create(AuthService.prototype);
+  let registerCalls = 0;
+  let readyMarkerCalls = 0;
+  const user = {
+    getId: () => ({ toString: () => 'legacy-user-id' }),
+  };
+  service.otpRepository = {
+    consumeByRequest: async () => ({ getChannel: () => OtpChannel.EMAIL }),
+  };
+  service.userRepository = {
+    findByEmail: async () => user,
+    markPccProvisioningReady: async () => { readyMarkerCalls += 1; return true; },
+  };
+  service.securityLogger = { securityFailure: () => undefined };
+  service.pccUsers = {
+    findByUserId: async () => null,
+    hasAccessProfile: async () => false,
+    getAccountControlProfile: async () => null,
+    registerUser: async () => { registerCalls += 1; },
+  };
+
+  await assert.rejects(
+    () => service.verifyOtp('legacy@example.test', '123456', 'otp-request'),
+    error => error instanceof UnauthorizedException,
+  );
+  assert.equal(registerCalls, 0, 'existing-user OTP verification must not create PCC records');
+  assert.equal(readyMarkerCalls, 0, 'login must not mark an unreviewed identity as PCC-ready');
 });

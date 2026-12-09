@@ -123,6 +123,10 @@ test('standard Role identities cannot be forged and protected provisioning roles
     id: 'pcc.role.forged-admin', key: 'admin', name: 'Forged Admin',
     kind: RoleKind.BUILT_IN, rank: 100, adminRole: true, createdBy: definitionActor.actorId.getValue(),
   }, definitionActor), error => error?.code === 'PCC_USERS_INVALID_STANDARD_ROLE_IDENTITY');
+  assert.throws(() => RoleDefinition.create({
+    id: 'pcc.role.admin', key: 'admin', name: 'Admin',
+    kind: RoleKind.BUILT_IN, rank: 20, adminRole: true, createdBy: definitionActor.actorId.getValue(),
+  }, definitionActor), error => error?.code === 'PCC_USERS_INVALID_STANDARD_ROLE_IDENTITY');
 
   for (const [id, key] of [
     ['pcc.role.seller', 'seller'],

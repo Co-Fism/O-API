@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Headers, Inject, Injectable, Param, Patch, Post, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, Inject, Injectable, Param, Patch, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { UserService } from '../Services/User.service.js';
 // import { CreateUserDto } from '../Dtos/CreateUser.dto.js';
 // import { UserResponseDto } from '../Dtos/UserResponse.dto.js';
@@ -214,14 +214,35 @@ class UserController {
         return this.userService.changePassword(userId, dto);
     }
 
+    @Throttle({ short: { limit: 10, ttl: 60000 } })
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+    @ApiTags('User - Administration')
+    @ApiBearerAuth()
+    @ApiOperation({ summary: 'Read account-control status history', description: 'Returns bounded, append-only PCCUsers status history for a target user. Requires Developer, OWNER, or HIGH_ACCESS authority.' })
+    @Get('admin/:id/status-history')
+    async getAccountStatusHistory(
+        @GetUser('sub') actorId: string,
+        @Param('id') targetUserId: string,
+        @Query('beforeVersion') beforeVersion?: string,
+        @Query('limit') limit?: string,
+    ) {
+        return this.userService.getAccountStatusHistory(
+            actorId,
+            targetUserId,
+            beforeVersion === undefined ? undefined : Number(beforeVersion),
+            limit === undefined ? 25 : Number(limit),
+        );
+    }
+
     // Account status management (all status changes require an idempotency key).
     @Throttle({ short: { limit: 10, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
-    @Roles(UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT, UserRole.SUPPORT)
+    @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
     @ApiHeader({ name: 'Idempotency-Key', required: true, description: 'Unique key for this status-change operation (8-128 characters).' })
     @ApiTags('User - Administration')
     @ApiBearerAuth()
-    @ApiOperation({ summary: 'Change account status', description: 'Changes a target account status. Requires an Idempotency-Key header (8-128 characters) to prevent duplicate operations.' })
+    @ApiOperation({ summary: 'Change account status', description: 'Changes PCCUsers account-control status. Only Developer, OWNER, or HIGH_ACCESS administrators are accepted; a reason and Idempotency-Key are required.' })
     @Patch(':id/status')
     async changeAccountStatus(
         @GetUser('sub') actorId: string,
@@ -275,9 +296,10 @@ class UserController {
     async unblockUser(
         @GetUser('sub') adminId: string,
         @Param('id') targetUserId: string,
+        @Body('reason') reason: string,
         @Headers('idempotency-key') idempotencyKey: string,
     ) {
-        return this.userService.unblockUser(adminId, targetUserId, idempotencyKey);
+        return this.userService.unblockUser(adminId, targetUserId, reason, idempotencyKey);
     }
 
     // admin

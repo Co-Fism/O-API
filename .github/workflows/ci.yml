@@ -17,6 +17,7 @@ on:
       - Monitoring/HardeningPhaseOne
       - feature/shared-event-audit-infrastructure
       - Bots/MI-Intelligence
+      - SuperFauther/UPCC-System
   pull_request:
     branches:
       - main

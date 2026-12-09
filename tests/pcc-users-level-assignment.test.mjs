@@ -315,3 +315,43 @@ test('Level assignment prevents self-escalation', async () => {
     idempotencyKey: 'level-self-escalation-0001', expectedVersion: 2,
   }), error => error?.code === 'PCC_USERS_SELF_ESCALATION');
 });
+
+
+test('generic Level assignment cannot bypass trusted Seller, BOT or Developer provisioning', async () => {
+  const h = harness();
+  const protectedRoles = [
+    { id: 'pcc.role.seller', key: 'seller', levelId: 'pcc.level.seller.active', levelKey: 'seller.active' },
+    { id: 'pcc.role.bot', key: 'bot', levelId: null, levelKey: null },
+    { id: 'pcc.role.developer', key: 'developer', levelId: 'pcc.level.developer.lead', levelKey: 'developer.lead' },
+  ];
+
+  for (const [index, item] of protectedRoles.entries()) {
+    if (!item.levelId) continue;
+    const role = RoleDefinition.create({
+      id: item.id, key: item.key, name: item.key, kind: RoleKind.BUILT_IN,
+      rank: 0, assignable: true, createdBy: 'definition-owner',
+    }, actor('definition-owner'));
+    const level = LevelDefinition.create({
+      id: item.levelId, key: item.levelKey, name: item.levelKey,
+      kind: LevelKind.BUILT_IN, rank: 0, roleKey: item.key,
+    }, actor('definition-owner'));
+    h.roleRecords.set(role.id.getValue(), role);
+    h.levelRecords.set(level.id.getValue(), level);
+
+    const profile = await h.profiles.findByUserId(UserId.create(h.targetUserId));
+    const snapshot = profile.toSnapshot();
+    snapshot.roles.push({
+      roleId: role.id.getValue(), assignedBy: 'trusted-seller-or-system-provisioner',
+      period: { startsAt: new Date(Date.now() - 1000), endsAt: null }, status: 'ACTIVE',
+    });
+    h.profileRecords.set(h.targetUserId, UserAccessProfile.restore(snapshot));
+
+    const useCase = new AssignUserLevelUseCase(h.profiles, h.roles, h.levels, h.idempotency);
+    await assert.rejects(() => useCase.execute({
+      userId: h.targetUserId, roleId: role.id.getValue(), levelId: level.id.getValue(),
+      reason: 'Attempt to bypass trusted provisioning', actor: actor('access-owner'),
+      idempotencyKey: 'protected-level-deny-' + index, expectedVersion: snapshot.version,
+    }), error => error?.code === 'PCC_USERS_ROLE_PROVISIONING_REQUIRED');
+    assert.equal(h.profileRecords.get(h.targetUserId).version, snapshot.version);
+  }
+});

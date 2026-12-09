@@ -214,3 +214,17 @@ Added unit tests for the explicit mapping, unknown-state handling, privacy proje
 5. Add shadow comparison and migration dry-run only after the inventory report is reviewed.
 
 **No legacy User record has been changed or migrated by Phase 3.3.** No profile was backfilled, no status was activated, and no production cutover is authorized by this implementation.
+
+
+### Additional User-module hardening from Phase 3.3 review
+
+The source review found two legacy behaviors that would undermine an inventory-first cutover. They have been corrected on this branch:
+
+- Existing-user OTP verification and password login no longer create missing PCC registry/profile records from legacy `User.status`. They now require an existing registry, access profile, and ACTIVE PCC control status. Missing governance fails closed. New identity registration still provisions PCC through the existing durable/idempotent path.
+- Password setup no longer uses the legacy `User.status` as a second authorization authority; protected routes rely on the PCC-aware JWT boundary.
+- Seller Application reviewer authorization, reviewer assignment, and eligible-reviewer listing now use PCC registry + access-profile existence + ACTIVE PCC status. User remains the source for identity, role, and admin level; it is no longer the source for reviewer account-control status.
+- Generic `UserRepositoryImpl.save()` now writes legacy status only on initial insert. For existing identities it omits `status` from the generic update. The only remaining repository write for an existing legacy status is the compare-and-set `projectLegacyStatus()` compatibility projection, invoked after the PCC status command commits.
+- Removed unused repository ports/implementations for direct legacy status save, soft-delete, and hard-delete. Deletion lifecycle must be implemented through a governed PCC command and tombstone policy rather than an uncoordinated User collection mutation.
+- Added regression tests proving missing legacy PCC governance is not silently provisioned by password/OTP login and Seller reviewer eligibility is decided by PCC rather than legacy User status.
+
+These changes intentionally mean an existing account with no PCC registry/profile cannot sign in until its governance record is created through the reviewed migration/provisioning process. This is a fail-closed consequence, not a data-loss operation.

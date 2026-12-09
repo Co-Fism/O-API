@@ -11,7 +11,7 @@ import { PCCUsersMongoMapper } from '../Mappers/PCCUsersMongoMapper.js';
 @Injectable()
 export class MongoLevelDefinitionRepository implements LevelDefinitionRepository {
   constructor(@InjectModel(PCCLevelDefinitionSchema.name) private readonly model:Model<PCCLevelDefinitionDocument>,private readonly committer:MongoPCCUsersAggregateCommitter){}
-  private restore(raw:any):LevelDefinition{const doc=PCCUsersMongoMapper.fromPersistence<any>(raw);return LevelDefinition.restore({id:doc.id,key:doc.key,name:doc.name,kind:doc.kind as LevelKind,rank:doc.rank,protectedLevel:doc.protectedLevel,active:doc.active,version:doc.version});}
+  private restore(raw:any):LevelDefinition{const doc=PCCUsersMongoMapper.fromPersistence<any>(raw);return LevelDefinition.restore({id:doc.id,key:doc.key,name:doc.name,kind:doc.kind as LevelKind,rank:doc.rank,roleKey:doc.roleKey??null,protectedLevel:doc.protectedLevel,active:doc.active,version:doc.version});}
   async findById(id:LevelId):Promise<LevelDefinition|null>{const doc=await this.model.findOne({id:id.getValue()}).lean().exec();return doc?this.restore(doc):null;}
   async findByKey(key:string):Promise<LevelDefinition|null>{const doc=await this.model.findOne({key:key.trim().toLowerCase()}).lean().exec();return doc?this.restore(doc):null;}
   async listActive():Promise<readonly LevelDefinition[]>{const docs=await this.model.find({active:true}).lean().exec();return docs.map(doc=>this.restore(doc));}

@@ -155,7 +155,7 @@ export class MongoPCCUserProvisioningRepository implements PCCUserProvisioningRe
   }
 
   async getAccountControlProfile(userId: string): Promise<{ status: AccountControlStatus; version: number } | null> {
-    const profile = await this.profiles.findOne({ userId }).read('primary').select({ status: 1, version: 1 }).lean().exec();
+    const profile = await this.profiles.findOne({ userId }).read('primary').select({ status: 1, version: 1 }).maxTimeMS(3000).lean().exec();
     if (!profile) return null;
     if (!Object.values(AccountControlStatus).includes(profile.status as AccountControlStatus) ||
         !Number.isInteger(profile.version) || profile.version < 1) {

@@ -44,6 +44,7 @@ let redisProxyAvailable = true;
 const redisProxySockets = new Set();
 let privateRoot;
 let fixtureIds = [];
+const sessionClaimsByUserId = new Map();
 let applicantToken;
 let otherApplicantToken;
 let sellerToken;
@@ -73,7 +74,9 @@ function signToken(sub, role, ttlSeconds = 3600) {
   const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
   const now = Math.floor(Date.now() / 1000);
   const header = encode({ alg: 'HS256', typ: 'JWT' });
-  const payload = encode({ sub, role, ver: 0, jti: randomUUID(), iat: now, exp: now + ttlSeconds });
+  const sessionClaims = sessionClaimsByUserId.get(sub);
+  if (!sessionClaims) throw new Error('E2E user has no PCC/session fixture claims.');
+  const payload = encode({ sub, role, ...sessionClaims, jti: randomUUID(), iat: now, exp: now + ttlSeconds });
   const unsigned = header + '.' + payload;
   const signature = createHmac('sha256', jwtSecret).update(unsigned).digest('base64url');
   return unsigned + '.' + signature;
@@ -397,8 +400,18 @@ async function createUser(role, label, adminLevel) {
     createdAt: new Date(),
     updatedAt: new Date(),
   });
-  fixtureIds.push(id.toString());
-  return id.toString();
+  const userId = id.toString();
+  fixtureIds.push(userId);
+  const pccUsers = app.get(PCCUsersService, { strict: false });
+  await pccUsers.registerUser(userId, AccountControlStatus.ACTIVE);
+  const control = await pccUsers.getAccountControlProfile(userId);
+  if (!control || control.status !== AccountControlStatus.ACTIVE) {
+    throw new Error('E2E fixture PCC account-control profile was not provisioned.');
+  }
+  const tokenRevocation = app.get(TokenRevocationService, { strict: false });
+  const ver = await tokenRevocation.getCurrentVersion(userId);
+  sessionClaimsByUserId.set(userId, { pccVer: control.version, ver });
+  return userId;
 }
 
 async function expectStatus(response, expected) {
@@ -481,7 +494,7 @@ async function setup() {
   process.env.CLAMAV_HOST = '127.0.0.1';
   process.env.CLAMAV_PORT = String(clamavPort);
 
-  const [{ AppModule }, { RedisModule }, { UserModule }, { ProductModule }, { ReviewModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationService }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }, { DomainEventInboxModule }, { MongoDomainEventInboxService }] = await Promise.all([
+  const [{ AppModule }, { RedisModule }, { UserModule }, { ProductModule }, { ReviewModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationService }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }, { DomainEventInboxModule }, { MongoDomainEventInboxService }, { PCCUsersService }, { AccountControlStatus }, { TokenRevocationService }] = await Promise.all([
     import('../dist/app.module.js'),
     import('../dist/Shared/Redis/Redis.module.js'),
     import('../dist/Modules/User/User.module.js'),
@@ -500,6 +513,9 @@ async function setup() {
     import('../dist/Shared/Monitoring/StructuredLog.service.js'),
     import('../dist/Shared/Events/DomainEventInbox.module.js'),
     import('../dist/Shared/Events/MongoDomainEventInbox.service.js'),
+    import('../dist/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/PCCUsers.service.js'),
+    import('../dist/Modules/PlatformControlCenter/Users/PCCUsers/Domain/Enums/PCCUsers.enums.js'),
+    import('../dist/Shared/Security/TokenRevocation.service.js'),
   ]);
   RedisCapacityLimiterClass = RedisCapacityLimiter;
   UploadAdmissionGuardClass = UploadAdmissionGuard;
@@ -638,13 +654,28 @@ async function cleanup() {
   if (userModel && fixtureIds.length) {
     await attempt('user fixture deletion', () => userModel.deleteMany({ _id: { $in: fixtureIds } }));
   }
+  if (mongoConnection && fixtureIds.length) {
+    await attempt('PCC registry fixture deletion', () =>
+      mongoConnection.collection('pcc_user_registry').deleteMany({ userId: { $in: fixtureIds } }));
+    await attempt('PCC access profile fixture deletion', () =>
+      mongoConnection.collection('pcc_user_access_profiles').deleteMany({ userId: { $in: fixtureIds } }));
+    await attempt('PCC event fixture deletion', () =>
+      mongoConnection.collection('pcc_user_events').deleteMany({ aggregateId: { $in: fixtureIds } }));
+    await attempt('PCC idempotency fixture deletion', () =>
+      mongoConnection.collection('pcc_user_command_idempotency').deleteMany({
+        idempotencyKey: { $in: fixtureIds.map(id => 'register-user:' + id) },
+      }));
+  }
 
-  // RedisModule creates two raw ioredis clients; neither is owned by Nest's
-  // shutdown lifecycle. Disconnect both explicitly so reconnect timers/sockets
-  // cannot keep the Node test process alive.
+  // RedisModule owns separate general, auth-session, and upload-capacity clients.
+  // None is automatically closed by Nest because they are raw ioredis instances.
+  const authSessionRedis = app?.get('AUTH_SESSION_REDIS_CLIENT', { strict: false });
   const capacityRedis = globalCapacityLimiter?.redis;
-  if (redis) await attempt('authentication Redis client disconnect', () => redis.disconnect());
-  if (capacityRedis && capacityRedis !== redis) {
+  if (redis) await attempt('general Redis client disconnect', () => redis.disconnect());
+  if (authSessionRedis && authSessionRedis !== redis) {
+    await attempt('auth session Redis client disconnect', () => authSessionRedis.disconnect());
+  }
+  if (capacityRedis && capacityRedis !== redis && capacityRedis !== authSessionRedis) {
     await attempt('upload capacity Redis client disconnect', () => capacityRedis.disconnect());
   }
   if (app) await attempt('Nest application close', () => app.close());
@@ -722,6 +753,35 @@ test('E2E success: authenticated applicant creates and reads a private seller ap
   assert.equal(list.status, 200);
   const items = await list.json();
   assert.ok(items.some(item => String(item._id ?? item.id) === applicationId));
+});
+
+test('E2E suspended account stays denied with an old JWT after reactivation', { skip: !enabled, timeout: 30000 }, async () => {
+  await setupPromise;
+  const profiles = mongoConnection.collection('pcc_user_access_profiles');
+  const originalClaims = sessionClaimsByUserId.get(applicantId);
+  assert.ok(originalClaims, 'applicant must have an active PCC/session fixture');
+
+  const suspended = await profiles.updateOne(
+    { userId: applicantId, version: originalClaims.pccVer },
+    { $set: { status: 'SUSPENDED', version: originalClaims.pccVer + 1 } },
+  );
+  assert.equal(suspended.modifiedCount, 1, 'fixture must transition to SUSPENDED');
+  const whileSuspended = await request('/users/me/seller-applications', { token: applicantToken });
+  assert.equal(whileSuspended.status, 401, 'a previously issued JWT must not authenticate a suspended account');
+
+  const reactivatedVersion = originalClaims.pccVer + 2;
+  const reactivated = await profiles.updateOne(
+    { userId: applicantId, version: originalClaims.pccVer + 1 },
+    { $set: { status: 'ACTIVE', version: reactivatedVersion } },
+  );
+  assert.equal(reactivated.modifiedCount, 1, 'fixture must transition back to ACTIVE');
+  const oldTokenAfterReactivation = await request('/users/me/seller-applications', { token: applicantToken });
+  assert.equal(oldTokenAfterReactivation.status, 401, 'the pre-suspension JWT must remain invalid after reactivation');
+
+  sessionClaimsByUserId.set(applicantId, { ...originalClaims, pccVer: reactivatedVersion });
+  applicantToken = signToken(applicantId, 'USER');
+  const freshToken = await request('/users/me/seller-applications', { token: applicantToken });
+  assert.equal(freshToken.status, 200, 'a newly issued JWT with the current PCC version must work');
 });
 
 test('E2E negative matrix: authentication, role, ownership, route authorization and hostile inputs', { skip: !enabled, timeout: 60000 }, async () => {

@@ -35,9 +35,74 @@ class UserRepositoryImpl implements IUserRepository {
         const data = UserInfrastructureMapper.toPersistence(user);
         await this.userModel.updateOne(
             { _id: user.getId().getValue() },
-            { $set: data },
+            { $set: data, $setOnInsert: { pccProvisioningState: 'PENDING', pccProvisioningAttempts: 0, pccProvisioningNextAttemptAt: new Date(0) } },
             { upsert: true }
         );
+    }
+
+    async claimNextPccProvisioning(leaseId: string, leaseUntil: Date): Promise<{
+        userId: string;
+        status: UserStatus;
+        attempts: number;
+    } | null> {
+        const now = new Date();
+        const doc = await this.userModel.findOneAndUpdate(
+            {
+                $or: [
+                    { pccProvisioningState: 'PENDING', pccProvisioningNextAttemptAt: { $lte: now } },
+                    { pccProvisioningState: 'PROCESSING', pccProvisioningLeaseUntil: { $lte: now } },
+                ],
+            },
+            {
+                $set: {
+                    pccProvisioningState: 'PROCESSING',
+                    pccProvisioningLeaseId: leaseId,
+                    pccProvisioningLeaseUntil: leaseUntil,
+                },
+                $inc: { pccProvisioningAttempts: 1 },
+            },
+            { sort: { pccProvisioningNextAttemptAt: 1, createdAt: 1 }, new: true },
+        ).select({ _id: 1, status: 1, pccProvisioningAttempts: 1 }).lean().exec();
+        if (!doc) return null;
+        return {
+            userId: String(doc._id),
+            status: doc.status as UserStatus,
+            attempts: Number(doc.pccProvisioningAttempts ?? 1),
+        };
+    }
+
+    async markPccProvisioningReady(userId: string, leaseId?: string): Promise<boolean> {
+        const result = await this.userModel.updateOne(
+            {
+                _id: userId,
+                ...(leaseId ? { pccProvisioningState: 'PROCESSING', pccProvisioningLeaseId: leaseId } : {}),
+            },
+            {
+                $set: { pccProvisioningState: 'READY', pccProvisioningLastErrorCode: null },
+                $unset: { pccProvisioningLeaseId: 1, pccProvisioningLeaseUntil: 1 },
+            },
+        ).exec();
+        return result.modifiedCount === 1;
+    }
+
+    async markPccProvisioningRetry(
+        userId: string,
+        leaseId: string,
+        nextAttemptAt: Date,
+        errorCode: string,
+    ): Promise<boolean> {
+        const result = await this.userModel.updateOne(
+            { _id: userId, pccProvisioningState: 'PROCESSING', pccProvisioningLeaseId: leaseId },
+            {
+                $set: {
+                    pccProvisioningState: 'PENDING',
+                    pccProvisioningNextAttemptAt: nextAttemptAt,
+                    pccProvisioningLastErrorCode: errorCode.slice(0, 100),
+                },
+                $unset: { pccProvisioningLeaseId: 1, pccProvisioningLeaseUntil: 1 },
+            },
+        ).exec();
+        return result.modifiedCount === 1;
     }
     async saveStatusChange(user: UserTemp, expectedStatus: UserStatus): Promise<boolean> {
         const result = await this.userModel.updateOne(

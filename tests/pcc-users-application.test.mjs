@@ -148,7 +148,7 @@ test('account-control status use case persists a scoped transition with optimist
   const usecase = new ChangeUserAccountControlStatusUseCase(repo, idempotency);
   const result = await usecase.execute({
     userId: 'status-target', status: AccountControlStatus.SUSPENDED,
-    reason: 'Security review', actor: statusActor, idempotencyKey: 'status-change-test-001',
+    reason: 'Security review', actor: statusActor, idempotencyKey: 'status-change-test-001', expectedVersion: 1,
   });
   assert.equal(expectedVersion, 1);
   assert.equal(savedContext.commandName, 'PCC_USER_ACCOUNT_CONTROL_STATUS_CHANGE');
@@ -164,7 +164,7 @@ test('account-control status use case fails closed when the target profile is mi
   }, idempotency);
   await assert.rejects(() => usecase.execute({
     userId: 'missing-target', status: AccountControlStatus.SUSPENDED,
-    reason: 'Security review', actor: statusActor, idempotencyKey: 'status-change-test-002',
+    reason: 'Security review', actor: statusActor, idempotencyKey: 'status-change-test-002', expectedVersion: 1,
   }), error => error.code === 'PCC_USERS_PROFILE_NOT_FOUND');
   assert.equal(saves, 0);
 });
@@ -179,7 +179,7 @@ test('account-control status command replay returns the committed snapshot witho
   }, receiptStore);
   const result = await usecase.execute({
     userId: 'status-target', status: AccountControlStatus.SUSPENDED,
-    reason: 'Security review', actor: statusActor, idempotencyKey: 'status-change-test-003',
+    reason: 'Security review', actor: statusActor, idempotencyKey: 'status-change-test-003', expectedVersion: 1,
   });
   assert.equal(result.replayed, true);
   assert.deepEqual(result.profile, storedSnapshot);
@@ -194,7 +194,7 @@ test('account-control status command rejects missing reasons before repository a
   }, idempotency);
   await assert.rejects(() => usecase.execute({
     userId: 'status-target', status: AccountControlStatus.SUSPENDED,
-    reason: ' ', actor: statusActor, idempotencyKey: 'status-change-test-004',
+    reason: ' ', actor: statusActor, idempotencyKey: 'status-change-test-004', expectedVersion: 1,
   }), error => error.code === 'PCC_USERS_STATUS_REASON_INVALID');
   assert.equal(profileReads, 0);
 });

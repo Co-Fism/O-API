@@ -59,10 +59,15 @@ function indexContract(indexes) {
 let source;
 let target;
 const workDir = await mkdtemp(join(tmpdir(), 'pccusers-backup-restore-'));
-const archive = join(workDir, 'pcc-users.archive.gz');
+const dumpDir = workDir;
 try {
   source = await connect(sourceUri, sourceDb);
   target = await connect(targetUri, targetDb);
+
+  const targetCollections = await target.db.listCollections({}, { nameOnly: true }).toArray();
+  if (targetCollections.length > 0) {
+    throw new Error(`Restore target database ${targetDb} is not empty. Refusing to run mongorestore --drop against an existing target.`);
+  }
 
   const sourceCollections = await source.db.listCollections({}, { nameOnly: true }).toArray();
   const existingNames = new Set(sourceCollections.map(item => item.name));
@@ -81,16 +86,20 @@ try {
     });
   }
 
-  runTool('mongodump', [
-    `--uri=${sourceUri}`, `--db=${sourceDb}`,
-    ...names.flatMap(name => ['--nsInclude', `${sourceDb}.${name}`]),
-    `--archive=${archive}`, '--gzip',
-  ]);
-  runTool('mongorestore', [
-    `--uri=${targetUri}`, ...names.flatMap(name => ['--nsInclude', `${sourceDb}.${name}`]),
-    `--nsFrom=${sourceDb}.*`, `--nsTo=${targetDb}.*`,
-    `--archive=${archive}`, '--gzip', '--drop',
-  ]);
+  for (const name of names) {
+    runTool('mongodump', [
+      `--uri=${sourceUri}`, `--db=${sourceDb}`, `--collection=${name}`,
+      `--out=${dumpDir}`,
+    ]);
+  }
+
+  for (const name of names) {
+    const dumpFile = join(dumpDir, sourceDb, `${name}.bson`);
+    runTool('mongorestore', [
+      `--uri=${targetUri}`, `--db=${targetDb}`, `--collection=${name}`,
+      '--drop', dumpFile,
+    ]);
+  }
 
   for (const name of names) {
     const expected = before.get(name);

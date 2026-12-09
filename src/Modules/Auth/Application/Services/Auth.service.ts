@@ -120,7 +120,11 @@ export class AuthService {
             }
 
             const userIdValue = user.getId().toString();
-            const payload = { sub: userIdValue, role: user.getRole().getValue(), adminLevel: user.getAdminLevel(), jti: randomUUID(), ver: await this.tokenRevocation.getCurrentVersion(userIdValue) };
+            const control = await this.pccUsers.getAccountControlProfile(userIdValue);
+            if (!control || control.status !== AccountControlStatus.ACTIVE || !Number.isSafeInteger(control.version) || control.version < 1) {
+                throw new UnauthorizedException('New account is not active under PCC account-control policy.');
+            }
+            const payload = { sub: userIdValue, role: user.getRole().getValue(), adminLevel: user.getAdminLevel(), jti: randomUUID(), ver: await this.tokenRevocation.getCurrentVersion(userIdValue), pccVer: control.version };
             const accessToken = await this.jwtService.signAsync(payload);
             this.securityLogger.tokensCreated({ type: 'access', reason: 'otp_registration' });
 
@@ -165,7 +169,7 @@ export class AuthService {
         }
 
         const userIdValue = user.getId().toString();
-        const payload = { sub: userIdValue, role: userRole, adminLevel: user.getAdminLevel(), jti: randomUUID(), ver: await this.tokenRevocation.getCurrentVersion(userIdValue) };
+        const payload = { sub: userIdValue, role: userRole, adminLevel: user.getAdminLevel(), jti: randomUUID(), ver: await this.tokenRevocation.getCurrentVersion(userIdValue), pccVer: pccControl.version };
         const accessToken = await this.jwtService.signAsync(payload);
         this.securityLogger.tokensCreated({ type: 'access', reason: 'otp_login' });
 

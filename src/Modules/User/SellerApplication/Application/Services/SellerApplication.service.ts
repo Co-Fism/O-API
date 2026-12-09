@@ -126,6 +126,18 @@ export class SellerApplicationService {
     return legacyRole === UserRole.SELLER;
   }
 
+  private assertSellerPccProvisioningReady(): void {
+    const mode = (process.env.PCC_AUTHORIZATION_MODE ?? 'SHADOW').trim().toUpperCase();
+    if (mode !== 'SHADOW' && mode !== 'ENFORCE') {
+      throw new ServiceUnavailableException('PCC authorization mode is invalid.');
+    }
+    if (mode === 'ENFORCE') {
+      throw new ServiceUnavailableException(
+        'Seller activation is paused until the trusted PCC SELLER provisioning command is connected.',
+      );
+    }
+  }
+
   private async getApplicant(userId: string) {
     const user = await this.users.findById(UserId.createFromPlain(userId));
     if (
@@ -2600,6 +2612,7 @@ export class SellerApplicationService {
   }
 
   async completeActivation(userId: string, dto: CompleteSellerActivationDto) {
+    this.assertSellerPccProvisioningReady();
     const app = await this.model.findOne({
       applicantUserId: userId,
       status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,

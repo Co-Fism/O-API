@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, UnauthorizedException, ServiceUnavailableException } from '@nestjs/common';
 import { createHmac, randomInt, randomUUID } from 'node:crypto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
@@ -76,6 +76,18 @@ class UserService {
         private readonly changePccAccountStatus: ChangeUserAccountControlStatusUseCase,
         private readonly getPccAccountStatusHistory: GetUserAccountControlStatusHistoryUseCase,
     ) { }
+
+    private assertLegacyRoleLevelMutationAllowed(): void {
+        const mode = (process.env.PCC_AUTHORIZATION_MODE ?? 'SHADOW').trim().toUpperCase();
+        if (mode !== 'SHADOW' && mode !== 'ENFORCE') {
+            throw new ServiceUnavailableException('PCC authorization mode is invalid.');
+        }
+        if (mode === 'ENFORCE') {
+            throw new ServiceUnavailableException(
+                'Legacy Role/Level mutation is disabled in PCC enforcement mode until an authenticated PCC command context is available.',
+            );
+        }
+    }
 
     private async getActivePccProfileVersion(userId: string): Promise<number> {
         const control = await this.pccUsers.getAccountControlProfile(userId);
@@ -237,6 +249,7 @@ class UserService {
 
     // register
     async registerCustomer(userId: string, dto: RegisterCustomerDto): Promise<{ accessToken: string; user: UserResponseDto }> {
+        this.assertLegacyRoleLevelMutationAllowed();
         const user = await this.userRepository.findById(UserId.createFromPlain(userId));
         if (!user) throw new UserNotFoundException(userId);
         if (user.getRole().getValue() !== UserRole.USER) {
@@ -411,6 +424,7 @@ class UserService {
     }
 
     async promoteUser(adminId: string, targetUserId: string, dto: PromoteUserDto): Promise<UserResponseDto> {
+        this.assertLegacyRoleLevelMutationAllowed();
         const admin = await this.userRepository.findById(UserId.createFromPlain(adminId));
         const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
 
@@ -590,6 +604,7 @@ class UserService {
     }
     //
     async changeUserLevel(adminId: string, targetUserId: string, dto: ChangeUserLevelDto): Promise<UserResponseDto> {
+        this.assertLegacyRoleLevelMutationAllowed();
         const admin = await this.userRepository.findById(UserId.createFromPlain(adminId));
         const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
 
@@ -639,6 +654,7 @@ class UserService {
     }
     // admin
     async changeUserRole(adminId: string, targetUserId: string, dto: ChangeRoleDto): Promise<UserResponseDto> {
+        this.assertLegacyRoleLevelMutationAllowed();
         const admin = await this.userRepository.findById(UserId.createFromPlain(adminId));
         const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
         if (!admin || !targetUser) throw new UserNotFoundException();

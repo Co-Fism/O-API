@@ -238,3 +238,63 @@ test('Role revocation is idempotent and rejects a different request under the sa
     error => error?.code === 'PCC_USERS_IDEMPOTENCY_CONFLICT',
   );
 });
+
+
+test('Seller Role cannot be assigned through the generic PCC Role command', async () => {
+  const h = harness();
+  const seller = RoleDefinition.create({
+    id: 'pcc.role.seller',
+    key: 'seller',
+    name: 'Seller',
+    kind: RoleKind.BUILT_IN,
+    rank: 0,
+    assignable: true,
+    createdBy: 'access-owner',
+  }, h.assignActor);
+  h.roleRecords.set(seller.id.getValue(), seller);
+  const useCase = new AssignUserRoleUseCase(h.profiles, h.roles, h.idempotency);
+
+  await assert.rejects(
+    () => useCase.execute({
+      userId: h.targetUserId,
+      roleId: seller.id.getValue(),
+      reason: 'Attempt to bypass Seller Application approval',
+      actor: h.assignActor,
+      idempotencyKey: 'seller-role-assign-0001',
+      expectedVersion: 1,
+    }),
+    error => error?.code === 'PCC_USERS_ROLE_PROVISIONING_REQUIRED',
+  );
+  assert.equal(h.profileRecords.get(h.targetUserId).version, 1);
+});
+
+test('Role revocation removes every active and scheduled assignment for that Role', async () => {
+  const h = harness();
+  const profile = await h.profiles.findByUserId(UserId.create(h.targetUserId));
+  profile.assignRole(
+    h.role,
+    h.assignActor,
+    'First scheduled support assignment',
+    AssignmentPeriod.create(new Date('2027-01-01T00:00:00.000Z'), new Date('2027-02-01T00:00:00.000Z')),
+  );
+  profile.assignRole(
+    h.role,
+    h.assignActor,
+    'Second scheduled support assignment',
+    AssignmentPeriod.create(new Date('2027-02-02T00:00:00.000Z'), new Date('2027-03-01T00:00:00.000Z')),
+  );
+  h.profileRecords.set(h.targetUserId, profile);
+
+  const useCase = new RevokeUserRoleUseCase(h.profiles, h.idempotency);
+  const result = await useCase.execute({
+    userId: h.targetUserId,
+    roleId: h.role.id.getValue(),
+    reason: 'Support responsibilities ended',
+    actor: actor('access-owner', { mayRevokeAccess: true }),
+    idempotencyKey: 'role-revoke-all-0001',
+    expectedVersion: 3,
+  });
+
+  assert.equal(result.profile.roles.length, 2);
+  assert.deepEqual(result.profile.roles.map(item => item.status), ['REVOKED', 'REVOKED']);
+});

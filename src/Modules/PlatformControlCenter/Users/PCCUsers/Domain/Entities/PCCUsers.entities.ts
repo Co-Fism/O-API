@@ -32,7 +32,7 @@ export class RoleDefinition extends AggregateRoot {
     const key=p.key?.trim().toLowerCase(),name=p.name?.trim();if(!key||!/^[a-z][a-z0-9._-]{1,63}$/.test(key)||!name||name.length>100||!Number.isInteger(p.rank)||p.rank<0||!p.createdBy?.trim())domainError('PCC_USERS_INVALID_ROLE',PCCUsersErrorReason.INVALID_VALUE,'Invalid role definition.');
     const canonicalAdminRole=p.kind===RoleKind.BUILT_IN&&key==='admin';
     const adminRole=p.adminRole??canonicalAdminRole;
-    if(adminRole!==canonicalAdminRole)domainError('PCC_USERS_INVALID_ADMIN_ROLE_DEFINITION',PCCUsersErrorReason.INVALID_VALUE,'Only the canonical built-in Admin Role may carry administrator appointment authority.');
+    if(adminRole!==canonicalAdminRole||(key==='admin'&&p.kind!==RoleKind.BUILT_IN))domainError('PCC_USERS_INVALID_ADMIN_ROLE_DEFINITION',PCCUsersErrorReason.INVALID_VALUE,'Only the canonical built-in Admin Role may carry administrator appointment authority.');
     const role=new RoleDefinition(roleId,key,name,p.description?.trim()??'',p.kind,p.rank,p.protected??p.kind===RoleKind.BUILT_IN,adminRole,p.assignable??true,(p.permissions??[]).map(PermissionCode.create),p.createdBy,true);role.recordEvent(v=>new AggregateCreatedEvent(role.id.getValue(),v,'ROLE_DEFINITION',actor.actorId.getValue()));return role;
   }
   static restore(p:{id:string;key:string;name:string;description?:string;kind:RoleKind;rank:number;protectedRole:boolean;adminRole:boolean;assignable?:boolean;permissions:string[];createdBy:string;active:boolean;version:number}):RoleDefinition{

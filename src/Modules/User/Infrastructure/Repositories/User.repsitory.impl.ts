@@ -33,9 +33,22 @@ class UserRepositoryImpl implements IUserRepository {
     }
     async save(user: UserTemp): Promise<void> {
         const data = UserInfrastructureMapper.toPersistence(user);
+        const initialStatus = data.status;
+        // Generic User persistence must never mutate account-control compatibility status.
+        // Existing records are changed only by projectLegacyStatus after a PCC commit.
+        delete data.status;
         await this.userModel.updateOne(
             { _id: user.getId().getValue() },
-            { $set: data, $setOnInsert: { pccProvisioningState: 'PENDING', pccProvisioningInitialUserStatus: data.status, pccProvisioningAttempts: 0, pccProvisioningNextAttemptAt: new Date(0) } },
+            {
+                $set: data,
+                $setOnInsert: {
+                    status: initialStatus,
+                    pccProvisioningState: 'PENDING',
+                    pccProvisioningInitialUserStatus: initialStatus,
+                    pccProvisioningAttempts: 0,
+                    pccProvisioningNextAttemptAt: new Date(0),
+                },
+            },
             { upsert: true }
         );
     }
@@ -117,18 +130,6 @@ class UserRepositoryImpl implements IUserRepository {
         return result.modifiedCount === 1;
     }
 
-    async saveStatusChange(user: UserTemp, expectedStatus: UserStatus): Promise<boolean> {
-        const result = await this.userModel.updateOne(
-            { _id: user.getId().getValue(), status: expectedStatus },
-            {
-                $set: {
-                    status: user.getStatus().getValue(),
-                    updatedAt: user.getUpdatedAt(),
-                },
-            },
-        );
-        return result.modifiedCount === 1;
-    }
 
     async findById(id: UserId): Promise<UserTemp | null> {
         const doc = await this.userModel.findById(id.getValue());
@@ -163,12 +164,6 @@ class UserRepositoryImpl implements IUserRepository {
 
         return docs.map(doc => UserInfrastructureMapper.toDomain(doc));
     }
-    async softDelete(id: UserId): Promise<void> {
-        await this.userModel.updateOne(
-            { _id: id.getValue() },
-            { $set: { status: 'DELETED', updatedAt: new Date() } }
-        );
-    }
     async count(options?: { role?: string; status?: string }): Promise<number> {
         const query: any = {};
         if (options?.role) query.role = options.role;
@@ -176,9 +171,7 @@ class UserRepositoryImpl implements IUserRepository {
 
         return await this.userModel.countDocuments(query);
     }
-    async delete(id: UserId): Promise<void> {
-        await this.userModel.deleteOne({ _id: id.getValue() });
-    }
+
 
 }
 export{UserRepositoryImpl}

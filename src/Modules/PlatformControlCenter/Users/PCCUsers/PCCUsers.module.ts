@@ -19,6 +19,9 @@ import { GrantUserPermissionUseCase } from './Application/Services/GrantUserPerm
 import { ReplaceRolePermissionsUseCase } from './Application/Services/ReplaceRolePermissions.use-case.js';
 import { CreateAccessPolicyUseCase } from './Application/Services/CreateAccessPolicy.use-case.js';
 import { ChangeUserAccountControlStatusUseCase } from './Application/Services/ChangeUserAccountControlStatus.use-case.js';
+import { GetUserAccountControlStatusHistoryUseCase } from './Application/Services/GetUserAccountControlStatusHistory.use-case.js';
+import { PCC_USER_STATUS_HISTORY_REPOSITORY } from './Application/Ports/PCCUserStatusHistory.port.js';
+import { MongoPCCUserStatusHistoryRepository } from './Infrastructure/Repositories/MongoPCCUserStatusHistory.repository.js';
 import { PermissionCatalogValidator } from './Domain/Services/PCCUsers.domain-services.js';
 import { PCCUserGroupSchema,PCCUserGroupSchemaFactory } from './Infrastructure/Schemas/PCCUserGroup.schema.js';
 import { MongoUserGroupRepository } from './Infrastructure/Repositories/MongoUserGroup.repository.js';
@@ -50,6 +53,9 @@ import { MongoLevelDefinitionRepository } from './Infrastructure/Repositories/Mo
   ])],
   providers:[
     MongoPCCUsersAggregateCommitter,
+    MongoPCCUserStatusHistoryRepository,
+    {provide:PCC_USER_STATUS_HISTORY_REPOSITORY,useExisting:MongoPCCUserStatusHistoryRepository},
+    {provide:GetUserAccountControlStatusHistoryUseCase,useFactory:(history:MongoPCCUserStatusHistoryRepository)=>new GetUserAccountControlStatusHistoryUseCase(history),inject:[PCC_USER_STATUS_HISTORY_REPOSITORY]},
     {provide:PCC_USER_PROVISIONING_REPOSITORY,useClass:MongoPCCUserProvisioningRepository},
     MongoPCCUserCommandIdempotencyRepository,
     {provide:PCC_USER_COMMAND_IDEMPOTENCY_REPOSITORY,useExisting:MongoPCCUserCommandIdempotencyRepository},
@@ -75,6 +81,6 @@ import { MongoLevelDefinitionRepository } from './Infrastructure/Repositories/Mo
     {provide:ChangeUserAccountControlStatusUseCase,useFactory:(profiles:MongoUserAccessProfileRepository,idempotency:MongoPCCUserCommandIdempotencyRepository)=>new ChangeUserAccountControlStatusUseCase(profiles,idempotency),inject:[PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_USER_COMMAND_IDEMPOTENCY_REPOSITORY]},
     {provide:PCCUsersService,useFactory:(repository:MongoPCCUserProvisioningRepository)=>new PCCUsersService(repository),inject:[PCC_USER_PROVISIONING_REPOSITORY]},
   ],
-  exports:[PCCUsersService,PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY,PCC_USER_GROUP_REPOSITORY,PCC_ROLE_DEFINITION_REPOSITORY,PCC_LEVEL_DEFINITION_REPOSITORY,PCC_DELEGATION_GRANT_REPOSITORY,PCC_ACCESS_POLICY_REPOSITORY,PCC_ACCESS_CHANGE_REQUEST_REPOSITORY,GrantUserPermissionUseCase,ReplaceRolePermissionsUseCase,CreateAccessPolicyUseCase,ChangeUserAccountControlStatusUseCase],
+  exports:[PCCUsersService,PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY,PCC_USER_GROUP_REPOSITORY,PCC_ROLE_DEFINITION_REPOSITORY,PCC_LEVEL_DEFINITION_REPOSITORY,PCC_DELEGATION_GRANT_REPOSITORY,PCC_ACCESS_POLICY_REPOSITORY,PCC_ACCESS_CHANGE_REQUEST_REPOSITORY,GrantUserPermissionUseCase,ReplaceRolePermissionsUseCase,CreateAccessPolicyUseCase,ChangeUserAccountControlStatusUseCase,GetUserAccountControlStatusHistoryUseCase],
 })
 export class PCCUsersModule {}

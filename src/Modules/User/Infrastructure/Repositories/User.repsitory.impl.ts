@@ -72,19 +72,19 @@ class UserRepositoryImpl implements IUserRepository {
     }
 
     async markPccProvisioningReady(userId: string, leaseId?: string): Promise<boolean> {
-        const filter = {
-            _id: userId,
-            ...(leaseId
-                ? { pccProvisioningState: 'PROCESSING', pccProvisioningLeaseId: leaseId }
-                : { pccProvisioningState: { $ne: 'READY' } }),
+        const update = {
+            $set: { pccProvisioningState: 'READY', pccProvisioningLastErrorCode: null },
+            $unset: { pccProvisioningLeaseId: 1, pccProvisioningLeaseUntil: 1 },
         };
-        const result = await this.userModel.updateOne(
-            filter,
-            {
-                $set: { pccProvisioningState: 'READY', pccProvisioningLastErrorCode: null },
-                $unset: { pccProvisioningLeaseId: 1, pccProvisioningLeaseUntil: 1 },
-            },
-        ).exec();
+        const result = leaseId
+            ? await this.userModel.updateOne(
+                { _id: userId, pccProvisioningState: 'PROCESSING', pccProvisioningLeaseId: leaseId },
+                update,
+            ).exec()
+            : await this.userModel.updateOne(
+                { _id: userId, pccProvisioningState: { $ne: 'READY' } },
+                update,
+            ).exec();
         if (result.modifiedCount === 1) return true;
         if (leaseId) return false;
         return Boolean(await this.userModel.exists({ _id: userId, pccProvisioningState: 'READY' }));

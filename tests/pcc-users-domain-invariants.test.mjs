@@ -89,6 +89,8 @@ import {
   RoleKind,
   AccessChangeRequest,
   UserAccessProfile,
+  NPCC_STANDARD_ROLES,
+  NPCC_STANDARD_LEVELS,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
 const actor = (id = 'owner-1') => new ActorContext(
@@ -405,4 +407,64 @@ test('Level assignment period must be fully contained in its Role assignment per
     (error) => error?.code === 'PCC_USERS_LEVEL_REQUIRES_ROLE',
   );
   assert.equal(profile.getLevelAssignments().length, 0);
+});
+
+
+test('NPCC standard catalog preserves legacy role and level keys without cross-domain authority ranks', () => {
+  assert.deepEqual(NPCC_STANDARD_ROLES.map((role) => role.legacyRole), [
+    'USER', 'CUSTOMER', 'SELLER', 'ADMIN', 'SUPPORT', 'BOT', 'DEVELOPER',
+  ]);
+  assert.equal(NPCC_STANDARD_ROLES.find((role) => role.key === 'bot').assignable, false);
+  assert.equal(NPCC_STANDARD_ROLES.find((role) => role.key === 'developer').assignable, false);
+  assert.ok(NPCC_STANDARD_LEVELS.filter((level) => level.roleKey === 'customer').every((level) => level.authorityRank === 0));
+  assert.ok(NPCC_STANDARD_LEVELS.filter((level) => level.roleKey === 'seller').every((level) => level.authorityRank === 0));
+  assert.deepEqual(
+    NPCC_STANDARD_LEVELS.filter((level) => level.roleKey === 'admin').map((level) => level.authorityRank),
+    [10, 20, 30, 40],
+  );
+});
+
+test('built-in Level definitions require a Role owner and reject assignment to another Role', () => {
+  const profile = UserAccessProfile.create('target-user', actor('system'), 'ACTIVE');
+  const authority = actor('owner-1');
+  const seller = RoleDefinition.create({
+    id: 'pcc.role.seller', key: 'seller', name: 'Seller',
+    kind: RoleKind.BUILT_IN, rank: 0, createdBy: 'owner-1',
+  }, authority);
+  const customerLevel = LevelDefinition.create({
+    id: 'pcc.level.customer.new', key: 'customer.new', name: 'NEW',
+    kind: LevelKind.BUILT_IN, rank: 0, roleKey: 'customer',
+  }, authority);
+  profile.assignRole(seller, authority);
+
+  assert.throws(
+    () => profile.assignLevel(seller, customerLevel, authority),
+    (error) => error?.code === 'PCC_USERS_ROLE_LEVEL_MISMATCH',
+  );
+  assert.equal(profile.getLevelAssignments().length, 0);
+});
+
+test('built-in Level definitions cannot be created without an owning Role key', () => {
+  assert.throws(
+    () => LevelDefinition.create({
+      id: 'pcc.level.orphan', key: 'orphan.level', name: 'Orphan',
+      kind: LevelKind.BUILT_IN, rank: 0,
+    }, actor('owner-1')),
+    (error) => error?.code === 'PCC_USERS_INVALID_LEVEL',
+  );
+});
+
+test('system-provisioned roles cannot be assigned through the ordinary Role assignment path', () => {
+  const profile = UserAccessProfile.create('target-user', actor('system'), 'ACTIVE');
+  const authority = actor('owner-1');
+  const developer = RoleDefinition.create({
+    id: 'pcc.role.developer', key: 'developer', name: 'Developer',
+    kind: RoleKind.BUILT_IN, rank: 0, assignable: false, createdBy: 'owner-1',
+  }, authority);
+
+  assert.throws(
+    () => profile.assignRole(developer, authority),
+    (error) => error?.code === 'PCC_USERS_ROLE_PROVISIONING_REQUIRED',
+  );
+  assert.equal(profile.getRoleAssignments().length, 0);
 });

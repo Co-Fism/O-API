@@ -149,4 +149,8 @@ export class MongoPCCUserProvisioningRepository implements PCCUserProvisioningRe
     const record = await this.registry.findOne({ userId }).lean().exec();
     return record ? registryRecord(record) : null;
   }
+
+  async hasAccessProfile(userId: string): Promise<boolean> {
+    return Boolean(await this.profiles.exists({ userId }));
+  }
 }

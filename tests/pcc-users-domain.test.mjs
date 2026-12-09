@@ -166,3 +166,13 @@ test('assignment lifecycle is deterministic with an injected fixed timestamp', (
   assert.equal(profile.refreshAssignmentLifecycle(clock.now()), 1);
   assert.equal(profile.toSnapshot().roles[0].status, AssignmentStatus.ACTIVE);
 });
+
+
+test('access profile provisioning requires an explicit initial account-control status', () => {
+  const profile = UserAccessProfile.create('pending-user', actor('system'), AccountControlStatus.DISABLED);
+  assert.equal(profile.getStatus(), AccountControlStatus.DISABLED);
+  assert.throws(
+    () => UserAccessProfile.create('implicit-status-user', actor('system')),
+    error => error instanceof PCCUsersDomainException && error.code === 'PCC_USERS_INVALID_INITIAL_STATUS',
+  );
+});

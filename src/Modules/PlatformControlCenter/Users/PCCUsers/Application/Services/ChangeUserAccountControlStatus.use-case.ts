@@ -33,8 +33,13 @@ export class ChangeUserAccountControlStatusUseCase {
       authority: input.actor.authority.toSnapshot(),
     });
 
-    if (await this.idempotency.find(context)) {
-      return { replayed: true, profile: {} as ReturnType<UserAccessProfile['toSnapshot']> };
+    const receipt = await this.idempotency.find(context);
+    if (receipt) {
+      const stored = receipt.result.snapshot;
+      if (!stored || typeof stored !== 'object') {
+        domainError('PCC_USERS_IDEMPOTENCY_RECEIPT_INVALID', PCCUsersErrorReason.CONFLICT, 'Stored account-status command result is invalid.');
+      }
+      return { replayed: true, profile: stored as ReturnType<UserAccessProfile['toSnapshot']> };
     }
 
     const profile = await this.profiles.findByUserId(userId);

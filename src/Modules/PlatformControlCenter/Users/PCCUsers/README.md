@@ -72,7 +72,7 @@ The immutable NPCC catalog is declared in `Domain/Catalog/NPCCStandardAccessCata
 
 Stable PCC identifiers are namespaced (for example `pcc.role.admin` and `pcc.level.admin.owner`). A Level's `roleKey` is part of its identity contract; a Level belonging to Customer cannot be attached to Seller or Admin. Customer and Seller business tiers have no administrative authority rank. Only Admin Levels carry the ordered administrative rank.
 
-BOT and DEVELOPER are catalogued as non-assignable through the ordinary access-profile assignment path. A separate trusted provisioning workflow is required. Catalog declaration alone does not provision users, grant permissions, appoint administrators, or imply production readiness. Safe idempotent catalog seeding and drift detection remain part of the Phase 4.1 acceptance work.
+BOT and DEVELOPER are catalogued as non-assignable through the ordinary access-profile assignment path. A separate trusted provisioning workflow is required. Catalog declaration alone does not provision users, grant permissions, or appoint administrators. Explicit idempotent catalog seeding and drift detection are covered by the Phase 4.1 domain and Mongo integration tests; seeding is never automatic and does not create user assignments.
 
 
 ## NPCC Role/Level assignment lifecycle (Phase 4.2)

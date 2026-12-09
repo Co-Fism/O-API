@@ -2,6 +2,7 @@ import { AccountControlStatus, AssignmentStatus } from '../../Domain/Enums/PCCUs
 import { UserId, RoleId, LevelId, AccessScope, ActorContext, AuthorityCeiling } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
 import { ProvisionSellerAccessUseCase } from './ProvisionSellerAccess.use-case.js';
 import { AssignUserRoleUseCase } from './AssignUserRole.use-case.js';
+import { AssignUserLevelUseCase } from './AssignUserLevel.use-case.js';
 import { PCCUserProvisioningRepository, PCCUserRegistryRecord } from '../Ports/PCCUserProvisioning.port.js';
 import { UserAccessProfileRepository, RoleDefinitionRepository, LevelDefinitionRepository } from '../../Domain/Repositories/PCCUsers.repository-ports.js';
 
@@ -22,55 +23,103 @@ export class PCCUsersService {
     private readonly levels: LevelDefinitionRepository,
     private readonly provisionSellerAccess?: ProvisionSellerAccessUseCase,
     private readonly assignUserRole?: AssignUserRoleUseCase,
+    private readonly assignUserLevel?: AssignUserLevelUseCase,
   ) {}
 
   registerUser(userId:string,initialStatus:AccountControlStatus,actorId='system:user-provisioning',idempotencyKey?:string):Promise<PCCUserRegistryRecord> {
     return this.provisioning.registerUser(UserId.create(userId).getValue(),UserId.create(actorId).getValue(),initialStatus,idempotencyKey);
   }
-  async assertInitialUserRoleProvisioningReady():Promise<void> {
-    if (!this.assignUserRole) throw new Error('Initial USER Role provisioning use case is not configured.');
-    const role=await this.roles.findByKey('user');
-    if(!role||!role.isActive()||!role.isAssignable()||role.id.getValue()!=='pcc.role.user') {
-      throw new Error('Canonical assignable USER Role definition is unavailable; new account registration is not ready.');
+  async assertInitialUserRoleProvisioningReady(initialRole:'USER'|'CUSTOMER'='USER'):Promise<void> {
+    if (!this.assignUserRole || (initialRole==='CUSTOMER'&&!this.assignUserLevel)) {
+      throw new Error('Initial User Role/Level provisioning use cases are not configured.');
+    }
+    const roleKey=initialRole.toLowerCase();
+    const role=await this.roles.findByKey(roleKey);
+    if(!role||!role.isActive()||!role.isAssignable()||role.id.getValue()!=='pcc.role.'+roleKey) {
+      throw new Error('Canonical assignable '+initialRole+' Role definition is unavailable; new account registration is not ready.');
+    }
+    if(initialRole==='CUSTOMER'){
+      const level=await this.levels.findByKey('customer.new');
+      if(!level||!level.isActive()||level.getRoleKey()!=='customer'||level.id.getValue()!=='pcc.level.customer.new'){
+        throw new Error('Canonical CUSTOMER.NEW Level definition is unavailable; new account registration is not ready.');
+      }
     }
   }
 
-  async registerNewUser(userId:string,initialStatus:AccountControlStatus):Promise<PCCUserRegistryRecord> {
+  async registerNewUser(userId:string,initialStatus:AccountControlStatus,initialRole:'USER'|'CUSTOMER'='USER'):Promise<PCCUserRegistryRecord> {
     if (!this.assignUserRole) throw new Error('Initial USER Role provisioning use case is not configured.');
     const id=UserId.create(userId);
     const record=await this.registerUser(id.getValue(),initialStatus,'system:user-registration');
     const profile=await this.profiles.findByUserId(id);
     if(!profile) throw new Error('New user PCC access profile was not provisioned.');
-    await this.assertInitialUserRoleProvisioningReady();
+    await this.assertInitialUserRoleProvisioningReady(initialRole);
     const now=new Date();
-    const active=profile.getRoleAssignments().filter(item =>
-      item.status===AssignmentStatus.ACTIVE||item.status===AssignmentStatus.SCHEDULED);
-    const userRole=await this.roles.findByKey('user');
-    if(!userRole||!userRole.isActive()||!userRole.isAssignable()||userRole.id.getValue()!=='pcc.role.user') {
-      throw new Error('Canonical assignable USER Role definition is unavailable; registration cannot complete.');
+    const roleKey=initialRole.toLowerCase();
+    const role=await this.roles.findByKey(roleKey);
+    if(!role||!role.isActive()||!role.isAssignable()||role.id.getValue()!=='pcc.role.'+roleKey) {
+      throw new Error('Canonical '+initialRole+' Role definition is unavailable; registration cannot complete.');
     }
-    if(active.length===1&&active[0]?.roleId===userRole.id.getValue()) return record;
-    if(active.length>0) throw new Error('New identity already has a conflicting PCC Role assignment; automatic correction is denied.');
+    const assignedRoles=profile.getRoleAssignments().filter(item =>
+      item.status===AssignmentStatus.ACTIVE||item.status===AssignmentStatus.SCHEDULED);
+    if(assignedRoles.length===1&&assignedRoles[0]?.roleId===role.id.getValue()){
+      if(initialRole==='CUSTOMER') await this.ensureInitialCustomerLevel(id.getValue(),role.id.getValue());
+      return record;
+    }
+    if(assignedRoles.length>0) throw new Error('New identity already has a conflicting PCC Role assignment; automatic correction is denied.');
     const actor=new ActorContext(
       UserId.create('system:user-registration'),
       AuthorityCeiling.create({
         maxRoleRank:0,maxLevelRank:0,mayAssignRoles:true,
         scopes:[
           AccessScope.create('RESOURCE','users',id.getValue()),
-          AccessScope.create('RESOURCE','roles',userRole.id.getValue()),
+          AccessScope.create('RESOURCE','roles',role.id.getValue()),
         ],
       }),
       now,
     );
     await this.assignUserRole.execute({
       userId:id.getValue(),
-      roleId:userRole.id.getValue(),
-      reason:'Initial USER Role for a newly registered identity.',
+      roleId:role.id.getValue(),
+      reason:'Initial '+initialRole+' Role for a newly registered identity.',
       actor,
-      idempotencyKey:'pcc-initial-user-role:'+id.getValue(),
+      idempotencyKey:'pcc-initial-'+roleKey+'-role:'+id.getValue(),
       expectedVersion:profile.version,
     });
+    if(initialRole==='CUSTOMER') await this.ensureInitialCustomerLevel(id.getValue(),role.id.getValue());
     return record;
+  }
+
+  private async ensureInitialCustomerLevel(userId:string,roleId:string):Promise<void> {
+    if(!this.assignUserLevel) throw new Error('Initial CUSTOMER Level provisioning use case is not configured.');
+    const level=await this.levels.findByKey('customer.new');
+    if(!level||!level.isActive()||level.getRoleKey()!=='customer'||level.id.getValue()!=='pcc.level.customer.new'){
+      throw new Error('Canonical CUSTOMER.NEW Level definition is unavailable.');
+    }
+    const id=UserId.create(userId);
+    const profile=await this.profiles.findByUserId(id);
+    if(!profile) throw new Error('CUSTOMER PCC access profile is missing.');
+    const assignments=profile.getLevelAssignments().filter(item =>
+      item.roleId===roleId&&(item.status===AssignmentStatus.ACTIVE||item.status===AssignmentStatus.SCHEDULED));
+    if(assignments.length===1&&assignments[0]?.levelId===level.id.getValue()) return;
+    if(assignments.length>0) throw new Error('New CUSTOMER identity already has a conflicting Level assignment.');
+    const actor=new ActorContext(
+      UserId.create('system:user-registration'),
+      AuthorityCeiling.create({
+        maxRoleRank:0,maxLevelRank:0,mayAssignLevels:true,
+        scopes:[
+          AccessScope.create('RESOURCE','users',userId),
+          AccessScope.create('RESOURCE','roles',roleId),
+          AccessScope.create('RESOURCE','levels',level.id.getValue()),
+        ],
+      }),
+      new Date(),
+    );
+    await this.assignUserLevel.execute({
+      userId,roleId,levelId:level.id.getValue(),
+      reason:'Initial CUSTOMER.NEW Level for a newly registered identity.',
+      actor,idempotencyKey:'pcc-initial-customer-level:'+userId,
+      expectedVersion:profile.version,
+    });
   }
 
   async provisionSellerAccessFromApprovedApplication(input:{userId:string;applicationId:string;approvedBy:string;reason:string;idempotencyKey:string}):Promise<void> {

@@ -183,7 +183,7 @@ async function countDuplicateCurrentSellerApplications(collection, session) {
   return result?.duplicateApplicants ?? 0;
 }
 
-async function buildReport(connection) {
+export async function buildLegacyUserInventoryReport(connection) {
   const db = connection.db;
   await assertRequiredCollections(db);
 
@@ -470,7 +470,7 @@ async function runInventory() {
   }).asPromise();
 
   try {
-    const report = await buildReport(connection);
+    const report = await buildLegacyUserInventoryReport(connection);
     process.stdout.write(JSON.stringify(report, null, 2) + '\n');
   } finally {
     await connection.close();

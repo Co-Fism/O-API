@@ -300,6 +300,7 @@ test('Role revocation atomically revokes dependent Levels and records reasons', 
     rank: 0,
     roleKey: 'support',
   }, h.assignActor);
+  h.levelRecords.set(level.id.getValue(), level);
 
   const initial = await h.profiles.findByUserId(UserId.create(h.targetUserId));
   initial.assignRole(h.role, h.assignActor, 'Initial support role assignment');

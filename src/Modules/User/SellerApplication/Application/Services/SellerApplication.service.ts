@@ -105,6 +105,13 @@ export class SellerApplicationService {
     private readonly eventEmitter: EventEmitter2,
   ) {}
 
+  private async hasActivePccGovernance(userId: string): Promise<boolean> {
+    const registry = await this.pccUsers.findByUserId(userId);
+    const hasProfile = await this.pccUsers.hasAccessProfile(userId);
+    const control = await this.pccUsers.getAccountControlProfile(userId);
+    return Boolean(registry && hasProfile && control?.status === AccountControlStatus.ACTIVE);
+  }
+
   private async getApplicant(userId: string) {
     const user = await this.users.findById(UserId.createFromPlain(userId));
     if (
@@ -1654,9 +1661,8 @@ export class SellerApplicationService {
   private async assertReviewer(actorId: string) {
     const actor = await this.users.findById(UserId.createFromPlain(actorId));
     if (!actor) throw new ForbiddenException();
-    const control = await this.pccUsers.getAccountControlProfile(actorId);
-    if (!control || control.status !== AccountControlStatus.ACTIVE) {
-      throw new ForbiddenException('Reviewer account must be ACTIVE under PCC account-control policy.');
+    if (!(await this.hasActivePccGovernance(actorId))) {
+      throw new ForbiddenException('Reviewer account must have a registered, ACTIVE PCC account-control profile.');
     }
     const role = actor.getRole().getValue();
     const isDeveloper = role === UserRole.DEVELOPER;
@@ -1781,8 +1787,7 @@ export class SellerApplicationService {
     // Candidate identity/role comes from User; current account-control eligibility comes only from PCC.
     const reviewers = [];
     for (const candidate of candidates) {
-      const control = await this.pccUsers.getAccountControlProfile(String(candidate._id));
-      if (control?.status === AccountControlStatus.ACTIVE) reviewers.push(candidate);
+      if (await this.hasActivePccGovernance(String(candidate._id))) reviewers.push(candidate);
     }
     return reviewers.map((reviewer: any) => ({
       reviewerId: String(reviewer._id),

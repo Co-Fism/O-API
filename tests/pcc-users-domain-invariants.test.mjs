@@ -32,6 +32,10 @@ test('non-platform scopes cannot widen across scope types or tenant identifiers'
   assert.equal(tenantOne.contains(AccessScope.create('RESOURCE', 'orders', 'order-1')), false);
 });
 
+test('unknown access scope types are rejected at runtime', () => {
+  assert.throws(() => AccessScope.create('UNRECOGNIZED', 'orders'), (error) => error?.code === 'PCC_USERS_INVALID_SCOPE');
+});
+
 test('tenant and resource scopes require an identifier', () => {
   assert.throws(() => AccessScope.create('TENANT', 'orders'));
   assert.throws(() => AccessScope.create('RESOURCE', 'orders'));

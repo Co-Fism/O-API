@@ -109,6 +109,14 @@ class UserRepositoryImpl implements IUserRepository {
         ).exec();
         return result.modifiedCount === 1;
     }
+    async projectLegacyStatus(userId: string, expectedStatus: UserStatus, nextStatus: UserStatus): Promise<boolean> {
+        const result = await this.userModel.updateOne(
+            { _id: userId, status: expectedStatus },
+            { $set: { status: nextStatus, updatedAt: new Date() } },
+        ).exec();
+        return result.modifiedCount === 1;
+    }
+
     async saveStatusChange(user: UserTemp, expectedStatus: UserStatus): Promise<boolean> {
         const result = await this.userModel.updateOne(
             { _id: user.getId().getValue(), status: expectedStatus },

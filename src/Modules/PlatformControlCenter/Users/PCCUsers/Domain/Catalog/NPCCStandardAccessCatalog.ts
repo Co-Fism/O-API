@@ -29,7 +29,7 @@ export interface NPCCStandardLevel {
 const standardRoles: NPCCStandardRole[] = [
   { id: 'pcc.role.user', key: 'user', name: 'User', rank: 0, adminRole: false, assignable: true, legacyRole: 'USER' },
   { id: 'pcc.role.customer', key: 'customer', name: 'Customer', rank: 0, adminRole: false, assignable: true, legacyRole: 'CUSTOMER' },
-  { id: 'pcc.role.seller', key: 'seller', name: 'Seller', rank: 0, adminRole: false, assignable: true, legacyRole: 'SELLER' },
+  { id: 'pcc.role.seller', key: 'seller', name: 'Seller', rank: 0, adminRole: false, assignable: false, legacyRole: 'SELLER' },
   { id: 'pcc.role.admin', key: 'admin', name: 'Administrator', rank: 100, adminRole: true, assignable: true, legacyRole: 'ADMIN' },
   { id: 'pcc.role.support', key: 'support', name: 'Support', rank: 0, adminRole: false, assignable: true, legacyRole: 'SUPPORT' },
   { id: 'pcc.role.bot', key: 'bot', name: 'Bot', rank: 0, adminRole: false, assignable: false, legacyRole: 'BOT' },

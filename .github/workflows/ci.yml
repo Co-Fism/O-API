@@ -78,7 +78,7 @@ jobs:
         run: |
           docker run -d --name o-api-ci-mongodb \
             -p 27017:27017 -p 27018:27018 -p 27019:27019 \
-            mongo:7 bash -lc '
+            mongo:9.0.4 bash -lc '
               set -e
               mkdir -p /data/db/rs0 /data/db/rs1 /data/db/rs2
               mongod --replSet rs0 --port 27017 --bind_ip_all --dbpath /data/db/rs0 --fork --wiredTigerCacheSizeGB 0.25 --logpath /tmp/mongod-27017.log --pidfilepath /tmp/mongod-27017.pid

@@ -8,8 +8,8 @@ export class AccountControlStatusChangedEvent extends DomainEvent {
   constructor(id:string,v:number,readonly previous:AccountControlStatus,readonly current:AccountControlStatus,readonly actorId:string,readonly reason:string){super(id,v,{previous,current,actorId,reason});}
 }
 export class UserRoleAssignedEvent extends DomainEvent {
-  readonly eventName='pcc.users.role-assigned'; readonly eventVersion=1;
-  constructor(id:string,v:number,readonly roleId:string,readonly actorId:string){super(id,v,{roleId,actorId});}
+  readonly eventName='pcc.users.role-assigned'; readonly eventVersion=2;
+  constructor(id:string,v:number,readonly roleId:string,readonly actorId:string,readonly reason:string){super(id,v,{roleId,actorId,reason});}
 }
 export class UserLevelAssignedEvent extends DomainEvent {
   readonly eventName='pcc.users.level-assigned'; readonly eventVersion=1;
@@ -20,12 +20,12 @@ export class UserPermissionGrantedEvent extends DomainEvent {
   constructor(id:string,v:number,readonly permissionCode:string,readonly scope:AccessScope,readonly actorId:string){super(id,v,{permissionCode,scope:{type:scope.type,resource:scope.resource,resourceId:scope.resourceId},actorId});}
 }
 export class UserRoleRevokedEvent extends DomainEvent {
-  readonly eventName='pcc.users.role-revoked'; readonly eventVersion=1;
-  constructor(id:string,v:number,readonly roleId:string,readonly actorId:string){super(id,v,{roleId,actorId});}
+  readonly eventName='pcc.users.role-revoked'; readonly eventVersion=2;
+  constructor(id:string,v:number,readonly roleId:string,readonly actorId:string,readonly reason:string){super(id,v,{roleId,actorId,reason});}
 }
 export class UserLevelRevokedEvent extends DomainEvent {
-  readonly eventName='pcc.users.level-revoked'; readonly eventVersion=1;
-  constructor(id:string,v:number,readonly roleId:string,readonly levelId:string,readonly actorId:string){super(id,v,{roleId,levelId,actorId});}
+  readonly eventName='pcc.users.level-revoked'; readonly eventVersion=2;
+  constructor(id:string,v:number,readonly roleId:string,readonly levelId:string,readonly actorId:string,readonly reason:string){super(id,v,{roleId,levelId,actorId,reason});}
 }
 export class UserPermissionRevokedEvent extends DomainEvent {
   readonly eventName='pcc.users.permission-revoked'; readonly eventVersion=1;

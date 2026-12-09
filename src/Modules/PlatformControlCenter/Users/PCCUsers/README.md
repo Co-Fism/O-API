@@ -119,8 +119,8 @@ The integration layer now resolves authorization from PCC state rather than trea
 
 ### Initial USER provisioning
 
-- New passwordless and credential-based registrations preflight the canonical NPCC USER definition before consuming an OTP or creating an identity.
-- `PCCUsersService.registerNewUser` provisions the registry/profile and assigns only canonical `pcc.role.user` through the ordinary Role command with a dedicated, target-scoped internal provisioning actor. It cannot assign Admin, Seller, Developer, or another user’s Role.
+- New passwordless USER registration and credential-based CUSTOMER registration preflight their canonical NPCC Role/Level definitions before consuming an OTP or creating an identity.
+- `PCCUsersService.registerNewUser` provisions the registry/profile and assigns only the requested canonical initial Role (`pcc.role.user` or `pcc.role.customer`) through the ordinary Role command with a dedicated, target-scoped internal provisioning actor. CUSTOMER registration also assigns only `pcc.level.customer.new` through the Level command. These actors cannot assign Admin, Seller, Developer, or another user’s Role.
 - The User provisioning reconciliation worker retries the same idempotent initial-USER command for records explicitly marked as pending new-user provisioning. It does not infer Roles for legacy inventory records.
 - Registration is not accepted until the canonical USER catalog is seeded. Catalog seeding remains explicit and must be completed through the trusted bootstrap process.
 

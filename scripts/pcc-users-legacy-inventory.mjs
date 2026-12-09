@@ -24,6 +24,32 @@ export function mapLegacyUserStatus(status) {
     : null;
 }
 
+export function classifyLegacyMigrationCandidate({
+  legacyStatus,
+  provisioningState,
+  profileCount,
+  registryCount,
+  profileStatus,
+}) {
+  if (profileCount > 1 || registryCount > 1) return { classification: 'BLOCK_DUPLICATE_CONTROL_RECORDS' };
+  if (registryCount === 1 && profileCount === 0) return { classification: 'BLOCK_REGISTRY_WITHOUT_PROFILE' };
+  if (profileCount === 1 && registryCount === 0) return { classification: 'BLOCK_PROFILE_WITHOUT_REGISTRY' };
+  if (profileCount === 1 && registryCount === 1) {
+    const mappedStatus = mapLegacyUserStatus(legacyStatus);
+    return mappedStatus === profileStatus
+      ? { classification: 'ALREADY_GOVERNED', mappedStatus }
+      : { classification: 'BLOCK_EXISTING_STATUS_MISMATCH', mappedStatus };
+  }
+  if (provisioningState === 'PENDING' || provisioningState === 'PROCESSING') {
+    return { classification: 'DEFER_TO_PROVISIONING_RECONCILIATION' };
+  }
+  if (provisioningState === 'READY') return { classification: 'BLOCK_READY_WITHOUT_CONTROL_RECORDS' };
+  const mappedStatus = mapLegacyUserStatus(legacyStatus);
+  return mappedStatus
+    ? { classification: 'CANDIDATE_CREATE_PROFILE', mappedStatus }
+    : { classification: 'BLOCK_UNKNOWN_LEGACY_STATUS' };
+}
+
 export function buildUserInventoryPipeline() {
   return [
     { $addFields: { _inventoryUserId: { $toString: '$_id' } } },
@@ -248,27 +274,41 @@ async function runInventory() {
 
           // Dry-run migration classification only. No userId or personal data is emitted,
           // and no document is created or changed by this inventory command.
-          if (user.profileCount > 1 || user.registryCount > 1) {
-            migrationPlan.blockedDuplicateControlRecords += 1;
-          } else if (user.registryCount === 1 && user.profileCount === 0) {
-            migrationPlan.blockedRegistryWithoutProfile += 1;
-          } else if (user.profileCount === 1 && user.registryCount === 0) {
-            migrationPlan.blockedProfileWithoutRegistry += 1;
-          } else if (user.profileCount === 1 && user.registryCount === 1) {
-            const mapped = mapLegacyUserStatus(user.legacyStatus);
-            if (mapped !== user.profileStatuses[0]) {
-              migrationPlan.blockedExistingStatusMismatch += 1;
-            } else {
+          const migrationDecision = classifyLegacyMigrationCandidate({
+            legacyStatus: user.legacyStatus,
+            provisioningState: user.provisioningState,
+            profileCount: user.profileCount,
+            registryCount: user.registryCount,
+            profileStatus: user.profileStatuses[0],
+          });
+          switch (migrationDecision.classification) {
+            case 'ALREADY_GOVERNED':
               migrationPlan.alreadyGoverned += 1;
-            }
-          } else if (user.provisioningState === 'PENDING' || user.provisioningState === 'PROCESSING') {
-            migrationPlan.deferredToProvisioningReconciliation += 1;
-          } else if (user.provisioningState === 'READY') {
-            migrationPlan.blockedReadyWithoutControlRecords += 1;
-          } else {
-            const mapped = mapLegacyUserStatus(user.legacyStatus);
-            if (!mapped) migrationPlan.blockedUnknownLegacyStatus += 1;
-            else increment(migrationPlan.candidateProfilesByMappedStatus, mapped);
+              break;
+            case 'CANDIDATE_CREATE_PROFILE':
+              increment(migrationPlan.candidateProfilesByMappedStatus, migrationDecision.mappedStatus);
+              break;
+            case 'DEFER_TO_PROVISIONING_RECONCILIATION':
+              migrationPlan.deferredToProvisioningReconciliation += 1;
+              break;
+            case 'BLOCK_REGISTRY_WITHOUT_PROFILE':
+              migrationPlan.blockedRegistryWithoutProfile += 1;
+              break;
+            case 'BLOCK_PROFILE_WITHOUT_REGISTRY':
+              migrationPlan.blockedProfileWithoutRegistry += 1;
+              break;
+            case 'BLOCK_DUPLICATE_CONTROL_RECORDS':
+              migrationPlan.blockedDuplicateControlRecords += 1;
+              break;
+            case 'BLOCK_READY_WITHOUT_CONTROL_RECORDS':
+              migrationPlan.blockedReadyWithoutControlRecords += 1;
+              break;
+            case 'BLOCK_UNKNOWN_LEGACY_STATUS':
+              migrationPlan.blockedUnknownLegacyStatus += 1;
+              break;
+            case 'BLOCK_EXISTING_STATUS_MISMATCH':
+              migrationPlan.blockedExistingStatusMismatch += 1;
+              break;
           }
         }
 

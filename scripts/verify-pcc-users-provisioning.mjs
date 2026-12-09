@@ -47,7 +47,7 @@ try {
   const found = await service.findByUserId(userId);
   assert.deepEqual(found, registered);
 
-  const replayed = await service.registerUser(userId, actorId, idempotencyKey);
+  const replayed = await service.registerUser(userId, AccountControlStatus.DISABLED, actorId, idempotencyKey);
   assert.deepEqual(replayed, registered);
 
   await assert.rejects(

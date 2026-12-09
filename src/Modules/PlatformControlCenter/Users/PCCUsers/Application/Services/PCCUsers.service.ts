@@ -69,7 +69,7 @@ export class PCCUsersService {
     const actor=new ActorContext(
       UserId.create('system:user-registration'),
       AuthorityCeiling.create({
-        maxRoleRank:0,maxLevelRank:0,mayAssignRoles:true,
+        maxRoleRank:1,maxLevelRank:0,mayAssignRoles:true,
         scopes:[
           AccessScope.create('RESOURCE','users',id.getValue()),
           AccessScope.create('RESOURCE','roles',role.id.getValue()),
@@ -105,7 +105,7 @@ export class PCCUsersService {
     const actor=new ActorContext(
       UserId.create('system:user-registration'),
       AuthorityCeiling.create({
-        maxRoleRank:0,maxLevelRank:0,mayAssignLevels:true,
+        maxRoleRank:1,maxLevelRank:0,mayAssignLevels:true,
         scopes:[
           AccessScope.create('RESOURCE','users',userId),
           AccessScope.create('RESOURCE','roles',roleId),

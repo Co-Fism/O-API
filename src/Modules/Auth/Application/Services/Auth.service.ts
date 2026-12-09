@@ -15,6 +15,7 @@ import { Email } from '../../../User/Domain/ValueObjects/Email.vo.js';
 import { UserTemp } from '../../../User/Domain/Entities/User.entity.js';
 import { UserRole } from '../../../User/Domain/Enums/Role.enum.js';
 import { UserStatus } from '../../../User/Domain/Enums/Status.enum.js';
+import { toAccountControlStatus } from '../../../User/Domain/Policies/UserAccountControlStatus.mapper.js';
 import {Redis} from 'ioredis';
 import { PCCUsersService } from '../../../PlatformControlCenter/Users/PCCUsers/Application/Services/PCCUsers.service.js';
 
@@ -112,7 +113,7 @@ export class AuthService {
                 status: UserStatus.ACTIVE,
             });
             await this.userRepository.save(user);
-            await this.pccUsers.registerUser(user.getId().toString());
+            await this.pccUsers.registerUser(user.getId().toString(), toAccountControlStatus(user.getStatus().getValue()));
 
             const userIdValue = user.getId().toString();
             const payload = { sub: userIdValue, role: user.getRole().getValue(), adminLevel: user.getAdminLevel(), jti: randomUUID(), ver: await this.tokenRevocation.getCurrentVersion(userIdValue) };
@@ -127,8 +128,11 @@ export class AuthService {
             };
         }
 
-        // Idempotently backfill the PCC control-plane registry for existing OTP users.
-        await this.pccUsers.registerUser(user.getId().toString());
+        // Backfill only identities not yet registered in PCCUsers. Existing profile state is never reset on login.
+        const existingPccRecord = await this.pccUsers.findByUserId(user.getId().toString());
+        if (!existingPccRecord) {
+            await this.pccUsers.registerUser(user.getId().toString(), toAccountControlStatus(user.getStatus().getValue()));
+        }
 
         if (!user.canLogin()) {
             throw new UnauthorizedException('Your account is not active. Please contact support.');

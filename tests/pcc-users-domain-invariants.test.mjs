@@ -326,8 +326,14 @@ test('Level definition creation cannot exceed the actor level-rank ceiling', () 
 
 test('permission revocation requires authority over the target user as well as the permission scope', () => {
   const profile = UserAccessProfile.create('target-user', actor('system'), 'ACTIVE');
-  const permissionScope = AccessScope.create('RESOURCE', 'permissions', 'orders.read');
-  const grantor = actor('owner-1');
+  const permissionScope = AccessScope.create('TENANT', 'orders', 'tenant-1');
+  const grantor = actor('owner-1', {
+    scopes: [
+      AccessScope.create('PLATFORM', 'users'),
+      AccessScope.create('PLATFORM', 'permissions'),
+      permissionScope,
+    ],
+  });
   profile.grantPermission(PermissionCode.create('orders.read'), permissionScope, grantor);
   const permissionScopeOnly = actor('operator-1', {
     mayRevokeAccess: true,

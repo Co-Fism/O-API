@@ -43,6 +43,12 @@ async function connect(uri, dbName) {
   return connection;
 }
 
+function withoutDatabasePath(uri) {
+  const parsed = new URL(uri);
+  parsed.pathname = '/';
+  return parsed.toString();
+}
+
 function indexContract(indexes) {
   return indexes
     .filter(index => index.name !== '_id_')
@@ -96,7 +102,7 @@ try {
   for (const name of names) {
     const dumpFile = join(dumpDir, sourceDb, `${name}.bson`);
     runTool('mongorestore', [
-      `--uri=${targetUri}`, `--db=${targetDb}`, `--collection=${name}`,
+      `--uri=${withoutDatabasePath(targetUri)}`, `--db=${targetDb}`, `--collection=${name}`,
       '--drop', dumpFile,
     ]);
   }

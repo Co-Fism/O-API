@@ -1,5 +1,5 @@
 
-import { Inject, Injectable, UnauthorizedException } from '@nestjs/common';
+import { Inject, Injectable, UnauthorizedException, ServiceUnavailableException } from '@nestjs/common';
 
 import { randomInt, randomUUID } from 'node:crypto';
 import { RevocableJwtPayload, TokenRevocationService } from '../../../../Shared/Security/TokenRevocation.service.js';
@@ -92,6 +92,20 @@ export class AuthService {
     // Verification can consume only the exact OTP request created by this client.
     async verifyOtp(identifier: string, code: string, requestId: string): Promise<any> {
         const normalized = this.normalizeOtpIdentifier(identifier);
+        const mode = (process.env.PCC_AUTHORIZATION_MODE ?? 'SHADOW').trim().toUpperCase();
+        if (mode !== 'SHADOW' && mode !== 'ENFORCE') {
+            throw new ServiceUnavailableException('PCC authorization mode is invalid.');
+        }
+        if (mode === 'ENFORCE') {
+            const existing = normalized.channel === OtpChannel.SMS
+                ? await this.userRepository.findByPhone(Phonenumber.create(normalized.value))
+                : await this.userRepository.findByEmail(Email.create(normalized.value));
+            if (!existing) {
+                throw new ServiceUnavailableException(
+                    'New account registration is paused until trusted PCC USER-role provisioning is connected.',
+                );
+            }
+        }
         const otp = await this.otpRepository.consumeByRequest(requestId, normalized.value, code);
         if (!otp) {
             this.securityLogger.securityFailure('auth.otp.verification_failed', { channel: normalized.channel });
@@ -147,6 +161,17 @@ export class AuthService {
         }
 
         const userRole = user.getRole().getValue();
+        if (mode === 'ENFORCE') {
+            let access;
+            try {
+                access = await this.pccUsers.getEffectiveAccessProfile(userIdForPcc);
+            } catch {
+                throw new ServiceUnavailableException('PCC role and level authorization data is unavailable or inconsistent.');
+            }
+            if (!access || !access.roles.some(role => role.key === userRole)) {
+                throw new UnauthorizedException('The account Role is not assigned by PCC.');
+            }
+        }
         const protectedRole = [UserRole.ADMIN, UserRole.SELLER, UserRole.SUPPORT, UserRole.DEVELOPER].includes(userRole);
         const requiresPassword = Boolean(user.getPassword()) || protectedRole;
         if (requiresPassword) {

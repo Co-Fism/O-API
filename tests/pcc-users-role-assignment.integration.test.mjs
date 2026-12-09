@@ -133,7 +133,7 @@ test('Role assignment and revocation commit profile state, idempotency receipts 
     assert.equal(assignedLevelEvent.eventVersion, 2);
     assert.equal(assignedLevelEvent.payload.reason, levelAssignCommand.reason);
 
-    const revokeLevel = new RevokeUserLevelUseCase(profileRepository, idempotencyRepository);
+    const revokeLevel = new RevokeUserLevelUseCase(profileRepository, roleRepository, levelRepository, idempotencyRepository);
     const levelRevokeCommand = {
       userId: 'role-command-target', roleId: role.id.getValue(), levelId: level.id.getValue(),
       reason: 'Standard support level no longer required',

@@ -12,8 +12,8 @@ export class UserRoleAssignedEvent extends DomainEvent {
   constructor(id:string,v:number,readonly roleId:string,readonly actorId:string,readonly reason:string){super(id,v,{roleId,actorId,reason});}
 }
 export class UserLevelAssignedEvent extends DomainEvent {
-  readonly eventName='pcc.users.level-assigned'; readonly eventVersion=1;
-  constructor(id:string,v:number,readonly roleId:string,readonly levelId:string,readonly actorId:string){super(id,v,{roleId,levelId,actorId});}
+  readonly eventName='pcc.users.level-assigned'; readonly eventVersion=2;
+  constructor(id:string,v:number,readonly roleId:string,readonly levelId:string,readonly actorId:string,readonly reason:string){super(id,v,{roleId,levelId,actorId,reason});}
 }
 export class UserPermissionGrantedEvent extends DomainEvent {
   readonly eventName='pcc.users.permission-granted'; readonly eventVersion=1;

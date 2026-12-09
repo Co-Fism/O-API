@@ -221,8 +221,8 @@ test('eligible reviewers are filtered by PCC account-control status, not legacy 
       select: () => ({
         sort: () => ({
           lean: async () => [
-            { _id: 'reviewer-active', fullName: 'Active', role: 'ADMIN', adminLevel: 'OWNER' },
-            { _id: 'reviewer-locked', fullName: 'Locked', role: 'ADMIN', adminLevel: 'OWNER' },
+            { _id: '64b000000000000000000041', fullName: 'Active', role: 'ADMIN', adminLevel: 'OWNER' },
+            { _id: '64b000000000000000000042', fullName: 'Locked', role: 'ADMIN', adminLevel: 'OWNER' },
           ],
         }),
       }),
@@ -232,10 +232,10 @@ test('eligible reviewers are filtered by PCC account-control status, not legacy 
     findByUserId: async userId => ({ userId }),
     hasAccessProfile: async () => true,
     getAccountControlProfile: async userId => ({
-      status: userId === 'reviewer-active' ? 'ACTIVE' : 'LOCKED',
+      status: userId === '64b000000000000000000041' ? 'ACTIVE' : 'LOCKED',
     }),
   };
 
-  const result = await service.eligibleReviewers('developer-id');
-  assert.deepEqual(result.map(item => item.reviewerId), ['reviewer-active']);
+  const result = await service.eligibleReviewers('64b000000000000000000043');
+  assert.deepEqual(result.map(item => item.reviewerId), ['64b000000000000000000041']);
 });

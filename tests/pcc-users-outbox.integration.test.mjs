@@ -568,7 +568,7 @@ test('all eight Mongo repository adapters round-trip aggregates and enforce stal
     }, owner);
     const level = LevelDefinition.create({
       id: 'adapter-level', key: 'adapter.level', name: 'Adapter Level',
-      kind: LevelKind.CUSTOM, rank: 10,
+      kind: LevelKind.CUSTOM, rank: 10, roleKey: 'adapter.role',
     }, owner);
     const permission = PermissionDefinition.create({
       code: 'orders.read', resource: 'orders', action: 'read',
@@ -642,7 +642,7 @@ test('all eight Mongo repository adapters round-trip aggregates and enforce stal
     }, owner);
     const duplicateLevel = LevelDefinition.create({
       id: 'adapter-level', key: 'adapter.level.duplicate', name: 'Duplicate Level',
-      kind: LevelKind.CUSTOM, rank: 11,
+      kind: LevelKind.CUSTOM, rank: 11, roleKey: 'adapter.role',
     }, owner);
     const duplicatePermission = PermissionDefinition.create({
       code: 'orders.read', resource: 'orders', action: 'read',

@@ -157,6 +157,16 @@ test('Role assignment rejects missing reason and stale profile versions before m
   assert.equal(h.profileRecords.get(h.targetUserId).version, 1);
 });
 
+test('Role commands reject self-targets before hierarchy evaluation', async () => {
+  const h = harness();
+  const useCase = new AssignUserRoleUseCase(h.profiles, h.roles, h.levels, h.idempotency);
+  await assert.rejects(() => useCase.execute({
+    userId: h.targetUserId, roleId: h.role.id.getValue(), reason: 'Attempt self assignment',
+    actor: actor(h.targetUserId), idempotencyKey: 'self-role-assign-0001', expectedVersion: 1,
+  }), error => error?.code === 'PCC_USERS_SELF_ESCALATION');
+  assert.equal(h.profileRecords.get(h.targetUserId).version, 1);
+});
+
 test('Admin Role appointment remains separate and requires mayAppointAdmins', async () => {
   const h = harness();
   const adminRole = RoleDefinition.create({

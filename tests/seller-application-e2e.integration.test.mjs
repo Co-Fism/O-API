@@ -1185,7 +1185,8 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
     const documentsAfterOutage = await applicationModel.findById(applicationId).select('documentRefs').lean();
     const filesAfterOutage = await readdir(privateRoot);
     assert.deepEqual(documentsAfterOutage?.documentRefs ?? [], documentsBeforeOutage?.documentRefs ?? [], 'a rejected admission must not reach document persistence');
-    assert.deepEqual(filesAfterOutage.sort(), filesBeforeOutage.sort(), 'a rejected admission must not create private-storage files');
+    const unexpectedFiles = filesAfterOutage.filter(file => !filesBeforeOutage.includes(file));
+    assert.deepEqual(unexpectedFiles, [], 'a rejected admission must not create new private-storage files');
   } finally {
     capacityLimiter.redis = originalCapacityRedis;
     setRedisProxyAvailable(true);

@@ -22,6 +22,16 @@ interface IUserRepository {
 
     save(user: UserTemp): Promise<void>;
 
+    claimNextPccProvisioning(leaseId: string, leaseUntil: Date): Promise<{
+        userId: string;
+        status: import('../Enums/Status.enum.js').UserStatus;
+        attempts: number;
+    } | null>;
+
+    markPccProvisioningReady(userId: string, leaseId?: string): Promise<boolean>;
+
+    markPccProvisioningRetry(userId: string, leaseId: string, nextAttemptAt: Date, errorCode: string): Promise<boolean>;
+
     saveStatusChange(user: UserTemp, expectedStatus: string): Promise<boolean>;
 
     delete(id: UserId): Promise<void>;

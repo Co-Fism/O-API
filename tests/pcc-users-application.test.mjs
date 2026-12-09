@@ -221,7 +221,7 @@ test('account-control history query rejects unbounded or invalid pagination', as
   const usecase = new GetUserAccountControlStatusHistoryUseCase({
     listByUserId: async () => { reads++; return []; },
   });
-  await assert.rejects(() => usecase.execute({ userId: 'history-target', limit: 101 }));
-  await assert.rejects(() => usecase.execute({ userId: 'history-target', beforeVersion: 0 }));
+  assert.throws(() => usecase.execute({ userId: 'history-target', limit: 101 }));
+  assert.throws(() => usecase.execute({ userId: 'history-target', beforeVersion: 0 }));
   assert.equal(reads, 0);
 });

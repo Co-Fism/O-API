@@ -82,10 +82,12 @@ test('NPCC standard catalog persists through Mongo repositories, replays idempot
     assert.equal(await Events.countDocuments({ aggregateType: 'LEVEL_DEFINITION' }), 18);
 
     const adminRole = await Roles.findOne({ key: 'admin' }).lean().exec();
+    const sellerRole = await Roles.findOne({ key: 'seller' }).lean().exec();
     const botRole = await Roles.findOne({ key: 'bot' }).lean().exec();
     const developerRole = await Roles.findOne({ key: 'developer' }).lean().exec();
     assert.equal(adminRole.adminRole, true);
     assert.equal(adminRole.assignable, true);
+    assert.equal(sellerRole.assignable, false);
     assert.equal(botRole.assignable, false);
     assert.equal(developerRole.assignable, false);
 

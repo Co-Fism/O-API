@@ -125,7 +125,7 @@ test('WebSocket guard fails closed with service unavailable when Redis is unavai
   const client = { handshake: { auth: { token: 'test-token' }, headers: {} }, data: {} };
   const guard = new WsJwtGuard(
     { verifyAsync: async () => ({ sub: 'user-1', role: 'CUSTOMER', pccVer: 1, jti: 'jti-1', ver: 0 }) },
-    { isRevoked: async () => { throw Object.assign(new Error('redis unavailable'), { status: 503 }); } },
+    { isRevoked: async () => { throw new ServiceUnavailableException('redis unavailable'); } },
     { getAccountControlProfile: async () => ({ status: 'ACTIVE', version: 1 }) },
   );
   await assert.rejects(
@@ -162,7 +162,7 @@ test('Optional JWT guard does not downgrade a Redis outage to anonymous authenti
   const request = { headers: { authorization: 'Bearer test-token' } };
   const guard = new OptionalJwtAuthGuard(
     { verifyAsync: async () => ({ sub: 'user-1', role: 'CUSTOMER', jti: 'jti-1', ver: 1, pccVer: 1 }) },
-    { isRevoked: async () => { throw Object.assign(new Error('redis unavailable'), { status: 503 }); } },
+    { isRevoked: async () => { throw new ServiceUnavailableException('redis unavailable'); } },
     { getAccountControlProfile: async () => ({ status: 'ACTIVE', version: 1 }) },
   );
   await assert.rejects(

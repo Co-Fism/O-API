@@ -114,6 +114,18 @@ export class SellerApplicationService {
     return Boolean(registry && hasProfile && control?.status === AccountControlStatus.ACTIVE);
   }
 
+  private async isSellerRoleAuthoritative(userId: string, legacyRole: UserRole | undefined): Promise<boolean> {
+    const mode = (process.env.PCC_AUTHORIZATION_MODE ?? 'SHADOW').trim().toUpperCase();
+    if (mode !== 'SHADOW' && mode !== 'ENFORCE') {
+      throw new ServiceUnavailableException('PCC authorization mode is invalid.');
+    }
+    if (mode === 'ENFORCE') {
+      const access = await this.pccUsers.getEffectiveAccessProfile(userId);
+      return Boolean(access?.roles.some(role => role.key === UserRole.SELLER));
+    }
+    return legacyRole === UserRole.SELLER;
+  }
+
   private async getApplicant(userId: string) {
     const user = await this.users.findById(UserId.createFromPlain(userId));
     if (
@@ -2403,7 +2415,7 @@ export class SellerApplicationService {
     if (app.status === SellerApplicationStatus.ACTIVATION_IN_PROGRESS) {
       const currentUser = await this.users.findById(UserId.createFromPlain(userId));
 
-      if (currentUser?.getRole().getValue() === UserRole.SELLER) {
+      if (currentUser && await this.isSellerRoleAuthoritative(userId, currentUser.getRole().getValue())) {
         const recoveredAggregate = this.toDomain(app);
         recoveredAggregate.completeActivation();
         const domainEvents = this.createDomainEventOutboxItems(recoveredAggregate, app.status, userId);
@@ -2976,7 +2988,7 @@ export class SellerApplicationService {
         UserId.createFromPlain(application.applicantUserId),
       );
       if (!applicant) continue;
-      const isSeller = applicant.getRole().getValue() === UserRole.SELLER;
+      const isSeller = await this.isSellerRoleAuthoritative(application.applicantUserId, applicant.getRole().getValue());
       const isExpired =
         !application.activationExpiresAt ||
         application.activationExpiresAt.getTime() <= now.getTime();

@@ -89,3 +89,18 @@ The Application layer exposes dedicated command use cases for assigning and revo
 - Commands use optimistic concurrency. Stale expected versions fail with a conflict; no last-write-wins behavior is permitted.
 
 The command use cases are exported from `PCCUsersModule` for internal application integration. This phase does not expose an unauthenticated or direct HTTP mutation surface and does not replace the legacy User/JWT/guard consumers. Those integrations and migration remain separate acceptance work.
+
+
+## NPCC authority hierarchy and administrator governance (Phase 4.3)
+
+Every Role/Level assignment or revocation command resolves the target's existing active and scheduled Role/Level definitions before mutating the profile. The target's highest authority tuple is evaluated against the actor's delegated ceiling. The actor must be strictly higher; equal authority is insufficient. Missing, inactive, or inconsistent target definitions fail closed rather than allowing a mutation against an unverifiable hierarchy.
+
+The hierarchy check applies to Role assignment, Role revocation (including its dependent Levels), Level assignment and Level revocation. Scheduled assignments count as authority, preventing an actor from bypassing the hierarchy by scheduling a future change. Revoked and expired assignments do not contribute to the target's current/future authority.
+
+Administrator lifecycle capabilities remain independent:
+- Appointing or removing the Admin Role requires `mayAppointAdmins`.
+- Assigning or revoking an Admin Level requires `mayManageAdminLevels`.
+- Removing an Admin Role that has active or scheduled Admin Levels also revokes those dependent Levels, so the actor must hold both capabilities.
+- A generic `mayRevokeAccess` capability alone cannot remove an administrator appointment.
+
+These checks are domain-enforced and are not bypassable by calling an Application use case directly. They do not introduce self-approval, self-escalation, automatic Admin provisioning, custom NPCC definitions, or any public unauthenticated mutation endpoint. The checks use the existing optimistic concurrency, idempotency, transactional profile/outbox commit and reasoned audit-event mechanisms.

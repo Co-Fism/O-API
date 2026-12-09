@@ -8,9 +8,11 @@ import { JwtAuthGuard } from './Guards/JwtAuth.guard.js';
 import { OptionalJwtAuthGuard } from './Guards/OptionalJwtAuth.guard.js';
 import { WsJwtGuard } from './Guards/WsJwt.guard.js';
 import { RolesGuard } from './Guards/Roles.guard.js';
+import { PCCUsersModule } from '../Modules/PlatformControlCenter/Users/PCCUsers/PCCUsers.module.js';
 
 @Module({
     imports: [
+        PCCUsersModule,
         JwtModule.registerAsync({
             imports: [ConfigModule],
             inject: [ConfigService],

@@ -1,5 +1,6 @@
 import { AccountControlStatus, AssignmentStatus } from '../../Domain/Enums/PCCUsers.enums.js';
-import { UserId, RoleId, LevelId } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
+import { UserId, RoleId, LevelId, AccessScope, ActorContext, AuthorityCeiling } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
+import { ProvisionSellerAccessUseCase } from './ProvisionSellerAccess.use-case.js';
 import { PCCUserProvisioningRepository, PCCUserRegistryRecord } from '../Ports/PCCUserProvisioning.port.js';
 import { UserAccessProfileRepository, RoleDefinitionRepository, LevelDefinitionRepository } from '../../Domain/Repositories/PCCUsers.repository-ports.js';
 
@@ -23,6 +24,35 @@ export class PCCUsersService {
   registerUser(userId:string,initialStatus:AccountControlStatus,actorId='system:user-provisioning',idempotencyKey?:string):Promise<PCCUserRegistryRecord> {
     return this.provisioning.registerUser(UserId.create(userId).getValue(),UserId.create(actorId).getValue(),initialStatus,idempotencyKey);
   }
+  async provisionSellerAccessFromApprovedApplication(input:{userId:string;applicationId:string;approvedBy:string;reason:string;idempotencyKey:string}):Promise<void> {
+    if (!this.provisionSellerAccess) throw new Error('Trusted Seller provisioning use case is not configured.');
+    const userId=UserId.create(input.userId);
+    const profile=await this.profiles.findByUserId(userId);
+    if(!profile) throw new Error('Seller applicant PCC access profile is missing.');
+    const actor=new ActorContext(
+      UserId.create('system:seller-application'),
+      AuthorityCeiling.create({
+        maxRoleRank:0,maxLevelRank:0,mayProvisionSellerRole:true,
+        scopes:[
+          AccessScope.create('RESOURCE','users',userId.getValue()),
+          AccessScope.create('RESOURCE','roles','pcc.role.seller'),
+          AccessScope.create('RESOURCE','levels','pcc.level.seller.new'),
+        ],
+      }),
+      new Date(),
+      input.applicationId,
+    );
+    await this.provisionSellerAccess.execute({
+      userId:userId.getValue(),
+      applicationId:input.applicationId,
+      approvedBy:input.approvedBy,
+      reason:input.reason,
+      actor,
+      idempotencyKey:input.idempotencyKey,
+      expectedVersion:profile.version,
+    });
+  }
+
   findByUserId(userId:string):Promise<PCCUserRegistryRecord|null> {
     return this.provisioning.findByUserId(UserId.create(userId).getValue());
   }

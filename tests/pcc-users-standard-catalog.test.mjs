@@ -76,6 +76,7 @@ test('NPCC standard catalog seeding is resumable and idempotent without admin ap
     unchangedLevels: 18,
   });
   assert.equal(repositories.roleRecords.get('admin').isAdminRole(), true);
+  assert.equal(repositories.roleRecords.get('seller').isAssignable(), false);
   assert.equal(repositories.roleRecords.get('bot').isAssignable(), false);
   assert.equal(repositories.roleRecords.get('developer').isAssignable(), false);
 });

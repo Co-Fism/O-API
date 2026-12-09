@@ -80,6 +80,69 @@ test('Level assignment records its reason, persists idempotently and replays the
   assert.equal(h.committedEvents.length, 1);
 });
 
+test('lower authority cannot assign or revoke Levels on a target with a higher Admin Level', async () => {
+  const h = harness();
+  const adminRole = RoleDefinition.create({
+    id: 'pcc.role.admin', key: 'admin', name: 'Admin', kind: RoleKind.BUILT_IN,
+    rank: 100, adminRole: true, createdBy: 'definition-owner',
+  }, actor('definition-owner'));
+  const ownerLevel = LevelDefinition.create({
+    id: 'pcc.level.admin.owner', key: 'admin.owner', name: 'Owner',
+    kind: LevelKind.BUILT_IN, rank: 40, roleKey: 'admin',
+  }, actor('definition-owner'));
+  const advancedSupport = LevelDefinition.create({
+    id: 'pcc.level.support.advanced', key: 'support.advanced', name: 'Advanced',
+    kind: LevelKind.BUILT_IN, rank: 10, roleKey: 'support',
+  }, actor('definition-owner'));
+  h.roleRecords.set(adminRole.id.getValue(), adminRole);
+  h.levelRecords.set(ownerLevel.id.getValue(), ownerLevel);
+  h.levelRecords.set(advancedSupport.id.getValue(), advancedSupport);
+
+  const profile = await h.profiles.findByUserId(UserId.create(h.targetUserId));
+  profile.assignLevel(h.role, h.level, actor('initial-support-level'), undefined, undefined, 'Initial support Level');
+  profile.assignRole(adminRole, actor('initial-admin-appoint', { mayAppointAdmins: true }), 'Initial Admin appointment');
+  profile.assignLevel(adminRole, ownerLevel, actor('initial-owner-level', { mayManageAdminLevels: true }), undefined, undefined, 'Initial Owner Level');
+  h.profileRecords.set(h.targetUserId, profile);
+
+  const lowerAuthority = actor('high-access-admin', { maxRoleRank: 100, maxLevelRank: 30 });
+  const assign = new AssignUserLevelUseCase(h.profiles, h.roles, h.levels, h.idempotency);
+  await assert.rejects(() => assign.execute({
+    userId: h.targetUserId, roleId: h.role.id.getValue(), levelId: advancedSupport.id.getValue(),
+    reason: 'Attempt to modify lower Level under higher target', actor: lowerAuthority,
+    idempotencyKey: 'level-hierarchy-deny-0001', expectedVersion: profile.version,
+  }), error => error?.code === 'PCC_USERS_TARGET_AUTHORITY_OUT_OF_HIERARCHY');
+
+  const revoke = new RevokeUserLevelUseCase(h.profiles, h.roles, h.levels, h.idempotency);
+  await assert.rejects(() => revoke.execute({
+    userId: h.targetUserId, roleId: h.role.id.getValue(), levelId: h.level.id.getValue(),
+    reason: 'Attempt to revoke lower Level under higher target',
+    actor: actor('high-access-admin', { maxRoleRank: 100, maxLevelRank: 30, mayRevokeAccess: true }),
+    idempotencyKey: 'level-hierarchy-deny-0002', expectedVersion: profile.version,
+  }), error => error?.code === 'PCC_USERS_TARGET_AUTHORITY_OUT_OF_HIERARCHY');
+  assert.equal(h.profileRecords.get(h.targetUserId).version, profile.version);
+});
+
+test('missing target Level definition fails closed before Level mutation', async () => {
+  const h = harness();
+  const profile = await h.profiles.findByUserId(UserId.create(h.targetUserId));
+  profile.assignLevel(h.role, h.level, actor('initial-level'), undefined, undefined, 'Existing Level');
+  h.profileRecords.set(h.targetUserId, profile);
+  h.levelRecords.delete(h.level.id.getValue());
+
+  const replacement = LevelDefinition.create({
+    id: 'pcc.level.support.replacement', key: 'support.replacement', name: 'Replacement',
+    kind: LevelKind.BUILT_IN, rank: 10, roleKey: 'support',
+  }, actor('definition-owner'));
+  h.levelRecords.set(replacement.id.getValue(), replacement);
+  const useCase = new AssignUserLevelUseCase(h.profiles, h.roles, h.levels, h.idempotency);
+  await assert.rejects(() => useCase.execute({
+    userId: h.targetUserId, roleId: h.role.id.getValue(), levelId: replacement.id.getValue(),
+    reason: 'Attempt with unresolved target Level', actor: actor('access-owner'),
+    idempotencyKey: 'level-hierarchy-unresolved-0001', expectedVersion: profile.version,
+  }), error => error?.code === 'PCC_USERS_TARGET_AUTHORITY_UNRESOLVED');
+  assert.equal(h.profileRecords.get(h.targetUserId).version, profile.version);
+});
+
 test('Level revocation is idempotent and preserves the revocation reason', async () => {
   const h = harness();
   const assign = new AssignUserLevelUseCase(h.profiles, h.roles, h.levels, h.idempotency);

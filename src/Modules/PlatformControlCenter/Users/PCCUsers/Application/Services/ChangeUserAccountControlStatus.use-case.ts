@@ -1,0 +1,50 @@
+import { UserAccessProfile } from '../../Domain/Entities/PCCUsers.entities.js';
+import { AccountControlStatus } from '../../Domain/Enums/PCCUsers.enums.js';
+import { PCCUserAccessProfileCommandRepository } from '../Ports/PCCUserCommandRepositories.port.js';
+import { PCCUserCommandIdempotencyRepository } from '../Ports/PCCUserCommandIdempotency.port.js';
+import { ActorContext, UserId } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
+import { domainError, PCCUsersErrorReason } from '../../Domain/Shared/DomainCore.js';
+import { createPCCUserCommandContext } from './PCCUserCommandContext.js';
+
+/** Changes only PCCUsers account-control state; User/Auth remains identity owner. */
+export class ChangeUserAccountControlStatusUseCase {
+  constructor(
+    private readonly profiles: PCCUserAccessProfileCommandRepository,
+    private readonly idempotency: PCCUserCommandIdempotencyRepository,
+  ) {}
+
+  async execute(input: {
+    userId: string;
+    status: AccountControlStatus;
+    reason: string;
+    actor: ActorContext;
+    idempotencyKey: string;
+  }): Promise<{ replayed: boolean; profile: ReturnType<UserAccessProfile['toSnapshot']> }> {
+    const userId = UserId.create(input.userId);
+    const reason = input.reason?.trim();
+    if (!reason || reason.length > 500) {
+      domainError('PCC_USERS_STATUS_REASON_INVALID', PCCUsersErrorReason.INVALID_VALUE, 'A bounded status-change reason is required.');
+    }
+    const context = createPCCUserCommandContext('PCC_USER_ACCOUNT_CONTROL_STATUS_CHANGE', input.idempotencyKey, {
+      userId: userId.getValue(),
+      status: input.status,
+      reason,
+      actorId: input.actor.actorId.getValue(),
+      authority: input.actor.authority.toSnapshot(),
+    });
+
+    if (await this.idempotency.find(context)) {
+      return { replayed: true, profile: {} as ReturnType<UserAccessProfile['toSnapshot']> };
+    }
+
+    const profile = await this.profiles.findByUserId(userId);
+    if (!profile) {
+      domainError('PCC_USERS_PROFILE_NOT_FOUND', PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND, 'User access profile was not found.');
+    }
+    const expectedVersion = profile.version;
+    profile.changeStatus(input.status, input.actor, reason);
+    const committed = await this.profiles.saveIdempotent(profile, expectedVersion, context);
+    const snapshot = committed.result.snapshot as ReturnType<UserAccessProfile['toSnapshot']>;
+    return { replayed: committed.replayed, profile: snapshot };
+  }
+}

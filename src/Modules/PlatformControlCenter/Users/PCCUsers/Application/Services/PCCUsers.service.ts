@@ -1,6 +1,7 @@
 import { AccountControlStatus, AssignmentStatus } from '../../Domain/Enums/PCCUsers.enums.js';
 import { UserId, RoleId, LevelId, AccessScope, ActorContext, AuthorityCeiling } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
 import { ProvisionSellerAccessUseCase } from './ProvisionSellerAccess.use-case.js';
+import { AssignUserRoleUseCase } from './AssignUserRole.use-case.js';
 import { PCCUserProvisioningRepository, PCCUserRegistryRecord } from '../Ports/PCCUserProvisioning.port.js';
 import { UserAccessProfileRepository, RoleDefinitionRepository, LevelDefinitionRepository } from '../../Domain/Repositories/PCCUsers.repository-ports.js';
 
@@ -20,11 +21,49 @@ export class PCCUsersService {
     private readonly roles: RoleDefinitionRepository,
     private readonly levels: LevelDefinitionRepository,
     private readonly provisionSellerAccess?: ProvisionSellerAccessUseCase,
+    private readonly assignUserRole?: AssignUserRoleUseCase,
   ) {}
 
   registerUser(userId:string,initialStatus:AccountControlStatus,actorId='system:user-provisioning',idempotencyKey?:string):Promise<PCCUserRegistryRecord> {
     return this.provisioning.registerUser(UserId.create(userId).getValue(),UserId.create(actorId).getValue(),initialStatus,idempotencyKey);
   }
+  async registerNewUser(userId:string,initialStatus:AccountControlStatus):Promise<PCCUserRegistryRecord> {
+    if (!this.assignUserRole) throw new Error('Initial USER Role provisioning use case is not configured.');
+    const id=UserId.create(userId);
+    const record=await this.registerUser(id.getValue(),initialStatus,'system:user-registration');
+    const profile=await this.profiles.findByUserId(id);
+    if(!profile) throw new Error('New user PCC access profile was not provisioned.');
+    const now=new Date();
+    const active=profile.getRoleAssignments().filter(item =>
+      (item.status===AssignmentStatus.ACTIVE||item.status===AssignmentStatus.SCHEDULED)&&item.period.isActive(now));
+    const userRole=await this.roles.findByKey('user');
+    if(!userRole||!userRole.isActive()||!userRole.isAssignable()||userRole.id.getValue()!=='pcc.role.user') {
+      throw new Error('Canonical assignable USER Role definition is unavailable; registration cannot complete.');
+    }
+    if(active.some(item=>item.roleId===userRole.id.getValue())) return record;
+    if(active.length>0) throw new Error('New identity already has a conflicting PCC Role assignment; automatic correction is denied.');
+    const actor=new ActorContext(
+      UserId.create('system:user-registration'),
+      AuthorityCeiling.create({
+        maxRoleRank:0,maxLevelRank:0,mayAssignRoles:true,
+        scopes:[
+          AccessScope.create('RESOURCE','users',id.getValue()),
+          AccessScope.create('RESOURCE','roles',userRole.id.getValue()),
+        ],
+      }),
+      now,
+    );
+    await this.assignUserRole.execute({
+      userId:id.getValue(),
+      roleId:userRole.id.getValue(),
+      reason:'Initial USER Role for a newly registered identity.',
+      actor,
+      idempotencyKey:'pcc-initial-user-role:'+id.getValue(),
+      expectedVersion:profile.version,
+    });
+    return record;
+  }
+
   async provisionSellerAccessFromApprovedApplication(input:{userId:string;applicationId:string;approvedBy:string;reason:string;idempotencyKey:string}):Promise<void> {
     if (!this.provisionSellerAccess) throw new Error('Trusted Seller provisioning use case is not configured.');
     const userId=UserId.create(input.userId);

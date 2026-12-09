@@ -11,6 +11,7 @@ export class PCCRoleDefinitionSchema {
   @Prop({type:Number,required:true,min:0}) rank!:number;
   @Prop({type:Boolean,required:true,default:false}) protectedRole!:boolean;
   @Prop({type:Boolean,required:true,default:false}) adminRole!:boolean;
+  @Prop({type:Boolean,required:true,default:true}) assignable!:boolean;
   @Prop({type:[String],required:true,default:[]}) permissions!:string[];
   @Prop({type:String,required:true,immutable:true}) createdBy!:string;
   @Prop({type:Boolean,required:true,default:true}) active!:boolean;

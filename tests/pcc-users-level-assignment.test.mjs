@@ -49,7 +49,7 @@ function harness({ targetUserId = 'level-target' } = {}) {
     },
   };
   const definitionActor = actor('definition-owner');
-  const role = RoleDefinition.create({ id: 'pcc.role.support', key: 'support', name: 'Support', kind: RoleKind.BUILT_IN, rank: 10, createdBy: 'definition-owner' }, definitionActor);
+  const role = RoleDefinition.create({ id: 'pcc.role.support', key: 'support', name: 'Support', kind: RoleKind.BUILT_IN, rank: 0, createdBy: 'definition-owner' }, definitionActor);
   const level = LevelDefinition.create({ id: 'pcc.level.support.standard', key: 'support.standard', name: 'Standard', kind: LevelKind.BUILT_IN, rank: 0, roleKey: 'support' }, definitionActor);
   roleRecords.set(role.id.getValue(), role);
   levelRecords.set(level.id.getValue(), level);

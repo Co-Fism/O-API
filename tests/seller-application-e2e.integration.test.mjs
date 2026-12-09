@@ -60,6 +60,9 @@ let globalUploadAdmissionGuard;
 let globalCapacityLimiter;
 let DomainEventInboxModuleClass;
 let MongoDomainEventInboxServiceClass;
+let PCCUsersServiceClass;
+let AccountControlStatusEnum;
+let TokenRevocationServiceClass;
 let capturedOtpCodes = [];
 let notificationProvider;
 let wrappedSendEmail;
@@ -402,13 +405,13 @@ async function createUser(role, label, adminLevel) {
   });
   const userId = id.toString();
   fixtureIds.push(userId);
-  const pccUsers = app.get(PCCUsersService, { strict: false });
-  await pccUsers.registerUser(userId, AccountControlStatus.ACTIVE);
+  const pccUsers = app.get(PCCUsersServiceClass, { strict: false });
+  await pccUsers.registerUser(userId, AccountControlStatusEnum.ACTIVE);
   const control = await pccUsers.getAccountControlProfile(userId);
-  if (!control || control.status !== AccountControlStatus.ACTIVE) {
+  if (!control || control.status !== AccountControlStatusEnum.ACTIVE) {
     throw new Error('E2E fixture PCC account-control profile was not provisioned.');
   }
-  const tokenRevocation = app.get(TokenRevocationService, { strict: false });
+  const tokenRevocation = app.get(TokenRevocationServiceClass, { strict: false });
   const ver = await tokenRevocation.getCurrentVersion(userId);
   sessionClaimsByUserId.set(userId, { pccVer: control.version, ver });
   return userId;
@@ -521,6 +524,9 @@ async function setup() {
   UploadAdmissionGuardClass = UploadAdmissionGuard;
   DomainEventInboxModuleClass = DomainEventInboxModule;
   MongoDomainEventInboxServiceClass = MongoDomainEventInboxService;
+  PCCUsersServiceClass = PCCUsersService;
+  AccountControlStatusEnum = AccountControlStatus;
+  TokenRevocationServiceClass = TokenRevocationService;
 
   console.error('[SELLER_E2E] full application module graph imported');
   try {
@@ -786,7 +792,7 @@ test('E2E suspended account stays denied with an old JWT after reactivation', { 
 
 test('E2E auth Redis outage rejects an otherwise valid JWT within the bounded session timeout', { skip: !enabled, timeout: 30000 }, async () => {
   await setupPromise;
-  const tokenRevocation = app.get(TokenRevocationService, { strict: false });
+  const tokenRevocation = app.get(TokenRevocationServiceClass, { strict: false });
   const originalAuthRedis = tokenRevocation.redis;
   const proxyUrl = await startRedisProxy(redisUrl);
   const isolatedAuthRedis = new Redis(proxyUrl, {

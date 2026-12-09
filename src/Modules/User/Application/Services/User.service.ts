@@ -45,6 +45,7 @@ import { IdempotencyService } from '../../../../Shared/Security/Idempotency.serv
 import { TokenRevocationService } from '../../../../Shared/Security/TokenRevocation.service.js';
 import { AccountSecurityLogger } from '../../../../Shared/Security/AccountSecurityLogger.service.js';
 import { PCCUsersService } from '../../../PlatformControlCenter/Users/PCCUsers/Application/Services/PCCUsers.service.js';
+import { AccountControlStatus } from '../../../PlatformControlCenter/Users/PCCUsers/Domain/Enums/PCCUsers.enums.js';
 
 function hashPurposeOtp(purpose: string, requestId: string, userId: string, target: string, code: string): string {
     const secret = process.env.OTP_HASH_SECRET ?? process.env.JWT_SECRET;
@@ -67,6 +68,18 @@ class UserService {
         private readonly notificationService: NotificationService,
         private readonly pccUsers: PCCUsersService,
     ) { }
+
+    private toInitialAccountControlStatus(status: UserStatus): AccountControlStatus {
+        switch (status) {
+            case UserStatus.ACTIVE: return AccountControlStatus.ACTIVE;
+            case UserStatus.BLOCKED: return AccountControlStatus.LOCKED;
+            case UserStatus.SUSPENDED: return AccountControlStatus.SUSPENDED;
+            case UserStatus.INACTIVE: return AccountControlStatus.DISABLED;
+            case UserStatus.DELETED: return AccountControlStatus.DELETED;
+            case UserStatus.PENDING: return AccountControlStatus.DISABLED;
+            default: throw new Error('Unsupported legacy User status during PCCUsers provisioning.');
+        }
+    }
 
     // helper
     private publishEvents(user: UserTemp): void {
@@ -199,7 +212,7 @@ class UserService {
         });
 
         await this.userRepository.save(user);
-        await this.pccUsers.registerUser(user.getId().toString());
+        await this.pccUsers.registerUser(user.getId().toString(), this.toInitialAccountControlStatus(user.getStatus().getValue()));
         this.publishEvents(user);
         return UserResponseMapper.toResponse(user);
     }

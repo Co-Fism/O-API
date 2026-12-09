@@ -29,7 +29,7 @@ class JwtAuthGuard implements CanActivate {
             }
             // JWT validity proves identity only. PCCUsers remains the authority
             // for account-control status; missing/invalid/unavailable state denies access.
-            let controlProfile;
+            let controlProfile: Awaited<ReturnType<PCCUsersService['getAccountControlProfile']>>;
             try {
                 controlProfile = await this.pccUsers.getAccountControlProfile(payload.sub);
             } catch {

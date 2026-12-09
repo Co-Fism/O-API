@@ -105,6 +105,13 @@ test('NPCC standard catalog persists through Mongo repositories, replays idempot
     );
     await Roles.updateOne({ key: 'bot' }, { $set: { assignable: false } }).exec();
 
+    await Roles.updateOne({ key: 'admin' }, { $set: { rank: 10 } }).exec();
+    await assert.rejects(
+      () => roleRepository.findById(RoleId.create('pcc.role.admin')),
+      error => error instanceof PCCUsersDomainException && error.code === 'PCC_USERS_INVALID_STANDARD_ROLE_SNAPSHOT',
+    );
+    await Roles.updateOne({ key: 'admin' }, { $set: { rank: 100 } }).exec();
+
     await Levels.updateOne({ key: 'admin.owner' }, { $set: { rank: 10 } }).exec();
     await assert.rejects(
       () => levelRepository.findById(LevelId.create('pcc.level.admin.owner')),

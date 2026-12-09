@@ -224,6 +224,26 @@ test('lower authority cannot mutate a target with a higher scheduled Admin Level
   assert.equal(h.profileRecords.get(h.targetUserId).version, profile.version);
 });
 
+test('unresolvable existing target Role definitions fail closed before mutation', async () => {
+  const h = harness();
+  const profile = await h.profiles.findByUserId(UserId.create(h.targetUserId));
+  profile.assignRole(h.role, h.assignActor, 'Existing support authority');
+  h.profileRecords.set(h.targetUserId, profile);
+  h.roleRecords.delete(h.role.id.getValue());
+
+  const additionalRole = RoleDefinition.create({
+    id: 'pcc.role.customer', key: 'customer', name: 'Customer',
+    kind: RoleKind.BUILT_IN, rank: 0, createdBy: 'access-owner',
+  }, h.assignActor);
+  h.roleRecords.set(additionalRole.id.getValue(), additionalRole);
+  const useCase = new AssignUserRoleUseCase(h.profiles, h.roles, h.levels, h.idempotency);
+  await assert.rejects(() => useCase.execute({
+    userId: h.targetUserId, roleId: additionalRole.id.getValue(), reason: 'Attempt with unresolved target authority',
+    actor: actor('access-owner'), idempotencyKey: 'hierarchy-unresolved-0001', expectedVersion: profile.version,
+  }), error => error?.code === 'PCC_USERS_TARGET_AUTHORITY_UNRESOLVED');
+  assert.equal(h.profileRecords.get(h.targetUserId).version, profile.version);
+});
+
 test('Admin Role revocation requires appointment authority and separate Admin Level authority', async () => {
   const h = harness();
   const adminRole = RoleDefinition.create({

@@ -59,7 +59,7 @@ test('JWT guard denies LOCKED, SUSPENDED, RESTRICTED, DISABLED and DELETED profi
   for (const status of ['LOCKED', 'SUSPENDED', 'RESTRICTED', 'DISABLED', 'DELETION_PENDING', 'DELETED']) {
     const { executionContext } = context();
     await assert.rejects(
-      () => guardFor({ status, version: 2 }).canActivate(executionContext),
+      () => guardFor({ status, version: 1 }).canActivate(executionContext),
       error => error.getStatus?.() === 401,
       `status ${status} must be denied`,
     );
@@ -113,7 +113,7 @@ test('WebSocket guard also denies non-active PCC profiles', async () => {
   const guard = new WsJwtGuard(
     { verifyAsync: async () => ({ sub: 'user-1', role: 'CUSTOMER', pccVer: 1, jti: 'jti-1', ver: 0 }) },
     { isRevoked: async () => false },
-    { getAccountControlProfile: async () => ({ status: 'SUSPENDED', version: 3 }) },
+    { getAccountControlProfile: async () => ({ status: 'SUSPENDED', version: 1 }) },
   );
   await assert.rejects(
     () => guard.canActivate({ switchToWs: () => ({ getClient: () => client }) }),
@@ -152,7 +152,7 @@ test('Optional JWT guard never attaches a blocked or ungoverned identity', async
   const guard = new OptionalJwtAuthGuard(
     { verifyAsync: async () => ({ sub: 'user-1', role: 'CUSTOMER', jti: 'jti-1', ver: 1, pccVer: 1 }) },
     { isRevoked: async () => false },
-    { getAccountControlProfile: async () => ({ status: 'LOCKED', version: 4 }) },
+    { getAccountControlProfile: async () => ({ status: 'LOCKED', version: 1 }) },
   );
   assert.equal(await guard.canActivate({ switchToHttp: () => ({ getRequest: () => request }) }), true);
   assert.equal(request.user, undefined);

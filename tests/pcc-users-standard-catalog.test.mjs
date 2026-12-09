@@ -84,14 +84,15 @@ test('NPCC standard catalog seeding is resumable and idempotent without admin ap
 test('NPCC standard catalog seeding fails closed on a conflicting existing definition', async () => {
   const repositories = createRepositories();
   const actor = createActor();
-  const conflicting = RoleDefinition.create({
-    id: 'legacy-user-role',
-    key: 'user',
-    name: 'Unexpected User Role',
-    kind: RoleKind.CUSTOM,
-    rank: 0,
-    createdBy: actor.actorId.getValue(),
-  }, actor);
+  const conflicting = {
+    id: { getValue: () => 'legacy-user-role' },
+    getKey: () => 'user',
+    toSnapshot: () => ({
+      id: 'legacy-user-role', key: 'user', name: 'Unexpected User Role',
+      kind: RoleKind.CUSTOM, rank: 0, protectedRole: false, adminRole: false,
+      assignable: true, active: true, permissions: [],
+    }),
+  };
   repositories.roleRecords.set('user', conflicting);
 
   const seeder = new NPCCStandardCatalogSeeder(repositories.roles, repositories.levels);

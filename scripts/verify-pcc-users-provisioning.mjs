@@ -15,8 +15,10 @@ if (!uri) throw new Error('Set PCC_USERS_MONGO_URI (or MONGO_URI) to the local P
 
 const parsed = new URL(uri);
 const databaseName = decodeURIComponent(parsed.pathname.replace(/^\//, ''));
-if (!['127.0.0.1', 'localhost', '::1'].includes(parsed.hostname) || parsed.port !== '27018' || databaseName !== 'shop_db') {
-  throw new Error('Safety stop: this verifier only writes to local 127.0.0.1:27018/shop_db. No database is modified.');
+const isPrimaryLocalDatabase = parsed.port === '27018' && databaseName === 'shop_db';
+const isIsolatedPhase3TestDatabase = parsed.port === '27117' && databaseName === 'pccusers_phase3_test';
+if (!['127.0.0.1', 'localhost', '::1'].includes(parsed.hostname) || (!isPrimaryLocalDatabase && !isIsolatedPhase3TestDatabase)) {
+  throw new Error('Safety stop: use local 127.0.0.1:27018/shop_db or the isolated 127.0.0.1:27117/pccusers_phase3_test replica set. No database is modified.');
 }
 
 const connection = await mongoose.createConnection(uri, {

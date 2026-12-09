@@ -26,6 +26,7 @@ export function mapLegacyUserStatus(status) {
 
 export function classifyLegacyMigrationCandidate({
   legacyStatus,
+  initialStatus,
   provisioningState,
   profileCount,
   registryCount,
@@ -51,6 +52,9 @@ export function classifyLegacyMigrationCandidate({
   }
   if (provisioningState === 'READY') {
     return { classification: 'BLOCK_READY_WITHOUT_CONTROL_RECORDS' };
+  }
+  if (initialStatus !== undefined && initialStatus !== '__MISSING__' && initialStatus !== legacyStatus) {
+    return { classification: 'BLOCK_INITIAL_STATUS_MISMATCH' };
   }
   const mappedStatus = mapLegacyUserStatus(legacyStatus);
   return mappedStatus
@@ -234,6 +238,7 @@ export async function buildLegacyUserInventoryReport(connection) {
         blockedReadyWithoutControlRecords: 0,
         blockedUnknownLegacyStatus: 0,
         blockedExistingStatusMismatch: 0,
+        blockedInitialStatusMismatch: 0,
       };
 
       const cursor = users.aggregate(buildUserInventoryPipeline(), {
@@ -327,6 +332,9 @@ export async function buildLegacyUserInventoryReport(connection) {
             break;
           case 'BLOCK_EXISTING_STATUS_MISMATCH':
             migrationPlan.blockedExistingStatusMismatch += 1;
+            break;
+          case 'BLOCK_INITIAL_STATUS_MISMATCH':
+            migrationPlan.blockedInitialStatusMismatch += 1;
             break;
         }
       }

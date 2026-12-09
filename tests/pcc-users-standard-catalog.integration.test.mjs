@@ -39,7 +39,7 @@ function createActor() {
 
 test('NPCC standard catalog persists through Mongo repositories, replays idempotently and detects drift', async () => {
   const dbUri = new URL(uri);
-  const baseName = dbUri.pathname.replace(/^\\//, '') || 'pccusers_test';
+  const baseName = dbUri.pathname.startsWith('/') ? dbUri.pathname.slice(1) : (dbUri.pathname || 'pccusers_test');
   dbUri.pathname = `/${baseName}_npcc_catalog_${process.pid}_${Date.now()}`;
   const connection = await mongoose.createConnection(dbUri.toString(), {
     serverSelectionTimeoutMS: 10_000,

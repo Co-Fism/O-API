@@ -16,6 +16,35 @@ test('TokenRevocationService converts Redis read failures into 503 without leaki
   );
 });
 
+test('TokenRevocationService creates a fresh non-zero session epoch when Redis state is absent', async () => {
+  let storedVersion = null;
+  const redis = {
+    get: async () => storedVersion,
+    set: async (_key, value, mode) => {
+      assert.equal(mode, 'NX');
+      if (storedVersion === null) storedVersion = value;
+      return storedVersion === value ? 'OK' : null;
+    },
+  };
+  const service = new TokenRevocationService(redis);
+  const firstVersion = await service.getCurrentVersion('user-1');
+  assert.ok(Number.isSafeInteger(firstVersion) && firstVersion > 0);
+  assert.equal(firstVersion, Number(storedVersion));
+
+  // Simulate Redis losing its version key after a restart/flush.
+  storedVersion = null;
+  const recoveredVersion = await service.getCurrentVersion('user-1');
+  assert.ok(Number.isSafeInteger(recoveredVersion) && recoveredVersion > 0);
+  assert.notEqual(recoveredVersion, firstVersion);
+});
+
+test('TokenRevocationService rejects a session when its Redis version key is missing', async () => {
+  const service = new TokenRevocationService({
+    mget: async () => [null, null],
+  });
+  assert.equal(await service.isRevoked({ sub: 'user-1', jti: 'jti-1', ver: 1 }), true);
+});
+
 test('TokenRevocationService bounds failure semantics for revoke and version commands', async () => {
   const service = new TokenRevocationService({
     set: async () => { throw new Error('redis unavailable'); },

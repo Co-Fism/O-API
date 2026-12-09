@@ -35,21 +35,32 @@ export class AssignUserRoleUseCase {
       domainError('PCC_USERS_EXPECTED_VERSION_INVALID', PCCUsersErrorReason.INVALID_VALUE, 'A positive expected aggregate version is required.');
     }
     const reason = input.reason?.trim();
-    if (!reason || reason.length > 500) {
+    if (!reason || reason.length < 3 || reason.length > 500) {
       domainError('PCC_USERS_ROLE_REASON_INVALID', PCCUsersErrorReason.INVALID_VALUE, 'A bounded Role assignment reason is required.');
     }
-    const period = input.period
-      ? AssignmentPeriod.create(
-          input.period.startsAt !== undefined ? toDate(input.period.startsAt) : new Date(),
-          input.period.endsAt !== undefined && input.period.endsAt !== null ? toDate(input.period.endsAt) : null,
-        )
-      : AssignmentPeriod.create();
+    let period: AssignmentPeriod;
+    let periodFingerprint: Record<string, unknown>;
+    if (input.period) {
+      if (input.period.startsAt === undefined) {
+        domainError('PCC_USERS_PERIOD_START_REQUIRED', PCCUsersErrorReason.INVALID_VALUE, 'An explicit assignment start is required when a period is supplied.');
+      }
+      period = AssignmentPeriod.create(
+        toDate(input.period.startsAt),
+        input.period.endsAt !== undefined && input.period.endsAt !== null ? toDate(input.period.endsAt) : null,
+      );
+      periodFingerprint = { startsAt: period.startsAt, endsAt: period.endsAt };
+    } else {
+      period = AssignmentPeriod.create();
+      // The default start is generated at execution time; fingerprint the caller's
+      // intent rather than a new timestamp so an identical retry replays safely.
+      periodFingerprint = { kind: 'IMMEDIATE' };
+    }
 
     const context = createPCCUserCommandContext('PCC_USER_ROLE_ASSIGN', input.idempotencyKey, {
       userId: userId.getValue(),
       roleId: roleId.getValue(),
       reason,
-      period: { startsAt: period.startsAt, endsAt: period.endsAt },
+      period: periodFingerprint,
       expectedVersion: input.expectedVersion,
       actorId: input.actor.actorId.getValue(),
       authority: input.actor.authority.toSnapshot(),

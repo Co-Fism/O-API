@@ -241,3 +241,42 @@ These changes intentionally mean an existing account with no PCC registry/profil
 - The inventory classifier receives the immutable `pccProvisioningInitialUserStatus` projection and blocks a candidate when it differs from the current legacy `User.status`. The report regression suite verifies this at the full report boundary, not only in the isolated classifier unit.
 - Seller Application lifecycle remains independent of account-control migration. Existing-user authentication and reviewer authorization must never recreate missing PCC governance from legacy User status; missing governance is denied until an explicitly reviewed provisioning path creates it.
 - No migration is run against `shop_db` by this phase. The local development database is not required to be empty, normalized, or migrated for further PCCUsers development.
+
+
+## 15. Phase 3.4 — Authorization and Session Enforcement (implementation in progress)
+
+### Existing implementation retained
+
+The branch already had PCC account-status checks in the HTTP JWT, Optional JWT, and WebSocket guards. Phase 3.4 extends these paths rather than replacing them:
+
+- JWT signature/expiry and Redis token revocation remain mandatory session checks.
+- PCCUsers remains the authoritative source for current account-control status.
+- The profile lookup is primary-read-only and now has a bounded MongoDB query execution time.
+- Missing profiles and every non-ACTIVE account-control status are denied. A PCC/MongoDB lookup failure is a service failure, never an authorization success.
+- Optional authentication may leave a blocked, stale, malformed, or invalid identity unattached for genuinely public routes; Redis/PCC infrastructure failures are not downgraded to anonymous authentication.
+
+### Durable PCC profile-version fence
+
+Every access token issued by User/Auth now includes `pccVer`, the current PCC access-profile aggregate version. HTTP and WebSocket guards require this claim and compare it with the freshly loaded profile version on every authenticated request. Optional JWT only attaches the identity when the versions match.
+
+This makes a token issued before an account-control change stale even after the account is reactivated. It also invalidates tokens after a PCC access-profile mutation without trusting mutable role/status claims inside the JWT. JWTs issued before this claim was introduced are intentionally rejected and require a fresh sign-in after deployment; there is no silent legacy-token compatibility bypass.
+
+### Redis and MongoDB failure behavior
+
+- Session/revocation commands use a dedicated `AUTH_SESSION_REDIS_CLIENT`, not the general-purpose Redis client.
+- The dedicated client disables the offline command queue and automatic replay of unfulfilled commands, limits retries, and applies bounded connect/command timeouts.
+- Redis errors for token validation, token revocation, version reads, and session challenge cleanup are surfaced as service-unavailable failures. Guards must not accept a token when Redis cannot confirm its session state.
+- PCC account-control reads target MongoDB PRIMARY and use a 3-second query execution bound. The application MongoDB connection retains its configured server-selection timeout (5 seconds by default). A failed or timed-out PCC read is mapped to HTTP/WebSocket service-unavailable behavior; no stale JWT claim is used as a fallback.
+
+### Phase 3.4 verification gates
+
+The existing `tests/pcc-users-jwt-enforcement.test.mjs` suite has been extended for stale PCC versions, missing version claims, Redis command failures, and PCC failures across the guard types. These changes are not accepted until all of the following are verified locally and in CI with no skipped tests:
+
+1. `pnpm run test:pcc-users-domain`
+2. `pnpm run build`
+3. Redis stopped/unreachable during HTTP, Optional JWT, WebSocket, logout, and account reactivation paths; protected access must fail closed within the configured timeout.
+4. MongoDB stopped/unreachable during HTTP and WebSocket authorization; protected access must return service unavailable and must never fall back to JWT role/status claims.
+5. Suspend an account while retaining its old JWT, verify immediate denial, reactivate it, and verify that the pre-suspension JWT remains invalid while a newly issued JWT works.
+6. Verify public routes without credentials still work and that Optional JWT never attaches a stale or ungoverned identity.
+
+**Implementation status:** code and regression tests have been added to the feature branch. Build, full test, and real Redis/MongoDB fault-injection results are still pending. This is not a production-readiness declaration or a production cutover.

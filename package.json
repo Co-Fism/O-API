@@ -28,6 +28,7 @@
     "migrate:pcc-users-outbox:apply": "PCC_USERS_MIGRATION_APPLY=1 node scripts/migrate-pcc-users-aggregate-outbox.mjs",
     "verify:pcc-users-backup-restore": "node scripts/verify-pcc-users-backup-restore.mjs",
     "verify:pcc-users-provisioning": "tsx scripts/verify-pcc-users-provisioning.mjs",
+    "inventory:pcc-users-legacy": "node scripts/pcc-users-legacy-inventory.mjs",
     "test:monitoring-intelligence": "tsx --test tests/monitoring-intelligence.test.mjs",
     "test:structured-logging": "tsx --test tests/structured-log-security.test.mjs",
     "test:shared-event-audit": "tsx --test tests/shared-aws-platform.test.mjs tests/shared-event-audit-contracts.test.mjs tests/shared-event-audit-transactional-append.test.mjs tests/shared-event-audit-security.test.mjs tests/shared-event-audit-outbox.integration.test.mjs tests/shared-event-audit-dispatcher.test.mjs tests/shared-event-audit-inbox.integration.test.mjs tests/shared-event-audit-engine.integration.test.mjs tests/shared-event-audit-aws-kms.test.mjs tests/shared-event-audit-aws-s3-checkpoint.test.mjs tests/shared-event-audit-aws-s3-verifier.test.mjs tests/shared-event-audit-checkpoint-outbox.integration.test.mjs tests/shared-event-audit-redis-stream.integration.test.mjs tests/shared-event-audit-mongo-reconnect.integration.test.mjs tests/shared-event-audit-consumer.integration.test.mjs tests/shared-event-audit-consumer-worker.test.mjs tests/shared-event-audit-consumer-runtime.test.mjs tests/shared-event-audit-consumer-fault-injection.integration.test.mjs tests/shared-event-audit-reliability.integration.test.mjs tests/shared-event-audit-aws-shared-facades.test.mjs tests/shared-audit-aws-composition.test.mjs tests/shared-event-audit-consumer-poll.test.mjs tests/shared-event-audit-migration-assessment.integration.test.mjs tests/shared-event-inbox-cutover.integration.test.mjs tests/shared-event-consumer-inventory.test.mjs tests/shared-event-audit-checkpoint-retry-policy.test.mjs tests/shared-event-audit-checkpoint-recovery.integration.test.mjs",
@@ -48,7 +49,7 @@
     "audit:shared-event-inbox-migration": "node scripts/audit-shared-event-inbox-migration.mjs",
     "audit:shared-event-consumers": "node scripts/audit-shared-event-consumers.mjs",
     "test:shared-event-consumer-inventory": "node --test tests/shared-event-consumer-inventory.test.mjs",
-    "test:pcc-users-domain": "tsx --test tests/pcc-users-domain.test.mjs tests/pcc-users-domain-invariants.test.mjs tests/pcc-users-domain-security.test.mjs tests/pcc-users-application.test.mjs tests/pcc-users-outbox.test.mjs tests/pcc-users-outbox.integration.test.mjs tests/pcc-users-migration-safety.test.mjs tests/pcc-users-provisioning-reconciliation.test.mjs tests/pcc-users-jwt-enforcement.test.mjs",
+    "test:pcc-users-domain": "tsx --test tests/pcc-users-domain.test.mjs tests/pcc-users-domain-invariants.test.mjs tests/pcc-users-domain-security.test.mjs tests/pcc-users-application.test.mjs tests/pcc-users-outbox.test.mjs tests/pcc-users-outbox.integration.test.mjs tests/pcc-users-migration-safety.test.mjs tests/pcc-users-provisioning-reconciliation.test.mjs tests/pcc-users-jwt-enforcement.test.mjs tests/pcc-users-legacy-inventory.test.mjs",
     "audit:pcc-users-persistence": "tsx scripts/audit-pcc-users-persistence.mjs",
     "prepare:pcc-users-index-audit": "tsx scripts/prepare-pcc-users-index-audit.mjs"
   },

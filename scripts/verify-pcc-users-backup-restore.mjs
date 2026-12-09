@@ -1,4 +1,6 @@
 import mongoose from 'mongoose';
+import { createHash } from 'node:crypto';
+import { EJSON } from 'bson';
 import { spawnSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -49,6 +51,16 @@ function withoutDatabasePath(uri) {
   return parsed.toString();
 }
 
+async function documentDigest(collection) {
+  const hash = createHash('sha256');
+  const cursor = collection.find({}).sort({ _id: 1 });
+  for await (const document of cursor) {
+    hash.update(EJSON.stringify(document, { relaxed: false }));
+    hash.update('\\n');
+  }
+  return hash.digest('hex');
+}
+
 function indexContract(indexes) {
   return indexes
     .filter(index => index.name !== '_id_')
@@ -88,6 +100,7 @@ try {
     const collection = source.db.collection(name);
     before.set(name, {
       count: await collection.countDocuments({}),
+      digest: await documentDigest(collection),
       indexes: indexContract(await collection.listIndexes().toArray()),
     });
   }
@@ -115,10 +128,14 @@ try {
     if (actualCount !== expected.count) {
       throw new Error(`Restore verification failed for ${name}: expected ${expected.count} documents, found ${actualCount}.`);
     }
+    const actualDigest = await documentDigest(restored);
+    if (actualDigest !== expected.digest) {
+      throw new Error(`Restore verification failed for ${name}: restored document content digest differs from source.`);
+    }
     if (JSON.stringify(actualIndexes) !== JSON.stringify(expected.indexes)) {
       throw new Error(`Restore verification failed for ${name}: restored index contract differs from source.`);
     }
-    console.log(`[RESTORE_VERIFIED] ${name}: documents=${actualCount}, indexes=${actualIndexes.length}`);
+    console.log(`[RESTORE_VERIFIED] ${name}: documents=${actualCount}, content=SHA256:${actualDigest}, indexes=${actualIndexes.length}`);
   }
 
   console.log('[BACKUP_RESTORE_SUCCESS] PCCUsers backup archive restored and all PCCUsers collection counts/index contracts matched.');

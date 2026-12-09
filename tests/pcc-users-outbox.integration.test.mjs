@@ -11,7 +11,7 @@ import { MongoPCCUserProvisioningRepository } from '../src/Modules/PlatformContr
 import { PCCUsersMongoMapper } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Mappers/PCCUsersMongoMapper.ts';
 
 
-import { PCCUserAccessProfileSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserAccessProfile.schema.ts';
+import { PCCUserAccessProfileSchema, PCCUserAccessProfileSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserAccessProfile.schema.ts';
 import { PCCPermissionCatalogSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCPermissionCatalog.schema.ts';
 import { PCCUserGroupSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserGroup.schema.ts';
 import { PCCRoleDefinitionSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCRoleDefinition.schema.ts';
@@ -66,7 +66,8 @@ test('Mongo replica-set transaction commits state and outbox together and rolls 
     const Events = connection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory);
     const Registry = connection.model(PCCUserRegistrySchema.name, PCCUserRegistrySchemaFactory);
     const Idempotency = connection.model(PCCUserCommandIdempotencySchema.name, PCCUserCommandIdempotencySchemaFactory);
-    await Promise.all([State.init(), Events.init(), Registry.init(), Idempotency.init()]);
+    const Profiles = connection.model(PCCUserAccessProfileSchema.name, PCCUserAccessProfileSchemaFactory);
+    await Promise.all([State.init(), Events.init(), Registry.init(), Idempotency.init(), Profiles.init()]);
     const committer = new MongoPCCUsersAggregateCommitter(Events);
 
     const first = new IntegrationAggregate();
@@ -108,16 +109,20 @@ test('Mongo replica-set transaction commits state and outbox together and rolls 
     assert.equal(second.peekDomainEvents().length, 1);
     assert.equal(await Events.countDocuments({ aggregateType: 'INTEGRATION_TEST', aggregateId: 'stream-1' }), 1);
 
-    const provisioning = new MongoPCCUserProvisioningRepository(Registry, Events, Idempotency);
-    const registered = await provisioning.registerUser('new-user-1', 'owner-1', 'register-request-0001');
+    const provisioning = new MongoPCCUserProvisioningRepository(Registry, Events, Idempotency, Profiles);
+    const registered = await provisioning.registerUser('new-user-1', 'owner-1', AccountControlStatus.DISABLED, 'register-request-0001');
     const replayed = await provisioning.registerUser('new-user-1', 'owner-1', 'register-request-0001');
     assert.equal(registered.userId, 'new-user-1');
     assert.deepEqual(replayed, registered);
     await assert.rejects(
-      () => provisioning.registerUser('new-user-1', 'different-owner', 'register-request-0001'),
+      () => provisioning.registerUser('new-user-1', 'different-owner', AccountControlStatus.DISABLED, 'register-request-0001'),
       error => error?.code === 'PCC_USERS_IDEMPOTENCY_CONFLICT',
     );
     assert.equal(await Registry.countDocuments({ userId: 'new-user-1' }), 1);
+    const provisionedProfile = await Profiles.findOne({ userId: 'new-user-1' }).lean();
+    assert.equal(provisionedProfile.status, AccountControlStatus.DISABLED);
+    assert.equal(provisionedProfile.version, 1);
+    assert.equal(await Events.countDocuments({ aggregateType: 'USER_ACCESS_PROFILE', aggregateId: 'new-user-1', eventType: 'aggregate.created' }), 1);
     assert.equal(await Events.countDocuments({ aggregateType: 'USER_REGISTRY', aggregateId: 'new-user-1', eventType: 'PCC_USER_REGISTERED' }), 1);
     assert.equal(await Idempotency.countDocuments({ commandName: 'PCC_USER_REGISTER', idempotencyKey: 'register-request-0001' }), 1);
 
@@ -277,8 +282,9 @@ test('PCC user provisioning rejects registry and event models from different Mon
     const Registry = registryConnection.model(PCCUserRegistrySchema.name, PCCUserRegistrySchemaFactory);
     const Events = eventConnection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory);
     const Idempotency = registryConnection.model(PCCUserCommandIdempotencySchema.name, PCCUserCommandIdempotencySchemaFactory);
-    await Promise.all([Registry.init(), Events.init(), Idempotency.init()]);
-    const repository = new MongoPCCUserProvisioningRepository(Registry, Events, Idempotency);
+    const Profiles = registryConnection.model(PCCUserAccessProfileSchema.name, PCCUserAccessProfileSchemaFactory);
+    await Promise.all([Registry.init(), Events.init(), Idempotency.init(), Profiles.init()]);
+    const repository = new MongoPCCUserProvisioningRepository(Registry, Events, Idempotency, Profiles);
     await assert.rejects(() => repository.registerUser('boundary-user', 'owner-1'), /same MongoDB connection/);
     assert.equal(await Registry.countDocuments({ userId: 'boundary-user' }), 0);
     assert.equal(await Events.countDocuments({ aggregateId: 'boundary-user' }), 0);
@@ -767,16 +773,18 @@ test('concurrent registration commands with the same idempotency key converge to
     const Registry = connection.model(PCCUserRegistrySchema.name, PCCUserRegistrySchemaFactory);
     const Events = connection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory);
     const Idempotency = connection.model(PCCUserCommandIdempotencySchema.name, PCCUserCommandIdempotencySchemaFactory);
-    await Promise.all([Registry.init(), Events.init(), Idempotency.init()]);
-    const first = new MongoPCCUserProvisioningRepository(Registry, Events, Idempotency);
-    const second = new MongoPCCUserProvisioningRepository(Registry, Events, Idempotency);
+    const Profiles = connection.model(PCCUserAccessProfileSchema.name, PCCUserAccessProfileSchemaFactory);
+    await Promise.all([Registry.init(), Events.init(), Idempotency.init(), Profiles.init()]);
+    const first = new MongoPCCUserProvisioningRepository(Registry, Events, Idempotency, Profiles);
+    const second = new MongoPCCUserProvisioningRepository(Registry, Events, Idempotency, Profiles);
     const key = 'parallel-register-0001';
     const results = await Promise.all([
-      first.registerUser('parallel-user', 'owner-1', key),
-      second.registerUser('parallel-user', 'owner-1', key),
+      first.registerUser('parallel-user', 'owner-1', AccountControlStatus.DISABLED, key),
+      second.registerUser('parallel-user', 'owner-1', AccountControlStatus.DISABLED, key),
     ]);
     assert.deepEqual(results[0], results[1]);
     assert.equal(await Registry.countDocuments({ userId: 'parallel-user' }), 1);
+    assert.equal(await Profiles.countDocuments({ userId: 'parallel-user', status: AccountControlStatus.DISABLED }), 1);
     assert.equal(await Events.countDocuments({ aggregateType: 'USER_REGISTRY', aggregateId: 'parallel-user' }), 1);
     assert.equal(await Idempotency.countDocuments({ commandName: 'PCC_USER_REGISTER', idempotencyKey: key }), 1);
   } finally {

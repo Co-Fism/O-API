@@ -10,7 +10,7 @@ export interface RevocableJwtPayload {
 
 @Injectable()
 export class TokenRevocationService {
-    constructor(@Inject('REDIS_CLIENT') private readonly redis: Redis) {}
+    constructor(@Inject('AUTH_SESSION_REDIS_CLIENT') private readonly redis: Redis) {}
 
     async revokeToken(payload: RevocableJwtPayload): Promise<void> {
         if (!payload.jti || !payload.exp) {

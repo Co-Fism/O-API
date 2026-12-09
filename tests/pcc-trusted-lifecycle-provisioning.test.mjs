@@ -25,7 +25,7 @@ test('new identity receives only the canonical USER Role through a target-scoped
   assert.equal(result.userId,'new-user-1');
   assert.equal(command.roleId,'pcc.role.user');
   assert.equal(command.actor.authority.hasCapability('mayAssignRoles'),true);
-  assert.equal(command.actor.authority.maxRoleRank,0);
+  assert.equal(command.actor.authority.maxRoleRank,1);
   assert.equal(command.actor.authority.canManage((await import('../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.ts')).AccessScope.create('RESOURCE','users','new-user-1')),true);
   assert.equal(command.actor.authority.canManage((await import('../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.ts')).AccessScope.create('RESOURCE','users','other-user')),false);
 });
@@ -102,7 +102,8 @@ test('credential registration provisions canonical CUSTOMER Role and CUSTOMER.NE
   assert.equal(roleCommand.roleId,'pcc.role.customer');
   assert.equal(levelCommand.roleId,'pcc.role.customer');
   assert.equal(levelCommand.levelId,'pcc.level.customer.new');
-  assert.equal(roleCommand.actor.authority.maxRoleRank,0);
+  assert.equal(roleCommand.actor.authority.maxRoleRank,1);
+  assert.equal(levelCommand.actor.authority.maxRoleRank,1);
   assert.equal(levelCommand.actor.authority.maxLevelRank,0);
   assert.equal(levelCommand.actor.authority.hasCapability('mayAssignLevels'),true);
 });

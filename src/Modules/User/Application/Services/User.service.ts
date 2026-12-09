@@ -324,8 +324,12 @@ class UserService {
             throw new UnauthorizedException('Your account is not active. Please contact support.');
         }
 
-        // A JWT must never be issued while the identity is missing its PCC control profile.
+        // A JWT must never be issued while the identity is missing or denied by PCC.
         await this.ensurePccProvisioned(user);
+        const pccControl = await this.pccUsers.getAccountControlProfile(userId);
+        if (!pccControl || pccControl.status !== AccountControlStatus.ACTIVE) {
+            throw new UnauthorizedException('Your account is not active under PCC account-control policy.');
+        }
 
         const userIdValue = user.getId().toString();
         const payload = {

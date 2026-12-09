@@ -5,10 +5,13 @@ import {
   Injectable,
   Logger,
   UnauthorizedException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 
 import { JwtService } from '@nestjs/jwt';
 import { TokenRevocationService } from '../Security/TokenRevocation.service.js';
+import { PCCUsersService } from '../../Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/PCCUsers.service.js';
+import { AccountControlStatus } from '../../Modules/PlatformControlCenter/Users/PCCUsers/Domain/Enums/PCCUsers.enums.js';
 import { Socket } from 'socket.io';
 
 interface JwtPayload {
@@ -27,6 +30,7 @@ export class WsJwtGuard implements CanActivate {
   constructor(
     private readonly jwtService: JwtService,
     private readonly tokenRevocation: TokenRevocationService,
+    private readonly pccUsers: PCCUsersService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -70,6 +74,16 @@ export class WsJwtGuard implements CanActivate {
         typeof payload.role !== 'string'
       ) {
         throw new UnauthorizedException('Invalid token payload');
+      }
+
+      let controlProfile;
+      try {
+        controlProfile = await this.pccUsers.getAccountControlProfile(payload.sub);
+      } catch {
+        throw new ServiceUnavailableException('PCC account-control service is unavailable');
+      }
+      if (!controlProfile || controlProfile.status !== AccountControlStatus.ACTIVE) {
+        throw new UnauthorizedException('PCC account-control policy denied websocket access');
       }
 
       client.data.user = payload;

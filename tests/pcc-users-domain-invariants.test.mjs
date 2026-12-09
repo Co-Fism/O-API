@@ -339,3 +339,28 @@ test('permission revocation requires authority over the target user as well as t
   );
   assert.equal(profile.getPermissionAssignments()[0].status, 'ACTIVE');
 });
+
+
+test('Level assignment period must be fully contained in its Role assignment period', () => {
+  const profile = UserAccessProfile.create('target-user', actor('system'), 'ACTIVE');
+  const authority = actor('owner-1');
+  const role = RoleDefinition.create({
+    id: 'period-role', key: 'period.role', name: 'Period Role',
+    kind: RoleKind.CUSTOM, rank: 5, createdBy: 'owner-1',
+  }, authority);
+  const level = LevelDefinition.create({
+    id: 'period-level', key: 'period.level', name: 'Period Level',
+    kind: LevelKind.CUSTOM, rank: 5,
+  }, authority);
+  profile.assignRole(role, authority, AssignmentPeriod.create(
+    new Date('2027-01-01T00:00:00.000Z'), new Date('2027-02-01T00:00:00.000Z'),
+  ));
+
+  assert.throws(
+    () => profile.assignLevel(role, level, authority, AssignmentPeriod.create(
+      new Date('2027-01-15T00:00:00.000Z'), new Date('2027-02-15T00:00:00.000Z'),
+    )),
+    (error) => error?.code === 'PCC_USERS_LEVEL_REQUIRES_ROLE',
+  );
+  assert.equal(profile.getLevelAssignments().length, 0);
+});

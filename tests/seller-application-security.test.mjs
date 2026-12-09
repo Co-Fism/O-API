@@ -232,7 +232,7 @@ test('eligible reviewers are filtered by PCC account-control status, not legacy 
     findByUserId: async userId => ({ userId }),
     hasAccessProfile: async () => true,
     getAccountControlProfile: async userId => ({
-      status: userId === '64b000000000000000000041' ? 'ACTIVE' : 'LOCKED',
+      status: ['64b000000000000000000041', '64b000000000000000000043'].includes(userId) ? 'ACTIVE' : 'LOCKED',
     }),
   };
 

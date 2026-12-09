@@ -14,4 +14,7 @@ export class PCCUsersService {
   hasAccessProfile(userId:string):Promise<boolean> {
     return this.provisioning.hasAccessProfile(UserId.create(userId).getValue());
   }
+  getAccountControlProfile(userId:string):Promise<{status:AccountControlStatus;version:number}|null> {
+    return this.provisioning.getAccountControlProfile(UserId.create(userId).getValue());
+  }
 }

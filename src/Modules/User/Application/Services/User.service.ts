@@ -47,6 +47,7 @@ import { AccountSecurityLogger } from '../../../../Shared/Security/AccountSecuri
 import { PCCUsersService } from '../../../PlatformControlCenter/Users/PCCUsers/Application/Services/PCCUsers.service.js';
 import { toAccountControlStatus } from '../Mappers/UserAccountControlStatus.mapper.js';
 import { ChangeUserAccountControlStatusUseCase } from '../../../PlatformControlCenter/Users/PCCUsers/Application/Services/ChangeUserAccountControlStatus.use-case.js';
+import { GetUserAccountControlStatusHistoryUseCase } from '../../../PlatformControlCenter/Users/PCCUsers/Application/Services/GetUserAccountControlStatusHistory.use-case.js';
 import { AccessScope, ActorContext, AuthorityCeiling } from '../../../PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.js';
 import { AccountControlStatus } from '../../../PlatformControlCenter/Users/PCCUsers/Domain/Enums/PCCUsers.enums.js';
 
@@ -71,6 +72,7 @@ class UserService {
         private readonly notificationService: NotificationService,
         private readonly pccUsers: PCCUsersService,
         private readonly changePccAccountStatus: ChangeUserAccountControlStatusUseCase,
+        private readonly getPccAccountStatusHistory: GetUserAccountControlStatusHistoryUseCase,
     ) { }
 
     // helper
@@ -546,13 +548,27 @@ class UserService {
         );
     }
 
+    async getAccountStatusHistory(actorId: string, targetUserId: string, beforeVersion?: number, limit = 25) {
+        const actor = await this.userRepository.findById(UserId.createFromPlain(actorId));
+        if (!actor) throw new UserNotFoundException(actorId);
+        const actorRole = actor.getRole().getValue();
+        const mayReadHistory = actorRole === UserRole.DEVELOPER ||
+            (actorRole === UserRole.ADMIN &&
+                [AdminLevel.OWNER, AdminLevel.HIGH_ACCESS].includes(actor.getAdminLevel() as AdminLevel));
+        if (!mayReadHistory) throw new ForbiddenException('Only a Developer, OWNER, or HIGH_ACCESS administrator may read account-status history.');
+        if (!(await this.pccUsers.hasAccessProfile(targetUserId))) {
+            throw new NotFoundException('PCC account-control profile was not found.');
+        }
+        return this.getPccAccountStatusHistory.execute({ userId: targetUserId, beforeVersion, limit });
+    }
+
     // Backward-compatible wrappers use the same policy and revocation path.
     async blockUser(adminId: string, targetUserId: string, reason: string, idempotencyKey: string): Promise<UserResponseDto> {
         return this.changeAccountStatus(adminId, targetUserId, { status: UserStatus.BLOCKED, reason }, idempotencyKey);
     }
 
-    async unblockUser(adminId: string, targetUserId: string, idempotencyKey: string): Promise<UserResponseDto> {
-        return this.changeAccountStatus(adminId, targetUserId, { status: UserStatus.ACTIVE }, idempotencyKey);
+    async unblockUser(adminId: string, targetUserId: string, reason: string, idempotencyKey: string): Promise<UserResponseDto> {
+        return this.changeAccountStatus(adminId, targetUserId, { status: UserStatus.ACTIVE, reason }, idempotencyKey);
     }
     //
     async changeUserLevel(adminId: string, targetUserId: string, dto: ChangeUserLevelDto): Promise<UserResponseDto> {

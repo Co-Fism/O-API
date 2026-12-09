@@ -26,7 +26,7 @@ export interface NPCCStandardLevel {
   readonly legacyLevel: string;
 }
 
-export const NPCC_STANDARD_ROLES: readonly NPCCStandardRole[] = Object.freeze([
+const standardRoles: NPCCStandardRole[] = [
   { id: 'pcc.role.user', key: 'user', name: 'User', rank: 0, adminRole: false, assignable: true, legacyRole: 'USER' },
   { id: 'pcc.role.customer', key: 'customer', name: 'Customer', rank: 0, adminRole: false, assignable: true, legacyRole: 'CUSTOMER' },
   { id: 'pcc.role.seller', key: 'seller', name: 'Seller', rank: 0, adminRole: false, assignable: true, legacyRole: 'SELLER' },
@@ -34,7 +34,11 @@ export const NPCC_STANDARD_ROLES: readonly NPCCStandardRole[] = Object.freeze([
   { id: 'pcc.role.support', key: 'support', name: 'Support', rank: 0, adminRole: false, assignable: true, legacyRole: 'SUPPORT' },
   { id: 'pcc.role.bot', key: 'bot', name: 'Bot', rank: 0, adminRole: false, assignable: false, legacyRole: 'BOT' },
   { id: 'pcc.role.developer', key: 'developer', name: 'Developer', rank: 0, adminRole: false, assignable: false, legacyRole: 'DEVELOPER' },
-]);
+];
+
+export const NPCC_STANDARD_ROLES: readonly NPCCStandardRole[] = Object.freeze(
+  standardRoles.map((role) => Object.freeze(role)),
+);
 
 const levels: NPCCStandardLevel[] = [
   ...['NEW', 'NORMAL', 'DEMANDING', 'REGULAR', 'LOYAL', 'INSTANT', 'ACTIVE'].map((level) => ({

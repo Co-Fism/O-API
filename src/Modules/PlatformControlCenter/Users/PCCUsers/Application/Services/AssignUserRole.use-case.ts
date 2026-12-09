@@ -1,10 +1,11 @@
 import { UserAccessProfile } from '../../Domain/Entities/PCCUsers.entities.js';
-import { RoleDefinitionRepository } from '../../Domain/Repositories/PCCUsers.repository-ports.js';
+import { LevelDefinitionRepository, RoleDefinitionRepository } from '../../Domain/Repositories/PCCUsers.repository-ports.js';
 import { AssignmentPeriod, ActorContext, RoleId, UserId } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
 import { domainError, PCCUsersErrorReason } from '../../Domain/Shared/DomainCore.js';
 import { PCCUserAccessProfileCommandRepository } from '../Ports/PCCUserCommandRepositories.port.js';
 import { PCCUserCommandIdempotencyRepository } from '../Ports/PCCUserCommandIdempotency.port.js';
 import { createPCCUserCommandContext } from './PCCUserCommandContext.js';
+import { assertTargetAuthorityHierarchy } from './PCCUserTargetAuthority.js';
 
 type PeriodInput = { startsAt?: Date | string; endsAt?: Date | string | null };
 
@@ -17,6 +18,7 @@ export class AssignUserRoleUseCase {
   constructor(
     private readonly profiles: PCCUserAccessProfileCommandRepository,
     private readonly roles: RoleDefinitionRepository,
+    private readonly levels: LevelDefinitionRepository,
     private readonly idempotency: PCCUserCommandIdempotencyRepository,
   ) {}
 
@@ -90,6 +92,7 @@ export class AssignUserRoleUseCase {
     }
 
     const expectedVersion = profile.version;
+    await assertTargetAuthorityHierarchy(input.actor, profile, this.roles, this.levels);
     profile.assignRole(role, input.actor, reason, period);
     const committed = await this.profiles.saveIdempotent(profile, expectedVersion, context);
     return {

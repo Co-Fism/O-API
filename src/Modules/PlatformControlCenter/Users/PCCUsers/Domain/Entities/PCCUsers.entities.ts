@@ -152,7 +152,7 @@ export class UserAccessProfile extends AggregateRoot {
     this.recordEvent(v=>new UserLevelRevokedEvent(this.userId.getValue(),v,role.getValue(),level.getValue(),actor.actorId.getValue()));
   }
   revokePermission(code:PermissionCode,scope:AccessScope,actor:ActorContext):void {
-    this.ensureNotSelf(actor);this.ensureTargetScope(actor);if(!actor.authority.hasCapability('mayRevokeAccess')||!actor.authority.canManage(scope))domainError('PCC_USERS_ACCESS_REVOCATION_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot revoke access assignments in this scope.');
+    this.ensureNotSelf(actor);this.ensureTargetScope(actor);if(!actor.authority.hasCapability('mayRevokeAccess')||!actor.authority.canManage(scope)||!actor.authority.canManage(AccessScope.create('RESOURCE','permissions',code.getValue())))domainError('PCC_USERS_ACCESS_REVOCATION_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot revoke access assignments in this scope.');
     const assignment=this.permissions.find(x=>x.code===code.getValue()&&x.scope.equals(scope)&&(x.status===AssignmentStatus.ACTIVE||x.status===AssignmentStatus.SCHEDULED));
     if(!assignment)domainError('PCC_USERS_PERMISSION_ASSIGNMENT_NOT_FOUND',PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND,'Active permission assignment not found.');
     assignment.status=AssignmentStatus.REVOKED;

@@ -151,11 +151,11 @@ export class MongoPCCUserProvisioningRepository implements PCCUserProvisioningRe
   }
 
   async hasAccessProfile(userId: string): Promise<boolean> {
-    return Boolean(await this.profiles.exists({ userId }));
+    return Boolean(await this.profiles.findOne({ userId }).read('primary').select({ _id: 1 }).lean().exec());
   }
 
   async getAccountControlProfile(userId: string): Promise<{ status: AccountControlStatus; version: number } | null> {
-    const profile = await this.profiles.findOne({ userId }).select({ status: 1, version: 1 }).lean().exec();
+    const profile = await this.profiles.findOne({ userId }).read('primary').select({ status: 1, version: 1 }).lean().exec();
     if (!profile) return null;
     if (!Object.values(AccountControlStatus).includes(profile.status as AccountControlStatus) ||
         !Number.isInteger(profile.version) || profile.version < 1) {

@@ -213,6 +213,7 @@ class UserService {
 
     // register
     async register(dto: CreateUserDto): Promise<UserResponseDto> {
+        await this.pccUsers.assertInitialUserRoleProvisioningReady();
         const emailVO = Email.create(dto.email);
         if (await this.userRepository.existsByEmail(emailVO)) {
             throw InvalidEmailException.ex(EmailErrorReason.EXISTS, dto.email);

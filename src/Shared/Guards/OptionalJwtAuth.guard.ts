@@ -52,7 +52,8 @@ class OptionalJwtAuthGuard implements CanActivate {
             } catch {
                 throw new ServiceUnavailableException('PCC role and level authorization data is unavailable or inconsistent');
             }
-            if (!access || !access.roles.some(role => role.key === payload.role!.toUpperCase())) return true;
+            const tokenRole = payload.role as string;
+            if (!access || !access.roles.some(role => role.key === tokenRole.toUpperCase())) return true;
             request.user = { ...payload, pccRoles: access.roles.map(role => role.key), pccLevels: access.levels, pccAuthorizationMode: mode };
             return true;
         }

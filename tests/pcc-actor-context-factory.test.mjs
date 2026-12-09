@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { PCCActorContextFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/PCCActorContextFactory.ts';
+
+function fixture({ permissions=['pcc.users.account-status.change'], scopes=[{type:'RESOURCE',resource:'users',resourceId:'target-1'}], status='ACTIVE', profileVersion=2, controlVersion=2, rolePermissions=[] }={}) {
+  const period={isActive:()=>true};
+  const role={isActive:()=>true,getRank:()=>100,getPermissionCodes:()=>rolePermissions,getKey:()=> 'admin'};
+  const level={isActive:()=>true,getRank:()=>30,getRoleKey:()=> 'admin'};
+  const profile={
+    version:profileVersion,getStatus:()=>status,
+    getRoleAssignments:()=>[{roleId:'pcc.role.admin',status:'ACTIVE',period}],
+    getLevelAssignments:()=>[{roleId:'pcc.role.admin',levelId:'pcc.level.admin.owner',status:'ACTIVE',period}],
+    getPermissionAssignments:()=>permissions.map(code=>({code,scope:{...scopes[0]},status:'ACTIVE',period})),
+  };
+  return new PCCActorContextFactory(
+    {getAccountControlProfile:async()=>({status:'ACTIVE',version:controlVersion})},
+    {findByUserId:async()=>profile},
+    {findById:async()=>role},
+    {findById:async()=>level},
+    {findActive:async code=>permissions.includes(code)||rolePermissions.includes(code)?{code,delegable:true,risk:'HIGH'}:null},
+  );
+}
+
+test('actor authority is derived from active PCC permission assignments and bounded scope',async()=>{
+  const factory=fixture();
+  const actor=await factory.create('admin-1');
+  assert.equal(actor.authority.hasCapability('mayChangeAccountStatus'),true);
+  assert.equal(actor.authority.canManage((await import('../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.ts')).AccessScope.create('RESOURCE','users','target-1')),true);
+  assert.equal(actor.authority.canManage((await import('../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.ts')).AccessScope.create('RESOURCE','users','target-2')),false);
+});
+
+test('legacy role presence cannot grant status authority without the PCC permission',async()=>{
+  const factory=fixture({permissions:[]});
+  const actor=await factory.create('admin-1');
+  assert.equal(actor.authority.hasCapability('mayChangeAccountStatus'),false);
+});
+
+test('inactive account-control state fails closed',async()=>{
+  const factory=fixture({status:'SUSPENDED'});
+  await assert.rejects(()=>factory.create('admin-1'),/inconsistent|active/);
+});
+
+test('profile/control version mismatch fails closed',async()=>{
+  const factory=fixture({profileVersion:2,controlVersion:3});
+  await assert.rejects(()=>factory.create('admin-1'),/inconsistent/);
+});
+
+test('missing permission catalog definition fails closed',async()=>{
+  const factory=fixture({permissions:['pcc.users.account-status.change']});
+  factory.permissions.findActive=async()=>null;
+  await assert.rejects(()=>factory.create('admin-1'),/missing or inactive permission/);
+});

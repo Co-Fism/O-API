@@ -78,7 +78,7 @@ test('Role assignment and revocation commit profile state, idempotency receipts 
       key: 'support',
       name: 'Support',
       kind: RoleKind.BUILT_IN,
-      rank: 10,
+      rank: 0,
       createdBy: 'definition-owner',
     }, definitionActor);
     await roleRepository.save(role, 0);

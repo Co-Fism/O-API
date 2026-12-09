@@ -169,3 +169,48 @@ The following implementation is now present on `SuperFauther/UPCC-System`:
 - Status history is exposed through `GET /users/admin/:id/status-history`, with bounded pagination and authority checks.
 
 **Verification status:** implementation is pushed, but the CI runs for the latest changes must finish successfully and the local Mongo Replica Set failure/recovery tests must be executed before these changes are accepted. No production migration has been run.
+
+
+## 14. Phase 3.3 — Legacy User inventory (started; read-only)
+
+### User-module review findings
+
+The current User module still stores the legacy `User.status` enum (`ACTIVE`, `BLOCKED`, `DELETED`, `INACTIVE`, `SUSPENDED`, `PENDING`) in the `users` collection. The current branch already routes the administrative status-change service through PCCUsers and then updates the legacy field as a compatibility projection. This does not prove that every lifecycle writer or historical record is reconciled.
+
+The review must keep these paths distinct:
+
+- Ordinary User registration and customer registration.
+- Password login and the OTP challenge/verification registration path.
+- Existing-user OTP login/backfill.
+- PCC provisioning reconciliation worker and its durable User-side marker.
+- Admin status changes, block/unblock wrappers, and compatibility projection.
+- Seller Application submission, approval, activation-in-progress, completion, rejection, expiry, cancellation, and recovery.
+
+Seller Application states are a separate state machine. In particular, `APPROVED_ACTIVATION_PENDING` and `ACTIVATION_IN_PROGRESS` must not be interpreted as legacy User statuses or directly mapped to PCC account-control states. Seller activation must preserve its existing credential and session lifecycle.
+
+### Read-only inventory implementation
+
+Added `scripts/pcc-users-legacy-inventory.mjs` and command `pnpm run inventory:pcc-users-legacy`.
+
+The inventory:
+- Requires a local MongoDB URI by default; remote access requires the explicit `PCC_USERS_INVENTORY_ALLOW_REMOTE=1` opt-in.
+- Requires the four expected collections to exist; a missing collection is an error, not an empty result.
+- Requires a healthy replica-set PRIMARY and runs its reads in a snapshot transaction.
+- Reads User status/provisioning metadata, PCC access profiles, PCC registry records, and Seller Application lifecycle states.
+- Reports missing/duplicate profile and registry assignments, orphan PCC/Seller Application records, provisioning marker inconsistencies, expired provisioning leases, unmapped statuses, and legacy-to-PCC status mismatches.
+- Prints aggregate counts only. It does not print user IDs, names, email addresses, phone numbers, passwords, tokens, document metadata, or other personal data.
+- Contains no insert, update, replace, delete, or migration operation.
+
+The status mapping in the report is comparison-only: `ACTIVE→ACTIVE`, `BLOCKED→LOCKED`, `SUSPENDED→SUSPENDED`, `INACTIVE→DISABLED`, `PENDING→DISABLED`, `DELETED→DELETED`. It does not authorize applying that mapping to existing users. Seller Application states are reported separately.
+
+Added unit tests for the explicit mapping, unknown-state handling, privacy projection, and immutable User ID joins. These tests are wired into `test:pcc-users-domain`.
+
+### Phase 3.3 gates still open
+
+1. Run the new unit tests and TypeScript build with no skips.
+2. Run the inventory against the isolated local Phase 3 replica set first.
+3. Review the report and confirm collection/index integrity before inspecting the main local database.
+4. Inspect all remaining User/Seller lifecycle write paths against the observed data.
+5. Add shadow comparison and migration dry-run only after the inventory report is reviewed.
+
+**No legacy User record has been changed or migrated by Phase 3.3.** No profile was backfilled, no status was activated, and no production cutover is authorized by this implementation.

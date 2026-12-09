@@ -46,6 +46,9 @@ import { TokenRevocationService } from '../../../../Shared/Security/TokenRevocat
 import { AccountSecurityLogger } from '../../../../Shared/Security/AccountSecurityLogger.service.js';
 import { PCCUsersService } from '../../../PlatformControlCenter/Users/PCCUsers/Application/Services/PCCUsers.service.js';
 import { toAccountControlStatus } from '../Mappers/UserAccountControlStatus.mapper.js';
+import { ChangeUserAccountControlStatusUseCase } from '../../../PlatformControlCenter/Users/PCCUsers/Application/Services/ChangeUserAccountControlStatus.use-case.js';
+import { AccessScope, ActorContext, AuthorityCeiling } from '../../../PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.js';
+import { AccountControlStatus } from '../../../PlatformControlCenter/Users/PCCUsers/Domain/Enums/PCCUsers.enums.js';
 
 function hashPurposeOtp(purpose: string, requestId: string, userId: string, target: string, code: string): string {
     const secret = process.env.OTP_HASH_SECRET ?? process.env.JWT_SECRET;
@@ -67,6 +70,7 @@ class UserService {
         private readonly securityLogger: AccountSecurityLogger,
         private readonly notificationService: NotificationService,
         private readonly pccUsers: PCCUsersService,
+        private readonly changePccAccountStatus: ChangeUserAccountControlStatusUseCase,
     ) { }
 
     // helper
@@ -439,7 +443,7 @@ class UserService {
         return UserResponseMapper.toResponse(targetUser);
     }
 
-    // Account status changes are idempotent and revoke all previously issued sessions.
+    // PCCUsers is authoritative. User.status is updated only as a compatibility projection.
     async changeAccountStatus(actorId: string, targetUserId: string, dto: ChangeUserStatusDto, idempotencyKey: string): Promise<UserResponseDto> {
         return this.idempotency.execute(
             'account-status:' + actorId,
@@ -450,36 +454,94 @@ class UserService {
                 const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
                 if (!actor || !targetUser) throw new UserNotFoundException();
 
-                const previousStatus = targetUser.getStatus().getValue();
-                try {
-                    targetUser.changeStatus(dto.status, dto.reason, actor);
-                } catch (error) {
-                    this.securityLogger.securityFailure('account.status.rejected', {
-                        actorId,
-                        targetUserId,
-                        requestedStatus: dto.status,
-                        actorRole: actor.getRole().getValue(),
-                    });
-                    throw error;
+                const actorRole = actor.getRole().getValue();
+                const mayControlStatus = actorRole === UserRole.DEVELOPER ||
+                    (actorRole === UserRole.ADMIN &&
+                        [AdminLevel.OWNER, AdminLevel.HIGH_ACCESS].includes(actor.getAdminLevel() as AdminLevel));
+                if (!mayControlStatus || !actor.getRole().canManageUsers()) {
+                    throw new ForbiddenException('Only a Developer, OWNER, or HIGH_ACCESS administrator may change PCC account status.');
                 }
-                // Revoke first: if Redis is unavailable, do not persist a status change
-                // while leaving old credentials usable.
-                await this.revokeUserSessions(targetUserId, 'Account status changed to ' + dto.status, actorId);
-                const persisted = await this.userRepository.saveStatusChange(targetUser, previousStatus);
-                if (!persisted) {
-                    throw new ConflictException('Account status changed concurrently. Reload the account and retry.');
+                if (actorId === targetUserId) {
+                    throw new ForbiddenException('Self account-status changes are forbidden.');
                 }
-                this.publishEvents(targetUser);
 
+                const reason = dto.reason?.trim();
+                if (!reason || reason.length < 3 || reason.length > 500) {
+                    throw new BadRequestException('A reason between 3 and 500 characters is required.');
+                }
+                const control = await this.pccUsers.getAccountControlProfile(targetUserId);
+                if (!control) {
+                    throw new NotFoundException('PCC account-control profile was not found; status change is denied.');
+                }
+
+                const nextStatus = toAccountControlStatus(dto.status);
+                // Revoke before reactivation: otherwise previously issued JWTs could become usable again.
+                if (control.status !== nextStatus && nextStatus === AccountControlStatus.ACTIVE) {
+                    await this.revokeUserSessions(targetUserId, 'PCC account reactivation', actorId);
+                }
+
+                if (control.status !== nextStatus) {
+                    const authority = AuthorityCeiling.create({
+                        maxRoleRank: 0,
+                        maxLevelRank: 0,
+                        mayChangeAccountStatus: true,
+                        scopes: [AccessScope.create('PLATFORM', 'users')],
+                    });
+                    const actorContext = new ActorContext(
+                        UserId.create(actorId),
+                        authority,
+                        new Date(),
+                    );
+                    await this.changePccAccountStatus.execute({
+                        userId: targetUserId,
+                        status: nextStatus,
+                        reason,
+                        actor: actorContext,
+                        idempotencyKey,
+                        expectedVersion: control.version,
+                    });
+                }
+
+                const previousLegacyStatus = targetUser.getStatus().getValue();
+                if (previousLegacyStatus !== dto.status) {
+                    const projected = await this.userRepository.projectLegacyStatus(
+                        targetUserId,
+                        previousLegacyStatus,
+                        dto.status,
+                    );
+                    if (!projected) {
+                        const latest = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
+                        if (!latest || latest.getStatus().getValue() !== dto.status) {
+                            throw new ConflictException('PCC status is committed but the legacy compatibility projection needs reconciliation.');
+                        }
+                    }
+                }
+
+                // PCC status is already committed and is enforced synchronously at the JWT boundary.
+                // Redis revocation is secondary for non-active states and may be retried independently.
+                if (nextStatus !== AccountControlStatus.ACTIVE && control.status !== nextStatus) {
+                    try {
+                        await this.revokeUserSessions(targetUserId, 'PCC account status changed to ' + nextStatus, actorId);
+                    } catch {
+                        this.securityLogger.securityFailure('account.status.session_revocation_deferred', {
+                            actorId,
+                            targetUserId,
+                            newStatus: nextStatus,
+                        });
+                    }
+                }
+
+                const updatedTarget = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
+                if (!updatedTarget) throw new UserNotFoundException(targetUserId);
                 this.securityLogger.statusChanged({
                     actorId,
-                    actorRole: actor.getRole().getValue(),
+                    actorRole,
                     targetUserId,
-                    previousStatus,
-                    newStatus: dto.status,
-                    reason: dto.reason?.trim() || '',
+                    previousStatus: control.status,
+                    newStatus: nextStatus,
+                    reason,
                 });
-                return UserResponseMapper.toResponse(targetUser);
+                return UserResponseMapper.toResponse(updatedTarget);
             },
         );
     }

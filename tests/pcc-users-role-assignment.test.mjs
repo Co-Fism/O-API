@@ -188,6 +188,75 @@ test('Admin Role appointment remains separate and requires mayAppointAdmins', as
   assert.equal(approved.profile.roles.length, 1);
 });
 
+test('lower authority cannot mutate a target with a higher scheduled Admin Level', async () => {
+  const h = harness();
+  const adminRole = RoleDefinition.create({
+    id: 'pcc.role.admin', key: 'admin', name: 'Admin', kind: RoleKind.BUILT_IN,
+    rank: 100, adminRole: true, createdBy: 'access-owner',
+  }, h.assignActor);
+  const ownerLevel = LevelDefinition.create({
+    id: 'pcc.level.admin.owner', key: 'admin.owner', name: 'Owner',
+    kind: LevelKind.BUILT_IN, rank: 40, roleKey: 'admin',
+  }, h.assignActor);
+  h.roleRecords.set(adminRole.id.getValue(), adminRole);
+  h.levelRecords.set(ownerLevel.id.getValue(), ownerLevel);
+
+  const profile = await h.profiles.findByUserId(UserId.create(h.targetUserId));
+  const future = AssignmentPeriod.create(new Date('2027-01-01T00:00:00.000Z'), new Date('2027-02-01T00:00:00.000Z'));
+  profile.assignRole(adminRole, actor('initial-admin-appoint', { mayAppointAdmins: true }), 'Scheduled Admin appointment', future);
+  profile.assignLevel(adminRole, ownerLevel, actor('initial-owner-level', { mayManageAdminLevels: true }), future, undefined, 'Scheduled Owner Level');
+  h.profileRecords.set(h.targetUserId, profile);
+
+  const useCase = new AssignUserRoleUseCase(h.profiles, h.roles, h.levels, h.idempotency);
+  await assert.rejects(() => useCase.execute({
+    userId: h.targetUserId, roleId: h.role.id.getValue(), reason: 'Attempt to modify higher authority',
+    actor: actor('high-access-admin', { maxRoleRank: 100, maxLevelRank: 30 }),
+    idempotencyKey: 'hierarchy-deny-0001', expectedVersion: profile.version,
+  }), error => error?.code === 'PCC_USERS_TARGET_AUTHORITY_OUT_OF_HIERARCHY');
+  assert.equal(h.profileRecords.get(h.targetUserId).version, profile.version);
+});
+
+test('Admin Role revocation requires appointment authority and separate Admin Level authority', async () => {
+  const h = harness();
+  const adminRole = RoleDefinition.create({
+    id: 'pcc.role.admin', key: 'admin', name: 'Admin', kind: RoleKind.BUILT_IN,
+    rank: 100, adminRole: true, createdBy: 'access-owner',
+  }, h.assignActor);
+  const standardLevel = LevelDefinition.create({
+    id: 'pcc.level.admin.standard', key: 'admin.standard', name: 'Standard',
+    kind: LevelKind.BUILT_IN, rank: 20, roleKey: 'admin',
+  }, h.assignActor);
+  h.roleRecords.set(adminRole.id.getValue(), adminRole);
+  h.levelRecords.set(standardLevel.id.getValue(), standardLevel);
+
+  const profile = await h.profiles.findByUserId(UserId.create(h.targetUserId));
+  profile.assignRole(adminRole, actor('initial-admin-appoint', { mayAppointAdmins: true }), 'Initial Admin appointment');
+  profile.assignLevel(adminRole, standardLevel, actor('initial-admin-level', { mayManageAdminLevels: true }), undefined, undefined, 'Initial Admin level');
+  h.profileRecords.set(h.targetUserId, profile);
+
+  const useCase = new RevokeUserRoleUseCase(h.profiles, h.roles, h.levels, h.idempotency);
+  const command = {
+    userId: h.targetUserId, roleId: adminRole.id.getValue(), reason: 'Remove Admin access',
+    actor: actor('access-owner', { mayRevokeAccess: true, mayAppointAdmins: false, mayManageAdminLevels: true }),
+    idempotencyKey: 'admin-revoke-deny-0001', expectedVersion: profile.version,
+  };
+  await assert.rejects(() => useCase.execute(command), error => error?.code === 'PCC_USERS_ADMIN_APPOINTMENT_REVOCATION_DENIED');
+
+  await assert.rejects(() => useCase.execute({
+    ...command,
+    actor: actor('access-owner', { mayRevokeAccess: true, mayAppointAdmins: true, mayManageAdminLevels: false }),
+    idempotencyKey: 'admin-revoke-deny-0002',
+  }), error => error?.code === 'PCC_USERS_ADMIN_LEVEL_MANAGEMENT_DENIED');
+
+  const approved = await useCase.execute({
+    ...command,
+    actor: actor('owner', { mayRevokeAccess: true, mayAppointAdmins: true, mayManageAdminLevels: true }),
+    idempotencyKey: 'admin-revoke-allow-0001',
+  });
+  assert.equal(approved.profile.roles[0].status, 'REVOKED');
+  assert.equal(approved.profile.levels[0].status, 'REVOKED');
+});
+
 test('Role revocation atomically revokes dependent Levels and records reasons', async () => {
   const h = harness();
   const level = LevelDefinition.create({

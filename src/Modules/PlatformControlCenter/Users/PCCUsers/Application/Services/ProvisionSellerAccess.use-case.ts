@@ -31,6 +31,11 @@ export class ProvisionSellerAccessUseCase {
     if (!Number.isInteger(input.expectedVersion) || input.expectedVersion < 1) {
       domainError('PCC_USERS_EXPECTED_VERSION_INVALID', PCCUsersErrorReason.INVALID_VALUE, 'A positive expected aggregate version is required.');
     }
+    if (input.actor.actorId.getValue() !== 'system:seller-application'
+      || input.actor.approvalContextId !== input.applicationId
+      || !input.actor.authority.hasCapability('mayProvisionSellerRole')) {
+      domainError('PCC_USERS_SELLER_PROVISIONING_ACTOR_INVALID', PCCUsersErrorReason.INSUFFICIENT_DELEGATION, 'Seller provisioning requires the internal approved-application lifecycle actor.');
+    }
     const reason = input.reason?.trim();
     if (!reason || reason.length < 3 || reason.length > 500) {
       domainError('PCC_USERS_SELLER_REASON_INVALID', PCCUsersErrorReason.INVALID_VALUE, 'A bounded Seller provisioning reason is required.');

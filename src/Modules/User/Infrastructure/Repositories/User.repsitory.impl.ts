@@ -35,7 +35,7 @@ class UserRepositoryImpl implements IUserRepository {
         const data = UserInfrastructureMapper.toPersistence(user);
         await this.userModel.updateOne(
             { _id: user.getId().getValue() },
-            { $set: data, $setOnInsert: { pccProvisioningState: 'PENDING', pccProvisioningAttempts: 0, pccProvisioningNextAttemptAt: new Date(0) } },
+            { $set: data, $setOnInsert: { pccProvisioningState: 'PENDING', pccProvisioningInitialUserStatus: data.status, pccProvisioningAttempts: 0, pccProvisioningNextAttemptAt: new Date(0) } },
             { upsert: true }
         );
     }
@@ -62,11 +62,11 @@ class UserRepositoryImpl implements IUserRepository {
                 $inc: { pccProvisioningAttempts: 1 },
             },
             { sort: { pccProvisioningNextAttemptAt: 1, createdAt: 1 }, new: true },
-        ).select({ _id: 1, status: 1, pccProvisioningAttempts: 1 }).lean().exec();
+        ).select({ _id: 1, pccProvisioningInitialUserStatus: 1, status: 1, pccProvisioningAttempts: 1 }).lean().exec();
         if (!doc) return null;
         return {
             userId: String(doc._id),
-            status: doc.status as UserStatus,
+            status: (doc.pccProvisioningInitialUserStatus ?? doc.status) as UserStatus,
             attempts: Number(doc.pccProvisioningAttempts ?? 1),
         };
     }

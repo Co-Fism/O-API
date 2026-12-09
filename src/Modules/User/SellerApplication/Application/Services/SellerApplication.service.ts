@@ -20,11 +20,12 @@ import { JwtService } from '@nestjs/jwt';
 import { Cron } from '@nestjs/schedule';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { UserService } from '../../../Application/Services/User.service.js';
+import { PCCUsersService } from '../../../../PlatformControlCenter/Users/PCCUsers/Application/Services/PCCUsers.service.js';
+import { AccountControlStatus } from '../../../../PlatformControlCenter/Users/PCCUsers/Domain/Enums/PCCUsers.enums.js';
 import { IUserRepository } from '../../../Domain/Repositories/User.repository.interface.js';
 import { UserId } from '../../../Domain/ValueObjects/UserId.vo.js';
 import { UserRole } from '../../../Domain/Enums/Role.enum.js';
 import { AdminLevel } from '../../../Domain/Enums/AdminLevel.enum.js';
-import { UserStatus } from '../../../Domain/Enums/Status.enum.js';
 import { NotificationService } from '../../../../Notification/Application/Services/Notification.service.js';
 import { SellerApplicationSchema, SellerApplicationDocument, SellerApplicationNotificationOutboxItem, SellerApplicationDocumentCleanupItem, SellerApplicationDomainEventOutboxItem, SellerApplicationDomainEventAttempt } from '../../Infrastructure/Schemas/SellerApplication.schema.js';
 import { SellerApplicationStatus } from '../../Domain/Enums/SellerApplicationStatus.enum.js';
@@ -92,6 +93,7 @@ export class SellerApplicationService {
     @InjectModel(UserSchema.name) private readonly userModel: Model<UserDocument>,
     @InjectModel(SellerDocumentAccessAuditSchema.name) private readonly accessAuditModel: Model<SellerDocumentAccessAuditDocument>,
     @Inject('IUserRepository') private readonly users: IUserRepository,
+    private readonly pccUsers: PCCUsersService,
     @Inject('REDIS_CLIENT') private readonly redis: Redis,
     private readonly capacity: RedisCapacityLimiter,
     private readonly userService: UserService,
@@ -1652,9 +1654,9 @@ export class SellerApplicationService {
   private async assertReviewer(actorId: string) {
     const actor = await this.users.findById(UserId.createFromPlain(actorId));
     if (!actor) throw new ForbiddenException();
-    const activeAccount = await this.userModel.findById(actorId).select({ status: 1 }).lean();
-    if (!activeAccount || activeAccount.status !== UserStatus.ACTIVE) {
-      throw new ForbiddenException('Reviewer account must be ACTIVE.');
+    const control = await this.pccUsers.getAccountControlProfile(actorId);
+    if (!control || control.status !== AccountControlStatus.ACTIVE) {
+      throw new ForbiddenException('Reviewer account must be ACTIVE under PCC account-control policy.');
     }
     const role = actor.getRole().getValue();
     const isDeveloper = role === UserRole.DEVELOPER;
@@ -1703,8 +1705,6 @@ export class SellerApplicationService {
     await this.assertReviewer(actorId);
     return this.withApplicationMutationLease(applicationId, async lease => {
       if (!isValidObjectId(reviewerId)) throw new BadRequestException('reviewerId must be a valid MongoDB id.');
-      const activeReviewer = await this.userModel.exists({ _id: reviewerId, status: UserStatus.ACTIVE });
-      if (!activeReviewer) throw new ForbiddenException('The assigned reviewer account must be ACTIVE.');
       const targetReviewer = await this.assertReviewer(reviewerId);
       const targetRole = targetReviewer.getRole().getValue();
       if (![UserRole.ADMIN, UserRole.DEVELOPER].includes(targetRole)) {
@@ -1771,13 +1771,19 @@ export class SellerApplicationService {
 
   async eligibleReviewers(actorId: string) {
     await this.assertReviewer(actorId);
-    const reviewers = await this.userModel.find({
-      status: UserStatus.ACTIVE,
+    const candidates = await this.userModel.find({
       $or: [
         { role: UserRole.DEVELOPER },
         { role: UserRole.ADMIN, adminLevel: { $in: [AdminLevel.HIGH_ACCESS, AdminLevel.OWNER] } },
       ],
     }).select({ fullName: 1, username: 1, role: 1, adminLevel: 1 }).sort({ fullName: 1 }).lean();
+
+    // Candidate identity/role comes from User; current account-control eligibility comes only from PCC.
+    const reviewers = [];
+    for (const candidate of candidates) {
+      const control = await this.pccUsers.getAccountControlProfile(String(candidate._id));
+      if (control?.status === AccountControlStatus.ACTIVE) reviewers.push(candidate);
+    }
     return reviewers.map((reviewer: any) => ({
       reviewerId: String(reviewer._id),
       fullName: reviewer.fullName,

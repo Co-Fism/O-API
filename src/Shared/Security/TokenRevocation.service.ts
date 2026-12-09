@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import { Inject, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { Redis } from 'ioredis';
 
@@ -35,20 +36,34 @@ export class TokenRevocationService {
     }
 
     async getCurrentVersion(userId: string): Promise<number> {
-        return this.executeSessionCommand(async () =>
-            Number((await this.redis.get(`auth:token-version:${userId}`)) || 0),
-        );
+        return this.executeSessionCommand(async () => {
+            const key = `auth:token-version:${userId}`;
+            let currentVersion = await this.redis.get(key);
+            if (currentVersion === null) {
+                // A fresh random epoch prevents tokens issued before Redis data loss
+                // from becoming valid again when the version key is recreated.
+                await this.redis.set(key, String(randomInt(1, 2 ** 48)), 'NX');
+                currentVersion = await this.redis.get(key);
+            }
+            const parsedVersion = Number(currentVersion);
+            if (!Number.isSafeInteger(parsedVersion) || parsedVersion < 1) {
+                throw new Error('Session version state is missing or malformed.');
+            }
+            return parsedVersion;
+        });
     }
 
     async isRevoked(payload: RevocableJwtPayload & { ver?: number }): Promise<boolean> {
-        if (!payload.sub || !payload.jti || typeof payload.ver !== 'number') return true;
+        if (!payload.sub || !payload.jti || !Number.isSafeInteger(payload.ver) || (payload.ver as number) < 1) return true;
         const [tokenRevoked, currentVersion] = await this.executeSessionCommand(() =>
             this.redis.mget(
                 `auth:revoked:jti:${payload.jti}`,
                 `auth:token-version:${payload.sub}`,
             ),
         );
-        if (tokenRevoked) return true;
-        return payload.ver !== Number(currentVersion || 0);
+        if (tokenRevoked || currentVersion === null || currentVersion === undefined) return true;
+        const parsedVersion = Number(currentVersion);
+        if (!Number.isSafeInteger(parsedVersion) || parsedVersion < 1) return true;
+        return payload.ver !== parsedVersion;
     }
 }

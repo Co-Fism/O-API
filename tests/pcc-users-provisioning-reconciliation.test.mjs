@@ -17,7 +17,7 @@ test('PCC provisioning failure remains durable and is retried with backoff', asy
   };
   let calls = 0;
   const pccUsers = {
-    registerUser: async () => {
+    registerNewUser: async () => {
       calls += 1;
       if (calls === 1) {
         const error = new Error('database connection details must not be persisted');
@@ -55,7 +55,7 @@ test('PCC provisioning reconciliation uses a single in-process batch at a time',
       return null;
     },
   };
-  const worker = new PCCUserProvisioningReconciliationService(users, { registerUser: async () => {} });
+  const worker = new PCCUserProvisioningReconciliationService(users, { registerNewUser: async () => {} });
   const first = worker.runBatch(1);
   await started;
   assert.equal(await worker.runBatch(1), 0);

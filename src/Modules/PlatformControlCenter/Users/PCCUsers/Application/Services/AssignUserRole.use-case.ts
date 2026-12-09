@@ -1,4 +1,4 @@
-import { RoleDefinition } from '../../Domain/Entities/PCCUsers.entities.js';
+import { UserAccessProfile } from '../../Domain/Entities/PCCUsers.entities.js';
 import { RoleDefinitionRepository } from '../../Domain/Repositories/PCCUsers.repository-ports.js';
 import { AssignmentPeriod, ActorContext, RoleId, UserId } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
 import { domainError, PCCUsersErrorReason } from '../../Domain/Shared/DomainCore.js';
@@ -28,7 +28,7 @@ export class AssignUserRoleUseCase {
     idempotencyKey: string;
     expectedVersion: number;
     period?: PeriodInput;
-  }): Promise<{ replayed: boolean; profile: ReturnType<import('../../Domain/Entities/PCCUsers.entities.js').UserAccessProfile['toSnapshot']> }> {
+  }): Promise<{ replayed: boolean; profile: ReturnType<UserAccessProfile['toSnapshot']> }> {
     const userId = UserId.create(input.userId);
     const roleId = RoleId.create(input.roleId);
     if (!Number.isInteger(input.expectedVersion) || input.expectedVersion < 1) {
@@ -40,8 +40,8 @@ export class AssignUserRoleUseCase {
     }
     const period = input.period
       ? AssignmentPeriod.create(
-          input.period.startsAt ? toDate(input.period.startsAt) : new Date(),
-          input.period.endsAt ? toDate(input.period.endsAt) : null,
+          input.period.startsAt !== undefined ? toDate(input.period.startsAt) : new Date(),
+          input.period.endsAt !== undefined && input.period.endsAt !== null ? toDate(input.period.endsAt) : null,
         )
       : AssignmentPeriod.create();
 
@@ -61,7 +61,7 @@ export class AssignUserRoleUseCase {
       if (!stored || typeof stored !== 'object') {
         domainError('PCC_USERS_IDEMPOTENCY_RECEIPT_INVALID', PCCUsersErrorReason.CONFLICT, 'Stored Role assignment result is invalid.');
       }
-      return { replayed: true, profile: stored as never };
+      return { replayed: true, profile: stored as ReturnType<UserAccessProfile['toSnapshot']> };
     }
 
     const [profile, role] = await Promise.all([
@@ -79,11 +79,11 @@ export class AssignUserRoleUseCase {
     }
 
     const expectedVersion = profile.version;
-    profile.assignRole(role as RoleDefinition, input.actor, reason, period);
+    profile.assignRole(role, input.actor, reason, period);
     const committed = await this.profiles.saveIdempotent(profile, expectedVersion, context);
     return {
       replayed: committed.replayed,
-      profile: committed.result.snapshot as never,
+      profile: committed.result.snapshot as ReturnType<UserAccessProfile['toSnapshot']>,
     };
   }
 }

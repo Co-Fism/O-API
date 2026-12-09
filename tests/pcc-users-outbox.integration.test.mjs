@@ -1063,7 +1063,7 @@ test('identity creation survives PCC outage and durable reconciliation provision
 
     const users = new UserRepositoryImpl(UserModel);
     const user = await UserTemp.create({
-      fullname: 'PCC provisioning recovery integration',
+      fullname: 'PCC Recovery',
       role: UserRole.USER,
       status: UserStatus.ACTIVE,
     });

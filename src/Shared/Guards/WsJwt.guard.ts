@@ -21,6 +21,7 @@ interface JwtPayload {
   exp?: number;
   jti?: string;
   ver?: number;
+  pccVer?: number;
 }
 
 @Injectable()
@@ -71,7 +72,8 @@ export class WsJwtGuard implements CanActivate {
       if (
         typeof payload.sub !== 'string' ||
         payload.sub.length === 0 ||
-        typeof payload.role !== 'string'
+        typeof payload.role !== 'string' ||
+        !Number.isSafeInteger(payload.pccVer) || (payload.pccVer as number) < 1
       ) {
         throw new UnauthorizedException('Invalid token payload');
       }
@@ -82,7 +84,8 @@ export class WsJwtGuard implements CanActivate {
       } catch {
         throw new ServiceUnavailableException('PCC account-control service is unavailable');
       }
-      if (!controlProfile || controlProfile.status !== AccountControlStatus.ACTIVE) {
+      if (!controlProfile || controlProfile.status !== AccountControlStatus.ACTIVE
+        || controlProfile.version !== payload.pccVer) {
         throw new UnauthorizedException('PCC account-control policy denied websocket access');
       }
 

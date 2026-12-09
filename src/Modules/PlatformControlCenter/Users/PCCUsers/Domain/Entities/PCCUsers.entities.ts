@@ -150,13 +150,16 @@ export class UserAccessProfile extends AggregateRoot {
     }
     this.recordEvent(v=>new UserRoleRevokedEvent(this.userId.getValue(),v,role.getValue(),actor.actorId.getValue(),validatedReason));
   }
-  revokeLevel(role:RoleId,level:LevelId,actor:ActorContext,reason:string):void {
-    this.ensureNotSelf(actor);this.ensureTargetScope(actor);if(!actor.authority.hasCapability('mayRevokeAccess')||!actor.authority.canManage(AccessScope.create('RESOURCE','roles',role.getValue()))||!actor.authority.canManage(AccessScope.create('RESOURCE','levels',level.getValue())))domainError('PCC_USERS_ACCESS_REVOCATION_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot revoke this Level assignment.');
+  revokeLevel(role:RoleDefinition,level:LevelDefinition,actor:ActorContext,reason:string):void {
+    this.ensureNotSelf(actor);this.ensureTargetScope(actor);
+    if(!actor.authority.hasCapability('mayRevokeAccess')||!actor.authority.canManage(AccessScope.create('RESOURCE','roles',role.id.getValue()))||!actor.authority.canManage(AccessScope.create('RESOURCE','levels',level.id.getValue())))domainError('PCC_USERS_ACCESS_REVOCATION_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot revoke this Level assignment.');
+    if(level.getRoleKey()!==role.getKey())domainError('PCC_USERS_ROLE_LEVEL_MISMATCH',PCCUsersErrorReason.INVALID_ROLE_LEVEL,'Level definition does not belong to the supplied Role.');
+    if(role.isAdminRole()&&!actor.authority.mayManageAdminLevels)domainError('PCC_USERS_ADMIN_LEVEL_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor is not authorized to revoke administrator Levels.');
     const validatedReason=ChangeReason.create(reason).getValue();
-    const assignment=this.levels.find(x=>x.roleId===role.getValue()&&x.levelId===level.getValue()&&(x.status===AssignmentStatus.ACTIVE||x.status===AssignmentStatus.SCHEDULED));
-    if(!assignment)domainError('PCC_USERS_LEVEL_ASSIGNMENT_NOT_FOUND',PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND,'Active level assignment not found.');
+    const assignment=this.levels.find(x=>x.roleId===role.id.getValue()&&x.levelId===level.id.getValue()&&(x.status===AssignmentStatus.ACTIVE||x.status===AssignmentStatus.SCHEDULED));
+    if(!assignment)domainError('PCC_USERS_LEVEL_ASSIGNMENT_NOT_FOUND',PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND,'Active or scheduled Level assignment not found.');
     assignment.status=AssignmentStatus.REVOKED;
-    this.recordEvent(v=>new UserLevelRevokedEvent(this.userId.getValue(),v,role.getValue(),level.getValue(),actor.actorId.getValue(),validatedReason));
+    this.recordEvent(v=>new UserLevelRevokedEvent(this.userId.getValue(),v,role.id.getValue(),level.id.getValue(),actor.actorId.getValue(),validatedReason));
   }
   revokePermission(code:PermissionCode,scope:AccessScope,actor:ActorContext):void {
     this.ensureNotSelf(actor);this.ensureTargetScope(actor);if(!actor.authority.hasCapability('mayRevokeAccess')||!actor.authority.canManage(scope)||!actor.authority.canManage(AccessScope.create('RESOURCE','permissions',code.getValue())))domainError('PCC_USERS_ACCESS_REVOCATION_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot revoke access assignments in this scope.');

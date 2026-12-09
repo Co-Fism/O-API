@@ -32,6 +32,7 @@ export type AccessScopeType='PLATFORM'|'TENANT'|'RESOURCE'|'SELF'|'OWNED_RESOURC
 export class AccessScope extends ValueObject {
   private constructor(readonly type:AccessScopeType,readonly resource:string,readonly resourceId:string|null){super();}
   static create(type:AccessScopeType,resource='*',resourceId:string|null=null):AccessScope{
+    if(!['PLATFORM','TENANT','RESOURCE','SELF','OWNED_RESOURCES'].includes(type))domainError('PCC_USERS_INVALID_SCOPE',PCCUsersErrorReason.INVALID_VALUE,'Unsupported access scope type.');
     const r=resource?.trim().toLowerCase(),id=resourceId?.trim()||null;
     if(!r||r.length>120||(id&&id.length>128))domainError('PCC_USERS_INVALID_SCOPE',PCCUsersErrorReason.INVALID_VALUE,'Invalid access scope.');
     if((type==='TENANT'||type==='RESOURCE')&&!id)domainError('PCC_USERS_INVALID_SCOPE',PCCUsersErrorReason.INVALID_VALUE,'Tenant and resource scopes require a resource identifier.');

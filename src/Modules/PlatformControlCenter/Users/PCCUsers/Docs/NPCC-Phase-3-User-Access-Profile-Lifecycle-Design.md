@@ -21,7 +21,7 @@ The current branch already contains:
 - Account-control statuses: `ACTIVE`, `LOCKED`, `SUSPENDED`, `RESTRICTED`, `DISABLED`, `DELETION_PENDING`, `DELETED`.
 - A transition matrix in the aggregate. `DELETED` is terminal; restoration is not permitted from it.
 - Existing User module still owns a separate legacy `UserStatus` enum (`ACTIVE`, `BLOCKED`, `DELETED`, `INACTIVE`, `SUSPENDED`, `PENDING`) and currently exposes legacy status endpoints that mutate that field and revoke Redis sessions.
-- New profile creation currently defaults to `ACTIVE`. This is unsafe as a universal default because a newly registered User may still be `PENDING` or unverified.
+- New profile creation requires an explicit `AccountControlStatus`; there is no implicit `ACTIVE` default. User/Auth must supply a reviewed lifecycle mapping.
 
 These are not equivalent status models. Never cast one enum to the other or assume same-name values have identical semantics.
 
@@ -137,7 +137,7 @@ For execution tracking, the existing Phase 3 scope is split into two parallel-co
 - UserService registration and AuthService OTP registration both pass an explicit initial PCC status. The compatibility mapper lives at the User Application boundary; the User Domain remains independent of PCCUsers.
 - The provisioning transaction creates the PCC registry, access profile, profile-created event, registration event, and idempotency receipt on one Mongo connection; it never overwrites an existing access profile.
 - The current User-to-PCC initial mapping is explicit and fail-closed: ACTIVE→ACTIVE, BLOCKED→LOCKED, SUSPENDED→SUSPENDED, INACTIVE→DISABLED, PENDING→DISABLED, DELETED→DELETED. These mappings are not enum casts.
-- **Not yet complete:** User identity creation and PCC provisioning are still separate commits/stores. A durable cross-module reconciliation path is required for partial failure; this transaction only makes PCC registry/profile/events/receipt atomic.
+- User identity creation and PCC provisioning remain separate commits, but the User identity upsert now writes a durable `PENDING` provisioning marker in the same Mongo operation. A scheduled reconciliation worker claims pending records with expiring leases, retries with bounded exponential backoff, and invokes the idempotent PCC registration command. Completion is marked only after the PCC registry/profile/event/receipt transaction succeeds. A crash or PCC outage therefore leaves a recoverable record rather than a silently ungoverned identity. New-user password/OTP issuance is denied until PCC profile readiness and ACTIVE status are confirmed.
 
 ### Phase 3.2 — Account-control command and history
 - Added ChangeUserAccountControlStatusUseCase: trusted ActorContext, bounded reason, canonical idempotency fingerprint, profile existence check, domain transition validation, and optimistic/idempotent aggregate commit.
@@ -146,8 +146,26 @@ For execution tracking, the existing Phase 3 scope is split into two parallel-co
 - Registered the history query in PCCUsersModule.
 - Added unit coverage for explicit legacy-status mapping, status transition persistence, missing-profile fail-closed behavior, idempotent replay, reason validation, and bounded history pagination.
 - Added Mongo Replica Set integration coverage for profile provisioning, idempotent status change, and reading the persisted append-only status history.
-- **Not yet complete:** no public controller/API is wired; trusted User-to-PCC authority-context construction is not implemented; legacy User status commands still mutate User.status; activation/lock/suspend commands are not yet bridged to this use case; no auth guard yet enforces PCC status. Do not claim cutover or end-to-end account control.
+- The existing User status endpoint and block/unblock wrappers now route through the PCC status use case. Trusted actor authority is built server-side from the persisted actor role/admin level; only Developer, OWNER, and HIGH_ACCESS administrators are admitted, and self-change is denied. User.status is updated afterward as a compatibility projection, never as the authority.
+- Added a protected, bounded status-history endpoint backed by immutable PCC outbox events.
+- JwtAuthGuard now checks the PCC account-control profile on every guarded request. Missing/malformed profile or PCC dependency outage denies access; only ACTIVE is currently admitted. RESTRICTED is intentionally denied until a separately reviewed low-risk operation allow-list is implemented. A valid JWT or Redis session cannot override PCC status.
+- Reactivation revokes existing sessions before making the PCC profile ACTIVE. For non-active transitions, PCC status commits before best-effort Redis revocation, so immediate request enforcement does not depend on Redis availability. A later reactivation is blocked if revocation cannot be completed.
+- **Still not complete:** read-only legacy inventory and reviewed migration are outstanding; authorization shadow comparison and full legacy Role/Level migration remain out of scope. Do not claim production migration or full NPCC acceptance.
 
 Verification script now supports the isolated local Phase 3 replica set at 127.0.0.1:27117/pccusers_phase3_test, in addition to the existing local shop_db target.
 
 The two slices are implementation-in-progress, not accepted. Required domain, application, build, Mongo Replica Set, concurrency, and auth-regression checks must pass with zero skipped tests before acceptance.
+
+
+## 13. Implementation update — durable recovery and enforcement
+
+The following implementation is now present on `SuperFauther/UPCC-System`:
+
+- User persistence stores `pccProvisioningState`, the immutable initial User lifecycle status, attempt count, retry time, lease ID/expiry, and a sanitized last error code. The marker is initialized with the same Mongo upsert that creates the identity.
+- `PCCUserProvisioningReconciliationService` runs through Nest scheduling, claims work atomically, uses 60-second leases, and retries with exponential backoff capped at 15 minutes. It does not persist raw exception messages or credentials.
+- The worker and synchronous registration paths share the PCC registration idempotency contract. A profile is checked independently of its registry record; registry-without-profile is treated as an integrity failure and never as ready.
+- Password login and OTP verification require a PCC profile and ACTIVE control status before issuing credentials. Protected HTTP requests independently re-check PCC status at the JWT guard boundary.
+- User status changes use the PCC use case and its optimistic version/idempotency checks. The legacy User status field is only a compatibility projection after the PCC commit.
+- Status history is exposed through `GET /users/admin/:id/status-history`, with bounded pagination and authority checks.
+
+**Verification status:** implementation is pushed, but the CI runs for the latest changes must finish successfully and the local Mongo Replica Set failure/recovery tests must be executed before these changes are accepted. No production migration has been run.

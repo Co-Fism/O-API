@@ -7,6 +7,8 @@ function activeProfile(roles=[]) {
   return {
     version:1,
     getRoleAssignments:()=>roles.map(roleId=>({roleId,status:'ACTIVE',period})),
+    getLevelAssignments:()=>[],
+    getPermissionAssignments:()=>[],
   };
 }
 
@@ -78,6 +80,7 @@ test('credential registration provisions canonical CUSTOMER Role and CUSTOMER.NE
     levels:[],
     getRoleAssignments(){return this.roles;},
     getLevelAssignments(){return this.levels;},
+    getPermissionAssignments(){return [];},
   };
   let roleCommand;
   let levelCommand;

@@ -1,14 +1,18 @@
 import { UserAccessProfile } from '../../Domain/Entities/PCCUsers.entities.js';
 import { ActorContext, RoleId, UserId } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
+import { LevelDefinitionRepository, RoleDefinitionRepository } from '../../Domain/Repositories/PCCUsers.repository-ports.js';
 import { domainError, PCCUsersErrorReason } from '../../Domain/Shared/DomainCore.js';
 import { PCCUserAccessProfileCommandRepository } from '../Ports/PCCUserCommandRepositories.port.js';
 import { PCCUserCommandIdempotencyRepository } from '../Ports/PCCUserCommandIdempotency.port.js';
 import { createPCCUserCommandContext } from './PCCUserCommandContext.js';
+import { assertTargetAuthorityHierarchy } from './PCCUserTargetAuthority.js';
 
 /** Revokes a Role and all dependent Level assignments in one profile/outbox transaction. */
 export class RevokeUserRoleUseCase {
   constructor(
     private readonly profiles: PCCUserAccessProfileCommandRepository,
+    private readonly roles: RoleDefinitionRepository,
+    private readonly levels: LevelDefinitionRepository,
     private readonly idempotency: PCCUserCommandIdempotencyRepository,
   ) {}
 
@@ -47,16 +51,23 @@ export class RevokeUserRoleUseCase {
       return { replayed: true, profile: stored as ReturnType<UserAccessProfile['toSnapshot']> };
     }
 
-    const profile = await this.profiles.findByUserId(userId);
+    const [profile, role] = await Promise.all([
+      this.profiles.findByUserId(userId),
+      this.roles.findById(roleId),
+    ]);
     if (!profile) {
       domainError('PCC_USERS_PROFILE_NOT_FOUND', PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND, 'User access profile was not found.');
+    }
+    if (!role) {
+      domainError('PCC_USERS_ROLE_DEFINITION_NOT_FOUND', PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND, 'Role definition was not found.');
     }
     if (profile.version !== input.expectedVersion) {
       domainError('PCC_USERS_CONCURRENCY_CONFLICT', PCCUsersErrorReason.CONFLICT, 'User access profile version does not match the command expectation.');
     }
 
     const expectedVersion = profile.version;
-    profile.revokeRole(roleId, input.actor, reason);
+    await assertTargetAuthorityHierarchy(input.actor, profile, this.roles, this.levels);
+    profile.revokeRole(role, input.actor, reason);
     const committed = await this.profiles.saveIdempotent(profile, expectedVersion, context);
     return {
       replayed: committed.replayed,

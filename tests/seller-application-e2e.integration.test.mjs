@@ -796,6 +796,7 @@ test('E2E auth Redis outage rejects an otherwise valid JWT within the bounded se
   const originalAuthRedis = tokenRevocation.redis;
   const proxyUrl = await startRedisProxy(redisUrl);
   const isolatedAuthRedis = new Redis(proxyUrl, {
+    lazyConnect: true,
     enableOfflineQueue: false,
     maxRetriesPerRequest: 1,
     autoResendUnfulfilledCommands: false,
@@ -804,6 +805,7 @@ test('E2E auth Redis outage rejects an otherwise valid JWT within the bounded se
     retryStrategy: times => Math.min(times * 250, 1000),
   });
   try {
+    await isolatedAuthRedis.connect();
     assert.equal(await isolatedAuthRedis.ping(), 'PONG');
     tokenRevocation.redis = isolatedAuthRedis;
     const disconnected = new Promise(resolve => isolatedAuthRedis.once('reconnecting', resolve));

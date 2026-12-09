@@ -414,6 +414,7 @@ test('NPCC standard catalog preserves legacy role and level keys without cross-d
   assert.deepEqual(NPCC_STANDARD_ROLES.map((role) => role.legacyRole), [
     'USER', 'CUSTOMER', 'SELLER', 'ADMIN', 'SUPPORT', 'BOT', 'DEVELOPER',
   ]);
+  assert.equal(Object.isFrozen(NPCC_STANDARD_ROLES[0]), true);
   assert.equal(NPCC_STANDARD_ROLES.find((role) => role.key === 'bot').assignable, false);
   assert.equal(NPCC_STANDARD_ROLES.find((role) => role.key === 'developer').assignable, false);
   assert.ok(NPCC_STANDARD_LEVELS.filter((level) => level.roleKey === 'customer').every((level) => level.authorityRank === 0));

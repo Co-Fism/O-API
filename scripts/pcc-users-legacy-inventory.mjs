@@ -300,6 +300,7 @@ export async function buildLegacyUserInventoryReport(connection) {
 
         const decision = classifyLegacyMigrationCandidate({
           legacyStatus: user.legacyStatus,
+          initialStatus: user.initialStatus,
           provisioningState: user.provisioningState,
           profileCount: user.profileCount,
           registryCount: user.registryCount,

@@ -5,6 +5,7 @@ import { domainError, PCCUsersErrorReason } from '../../Domain/Shared/DomainCore
 import { PCCUserAccessProfileCommandRepository } from '../Ports/PCCUserCommandRepositories.port.js';
 import { PCCUserCommandIdempotencyRepository } from '../Ports/PCCUserCommandIdempotency.port.js';
 import { createPCCUserCommandContext } from './PCCUserCommandContext.js';
+import { assertTargetAuthorityHierarchy } from './PCCUserTargetAuthority.js';
 
 /** Revokes one Role-owned Level assignment with admin-specific authority checks and an atomic idempotent commit. */
 export class RevokeUserLevelUseCase {
@@ -50,6 +51,7 @@ export class RevokeUserLevelUseCase {
     if (!level) domainError('PCC_USERS_LEVEL_DEFINITION_NOT_FOUND', PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND, 'Level definition was not found.');
     if (profile.version !== input.expectedVersion) domainError('PCC_USERS_CONCURRENCY_CONFLICT', PCCUsersErrorReason.CONFLICT, 'User access profile version does not match the command expectation.');
     const expectedVersion = profile.version;
+    await assertTargetAuthorityHierarchy(input.actor, profile, this.roles, this.levels);
     profile.revokeLevel(role, level, input.actor, reason);
     const committed = await this.profiles.saveIdempotent(profile, expectedVersion, context);
     return { replayed: committed.replayed, profile: committed.result.snapshot as ReturnType<UserAccessProfile['toSnapshot']> };

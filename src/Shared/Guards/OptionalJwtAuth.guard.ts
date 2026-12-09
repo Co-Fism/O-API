@@ -14,7 +14,7 @@ class OptionalJwtAuthGuard implements CanActivate {
             return true; 
         }
         const token = authHeader.slice(7);
-        let payload: { sub?: unknown; role?: unknown; jti?: unknown; ver?: unknown };
+        let payload: { sub?: unknown; role?: unknown; jti?: unknown; ver?: unknown; pccVer?: unknown };
         try {
             payload = await this.jwtService.verifyAsync(token);
         } catch {
@@ -22,7 +22,8 @@ class OptionalJwtAuthGuard implements CanActivate {
             return true;
         }
         if (typeof payload.sub !== 'string' || typeof payload.role !== 'string'
-            || typeof payload.jti !== 'string' || typeof payload.ver !== 'number') return true;
+            || typeof payload.jti !== 'string' || typeof payload.ver !== 'number'
+            || !Number.isSafeInteger(payload.pccVer) || (payload.pccVer as number) < 1) return true;
         // A valid token whose revocation status cannot be checked must not be
         // silently downgraded to anonymous access during a Redis outage.
         if (await this.tokenRevocation.isRevoked({
@@ -38,7 +39,8 @@ class OptionalJwtAuthGuard implements CanActivate {
         }
         // Optional authentication may fall back to anonymous access, but must
         // never attach a blocked or ungoverned identity to the request.
-        if (!controlProfile || controlProfile.status !== AccountControlStatus.ACTIVE) return true;
+        if (!controlProfile || controlProfile.status !== AccountControlStatus.ACTIVE
+            || controlProfile.version !== payload.pccVer) return true;
         request.user = payload;
         return true;
     }

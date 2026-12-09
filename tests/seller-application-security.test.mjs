@@ -112,8 +112,9 @@ test('inactive or low-level ADMIN accounts cannot use full-review authorization'
       getAdminLevel: () => 'STANDARD',
     }),
   };
+  service.pccUsers = { getAccountControlProfile: async () => ({ status: 'ACTIVE' }) };
   service.userModel = {
-    findById: () => ({ select: () => ({ lean: async () => ({ status: 'ACTIVE' }) }) }),
+    findById: () => { throw new Error('legacy User.status must not be queried for reviewer authorization'); },
   };
 
   await assert.rejects(
@@ -125,7 +126,7 @@ test('inactive or low-level ADMIN accounts cannot use full-review authorization'
     getRole: () => ({ getValue: () => 'ADMIN' }),
     getAdminLevel: () => 'OWNER',
   });
-  service.userModel.findById = () => ({ select: () => ({ lean: async () => ({ status: 'SUSPENDED' }) }) });
+  service.pccUsers.getAccountControlProfile = async () => ({ status: 'SUSPENDED' });
 
   await assert.rejects(
     () => service.assertReviewer('64b000000000000000000012'),
@@ -181,4 +182,54 @@ test('optional JWT guard still permits anonymous access when the supplied token 
   );
   assert.equal(await guard.canActivate(authContext(request)), true);
   assert.equal(request.user, undefined);
+});
+
+
+test('PCC ACTIVE is authoritative for reviewer status even when the legacy User model is unavailable', async () => {
+  const service = serviceWithoutDependencies();
+  service.users = {
+    findById: async () => ({
+      getRole: () => ({ getValue: () => 'ADMIN' }),
+      getAdminLevel: () => 'OWNER',
+    }),
+  };
+  service.pccUsers = {
+    getAccountControlProfile: async () => ({ status: 'ACTIVE' }),
+  };
+  service.userModel = new Proxy({}, {
+    get() { throw new Error('reviewer authorization must not read legacy User.status'); },
+  });
+
+  const reviewer = await service.assertReviewer('64b000000000000000000013');
+  assert.equal(reviewer.getRole().getValue(), 'ADMIN');
+});
+
+test('eligible reviewers are filtered by PCC account-control status, not legacy User.status', async () => {
+  const service = serviceWithoutDependencies();
+  service.users = {
+    findById: async () => ({
+      getRole: () => ({ getValue: () => 'DEVELOPER' }),
+      getAdminLevel: () => null,
+    }),
+  };
+  service.userModel = {
+    find: () => ({
+      select: () => ({
+        sort: () => ({
+          lean: async () => [
+            { _id: 'reviewer-active', fullName: 'Active', role: 'ADMIN', adminLevel: 'OWNER' },
+            { _id: 'reviewer-locked', fullName: 'Locked', role: 'ADMIN', adminLevel: 'OWNER' },
+          ],
+        }),
+      }),
+    }),
+  };
+  service.pccUsers = {
+    getAccountControlProfile: async userId => ({
+      status: userId === 'reviewer-active' ? 'ACTIVE' : 'LOCKED',
+    }),
+  };
+
+  const result = await service.eligibleReviewers('developer-id');
+  assert.deepEqual(result.map(item => item.reviewerId), ['reviewer-active']);
 });

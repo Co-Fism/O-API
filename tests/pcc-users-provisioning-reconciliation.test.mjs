@@ -7,6 +7,7 @@ test('PCC provisioning failure remains durable and is retried with backoff', asy
   const retries = [];
   const ready = [];
   const users = {
+    findById: async () => ({ getRole: () => ({ getValue: () => 'USER' }) }),
     claimNextPccProvisioning: async () => ({
       userId: 'user-retry-1',
       status: 'ACTIVE',

@@ -27,12 +27,21 @@ export class PCCUsersService {
   registerUser(userId:string,initialStatus:AccountControlStatus,actorId='system:user-provisioning',idempotencyKey?:string):Promise<PCCUserRegistryRecord> {
     return this.provisioning.registerUser(UserId.create(userId).getValue(),UserId.create(actorId).getValue(),initialStatus,idempotencyKey);
   }
+  async assertInitialUserRoleProvisioningReady():Promise<void> {
+    if (!this.assignUserRole) throw new Error('Initial USER Role provisioning use case is not configured.');
+    const role=await this.roles.findByKey('user');
+    if(!role||!role.isActive()||!role.isAssignable()||role.id.getValue()!=='pcc.role.user') {
+      throw new Error('Canonical assignable USER Role definition is unavailable; new account registration is not ready.');
+    }
+  }
+
   async registerNewUser(userId:string,initialStatus:AccountControlStatus):Promise<PCCUserRegistryRecord> {
     if (!this.assignUserRole) throw new Error('Initial USER Role provisioning use case is not configured.');
     const id=UserId.create(userId);
     const record=await this.registerUser(id.getValue(),initialStatus,'system:user-registration');
     const profile=await this.profiles.findByUserId(id);
     if(!profile) throw new Error('New user PCC access profile was not provisioned.');
+    await this.assertInitialUserRoleProvisioningReady();
     const now=new Date();
     const active=profile.getRoleAssignments().filter(item =>
       (item.status===AssignmentStatus.ACTIVE||item.status===AssignmentStatus.SCHEDULED)&&item.period.isActive(now));

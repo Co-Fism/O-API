@@ -1,0 +1,89 @@
+import { AccountControlStatus, AssignmentStatus } from '../../Domain/Enums/PCCUsers.enums.js';
+import { UserAccessProfileRepository, RoleDefinitionRepository, LevelDefinitionRepository, PermissionCatalogRepository } from '../../Domain/Repositories/PCCUsers.repository-ports.js';
+import { PCCUserProvisioningRepository } from '../Ports/PCCUserProvisioning.port.js';
+import { AccessScope, ActorContext, AuthorityCeiling, LevelId, RoleId, UserId } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
+
+/**
+ * Builds command authority only from active PCC state. Legacy User fields and
+ * JWT role claims are intentionally not accepted as authority inputs.
+ */
+export class PCCActorContextFactory {
+  constructor(
+    private readonly provisioning: PCCUserProvisioningRepository,
+    private readonly profiles: UserAccessProfileRepository,
+    private readonly roles: RoleDefinitionRepository,
+    private readonly levels: LevelDefinitionRepository,
+    private readonly permissions: PermissionCatalogRepository,
+  ) {}
+
+  async create(actorId: string, at = new Date()): Promise<ActorContext> {
+    if (!Number.isFinite(at.getTime())) throw new Error('PCC actor evaluation time is invalid.');
+    const id = UserId.create(actorId);
+    const [control, profile] = await Promise.all([
+      this.provisioning.getAccountControlProfile(id.getValue()),
+      this.profiles.findByUserId(id),
+    ]);
+    if (!control || !profile || control.status !== AccountControlStatus.ACTIVE) {
+      throw new Error('PCC actor is missing an active account-control profile.');
+    }
+    if (profile.getStatus() !== AccountControlStatus.ACTIVE || profile.version !== control.version) {
+      throw new Error('PCC actor profile and account-control projection are inconsistent.');
+    }
+
+    const activeRoles = profile.getRoleAssignments().filter(item =>
+      (item.status === AssignmentStatus.ACTIVE || item.status === AssignmentStatus.SCHEDULED) && item.period.isActive(at));
+    const activeLevels = profile.getLevelAssignments().filter(item =>
+      (item.status === AssignmentStatus.ACTIVE || item.status === AssignmentStatus.SCHEDULED) && item.period.isActive(at));
+    const roleDefinitions = await Promise.all(activeRoles.map(item => this.roles.findById(RoleId.create(item.roleId))));
+    if (roleDefinitions.some(role => !role || !role.isActive())) {
+      throw new Error('PCC actor has a missing or inactive Role definition.');
+    }
+    const roles = roleDefinitions.filter((role): role is NonNullable<typeof role> => Boolean(role));
+    const levels = await Promise.all(activeLevels.map(async assignment => {
+      const [role, level] = await Promise.all([
+        this.roles.findById(RoleId.create(assignment.roleId)),
+        this.levels.findById(LevelId.create(assignment.levelId)),
+      ]);
+      if (!role || !role.isActive() || !level || !level.isActive() || level.getRoleKey() !== role.getKey()
+        || !activeRoles.some(active => active.roleId === assignment.roleId)) {
+        throw new Error('PCC actor has a dangling or mismatched Level assignment.');
+      }
+      return level;
+    }));
+
+    const scopedCodes = new Map<string, AccessScope[]>();
+    const add = async (code: string, scope: AccessScope) => {
+      const definition = await this.permissions.findActive(code);
+      if (!definition) throw new Error('PCC actor references a missing or inactive permission definition.');
+      const current = scopedCodes.get(code) ?? [];
+      current.push(scope);
+      scopedCodes.set(code, current);
+    };
+
+    for (const role of roles) {
+      for (const code of role.getPermissionCodes()) {
+        await add(code, AccessScope.create('PLATFORM', '*'));
+      }
+    }
+    for (const assignment of profile.getPermissionAssignments()) {
+      if ((assignment.status === AssignmentStatus.ACTIVE || assignment.status === AssignmentStatus.SCHEDULED)
+        && assignment.period.isActive(at)) {
+        await add(assignment.code, assignment.scope);
+      }
+    }
+
+    const permissionCodes = [...scopedCodes.keys()];
+    const scopes = [...scopedCodes.values()].flat();
+    return new ActorContext(
+      id,
+      AuthorityCeiling.create({
+        maxRoleRank: roles.reduce((max, role) => Math.max(max, role.getRank()), 0),
+        maxLevelRank: levels.reduce((max, level) => Math.max(max, level.getRank()), 0),
+        permissionCodes,
+        scopes,
+        mayChangeAccountStatus: permissionCodes.includes('pcc.users.account-status.change'),
+      }),
+      at,
+    );
+  }
+}

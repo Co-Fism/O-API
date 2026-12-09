@@ -54,7 +54,7 @@ function harness({ targetUserId = 'level-target' } = {}) {
   roleRecords.set(role.id.getValue(), role);
   levelRecords.set(level.id.getValue(), level);
   const provisioned = UserAccessProfile.create(targetUserId, actor('system'), 'ACTIVE');
-  provisioned.assignRole(role, actor('access-owner'), 'Initial support role assignment');
+  provisioned.assignRole(role, actor('initial-assigner'), 'Initial support role assignment');
   profileRecords.set(targetUserId, provisioned);
   return { profiles, roles, levels, idempotency, profileRecords, roleRecords, levelRecords, receipts, committedEvents, role, level, targetUserId };
 }

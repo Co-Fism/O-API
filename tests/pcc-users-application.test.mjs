@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { GrantUserPermissionUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/GrantUserPermission.use-case.ts';
 import { ReplaceRolePermissionsUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/ReplaceRolePermissions.use-case.ts';
 import { CreateAccessPolicyUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/CreateAccessPolicy.use-case.ts';
+import { ChangeUserAccountControlStatusUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/ChangeUserAccountControlStatus.use-case.ts';
 import { PermissionCatalogValidator } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/Services/PCCUsers.domain-services.ts';
-import { AccessScope, ActorContext, AuthorityCeiling, UserAccessProfile, UserId, FixedClock, RoleDefinition, RoleKind, AccessPolicy } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
+import { AccessScope, AccountControlStatus, ActorContext, AuthorityCeiling, UserAccessProfile, UserId, FixedClock, RoleDefinition, RoleKind, AccessPolicy } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
 const userId=UserId.create('target-user');
 const actor=new ActorContext(UserId.create('admin'),AuthorityCeiling.create({
@@ -121,4 +122,78 @@ test('access policy command replay restores the original generated policy identi
   assert.equal(replay.id, 'policy-original');
   assert.equal(saves, 0);
   assert.equal(catalogReads, 0);
+});
+
+
+const statusActor = new ActorContext(UserId.create('status-admin'), AuthorityCeiling.create({
+  maxRoleRank: 10, maxLevelRank: 10, mayChangeAccountStatus: true,
+  scopes: [AccessScope.create('PLATFORM', 'users')],
+}), new Date());
+
+test('account-control status use case persists a scoped transition with optimistic version and idempotency', async () => {
+  const profile = UserAccessProfile.create('status-target', statusActor, AccountControlStatus.ACTIVE);
+  let expectedVersion = -1;
+  let savedContext;
+  const repo = {
+    findByUserId: async () => profile,
+    saveIdempotent: async (aggregate, expected, context) => {
+      expectedVersion = expected;
+      savedContext = context;
+      assert.equal(aggregate.getStatus(), AccountControlStatus.SUSPENDED);
+      assert.equal(aggregate.version, expected + 1);
+      return { replayed: false, result: { snapshot: aggregate.toSnapshot() } };
+    },
+  };
+  const usecase = new ChangeUserAccountControlStatusUseCase(repo, idempotency);
+  const result = await usecase.execute({
+    userId: 'status-target', status: AccountControlStatus.SUSPENDED,
+    reason: 'Security review', actor: statusActor, idempotencyKey: 'status-change-test-001',
+  });
+  assert.equal(expectedVersion, 1);
+  assert.equal(savedContext.commandName, 'PCC_USER_ACCOUNT_CONTROL_STATUS_CHANGE');
+  assert.equal(result.profile.status, AccountControlStatus.SUSPENDED);
+  assert.equal(result.replayed, false);
+});
+
+test('account-control status use case fails closed when the target profile is missing', async () => {
+  let saves = 0;
+  const usecase = new ChangeUserAccountControlStatusUseCase({
+    findByUserId: async () => null,
+    saveIdempotent: async () => { saves++; },
+  }, idempotency);
+  await assert.rejects(() => usecase.execute({
+    userId: 'missing-target', status: AccountControlStatus.SUSPENDED,
+    reason: 'Security review', actor: statusActor, idempotencyKey: 'status-change-test-002',
+  }), error => error.code === 'PCC_USERS_PROFILE_NOT_FOUND');
+  assert.equal(saves, 0);
+});
+
+test('account-control status command replay returns the committed snapshot without repository access', async () => {
+  let profileReads = 0;
+  const storedSnapshot = { userId: 'status-target', status: AccountControlStatus.SUSPENDED, roles: [], levels: [], permissions: [], version: 2 };
+  const receiptStore = { find: async () => ({ requestFingerprint: 'stored', result: { snapshot: storedSnapshot } }) };
+  const usecase = new ChangeUserAccountControlStatusUseCase({
+    findByUserId: async () => { profileReads++; return null; },
+    saveIdempotent: async () => { throw new Error('must not save on replay'); },
+  }, receiptStore);
+  const result = await usecase.execute({
+    userId: 'status-target', status: AccountControlStatus.SUSPENDED,
+    reason: 'Security review', actor: statusActor, idempotencyKey: 'status-change-test-003',
+  });
+  assert.equal(result.replayed, true);
+  assert.deepEqual(result.profile, storedSnapshot);
+  assert.equal(profileReads, 0);
+});
+
+test('account-control status command rejects missing reasons before repository access', async () => {
+  let profileReads = 0;
+  const usecase = new ChangeUserAccountControlStatusUseCase({
+    findByUserId: async () => { profileReads++; return null; },
+    saveIdempotent: async () => undefined,
+  }, idempotency);
+  await assert.rejects(() => usecase.execute({
+    userId: 'status-target', status: AccountControlStatus.SUSPENDED,
+    reason: ' ', actor: statusActor, idempotencyKey: 'status-change-test-004',
+  }), error => error.code === 'PCC_USERS_STATUS_REASON_INVALID');
+  assert.equal(profileReads, 0);
 });

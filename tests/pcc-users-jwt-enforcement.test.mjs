@@ -51,7 +51,8 @@ test('TokenRevocationService seeds a random epoch when revoking after Redis vers
   const service = new TokenRevocationService(redis);
   await service.revokeAllUserTokens('user-1');
   assert.ok(Number.isSafeInteger(Number(storedVersion)) && Number(storedVersion) > 0);
-  assert.equal(await service.isRevoked({ sub: 'user-1', jti: 'old-jti', ver: 1 }), true);
+  const staleVersion = Number(storedVersion) === 1 ? 2 : 1;
+  assert.equal(await service.isRevoked({ sub: 'user-1', jti: 'old-jti', ver: staleVersion }), true);
 });
 
 test('TokenRevocationService rejects a session when its Redis version key is missing', async () => {

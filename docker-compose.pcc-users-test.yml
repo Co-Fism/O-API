@@ -1,0 +1,56 @@
+services:
+  pcc-users-mongodb:
+    image: mongo:9.0.4
+    ports:
+      - "127.0.0.1:27117:27117"
+      - "127.0.0.1:27118:27118"
+      - "127.0.0.1:27119:27119"
+    volumes:
+      - pcc-users-test-data:/data/db
+    command:
+      - bash
+      - -lc
+      - |
+        set -euo pipefail
+        mkdir -p /data/db/rs0 /data/db/rs1 /data/db/rs2
+
+        mongod --replSet rs0 --port 27117 --bind_ip_all --dbpath /data/db/rs0 --setParameter enableTestCommands=1 --fork --wiredTigerCacheSizeGB 0.25 --logpath /tmp/mongod-27117.log --pidfilepath /tmp/mongod-27117.pid
+        mongod --replSet rs0 --port 27118 --bind_ip_all --dbpath /data/db/rs1 --setParameter enableTestCommands=1 --fork --wiredTigerCacheSizeGB 0.25 --logpath /tmp/mongod-27118.log --pidfilepath /tmp/mongod-27118.pid
+        mongod --replSet rs0 --port 27119 --bind_ip_all --dbpath /data/db/rs2 --setParameter enableTestCommands=1 --fork --wiredTigerCacheSizeGB 0.25 --logpath /tmp/mongod-27119.log --pidfilepath /tmp/mongod-27119.pid
+
+        mongosh --quiet --port 27117 --eval '
+          const hello = db.adminCommand({ hello: 1 });
+          if (!hello.setName) {
+            rs.initiate({
+              _id: "rs0",
+              members: [
+                { _id: 0, host: "127.0.0.1:27117" },
+                { _id: 1, host: "127.0.0.1:27118" },
+                { _id: 2, host: "127.0.0.1:27119" }
+              ]
+            });
+          }
+        '
+
+        for attempt in $(seq 1 90); do
+          if mongosh --quiet --port 27117 --eval 'try { const s = rs.status(); quit(s.members.length === 3 && s.members.some(member => member.stateStr === "PRIMARY") ? 0 : 1); } catch (error) { quit(1); }' >/dev/null 2>&1; then
+            echo "PCCUsers isolated three-member replica set is PRIMARY-ready."
+            tail -f /dev/null
+          fi
+          sleep 1
+        done
+
+        cat /tmp/mongod-27117.log /tmp/mongod-27118.log /tmp/mongod-27119.log
+        exit 1
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          mongosh --quiet --port 27117 --eval 'try { const s = rs.status(); quit(s.members.length === 3 && s.members.some(member => member.stateStr === "PRIMARY") ? 0 : 1); } catch (error) { quit(1); }'
+      interval: 5s
+      timeout: 4s
+      retries: 30
+      start_period: 30s
+
+volumes:
+  pcc-users-test-data:

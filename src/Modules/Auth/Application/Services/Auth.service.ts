@@ -96,15 +96,12 @@ export class AuthService {
         if (mode !== 'SHADOW' && mode !== 'ENFORCE') {
             throw new ServiceUnavailableException('PCC authorization mode is invalid.');
         }
-        if (mode === 'ENFORCE') {
-            const existing = normalized.channel === OtpChannel.SMS
-                ? await this.userRepository.findByPhone(Phonenumber.create(normalized.value))
-                : await this.userRepository.findByEmail(Email.create(normalized.value));
-            if (!existing) {
-                throw new ServiceUnavailableException(
-                    'New account registration is paused until trusted PCC USER-role provisioning is connected.',
-                );
-            }
+        const existingBeforeConsume = normalized.channel === OtpChannel.SMS
+            ? await this.userRepository.findByPhone(Phonenumber.create(normalized.value))
+            : await this.userRepository.findByEmail(Email.create(normalized.value));
+        if (!existingBeforeConsume) {
+            // Validate the canonical catalog before consuming a one-time OTP.
+            await this.pccUsers.assertInitialUserRoleProvisioningReady();
         }
         const otp = await this.otpRepository.consumeByRequest(requestId, normalized.value, code);
         if (!otp) {
@@ -128,7 +125,7 @@ export class AuthService {
                 status: UserStatus.ACTIVE,
             });
             await this.userRepository.save(user);
-            await this.pccUsers.registerUser(user.getId().toString(), toAccountControlStatus(user.getStatus().getValue()));
+            await this.pccUsers.registerNewUser(user.getId().toString(), toAccountControlStatus(user.getStatus().getValue()));
             if (!(await this.userRepository.markPccProvisioningReady(user.getId().toString()))) {
                 throw new Error('PCC user provisioning state could not be finalized; recovery is pending.');
             }

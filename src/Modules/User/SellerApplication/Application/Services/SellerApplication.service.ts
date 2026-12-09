@@ -17,6 +17,7 @@ import { createHash, createHmac, randomInt, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import sharp from 'sharp';
 import { JwtService } from '@nestjs/jwt';
+import { TokenRevocationService } from '../../../../../Shared/Security/TokenRevocation.service.js';
 import { Cron } from '@nestjs/schedule';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { UserService } from '../../../Application/Services/User.service.js';
@@ -98,6 +99,7 @@ export class SellerApplicationService {
     private readonly capacity: RedisCapacityLimiter,
     private readonly userService: UserService,
     private readonly jwt: JwtService,
+    private readonly tokenRevocation: TokenRevocationService,
     private readonly notifications: NotificationService,
     private readonly documentStorage: PrivateSellerDocumentStorage,
     @Inject(SELLER_DOCUMENT_MALWARE_SCANNER) private readonly malwareScanner: SellerDocumentMalwareScannerPort,
@@ -2657,11 +2659,17 @@ export class SellerApplicationService {
           password: dto.password,
         },
       );
+      const control = await this.pccUsers.getAccountControlProfile(userId);
+      if (!control || control.status !== AccountControlStatus.ACTIVE
+        || !Number.isSafeInteger(control.version) || control.version < 1) {
+        throw new UnauthorizedException('Seller account is not active under PCC account-control policy.');
+      }
       const token = await this.jwt.signAsync({
         sub: userId,
         role: UserRole.SELLER,
+        pccVer: control.version,
         jti: randomUUID(),
-        ver: await this.redis.get('auth:token-version:' + userId).then(v => Number(v || 0)),
+        ver: await this.tokenRevocation.getCurrentVersion(userId),
       });
       const completedAggregate = this.toDomain(current); completedAggregate.completeActivation();
       this.queueDomainEvents(current, completedAggregate, userId);

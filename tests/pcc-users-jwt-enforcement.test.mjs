@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { ServiceUnavailableException } from '@nestjs/common';
 import { JwtAuthGuard } from '../src/Shared/Guards/JwtAuth.guard.ts';
 import { WsJwtGuard } from '../src/Shared/Guards/WsJwt.guard.ts';
 import { OptionalJwtAuthGuard } from '../src/Shared/Guards/OptionalJwtAuth.guard.ts';
@@ -63,7 +64,7 @@ test('JWT guard fails closed with service unavailable when Redis session validat
   const { executionContext } = context();
   await assert.rejects(
     () => guardFor({ status: 'ACTIVE', version: 1 }, undefined, {
-      isRevoked: async () => { throw Object.assign(new Error('redis unavailable'), { status: 503 }); },
+      isRevoked: async () => { throw new ServiceUnavailableException('redis unavailable'); },
     }).canActivate(executionContext),
     error => error.getStatus?.() === 503,
   );
@@ -149,7 +150,7 @@ test('Optional JWT guard does not attach an identity with an outdated PCC profil
 test('Optional JWT guard does not downgrade a PCC outage to anonymous authentication', async () => {
   const request = { headers: { authorization: 'Bearer test-token' } };
   const guard = new OptionalJwtAuthGuard(
-    { verifyAsync: async () => ({ sub: 'user-1', role: 'CUSTOMER', jti: 'jti-1', ver: 1 }) },
+    { verifyAsync: async () => ({ sub: 'user-1', role: 'CUSTOMER', jti: 'jti-1', ver: 1, pccVer: 1 }) },
     { isRevoked: async () => false },
     { getAccountControlProfile: async () => { throw new Error('PCC unavailable'); } },
   );

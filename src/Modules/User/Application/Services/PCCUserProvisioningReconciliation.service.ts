@@ -24,7 +24,12 @@ export class PCCUserProvisioningReconciliationService {
 
   @Interval(5000)
   async onInterval(): Promise<void> {
-    await this.runBatch();
+    try {
+      await this.runBatch();
+    } catch {
+      // The durable lease expires and makes the batch retryable after infrastructure recovery.
+      this.logger.error('PCC user provisioning reconciliation batch could not complete.');
+    }
   }
 
   /** Public for deterministic integration tests and controlled operations. */

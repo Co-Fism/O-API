@@ -7,7 +7,7 @@ import {
   RoleDefinitionRepository,
 } from '../../Domain/Repositories/PCCUsers.repository-ports.js';
 import { LevelKind, RoleKind } from '../../Domain/Enums/PCCUsers.enums.js';
-import { AccessScope, ActorContext } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
+import { AccessScope, ActorContext, LevelId, RoleId } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
 import { domainError, PCCUsersErrorReason } from '../../Domain/Shared/DomainCore.js';
 import {
   NPCC_STANDARD_LEVELS,
@@ -62,6 +62,9 @@ export class NPCCStandardCatalogSeeder {
 
     for (const definition of NPCC_STANDARD_ROLES) {
       const existing = await this.roles.findByKey(definition.key);
+      if (!existing && await this.roles.findById(RoleId.create(definition.id))) {
+        domainError('PCC_USERS_NPCC_CATALOG_DRIFT', PCCUsersErrorReason.CONFLICT, `Existing Role identifier for "${definition.key}" is owned by another definition.`, { definitionKey: definition.key });
+      }
       if (existing) {
         const snapshot = existing.toSnapshot();
         const matches =
@@ -105,6 +108,9 @@ export class NPCCStandardCatalogSeeder {
 
     for (const definition of NPCC_STANDARD_LEVELS) {
       const existing = await this.levels.findByKey(definition.key);
+      if (!existing && await this.levels.findById(LevelId.create(definition.id))) {
+        domainError('PCC_USERS_NPCC_CATALOG_DRIFT', PCCUsersErrorReason.CONFLICT, `Existing Level identifier for "${definition.key}" is owned by another definition.`, { definitionKey: definition.key });
+      }
       if (existing) {
         const snapshot = existing.toSnapshot();
         const matches =

@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JwtAuthGuard } from '../src/Shared/Guards/JwtAuth.guard.ts';
+import { WsJwtGuard } from '../src/Shared/Guards/WsJwt.guard.ts';
+import { OptionalJwtAuthGuard } from '../src/Shared/Guards/OptionalJwtAuth.guard.ts';
 
 function context() {
   const request = { headers: { authorization: 'Bearer test-token' }, user: undefined };
@@ -53,6 +55,43 @@ test('JWT guard fails closed with service unavailable when PCC cannot be reached
   const { executionContext } = context();
   await assert.rejects(
     () => guardFor(null, new Error('database connection details')).canActivate(executionContext),
+    error => error.getStatus?.() === 503,
+  );
+});
+
+test('WebSocket guard also denies non-active PCC profiles', async () => {
+  const client = { handshake: { auth: { token: 'test-token' }, headers: {} }, data: {} };
+  const guard = new WsJwtGuard(
+    { verifyAsync: async () => ({ sub: 'user-1', role: 'CUSTOMER' }) },
+    { isRevoked: async () => false },
+    { getAccountControlProfile: async () => ({ status: 'SUSPENDED', version: 3 }) },
+  );
+  await assert.rejects(
+    () => guard.canActivate({ switchToWs: () => ({ getClient: () => client }) }),
+    error => error.getStatus?.() === 401,
+  );
+});
+
+test('Optional JWT guard never attaches a blocked or ungoverned identity', async () => {
+  const request = { headers: { authorization: 'Bearer test-token' } };
+  const guard = new OptionalJwtAuthGuard(
+    { verifyAsync: async () => ({ sub: 'user-1', role: 'CUSTOMER', jti: 'jti-1', ver: 1 }) },
+    { isRevoked: async () => false },
+    { getAccountControlProfile: async () => ({ status: 'LOCKED', version: 4 }) },
+  );
+  assert.equal(await guard.canActivate({ switchToHttp: () => ({ getRequest: () => request }) }), true);
+  assert.equal(request.user, undefined);
+});
+
+test('Optional JWT guard does not downgrade a PCC outage to anonymous authentication', async () => {
+  const request = { headers: { authorization: 'Bearer test-token' } };
+  const guard = new OptionalJwtAuthGuard(
+    { verifyAsync: async () => ({ sub: 'user-1', role: 'CUSTOMER', jti: 'jti-1', ver: 1 }) },
+    { isRevoked: async () => false },
+    { getAccountControlProfile: async () => { throw new Error('PCC unavailable'); } },
+  );
+  await assert.rejects(
+    () => guard.canActivate({ switchToHttp: () => ({ getRequest: () => request }) }),
     error => error.getStatus?.() === 503,
   );
 });

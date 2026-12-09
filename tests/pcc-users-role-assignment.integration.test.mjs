@@ -92,7 +92,7 @@ test('Role assignment and revocation commit profile state, idempotency receipts 
     const profile = UserAccessProfile.create('role-command-target', provisioner, 'ACTIVE');
     await profileRepository.save(profile, 0);
 
-    const assign = new AssignUserRoleUseCase(profileRepository, roleRepository, idempotencyRepository);
+    const assign = new AssignUserRoleUseCase(profileRepository, roleRepository, levelRepository, idempotencyRepository);
     const assignCommand = {
       userId: 'role-command-target',
       roleId: role.id.getValue(),
@@ -152,7 +152,7 @@ test('Role assignment and revocation commit profile state, idempotency receipts 
     assert.equal(revokedLevelEvent.eventVersion, 2);
     assert.equal(revokedLevelEvent.payload.reason, levelRevokeCommand.reason);
 
-    const revoke = new RevokeUserRoleUseCase(profileRepository, idempotencyRepository);
+    const revoke = new RevokeUserRoleUseCase(profileRepository, roleRepository, levelRepository, idempotencyRepository);
     const revokeCommand = {
       userId: 'role-command-target',
       roleId: role.id.getValue(),

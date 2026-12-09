@@ -188,6 +188,25 @@ test('Admin Role appointment remains separate and requires mayAppointAdmins', as
   assert.equal(approved.profile.roles.length, 1);
 });
 
+test('only the canonical built-in Admin Role can carry appointment authority', async () => {
+  const definitionActor = actor('definition-owner', { mayCreateCustomRoles: true });
+  assert.throws(() => RoleDefinition.create({
+    id: 'pcc.role.custom.operator', key: 'operator', name: 'Operator',
+    kind: RoleKind.CUSTOM, rank: 10, adminRole: true, createdBy: 'definition-owner',
+  }, definitionActor), error => error?.code === 'PCC_USERS_INVALID_ADMIN_ROLE_DEFINITION');
+
+  assert.throws(() => RoleDefinition.create({
+    id: 'pcc.role.custom.admin', key: 'admin', name: 'Custom Admin',
+    kind: RoleKind.CUSTOM, rank: 10, createdBy: 'definition-owner',
+  }, definitionActor), error => error?.code === 'PCC_USERS_INVALID_ADMIN_ROLE_DEFINITION');
+
+  const canonicalAdmin = RoleDefinition.create({
+    id: 'pcc.role.admin', key: 'admin', name: 'Admin',
+    kind: RoleKind.BUILT_IN, rank: 100, createdBy: 'definition-owner',
+  }, definitionActor);
+  assert.equal(canonicalAdmin.isAdminRole(), true);
+});
+
 test('lower authority cannot mutate a target with a higher scheduled Admin Level', async () => {
   const h = harness();
   const adminRole = RoleDefinition.create({

@@ -29,7 +29,7 @@ test('legacy inventory reads a consistent replica-set snapshot and classifies mi
     ]);
 
     const ids = Object.fromEntries(
-      ['candidate', 'deferred', 'mismatch', 'governed', 'partial', 'readyMissing', 'unknown']
+      ['candidate', 'deferred', 'mismatch', 'governed', 'partial', 'readyMissing', 'unknown', 'initialDrift']
         .map(key => [key, new mongoose.Types.ObjectId()]),
     );
     const users = db.collection('users');
@@ -45,6 +45,7 @@ test('legacy inventory reads a consistent replica-set snapshot and classifies mi
       { _id: ids.partial, status: 'INACTIVE', role: 'CUSTOMER' },
       { _id: ids.readyMissing, status: 'ACTIVE', pccProvisioningState: 'READY', role: 'USER' },
       { _id: ids.unknown, status: 'UNRECOGNIZED', role: 'USER' },
+      { _id: ids.initialDrift, status: 'BLOCKED', pccProvisioningInitialUserStatus: 'ACTIVE', role: 'USER' }, 
     ]);
 
     await profiles.insertMany([
@@ -75,7 +76,7 @@ test('legacy inventory reads a consistent replica-set snapshot and classifies mi
 
     assert.equal(report.mutationPerformed, false);
     assert.equal(report.personalDataIncluded, false);
-    assert.equal(report.totals.users, 7);
+    assert.equal(report.totals.users, 8);
     assert.equal(report.migrationPlan.candidateProfilesByMappedStatus.ACTIVE, 1);
     assert.equal(report.migrationPlan.deferredToProvisioningReconciliation, 1);
     assert.equal(report.migrationPlan.blockedExistingStatusMismatch, 1);
@@ -83,6 +84,8 @@ test('legacy inventory reads a consistent replica-set snapshot and classifies mi
     assert.equal(report.migrationPlan.blockedRegistryWithoutProfile, 1);
     assert.equal(report.migrationPlan.blockedReadyWithoutControlRecords, 1);
     assert.equal(report.migrationPlan.blockedUnknownLegacyStatus, 1);
+    assert.equal(report.migrationPlan.blockedInitialStatusMismatch, 1,
+      'inventory must pass the immutable initial User status into migration classification');
     assert.equal(report.orphanRecords.profilesWithoutUserIdentity, 1);
     assert.equal(report.orphanRecords.registriesWithoutUserIdentity, 1);
     assert.equal(report.orphanRecords.sellerApplicationsWithoutUserIdentity, 1);

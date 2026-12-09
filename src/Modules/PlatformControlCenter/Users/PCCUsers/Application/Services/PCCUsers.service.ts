@@ -61,6 +61,12 @@ export class PCCUsersService {
     }
     const assignedRoles=profile.getRoleAssignments().filter(item =>
       item.status===AssignmentStatus.ACTIVE||item.status===AssignmentStatus.SCHEDULED);
+    const existingPermissions=profile.getPermissionAssignments().filter(item =>
+      item.status===AssignmentStatus.ACTIVE||item.status===AssignmentStatus.SCHEDULED);
+    if(existingPermissions.length>0) throw new Error('New identity already has Permission assignments; automatic correction is denied.');
+    const existingLevels=profile.getLevelAssignments().filter(item =>
+      item.status===AssignmentStatus.ACTIVE||item.status===AssignmentStatus.SCHEDULED);
+    if(initialRole==='USER'&&existingLevels.length>0) throw new Error('Initial USER identity cannot carry a Level assignment.');
     if(assignedRoles.length===1&&assignedRoles[0]?.roleId===role.id.getValue()){
       if(initialRole==='CUSTOMER') await this.ensureInitialCustomerLevel(id.getValue(),role.id.getValue());
       return record;
@@ -98,8 +104,10 @@ export class PCCUsersService {
     const id=UserId.create(userId);
     const profile=await this.profiles.findByUserId(id);
     if(!profile) throw new Error('CUSTOMER PCC access profile is missing.');
-    const assignments=profile.getLevelAssignments().filter(item =>
-      item.roleId===roleId&&(item.status===AssignmentStatus.ACTIVE||item.status===AssignmentStatus.SCHEDULED));
+    const allAssignments=profile.getLevelAssignments().filter(item =>
+      item.status===AssignmentStatus.ACTIVE||item.status===AssignmentStatus.SCHEDULED);
+    if(allAssignments.some(item=>item.roleId!==roleId)) throw new Error('Initial CUSTOMER identity contains a Level for an unexpected Role.');
+    const assignments=allAssignments.filter(item => item.roleId===roleId);
     if(assignments.length===1&&assignments[0]?.levelId===level.id.getValue()) return;
     if(assignments.length>0) throw new Error('New CUSTOMER identity already has a conflicting Level assignment.');
     const actor=new ActorContext(

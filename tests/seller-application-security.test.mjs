@@ -112,7 +112,7 @@ test('inactive or low-level ADMIN accounts cannot use full-review authorization'
       getAdminLevel: () => 'STANDARD',
     }),
   };
-  service.pccUsers = { getAccountControlProfile: async () => ({ status: 'ACTIVE' }) };
+  service.pccUsers = { findByUserId: async () => ({ userId: 'reviewer' }), hasAccessProfile: async () => true, getAccountControlProfile: async () => ({ status: 'ACTIVE' }) };
   service.userModel = {
     findById: () => { throw new Error('legacy User.status must not be queried for reviewer authorization'); },
   };
@@ -194,6 +194,8 @@ test('PCC ACTIVE is authoritative for reviewer status even when the legacy User 
     }),
   };
   service.pccUsers = {
+    findByUserId: async () => ({ userId: 'reviewer' }),
+    hasAccessProfile: async () => true,
     getAccountControlProfile: async () => ({ status: 'ACTIVE' }),
   };
   service.userModel = new Proxy({}, {
@@ -225,6 +227,8 @@ test('eligible reviewers are filtered by PCC account-control status, not legacy 
     }),
   };
   service.pccUsers = {
+    findByUserId: async userId => ({ userId }),
+    hasAccessProfile: async () => true,
     getAccountControlProfile: async userId => ({
       status: userId === 'reviewer-active' ? 'ACTIVE' : 'LOCKED',
     }),

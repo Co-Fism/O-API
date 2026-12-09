@@ -32,7 +32,16 @@ export class TokenRevocationService {
     }
 
     async revokeAllUserTokens(userId: string): Promise<void> {
-        await this.executeSessionCommand(() => this.redis.incr(`auth:token-version:${userId}`));
+        await this.executeSessionCommand(async () => {
+            const key = `auth:token-version:${userId}`;
+            const seed = String(randomInt(1, 2 ** 48));
+            await this.redis.eval(
+                "local current = redis.call('GET', KEYS[1]); if not current then redis.call('SET', KEYS[1], ARGV[1]); return tonumber(ARGV[1]); end; return redis.call('INCR', KEYS[1])",
+                1,
+                key,
+                seed,
+            );
+        });
     }
 
     async getCurrentVersion(userId: string): Promise<number> {

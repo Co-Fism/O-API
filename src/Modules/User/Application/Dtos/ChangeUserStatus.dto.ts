@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsIn, IsString, MinLength, MaxLength } from 'class-validator';
 import { UserStatus } from '../../Domain/Enums/Status.enum.js';
 
 export class ChangeUserStatusDto {
@@ -7,9 +7,9 @@ export class ChangeUserStatusDto {
     @IsIn([UserStatus.PENDING, UserStatus.ACTIVE, UserStatus.BLOCKED, UserStatus.SUSPENDED, UserStatus.INACTIVE])
     status!: UserStatus;
 
-    @ApiPropertyOptional({ description: 'Optional reason for the status change', example: 'Repeated policy violations', maxLength: 500 })
-    @IsOptional()
+    @ApiProperty({ description: 'Required reason for the status change', example: 'Repeated policy violations', minLength: 3, maxLength: 500 })
     @IsString()
+    @MinLength(3)
     @MaxLength(500)
     reason?: string;
 }

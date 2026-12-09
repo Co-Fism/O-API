@@ -39,6 +39,9 @@ import { MongoUserAccessProfileRepository } from '../src/Modules/PlatformControl
 import { MongoUserGroupRepository } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoUserGroup.repository.ts';
 
 const uri = process.env.PCC_USERS_MONGO_URI;
+if (!uri) {
+  throw new Error('PCC_USERS_MONGO_URI is required; PCCUsers integration tests must never be silently skipped.');
+}
 
 class IntegrationEvent extends DomainEvent {
   eventName = 'integration.aggregate-created';
@@ -50,9 +53,7 @@ class IntegrationAggregate extends AggregateRoot {
   create(id) { this.recordEvent(v => new IntegrationEvent(id, v)); }
 }
 
-test('Mongo replica-set transaction commits state and outbox together and rolls both back on duplicate event', {
-  skip: !uri,
-}, async () => {
+test('Mongo replica-set transaction commits state and outbox together and rolls both back on duplicate event', async () => {
   const connection = await mongoose.createConnection(uri, { serverSelectionTimeoutMS: 10_000 }).asPromise();
   try {
     await connection.dropDatabase();
@@ -126,9 +127,7 @@ test('Mongo replica-set transaction commits state and outbox together and rolls 
 });
 
 
-test('connection boundary rejects state and outbox models from different Mongo connections', {
-  skip: !uri,
-}, async () => {
+test('connection boundary rejects state and outbox models from different Mongo connections', async () => {
   const dbName = `pccusers_connection_mismatch_${process.pid}_${Date.now()}`;
   const dbUri = new URL(uri);
   dbUri.pathname = `/${dbName}`;
@@ -163,9 +162,7 @@ test('connection boundary rejects state and outbox models from different Mongo c
   }
 });
 
-test('failed connection attempt preserves pending events and a fresh connection can safely retry', {
-  skip: !uri,
-}, async () => {
+test('failed connection attempt preserves pending events and a fresh connection can safely retry', async () => {
   const dbName = `pccusers_connection_retry_${process.pid}_${Date.now()}`;
   const dbUri = new URL(uri);
   dbUri.pathname = `/${dbName}`;
@@ -235,9 +232,7 @@ test('PCCUsers Mongo mapper clones snapshots and strips persistence-only metadat
   assert.throws(() => PCCUsersMongoMapper.toPersistence(cyclic), /Cyclic values/);
 });
 
-test('simultaneous first commits for the same aggregate produce one state and one outbox event', {
-  skip: !uri,
-}, async () => {
+test('simultaneous first commits for the same aggregate produce one state and one outbox event', async () => {
   const dbName = `pccusers_concurrency_${process.pid}_${Date.now()}`;
   const dbUri = new URL(uri);
   dbUri.pathname = `/${dbName}`;
@@ -272,9 +267,7 @@ test('simultaneous first commits for the same aggregate produce one state and on
   }
 });
 
-test('PCC user provisioning rejects registry and event models from different Mongo connections', {
-  skip: !uri,
-}, async () => {
+test('PCC user provisioning rejects registry and event models from different Mongo connections', async () => {
   const dbName = `pccusers_provisioning_boundary_${process.pid}_${Date.now()}`;
   const dbUri = new URL(uri);
   dbUri.pathname = `/${dbName}`;
@@ -351,7 +344,7 @@ test('PCCUsers module registers all eight aggregate repository adapters behind t
   }
 });
 
-test('concurrent updates from the same expected version persist exactly one winner', { skip: !uri }, async () => {
+test('concurrent updates from the same expected version persist exactly one winner', async () => {
   const dbName = `pccusers_update_race_${process.pid}_${Date.now()}`;
   const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
   const connection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 10_000 }).asPromise();
@@ -393,7 +386,7 @@ test('concurrent updates from the same expected version persist exactly one winn
   }
 });
 
-test('transient outbox write failure is retried atomically by withTransaction', { skip: !uri }, async () => {
+test('transient outbox write failure is retried atomically by withTransaction', async () => {
   const dbName = `pccusers_transient_${process.pid}_${Date.now()}`;
   const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
   const connection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 10_000 }).asPromise();
@@ -424,7 +417,7 @@ test('transient outbox write failure is retried atomically by withTransaction', 
   }
 });
 
-test('non-retryable outbox failure rolls back aggregate state and retains pending event', { skip: !uri }, async () => {
+test('non-retryable outbox failure rolls back aggregate state and retains pending event', async () => {
   const dbName = `pccusers_abort_${process.pid}_${Date.now()}`;
   const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
   const connection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 10_000 }).asPromise();
@@ -456,7 +449,7 @@ test('non-retryable outbox failure rolls back aggregate state and retains pendin
 });
 
 
-test('unknown commit acknowledgement is retried without duplicating state or outbox events', { skip: !uri }, async () => {
+test('unknown commit acknowledgement is retried without duplicating state or outbox events', async () => {
   const dbName = `pccusers_unknown_commit_${process.pid}_${Date.now()}`;
   const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
   const connection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 10_000 }).asPromise();
@@ -488,7 +481,7 @@ test('unknown commit acknowledgement is retried without duplicating state or out
 });
 
 
-test('all eight Mongo repository adapters round-trip aggregates and enforce stale/duplicate writes', { skip: !uri }, async () => {
+test('all eight Mongo repository adapters round-trip aggregates and enforce stale/duplicate writes', async () => {
   const dbName = `pccusers_all_adapters_${process.pid}_${Date.now()}`;
   const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
   const connection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 10_000 }).asPromise();
@@ -719,7 +712,7 @@ test('all eight Mongo repository adapters round-trip aggregates and enforce stal
 });
 
 
-test('primary step-down elects a new replica-set member and PCCUsers persistence recovers', { skip: !uri }, async () => {
+test('primary step-down elects a new replica-set member and PCCUsers persistence recovers', async () => {
   const dbName = `pccusers_primary_failover_${process.pid}_${Date.now()}`;
   const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
   const initialConnection = await mongoose.createConnection(dbUri.toString(), {
@@ -766,7 +759,7 @@ test('primary step-down elects a new replica-set member and PCCUsers persistence
 });
 
 
-test('concurrent registration commands with the same idempotency key converge to one committed result', { skip: !uri }, async () => {
+test('concurrent registration commands with the same idempotency key converge to one committed result', async () => {
   const dbName = `pccusers_registration_idempotency_race_${process.pid}_${Date.now()}`;
   const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
   const connection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 15_000 }).asPromise();
@@ -793,7 +786,7 @@ test('concurrent registration commands with the same idempotency key converge to
 });
 
 
-test('application command idempotency atomically couples receipt, aggregate and outbox and replays conflicts safely', { skip: !uri }, async () => {
+test('application command idempotency atomically couples receipt, aggregate and outbox and replays conflicts safely', async () => {
   const dbName = `pccusers_command_idempotency_${process.pid}_${Date.now()}`;
   const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
   const connection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 15_000 }).asPromise();
@@ -856,7 +849,7 @@ test('application command idempotency atomically couples receipt, aggregate and 
 });
 
 
-test('PCCUsers outbox migration dry-run is read-only and apply performs verified preflight/postflight', { skip: !uri }, async () => {
+test('PCCUsers outbox migration dry-run is read-only and apply performs verified preflight/postflight', async () => {
   const dbName = `pccusers_migration_rehearsal_${process.pid}_${Date.now()}`;
   const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
   const connection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 15_000 }).asPromise();
@@ -895,7 +888,7 @@ test('PCCUsers outbox migration dry-run is read-only and apply performs verified
   }
 });
 
-test('PCCUsers outbox migration duplicate preflight blocks all writes before namespace changes', { skip: !uri }, async () => {
+test('PCCUsers outbox migration duplicate preflight blocks all writes before namespace changes', async () => {
   const dbName = `pccusers_migration_duplicate_${process.pid}_${Date.now()}`;
   const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
   const connection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 15_000 }).asPromise();
@@ -921,7 +914,7 @@ test('PCCUsers outbox migration duplicate preflight blocks all writes before nam
 });
 
 
-test('concurrent application commands with the same idempotency key converge to one state and outbox commit', { skip: !uri }, async () => {
+test('concurrent application commands with the same idempotency key converge to one state and outbox commit', async () => {
   const dbName = `pccusers_command_idempotency_race_${process.pid}_${Date.now()}`;
   const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
   const connection = await mongoose.createConnection(dbUri.toString(), { serverSelectionTimeoutMS: 15_000 }).asPromise();
@@ -970,7 +963,7 @@ test('concurrent application commands with the same idempotency key converge to 
 });
 
 
-test('socket closure during outbox insert is recovered without duplicate state or events', { skip: !uri }, async () => {
+test('socket closure during outbox insert is recovered without duplicate state or events', async () => {
   const dbName = `pccusers_socket_drop_${process.pid}_${Date.now()}`;
   const dbUri = new URL(uri); dbUri.pathname = `/${dbName}`;
   const connection = await mongoose.createConnection(dbUri.toString(), {

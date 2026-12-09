@@ -1,14 +1,17 @@
 import { UserAccessProfile } from '../../Domain/Entities/PCCUsers.entities.js';
+import { LevelDefinitionRepository, RoleDefinitionRepository } from '../../Domain/Repositories/PCCUsers.repository-ports.js';
 import { ActorContext, LevelId, RoleId, UserId } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
 import { domainError, PCCUsersErrorReason } from '../../Domain/Shared/DomainCore.js';
 import { PCCUserAccessProfileCommandRepository } from '../Ports/PCCUserCommandRepositories.port.js';
 import { PCCUserCommandIdempotencyRepository } from '../Ports/PCCUserCommandIdempotency.port.js';
 import { createPCCUserCommandContext } from './PCCUserCommandContext.js';
 
-/** Revokes one Role-owned Level assignment with an idempotent profile/outbox commit. */
+/** Revokes one Role-owned Level assignment with admin-specific authority checks and an atomic idempotent commit. */
 export class RevokeUserLevelUseCase {
   constructor(
     private readonly profiles: PCCUserAccessProfileCommandRepository,
+    private readonly roles: RoleDefinitionRepository,
+    private readonly levels: LevelDefinitionRepository,
     private readonly idempotency: PCCUserCommandIdempotencyRepository,
   ) {}
 
@@ -37,11 +40,17 @@ export class RevokeUserLevelUseCase {
       if (!stored || typeof stored !== 'object') domainError('PCC_USERS_IDEMPOTENCY_RECEIPT_INVALID', PCCUsersErrorReason.CONFLICT, 'Stored Level revocation result is invalid.');
       return { replayed: true, profile: stored as ReturnType<UserAccessProfile['toSnapshot']> };
     }
-    const profile = await this.profiles.findByUserId(userId);
+    const [profile, role, level] = await Promise.all([
+      this.profiles.findByUserId(userId),
+      this.roles.findById(roleId),
+      this.levels.findById(levelId),
+    ]);
     if (!profile) domainError('PCC_USERS_PROFILE_NOT_FOUND', PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND, 'User access profile was not found.');
+    if (!role) domainError('PCC_USERS_ROLE_DEFINITION_NOT_FOUND', PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND, 'Role definition was not found.');
+    if (!level) domainError('PCC_USERS_LEVEL_DEFINITION_NOT_FOUND', PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND, 'Level definition was not found.');
     if (profile.version !== input.expectedVersion) domainError('PCC_USERS_CONCURRENCY_CONFLICT', PCCUsersErrorReason.CONFLICT, 'User access profile version does not match the command expectation.');
     const expectedVersion = profile.version;
-    profile.revokeLevel(roleId, levelId, input.actor, reason);
+    profile.revokeLevel(role, level, input.actor, reason);
     const committed = await this.profiles.saveIdempotent(profile, expectedVersion, context);
     return { replayed: committed.replayed, profile: committed.result.snapshot as ReturnType<UserAccessProfile['toSnapshot']> };
   }

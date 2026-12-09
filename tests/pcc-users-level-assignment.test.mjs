@@ -88,7 +88,7 @@ test('Level revocation is idempotent and preserves the revocation reason', async
     reason: 'Assign standard level', actor: actor('access-owner'),
     idempotencyKey: 'level-assign-0002', expectedVersion: 2,
   });
-  const revoke = new RevokeUserLevelUseCase(h.profiles, h.idempotency);
+  const revoke = new RevokeUserLevelUseCase(h.profiles, h.roles, h.levels, h.idempotency);
   const command = {
     userId: h.targetUserId, roleId: h.role.id.getValue(), levelId: h.level.id.getValue(),
     reason: 'Level no longer required', actor: actor('access-owner'),
@@ -179,6 +179,39 @@ test('Admin Level management remains independent from Admin Role appointment', a
     idempotencyKey: 'admin-level-allowed-0001', expectedVersion: 2,
   });
   assert.equal(accepted.profile.levels.length, 1);
+});
+
+test('Admin Level revocation requires mayManageAdminLevels independently of generic revoke authority', async () => {
+  const h = harness();
+  const adminRole = RoleDefinition.create({
+    id: 'pcc.role.admin', key: 'admin', name: 'Admin', kind: RoleKind.BUILT_IN,
+    rank: 100, adminRole: true, createdBy: 'definition-owner',
+  }, actor('definition-owner'));
+  const adminLevel = LevelDefinition.create({
+    id: 'pcc.level.admin.standard', key: 'admin.standard', name: 'Standard',
+    kind: LevelKind.BUILT_IN, rank: 20, roleKey: 'admin',
+  }, actor('definition-owner'));
+  const profile = UserAccessProfile.create(h.targetUserId, actor('system'), 'ACTIVE');
+  profile.assignRole(adminRole, actor('appointing-owner', { mayAppointAdmins: true }), 'Approved Admin appointment');
+  profile.assignLevel(adminRole, adminLevel, actor('level-owner', { mayManageAdminLevels: true }), undefined, undefined, 'Initial Admin level');
+  h.profileRecords.set(h.targetUserId, profile);
+  h.roleRecords.set(adminRole.id.getValue(), adminRole);
+  h.levelRecords.set(adminLevel.id.getValue(), adminLevel);
+  const revoke = new RevokeUserLevelUseCase(h.profiles, h.roles, h.levels, h.idempotency);
+  const command = {
+    userId: h.targetUserId, roleId: adminRole.id.getValue(), levelId: adminLevel.id.getValue(),
+    reason: 'Remove elevated Admin level', actor: actor('access-owner', { mayRevokeAccess: true, mayManageAdminLevels: false }),
+    idempotencyKey: 'admin-level-revoke-denied-0001', expectedVersion: 3,
+  };
+  await assert.rejects(() => revoke.execute(command), error => error?.code === 'PCC_USERS_ADMIN_LEVEL_MANAGEMENT_DENIED');
+  assert.equal(h.profileRecords.get(h.targetUserId).version, 3);
+  const accepted = await revoke.execute({
+    ...command,
+    actor: actor('access-owner', { mayRevokeAccess: true, mayManageAdminLevels: true }),
+    idempotencyKey: 'admin-level-revoke-allowed-0001',
+  });
+  assert.equal(accepted.profile.version, 4);
+  assert.equal(accepted.profile.levels[0].status, 'REVOKED');
 });
 
 test('Level assignment prevents self-escalation', async () => {

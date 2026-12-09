@@ -4,6 +4,28 @@ import { ServiceUnavailableException } from '@nestjs/common';
 import { JwtAuthGuard } from '../src/Shared/Guards/JwtAuth.guard.ts';
 import { WsJwtGuard } from '../src/Shared/Guards/WsJwt.guard.ts';
 import { OptionalJwtAuthGuard } from '../src/Shared/Guards/OptionalJwtAuth.guard.ts';
+import { TokenRevocationService } from '../src/Shared/Security/TokenRevocation.service.ts';
+
+test('TokenRevocationService converts Redis read failures into 503 without leaking backend errors', async () => {
+  const service = new TokenRevocationService({
+    mget: async () => { throw new Error('redis host and connection details'); },
+  });
+  await assert.rejects(
+    () => service.isRevoked({ sub: 'user-1', jti: 'jti-1', ver: 0 }),
+    error => error.getStatus?.() === 503 && !String(error.message).includes('redis host'),
+  );
+});
+
+test('TokenRevocationService bounds failure semantics for revoke and version commands', async () => {
+  const service = new TokenRevocationService({
+    set: async () => { throw new Error('redis unavailable'); },
+    incr: async () => { throw new Error('redis unavailable'); },
+    get: async () => { throw new Error('redis unavailable'); },
+  });
+  await assert.rejects(() => service.revokeToken({ sub: 'user-1', jti: 'jti-1', exp: 9999999999 }), error => error.getStatus?.() === 503);
+  await assert.rejects(() => service.revokeAllUserTokens('user-1'), error => error.getStatus?.() === 503);
+  await assert.rejects(() => service.getCurrentVersion('user-1'), error => error.getStatus?.() === 503);
+});
 
 function context() {
   const request = { headers: { authorization: 'Bearer test-token' }, user: undefined };
@@ -105,6 +127,19 @@ test('WebSocket guard fails closed with service unavailable when Redis is unavai
     { verifyAsync: async () => ({ sub: 'user-1', role: 'CUSTOMER', pccVer: 1, jti: 'jti-1', ver: 0 }) },
     { isRevoked: async () => { throw Object.assign(new Error('redis unavailable'), { status: 503 }); } },
     { getAccountControlProfile: async () => ({ status: 'ACTIVE', version: 1 }) },
+  );
+  await assert.rejects(
+    () => guard.canActivate({ switchToWs: () => ({ getClient: () => client }) }),
+    error => error.getStatus?.() === 503,
+  );
+});
+
+test('WebSocket guard fails closed with service unavailable when PCC is unavailable', async () => {
+  const client = { handshake: { auth: { token: 'test-token' }, headers: {} }, data: {} };
+  const guard = new WsJwtGuard(
+    { verifyAsync: async () => ({ sub: 'user-1', role: 'CUSTOMER', pccVer: 1, jti: 'jti-1', ver: 0 }) },
+    { isRevoked: async () => false },
+    { getAccountControlProfile: async () => { throw new Error('PCC unavailable'); } },
   );
   await assert.rejects(
     () => guard.canActivate({ switchToWs: () => ({ getClient: () => client }) }),

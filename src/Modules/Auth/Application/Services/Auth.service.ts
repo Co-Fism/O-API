@@ -18,6 +18,7 @@ import { UserStatus } from '../../../User/Domain/Enums/Status.enum.js';
 import { toAccountControlStatus } from '../../../User/Application/Mappers/UserAccountControlStatus.mapper.js';
 import {Redis} from 'ioredis';
 import { PCCUsersService } from '../../../PlatformControlCenter/Users/PCCUsers/Application/Services/PCCUsers.service.js';
+import { AccountControlStatus } from '../../../PlatformControlCenter/Users/PCCUsers/Domain/Enums/PCCUsers.enums.js';
 
 @Injectable()
 export class AuthService {
@@ -142,6 +143,10 @@ export class AuthService {
             throw new Error('PCC user provisioning state could not be finalized; recovery is pending.');
         }
 
+        const pccControl = await this.pccUsers.getAccountControlProfile(user.getId().toString());
+        if (!pccControl || pccControl.status !== AccountControlStatus.ACTIVE) {
+            throw new UnauthorizedException('Your account is not active under PCC account-control policy.');
+        }
         if (!user.canLogin()) {
             throw new UnauthorizedException('Your account is not active. Please contact support.');
         }

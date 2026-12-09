@@ -102,7 +102,7 @@ function harness({ targetUserId = 'target-user' } = {}) {
     key: 'support',
     name: 'Support',
     kind: RoleKind.BUILT_IN,
-    rank: 10,
+    rank: 0,
     createdBy: 'access-owner',
   }, assignActor);
   roleRecords.set(role.id.getValue(), role);

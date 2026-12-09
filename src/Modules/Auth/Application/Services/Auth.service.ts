@@ -27,7 +27,7 @@ export class AuthService {
         private readonly otpRepository: IOtpRepository,
         @Inject('IUserRepository')
         private readonly userRepository: IUserRepository,
-        @Inject('REDIS_CLIENT')
+        @Inject('AUTH_SESSION_REDIS_CLIENT')
         private readonly redis: Redis,
         private readonly notificationService: NotificationService,
         private readonly jwtService: JwtService,

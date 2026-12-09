@@ -266,6 +266,7 @@ This makes a token issued before an account-control change stale even after the 
 - Session/revocation commands use a dedicated `AUTH_SESSION_REDIS_CLIENT`, not the general-purpose Redis client.
 - The dedicated client disables the offline command queue and automatic replay of unfulfilled commands, limits retries, and applies bounded connect/command timeouts.
 - Redis errors for token validation, token revocation, version reads, and session challenge cleanup are surfaced as service-unavailable failures. Guards must not accept a token when Redis cannot confirm its session state.
+- A missing Redis user-version key is never interpreted as version zero. New session issuance creates a cryptographically random non-zero epoch with an atomic `SET NX`; if Redis loses the key, the next issuance creates a different epoch so previously issued tokens cannot become valid again. Guards reject a missing or malformed version key.
 - PCC account-control reads target MongoDB PRIMARY and use a 3-second query execution bound. The application MongoDB connection retains its configured server-selection timeout (5 seconds by default). A failed or timed-out PCC read is mapped to HTTP/WebSocket service-unavailable behavior; no stale JWT claim is used as a fallback.
 
 ### Phase 3.4 verification gates

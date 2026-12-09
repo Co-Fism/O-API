@@ -2,6 +2,7 @@ import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { UserController } from './Application/Controllers/User.controller.js';
 import { UserService } from './Application/Services/User.service.js';
+import { PCCUserProvisioningReconciliationService } from './Application/Services/PCCUserProvisioningReconciliation.service.js';
 import { UserSchema, UserSchemaFactory } from './Infrastructure/Schemas/User.schema.js';
 import { UserRepositoryImpl } from './Infrastructure/Repositories/User.repsitory.impl.js';
 import { AuthSharedModule } from '../../Shared/AuthShared.module.js';
@@ -36,6 +37,7 @@ import { SellerApplicationLifecycleAuditMiddleware } from './SellerApplication/I
   controllers: [UserController, SellerApplicationController, SellerApplicationDocumentsController],
   providers: [
     UserService,
+    PCCUserProvisioningReconciliationService,
     SellerApplicationService,
     PrivateSellerDocumentStorage,
     SellerApplicationLifecycleAuditService,

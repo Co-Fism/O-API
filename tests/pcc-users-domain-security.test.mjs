@@ -37,7 +37,7 @@ test('scheduled assignments become active and then expire using explicit clock v
   const start=new Date(Date.now()+60_000);
   const end=new Date(start.getTime()+60_000);
   const period=AssignmentPeriod.create(start,end);
-  const profile=UserAccessProfile.create('target',actor('system'));
+  const profile=UserAccessProfile.create('target',actor('system'), 'ACTIVE');
   const admin=new ActorContext(UserId.create('admin'),AuthorityCeiling.create({maxRoleRank:10,maxLevelRank:10,mayAssignRoles:true,scopes:[AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','roles')]}),new Date());
   const role=RoleDefinition.create({id:'role1',key:'seller',name:'Seller',kind:'BUILT_IN',rank:1,createdBy:'system'},actor('system'));
   profile.assignRole(role,admin,period);
@@ -69,7 +69,7 @@ test('system-owned permission catalog entries cannot be deactivated even by cata
 });
 
 test('user access profile snapshot restores assignment periods and scopes defensively',async()=>{
-  const profile=UserAccessProfile.create('snapshot-user',actor('system'));
+  const profile=UserAccessProfile.create('snapshot-user',actor('system'), 'ACTIVE');
   const start=new Date(Date.now()-1000);
   const period=AssignmentPeriod.create(start);
   const targetScope=AccessScope.create('TENANT','orders','tenant-1');
@@ -97,6 +97,6 @@ test('one reviewer cannot submit multiple decisions on the same access change',(
 });
 
 test('access profile provisioning requires its dedicated system capability',()=>{
-  assert.throws(()=>UserAccessProfile.create('unprovisioned-user',actor('operator',{mayProvisionUserAccessProfile:false})),e=>e.code==='PCC_USERS_PROFILE_PROVISIONING_DENIED');
-  assert.doesNotThrow(()=>UserAccessProfile.create('provisioned-user',actor('provisioner',{mayProvisionUserAccessProfile:true})));
+  assert.throws(()=>UserAccessProfile.create('unprovisioned-user',actor('operator',{mayProvisionUserAccessProfile:false}), 'ACTIVE'),e=>e.code==='PCC_USERS_PROFILE_PROVISIONING_DENIED');
+  assert.doesNotThrow(()=>UserAccessProfile.create('provisioned-user',actor('provisioner',{mayProvisionUserAccessProfile:true}), 'ACTIVE'));
 });

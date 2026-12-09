@@ -12,6 +12,13 @@ import { PCCUserRegistrySchema, PCCUserRegistrySchemaFactory } from '../src/Modu
 import { PCCUserCommandIdempotencySchema, PCCUserCommandIdempotencySchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserCommandIdempotency.schema.ts';
 import { MongoPCCUserProvisioningRepository } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoPCCUserProvisioning.repository.ts';
 import { PCCUsersMongoMapper } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Mappers/PCCUsersMongoMapper.ts';
+import { UserSchema, UserSchemaFactory } from '../src/Modules/User/Infrastructure/Schemas/User.schema.ts';
+import { UserRepositoryImpl } from '../src/Modules/User/Infrastructure/Repositories/User.repsitory.impl.ts';
+import { UserTemp } from '../src/Modules/User/Domain/Entities/User.entity.ts';
+import { UserRole } from '../src/Modules/User/Domain/Enums/Role.enum.ts';
+import { UserStatus } from '../src/Modules/User/Domain/Enums/Status.enum.ts';
+import { PCCUsersService } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/PCCUsers.service.ts';
+import { PCCUserProvisioningReconciliationService } from '../src/Modules/User/Application/Services/PCCUserProvisioningReconciliation.service.ts';
 
 
 import { PCCUserAccessProfileSchema, PCCUserAccessProfileSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserAccessProfile.schema.ts';
@@ -1037,6 +1044,71 @@ test('socket closure during outbox insert is recovered without duplicate state o
     assert.equal(aggregate.peekDomainEvents().length, 0);
   } finally {
     await connection.db.admin().command({ configureFailPoint: 'failCommand', mode: 'off' }).catch(() => undefined);
+    await connection.dropDatabase();
+    await connection.close();
+  }
+});
+
+
+test('identity creation survives PCC outage and durable reconciliation provisions exactly one profile', async () => {
+  const connection = await mongoose.createConnection(uri, { serverSelectionTimeoutMS: 10_000 }).asPromise();
+  try {
+    await connection.dropDatabase();
+    const UserModel = connection.model(UserSchema.name, UserSchemaFactory);
+    const Registry = connection.model(PCCUserRegistrySchema.name, PCCUserRegistrySchemaFactory);
+    const Events = connection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory);
+    const Idempotency = connection.model(PCCUserCommandIdempotencySchema.name, PCCUserCommandIdempotencySchemaFactory);
+    const Profiles = connection.model(PCCUserAccessProfileSchema.name, PCCUserAccessProfileSchemaFactory);
+    await Promise.all([UserModel.init(), Registry.init(), Events.init(), Idempotency.init(), Profiles.init()]);
+
+    const users = new UserRepositoryImpl(UserModel);
+    const user = await UserTemp.create({
+      fullname: 'PCC provisioning recovery integration',
+      role: UserRole.USER,
+      status: UserStatus.ACTIVE,
+    });
+    const userId = user.getId().toString();
+    await users.save(user);
+
+    const actualPccRepository = new MongoPCCUserProvisioningRepository(Registry, Events, Idempotency, Profiles);
+    let failFirstAttempt = true;
+    const flakyPccRepository = {
+      registerUser: async (...args) => {
+        if (failFirstAttempt) {
+          failFirstAttempt = false;
+          const error = new Error('sensitive database diagnostics must never be persisted');
+          error.code = 'PCC_DATABASE_UNAVAILABLE';
+          throw error;
+        }
+        return actualPccRepository.registerUser(...args);
+      },
+      findByUserId: (...args) => actualPccRepository.findByUserId(...args),
+      hasAccessProfile: (...args) => actualPccRepository.hasAccessProfile(...args),
+      getAccountControlProfile: (...args) => actualPccRepository.getAccountControlProfile(...args),
+    };
+    const pccUsers = new PCCUsersService(flakyPccRepository);
+    const worker = new PCCUserProvisioningReconciliationService(users, pccUsers);
+
+    assert.equal(await worker.runBatch(1), 0);
+    let persistedUser = await UserModel.findById(userId).lean().exec();
+    assert.equal(persistedUser.pccProvisioningState, 'PENDING');
+    assert.equal(persistedUser.pccProvisioningAttempts, 1);
+    assert.equal(persistedUser.pccProvisioningLastErrorCode, 'PCC_DATABASE_UNAVAILABLE');
+    assert.equal(persistedUser.pccProvisioningLastErrorCode.includes('sensitive'), false);
+    assert.equal(await Profiles.countDocuments({ userId }), 0);
+    assert.equal(await Registry.countDocuments({ userId }), 0);
+
+    // Advance the durable retry clock without waiting for wall time in this integration test.
+    await UserModel.updateOne({ _id: userId }, { $set: { pccProvisioningNextAttemptAt: new Date(0) } }).exec();
+    assert.equal(await worker.runBatch(1), 1);
+
+    persistedUser = await UserModel.findById(userId).lean().exec();
+    assert.equal(persistedUser.pccProvisioningState, 'READY');
+    assert.equal(await Registry.countDocuments({ userId }), 1);
+    assert.equal(await Profiles.countDocuments({ userId, status: 'ACTIVE' }), 1);
+    assert.equal(await Idempotency.countDocuments({ commandName: 'PCC_USER_REGISTER', idempotencyKey: `register-user:${userId}` }), 1);
+    assert.equal(await Events.countDocuments({ aggregateId: userId }), 2);
+  } finally {
     await connection.dropDatabase();
     await connection.close();
   }

@@ -38,7 +38,7 @@ Tag is intentionally absent from these aggregates. If a policy needs Tag-derived
 4. An actor cannot grant permissions, ranks or scopes beyond their own delegation ceiling.
 5. Protected built-in definitions cannot be modified through ordinary definition-management operations. Built-in Levels must declare their owning Role, and assignment rejects a Role/Level ownership mismatch.
 6. BOT and DEVELOPER are present in the standard catalog but cannot be granted through ordinary Role assignment; they require a trusted provisioning path.
-6. NPCC cannot create custom Role or Level definitions. The active PCC installation capability profile enables custom definitions only for BPCC/EPCC.
+7. NPCC cannot create custom Role or Level definitions. The active PCC installation capability profile enables custom definitions only for BPCC/EPCC.
 8. Tag values are not permissions. A Tag affects access only when an explicit policy consumes trusted Tag-module attributes.
 9. Missing policy, invalid scope, inactive/locked/suspended account, failed evaluation or unavailable authorization dependencies must fail closed.
 10. Sensitive changes may require independent approvals. Requester and target cannot approve their own change.

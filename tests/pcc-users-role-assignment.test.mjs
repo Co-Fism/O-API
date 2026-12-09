@@ -208,10 +208,18 @@ test('lower authority cannot mutate a target with a higher scheduled Admin Level
   h.profileRecords.set(h.targetUserId, profile);
 
   const useCase = new AssignUserRoleUseCase(h.profiles, h.roles, h.levels, h.idempotency);
+  const lowerAuthority = actor('high-access-admin', { maxRoleRank: 100, maxLevelRank: 30 });
   await assert.rejects(() => useCase.execute({
     userId: h.targetUserId, roleId: h.role.id.getValue(), reason: 'Attempt to modify higher authority',
-    actor: actor('high-access-admin', { maxRoleRank: 100, maxLevelRank: 30 }),
+    actor: lowerAuthority,
     idempotencyKey: 'hierarchy-deny-0001', expectedVersion: profile.version,
+  }), error => error?.code === 'PCC_USERS_TARGET_AUTHORITY_OUT_OF_HIERARCHY');
+
+  const revoke = new RevokeUserRoleUseCase(h.profiles, h.roles, h.levels, h.idempotency);
+  await assert.rejects(() => revoke.execute({
+    userId: h.targetUserId, roleId: adminRole.id.getValue(), reason: 'Attempt to revoke higher authority',
+    actor: actor('high-access-admin', { maxRoleRank: 100, maxLevelRank: 30, mayRevokeAccess: true, mayAppointAdmins: true, mayManageAdminLevels: true }),
+    idempotencyKey: 'hierarchy-deny-0002', expectedVersion: profile.version,
   }), error => error?.code === 'PCC_USERS_TARGET_AUTHORITY_OUT_OF_HIERARCHY');
   assert.equal(h.profileRecords.get(h.targetUserId).version, profile.version);
 });

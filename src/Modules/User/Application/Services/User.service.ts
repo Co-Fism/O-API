@@ -75,6 +75,15 @@ class UserService {
         private readonly getPccAccountStatusHistory: GetUserAccountControlStatusHistoryUseCase,
     ) { }
 
+    private async getActivePccProfileVersion(userId: string): Promise<number> {
+        const control = await this.pccUsers.getAccountControlProfile(userId);
+        if (!control || control.status !== AccountControlStatus.ACTIVE
+            || !Number.isSafeInteger(control.version) || control.version < 1) {
+            throw new UnauthorizedException('Your account is not active under PCC account-control policy.');
+        }
+        return control.version;
+    }
+
     // helper
     private publishEvents(user: UserTemp): void {
         const events = user.getDomainEvents();
@@ -257,9 +266,11 @@ class UserService {
         await this.userRepository.save(user);
         this.publishEvents(user);
         const userIdValue = user.getId().toString();
+        const pccVer = await this.getActivePccProfileVersion(userIdValue);
         const accessToken = await this.jwtService.signAsync({
             sub: userIdValue,
             role: UserRole.CUSTOMER,
+            pccVer,
             jti: randomUUID(),
             ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
         });
@@ -338,6 +349,7 @@ class UserService {
             adminLevel: user.getAdminLevel(),
             jti: randomUUID(),
             ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
+            pccVer: pccControl.version,
         };
         const accessToken = await this.jwtService.signAsync(payload);
         this.securityLogger.tokensCreated({ type: 'access', reason: 'password_login' });
@@ -707,10 +719,12 @@ class UserService {
         this.publishEvents(user);
 
         const userIdValue = user.getId().toString();
+        const pccVer = await this.getActivePccProfileVersion(userIdValue);
         const accessToken = await this.jwtService.signAsync({
             sub: userIdValue,
             role: user.getRole().getValue(),
             adminLevel: user.getAdminLevel(),
+            pccVer,
             jti: randomUUID(),
             ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
         });
@@ -783,9 +797,11 @@ class UserService {
         await this.userRepository.save(user);
         this.publishEvents(user);
 
+        const pccVer = await this.getActivePccProfileVersion(userId);
         const accessToken = await this.jwtService.signAsync({
             sub: userId,
             role: user.getRole().getValue(),
+            pccVer,
             jti: randomUUID(),
             ver: await this.tokenRevocation.getCurrentVersion(userId),
         });

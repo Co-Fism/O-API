@@ -244,6 +244,11 @@ test('lower authority cannot mutate a target with a higher scheduled Admin Level
     idempotencyKey: 'hierarchy-deny-0001', expectedVersion: profile.version,
   }), error => error?.code === 'PCC_USERS_TARGET_AUTHORITY_OUT_OF_HIERARCHY');
   await assert.rejects(() => useCase.execute({
+    userId: h.targetUserId, roleId: h.role.id.getValue(), reason: 'Higher Role ceiling cannot compensate for lower Level ceiling',
+    actor: actor('cross-axis-admin', { maxRoleRank: 101, maxLevelRank: 30 }),
+    idempotencyKey: 'hierarchy-cross-axis-deny-0001', expectedVersion: profile.version,
+  }), error => error?.code === 'PCC_USERS_TARGET_AUTHORITY_OUT_OF_HIERARCHY');
+  await assert.rejects(() => useCase.execute({
     userId: h.targetUserId, roleId: h.role.id.getValue(), reason: 'Attempt to modify equal authority',
     actor: actor('owner-peer', { maxRoleRank: 100, maxLevelRank: 40 }),
     idempotencyKey: 'hierarchy-equal-deny-0001', expectedVersion: profile.version,

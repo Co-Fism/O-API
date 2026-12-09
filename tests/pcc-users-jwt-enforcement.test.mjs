@@ -38,6 +38,22 @@ test('TokenRevocationService creates a fresh non-zero session epoch when Redis s
   assert.notEqual(recoveredVersion, firstVersion);
 });
 
+test('TokenRevocationService seeds a random epoch when revoking after Redis version loss', async () => {
+  let storedVersion = null;
+  const redis = {
+    eval: async (_script, _keyCount, _key, seed) => {
+      if (storedVersion === null) storedVersion = seed;
+      else storedVersion = String(Number(storedVersion) + 1);
+      return Number(storedVersion);
+    },
+    mget: async () => [null, storedVersion],
+  };
+  const service = new TokenRevocationService(redis);
+  await service.revokeAllUserTokens('user-1');
+  assert.ok(Number.isSafeInteger(Number(storedVersion)) && Number(storedVersion) > 1);
+  assert.equal(await service.isRevoked({ sub: 'user-1', jti: 'old-jti', ver: 1 }), true);
+});
+
 test('TokenRevocationService rejects a session when its Redis version key is missing', async () => {
   const service = new TokenRevocationService({
     mget: async () => [null, null],
@@ -48,7 +64,7 @@ test('TokenRevocationService rejects a session when its Redis version key is mis
 test('TokenRevocationService bounds failure semantics for revoke and version commands', async () => {
   const service = new TokenRevocationService({
     set: async () => { throw new Error('redis unavailable'); },
-    incr: async () => { throw new Error('redis unavailable'); },
+    eval: async () => { throw new Error('redis unavailable'); },
     get: async () => { throw new Error('redis unavailable'); },
   });
   await assert.rejects(() => service.revokeToken({ sub: 'user-1', jti: 'jti-1', exp: 9999999999 }), error => error.getStatus?.() === 503);

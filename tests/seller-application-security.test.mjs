@@ -165,8 +165,9 @@ test('required JWT guard preserves 503 when the revocation store is unavailable'
 test('optional JWT guard does not downgrade a valid token to anonymous when revocation is unavailable', async () => {
   const request = { headers: { authorization: 'Bearer valid-token' } };
   const guard = new OptionalJwtAuthGuard(
-    { verifyAsync: async () => ({ sub: 'user-1', role: 'USER', jti: 'token-1', ver: 0 }) },
+    { verifyAsync: async () => ({ sub: 'user-1', role: 'USER', jti: 'token-1', ver: 1, pccVer: 1 }) },
     { isRevoked: async () => { throw new ServiceUnavailableException('revocation unavailable'); } },
+    { getAccountControlProfile: async () => ({ status: 'ACTIVE', version: 1 }) },
   );
   await assert.rejects(
     () => guard.canActivate(authContext(request)),

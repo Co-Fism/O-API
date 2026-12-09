@@ -52,7 +52,7 @@ export class PCCUserProvisioningReconciliationService {
         if (!candidate) break;
 
         try {
-          await this.pccUsers.registerUser(
+          await this.pccUsers.registerNewUser(
             candidate.userId,
             toAccountControlStatus(candidate.status),
           );

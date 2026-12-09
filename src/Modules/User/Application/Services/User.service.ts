@@ -48,7 +48,8 @@ import { PCCUsersService } from '../../../PlatformControlCenter/Users/PCCUsers/A
 import { toAccountControlStatus } from '../Mappers/UserAccountControlStatus.mapper.js';
 import { ChangeUserAccountControlStatusUseCase } from '../../../PlatformControlCenter/Users/PCCUsers/Application/Services/ChangeUserAccountControlStatus.use-case.js';
 import { GetUserAccountControlStatusHistoryUseCase } from '../../../PlatformControlCenter/Users/PCCUsers/Application/Services/GetUserAccountControlStatusHistory.use-case.js';
-import { AccessScope, ActorContext, AuthorityCeiling, UserId as PCCUserId } from '../../../PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.js';
+import { AccessScope, PermissionCode } from '../../../PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.js';
+import { PCCActorContextFactory } from '../../../PlatformControlCenter/Users/PCCUsers/Application/Services/PCCActorContextFactory.js';
 import { AccountControlStatus } from '../../../PlatformControlCenter/Users/PCCUsers/Domain/Enums/PCCUsers.enums.js';
 
 function hashPurposeOtp(purpose: string, requestId: string, userId: string, target: string, code: string): string {
@@ -73,6 +74,7 @@ class UserService {
         private readonly securityLogger: AccountSecurityLogger,
         private readonly notificationService: NotificationService,
         private readonly pccUsers: PCCUsersService,
+        private readonly pccActorContextFactory: PCCActorContextFactory,
         private readonly changePccAccountStatus: ChangeUserAccountControlStatusUseCase,
         private readonly getPccAccountStatusHistory: GetUserAccountControlStatusHistoryUseCase,
     ) { }
@@ -497,19 +499,21 @@ class UserService {
             idempotencyKey,
             { actorId, targetUserId, status: dto.status, reason: dto.reason?.trim() || null },
             async () => {
-                const actor = await this.userRepository.findById(UserId.createFromPlain(actorId));
                 const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
-                if (!actor || !targetUser) throw new UserNotFoundException();
+                if (!targetUser) throw new UserNotFoundException(targetUserId);
 
-                const actorRole = actor.getRole().getValue();
-                const mayControlStatus = actorRole === UserRole.DEVELOPER ||
-                    (actorRole === UserRole.ADMIN &&
-                        [AdminLevel.OWNER, AdminLevel.HIGH_ACCESS].includes(actor.getAdminLevel() as AdminLevel));
-                if (!mayControlStatus || !actor.getRole().canManageUsers()) {
-                    throw new ForbiddenException('Only a Developer, OWNER, or HIGH_ACCESS administrator may change PCC account status.');
+                let actorContext: ActorContext;
+                try {
+                    actorContext = await this.pccActorContextFactory.create(actorId);
+                } catch {
+                    throw new ServiceUnavailableException('PCC actor authority is unavailable or inconsistent; account status change is denied.');
                 }
-                if (actorId === targetUserId) {
+                if (actorContext.isActingOn(PCCUserId.create(targetUserId))) {
                     throw new ForbiddenException('Self account-status changes are forbidden.');
+                }
+                if (!actorContext.authority.hasCapability('mayChangeAccountStatus')
+                    || !actorContext.authority.canManage(AccessScope.create('RESOURCE', 'users', targetUserId))) {
+                    throw new ForbiddenException('PCC permissions and scope do not authorize this account-status change.');
                 }
 
                 const reason = dto.reason?.trim();
@@ -528,17 +532,6 @@ class UserService {
                 }
 
                 if (control.status !== nextStatus) {
-                    const authority = AuthorityCeiling.create({
-                        maxRoleRank: 0,
-                        maxLevelRank: 0,
-                        mayChangeAccountStatus: true,
-                        scopes: [AccessScope.create('PLATFORM', 'users')],
-                    });
-                    const actorContext = new ActorContext(
-                        PCCUserId.create(actorId),
-                        authority,
-                        new Date(),
-                    );
                     await this.changePccAccountStatus.execute({
                         userId: targetUserId,
                         status: nextStatus,
@@ -564,7 +557,7 @@ class UserService {
                     }
                 }
 
-                // PCC status is already committed and is enforced synchronously at the JWT boundary.
+                // PCC status is committed and enforced at the JWT boundary.
                 // Redis revocation is secondary for non-active states and may be retried independently.
                 if (nextStatus !== AccountControlStatus.ACTIVE && control.status !== nextStatus) {
                     try {
@@ -582,7 +575,7 @@ class UserService {
                 if (!updatedTarget) throw new UserNotFoundException(targetUserId);
                 this.securityLogger.statusChanged({
                     actorId,
-                    actorRole,
+                    actorRole: 'PCC_AUTHORIZED',
                     targetUserId,
                     previousStatus: control.status,
                     newStatus: nextStatus,
@@ -594,13 +587,17 @@ class UserService {
     }
 
     async getAccountStatusHistory(actorId: string, targetUserId: string, beforeVersion?: number, limit = 25) {
-        const actor = await this.userRepository.findById(UserId.createFromPlain(actorId));
-        if (!actor) throw new UserNotFoundException(actorId);
-        const actorRole = actor.getRole().getValue();
-        const mayReadHistory = actorRole === UserRole.DEVELOPER ||
-            (actorRole === UserRole.ADMIN &&
-                [AdminLevel.OWNER, AdminLevel.HIGH_ACCESS].includes(actor.getAdminLevel() as AdminLevel));
-        if (!mayReadHistory) throw new ForbiddenException('Only a Developer, OWNER, or HIGH_ACCESS administrator may read account-status history.');
+        let actorContext: ActorContext;
+        try {
+            actorContext = await this.pccActorContextFactory.create(actorId);
+        } catch {
+            throw new ServiceUnavailableException('PCC actor authority is unavailable or inconsistent; status history access is denied.');
+        }
+        const permission = PermissionCode.create('pcc.users.account-status.history.read');
+        if (!actorContext.authority.canGrant(permission)
+            || !actorContext.authority.canManage(AccessScope.create('RESOURCE', 'users', targetUserId))) {
+            throw new ForbiddenException('PCC permissions and scope do not authorize account-status history access.');
+        }
         if (!(await this.pccUsers.hasAccessProfile(targetUserId))) {
             throw new NotFoundException('PCC account-control profile was not found.');
         }

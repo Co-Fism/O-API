@@ -784,6 +784,46 @@ test('E2E suspended account stays denied with an old JWT after reactivation', { 
   assert.equal(freshToken.status, 200, 'a newly issued JWT with the current PCC version must work');
 });
 
+test('E2E auth Redis outage rejects an otherwise valid JWT within the bounded session timeout', { skip: !enabled, timeout: 30000 }, async () => {
+  await setupPromise;
+  const tokenRevocation = app.get(TokenRevocationService, { strict: false });
+  const originalAuthRedis = tokenRevocation.redis;
+  const proxyUrl = await startRedisProxy(redisUrl);
+  const isolatedAuthRedis = new Redis(proxyUrl, {
+    enableOfflineQueue: false,
+    maxRetriesPerRequest: 1,
+    autoResendUnfulfilledCommands: false,
+    connectTimeout: 3000,
+    commandTimeout: 2000,
+    retryStrategy: times => Math.min(times * 250, 1000),
+  });
+  try {
+    assert.equal(await isolatedAuthRedis.ping(), 'PONG');
+    tokenRevocation.redis = isolatedAuthRedis;
+    const disconnected = new Promise(resolve => isolatedAuthRedis.once('reconnecting', resolve));
+    setRedisProxyAvailable(false);
+    await Promise.race([
+      disconnected,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('auth Redis client did not observe the injected TCP outage')), 5000)),
+    ]);
+
+    const startedAt = Date.now();
+    const response = await request('/users/me/seller-applications', {
+      token: applicantToken,
+      signal: AbortSignal.timeout(6000),
+    });
+    assert.equal(response.status, 503, 'a valid JWT must not authenticate when Redis session state cannot be checked');
+    assert.ok(Date.now() - startedAt < 5000, 'Redis session failure must remain bounded by the configured timeout');
+  } finally {
+    setRedisProxyAvailable(true);
+    tokenRevocation.redis = originalAuthRedis;
+    await waitForRedisRecovery(isolatedAuthRedis);
+    isolatedAuthRedis.disconnect();
+    await closeTcpServer(redisProxyServer, redisProxySockets);
+    redisProxyServer = undefined;
+  }
+});
+
 test('E2E negative matrix: authentication, role, ownership, route authorization and hostile inputs', { skip: !enabled, timeout: 60000 }, async () => {
   await setupPromise;
   assert.ok(applicationId, 'success scenario must create the application first');

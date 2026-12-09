@@ -27,6 +27,6 @@ import { RedisModule } from './Redis/Redis.module.js';
         }),
     ],
     providers: [IdempotencyService, TokenRevocationService, AccountSecurityLogger, JwtAuthGuard, OptionalJwtAuthGuard, WsJwtGuard, RolesGuard],
-    exports: [JwtModule, IdempotencyService, TokenRevocationService, AccountSecurityLogger, JwtAuthGuard, OptionalJwtAuthGuard, WsJwtGuard, RolesGuard],
+    exports: [JwtModule, PCCUsersModule, IdempotencyService, TokenRevocationService, AccountSecurityLogger, JwtAuthGuard, OptionalJwtAuthGuard, WsJwtGuard, RolesGuard],
 })
 export class AuthSharedModule {}

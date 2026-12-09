@@ -11,7 +11,7 @@ test('TokenRevocationService converts Redis read failures into 503 without leaki
     mget: async () => { throw new Error('redis host and connection details'); },
   });
   await assert.rejects(
-    () => service.isRevoked({ sub: 'user-1', jti: 'jti-1', ver: 0 }),
+    () => service.isRevoked({ sub: 'user-1', jti: 'jti-1', ver: 1 }),
     error => error.getStatus?.() === 503 && !String(error.message).includes('redis host'),
   );
 });

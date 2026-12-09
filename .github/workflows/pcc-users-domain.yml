@@ -74,12 +74,18 @@ jobs:
               mongod --replSet rs0 --bind_ip_all --port 27019 --dbpath /data/db3 --setParameter enableTestCommands=1 --fork --logpath /tmp/mongod3.log
               tail -f /dev/null
             "
-          ping_ready=false
-          for attempt in {1..30}; do
-            if docker exec pcc-users-mongo mongosh --quiet --port 27017 --eval "db.adminCommand({ ping: 1 }).ok" | grep -q 1; then ping_ready=true; break; fi
-            sleep 2
+          for port in 27017 27018 27019; do
+            ping_ready=false
+            for attempt in {1..30}; do
+              if docker exec pcc-users-mongo mongosh --quiet --port "$port" --eval "db.adminCommand({ ping: 1 }).ok" | grep -q 1; then ping_ready=true; break; fi
+              sleep 2
+            done
+            if [ "$ping_ready" != true ]; then
+              echo "MongoDB replica-set member on port $port did not become ready."
+              docker exec pcc-users-mongo bash -lc "cat /tmp/mongod1.log /tmp/mongod2.log /tmp/mongod3.log"
+              exit 1
+            fi
           done
-          test "$ping_ready" = true
           docker exec pcc-users-mongo mongosh --quiet --port 27017 --eval "rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'localhost:27017'}, {_id: 1, host: 'localhost:27018'}, {_id: 2, host: 'localhost:27019'}]})"
           primary_ready=false
           for attempt in {1..45}; do

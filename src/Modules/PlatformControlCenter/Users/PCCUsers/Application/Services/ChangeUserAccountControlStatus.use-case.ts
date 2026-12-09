@@ -19,8 +19,12 @@ export class ChangeUserAccountControlStatusUseCase {
     reason: string;
     actor: ActorContext;
     idempotencyKey: string;
+    expectedVersion: number;
   }): Promise<{ replayed: boolean; profile: ReturnType<UserAccessProfile['toSnapshot']> }> {
     const userId = UserId.create(input.userId);
+    if (!Number.isInteger(input.expectedVersion) || input.expectedVersion < 1) {
+      domainError('PCC_USERS_EXPECTED_VERSION_INVALID', PCCUsersErrorReason.INVALID_VALUE, 'A positive expected aggregate version is required.');
+    }
     const reason = input.reason?.trim();
     if (!reason || reason.length > 500) {
       domainError('PCC_USERS_STATUS_REASON_INVALID', PCCUsersErrorReason.INVALID_VALUE, 'A bounded status-change reason is required.');
@@ -29,6 +33,7 @@ export class ChangeUserAccountControlStatusUseCase {
       userId: userId.getValue(),
       status: input.status,
       reason,
+      expectedVersion: input.expectedVersion,
       actorId: input.actor.actorId.getValue(),
       authority: input.actor.authority.toSnapshot(),
     });
@@ -45,6 +50,9 @@ export class ChangeUserAccountControlStatusUseCase {
     const profile = await this.profiles.findByUserId(userId);
     if (!profile) {
       domainError('PCC_USERS_PROFILE_NOT_FOUND', PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND, 'User access profile was not found.');
+    }
+    if (profile.version !== input.expectedVersion) {
+      domainError('PCC_USERS_CONCURRENCY_CONFLICT', PCCUsersErrorReason.CONFLICT, 'User access profile version does not match the command expectation.');
     }
     const expectedVersion = profile.version;
     profile.changeStatus(input.status, input.actor, reason);

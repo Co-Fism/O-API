@@ -153,4 +153,14 @@ export class MongoPCCUserProvisioningRepository implements PCCUserProvisioningRe
   async hasAccessProfile(userId: string): Promise<boolean> {
     return Boolean(await this.profiles.exists({ userId }));
   }
+
+  async getAccountControlProfile(userId: string): Promise<{ status: AccountControlStatus; version: number } | null> {
+    const profile = await this.profiles.findOne({ userId }).select({ status: 1, version: 1 }).lean().exec();
+    if (!profile) return null;
+    if (!Object.values(AccountControlStatus).includes(profile.status as AccountControlStatus) ||
+        !Number.isInteger(profile.version) || profile.version < 1) {
+      throw new Error('PCC user account-control profile is malformed.');
+    }
+    return { status: profile.status as AccountControlStatus, version: profile.version };
+  }
 }

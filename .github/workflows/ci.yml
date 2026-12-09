@@ -131,6 +131,16 @@ jobs:
         timeout-minutes: 8
         run: pnpm run build
 
+      - name: Test Seller Application authentication and lifecycle contracts
+        if: github.ref == 'refs/heads/SuperFauther/UPCC-System'
+        timeout-minutes: 8
+        run: pnpm run test:seller-application
+
+      - name: Test PCC-aware authentication and session failure E2E
+        if: github.ref == 'refs/heads/SuperFauther/UPCC-System'
+        timeout-minutes: 12
+        run: pnpm run test:seller-application-e2e
+
       - name: Test PCCUsers domain, persistence, failpoint recovery and replica-set failover
         timeout-minutes: 8
         env:

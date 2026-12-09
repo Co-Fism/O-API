@@ -34,12 +34,6 @@ interface IUserRepository {
 
     projectLegacyStatus(userId: string, expectedStatus: import('../Enums/Status.enum.js').UserStatus, nextStatus: import('../Enums/Status.enum.js').UserStatus): Promise<boolean>;
 
-    saveStatusChange(user: UserTemp, expectedStatus: string): Promise<boolean>;
-
-    delete(id: UserId): Promise<void>;
-
-    softDelete(id: UserId): Promise<void>;
-
     existsByEmail(email: Email): Promise<boolean>;
 
     existsByUsername(username: Username): Promise<boolean>;

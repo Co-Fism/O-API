@@ -15,7 +15,7 @@ const scope=AccessScope.create('TENANT','orders','tenant-1');
 const idempotency={find:async()=>null};
 
 test('permission grant use case rejects unknown or non-delegable catalog entries before persistence',async()=>{
-  const profile=UserAccessProfile.create('target-user',actor);let saves=0;
+  const profile=UserAccessProfile.create('target-user',actor, 'ACTIVE');let saves=0;
   const repo={findByUserId:async()=>profile,saveIdempotent:async()=>{saves++;}};
   const validator=new PermissionCatalogValidator({findActive:async()=>null});
   const usecase=new GrantUserPermissionUseCase(repo,validator,idempotency,new FixedClock(Date.parse('2026-01-01T00:00:00Z')));
@@ -24,7 +24,7 @@ test('permission grant use case rejects unknown or non-delegable catalog entries
 });
 
 test('permission grant use case validates catalog, then persists with optimistic version',async()=>{
-  const profile=UserAccessProfile.create('target-user',actor);let savedVersion=-1;
+  const profile=UserAccessProfile.create('target-user',actor, 'ACTIVE');let savedVersion=-1;
   const repo={findByUserId:async()=>profile,saveIdempotent:async(p,expected)=>{savedVersion=expected;assert.equal(p.version,2);return {replayed:false,result:{snapshot:p.toSnapshot()}};}};
   const validator=new PermissionCatalogValidator({findActive:async(code)=>({code,delegable:true,risk:'LOW'})});
   const usecase=new GrantUserPermissionUseCase(repo,validator,idempotency,new FixedClock(Date.parse('2026-01-01T00:00:00Z')));

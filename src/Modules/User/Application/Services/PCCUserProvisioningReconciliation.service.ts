@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { randomUUID } from 'node:crypto';
 import { IUserRepository } from '../../Domain/Repositories/User.repository.interface.js';
@@ -18,7 +18,7 @@ export class PCCUserProvisioningReconciliationService {
   private running = false;
 
   constructor(
-    private readonly users: IUserRepository,
+    @Inject('IUserRepository') private readonly users: IUserRepository,
     private readonly pccUsers: PCCUsersService,
   ) {}
 

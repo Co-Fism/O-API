@@ -228,7 +228,7 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
                 service: name, previousStatus: previous, status: current.status,
                 ...(durationMs === undefined ? {} : { durationMs }), latencyMs: current.latencyMs,
             }, 'Infrastructure service recovered');
-            Sentry.withScope((scope) => {
+            Sentry.withScope((scope:any) => {
                 scope.setTag('monitoring.type', 'infrastructure');
                 scope.setTag('service', name);
                 scope.setLevel('info');
@@ -246,7 +246,7 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
                     service: name, previousStatus: previous ?? 'unknown', status: current.status,
                     latencyMs: current.latencyMs, usagePercent: current.usagePercent, message: current.message,
                 }, 'Infrastructure service disruption detected');
-            Sentry.withScope((scope) => {
+            Sentry.withScope((scope:any) => {
                 scope.setTag('monitoring.type', 'infrastructure');
                 scope.setTag('service', name);
                 scope.setTag('service.status', current.status);

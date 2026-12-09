@@ -3,16 +3,15 @@ import assert from 'node:assert/strict';
 import { PCCUserProvisioningReconciliationService } from '../src/Modules/User/Application/Services/PCCUserProvisioningReconciliation.service.ts';
 
 test('PCC provisioning failure remains durable and is retried with backoff', async () => {
-  const claimed = [
-    { userId: 'user-retry-1', status: 'ACTIVE', attempts: 1 },
-    null,
-    { userId: 'user-retry-1', status: 'ACTIVE', attempts: 2 },
-    null,
-  ];
+  let claimCount = 0;
   const retries = [];
   const ready = [];
   const users = {
-    claimNextPccProvisioning: async () => claimed.shift() ?? null,
+    claimNextPccProvisioning: async () => ({
+      userId: 'user-retry-1',
+      status: 'ACTIVE',
+      attempts: ++claimCount,
+    }),
     markPccProvisioningRetry: async (...args) => { retries.push(args); return true; },
     markPccProvisioningReady: async (...args) => { ready.push(args); return true; },
   };

@@ -44,12 +44,12 @@ export class PCCUsersService {
     await this.assertInitialUserRoleProvisioningReady();
     const now=new Date();
     const active=profile.getRoleAssignments().filter(item =>
-      (item.status===AssignmentStatus.ACTIVE||item.status===AssignmentStatus.SCHEDULED)&&item.period.isActive(now));
+      item.status===AssignmentStatus.ACTIVE||item.status===AssignmentStatus.SCHEDULED);
     const userRole=await this.roles.findByKey('user');
     if(!userRole||!userRole.isActive()||!userRole.isAssignable()||userRole.id.getValue()!=='pcc.role.user') {
       throw new Error('Canonical assignable USER Role definition is unavailable; registration cannot complete.');
     }
-    if(active.some(item=>item.roleId===userRole.id.getValue())) return record;
+    if(active.length===1&&active[0]?.roleId===userRole.id.getValue()) return record;
     if(active.length>0) throw new Error('New identity already has a conflicting PCC Role assignment; automatic correction is denied.');
     const actor=new ActorContext(
       UserId.create('system:user-registration'),

@@ -228,7 +228,7 @@ test('inactive Role definitions cannot be assigned', () => {
   role.deactivate(actor('owner-1'));
 
   assert.throws(
-    () => profile.assignRole(role, actor('owner-1')),
+    () => profile.assignRole(role, actor('owner-1'), 'Assign role'),
     (error) => error?.code === 'PCC_USERS_ROLE_INACTIVE',
   );
 });
@@ -252,7 +252,7 @@ test('inactive Level definitions cannot be assigned', () => {
     rank: 5,
     roleKey: 'active.role',
   }, actor('owner-1'));
-  profile.assignRole(role, authority);
+  profile.assignRole(role, authority, 'Assign role');
   level.deactivate(actor('owner-1'));
 
   assert.throws(
@@ -278,7 +278,7 @@ test('a high rank ceiling alone does not authorize Role assignment', () => {
   );
 
   assert.throws(
-    () => profile.assignRole(role, actorWithoutAssignmentCapability),
+    () => profile.assignRole(role, actorWithoutAssignmentCapability, 'Attempt role assignment'),
     (error) => error?.code === 'PCC_USERS_ROLE_ASSIGNMENT_DENIED',
   );
 });
@@ -398,7 +398,7 @@ test('Level assignment period must be fully contained in its Role assignment per
     id: 'period-level', key: 'period.level', name: 'Period Level',
     kind: LevelKind.CUSTOM, rank: 5, roleKey: 'period.role',
   }, authority);
-  profile.assignRole(role, authority, AssignmentPeriod.create(
+  profile.assignRole(role, authority, 'Assign role for bounded period', AssignmentPeriod.create(
     new Date('2027-01-01T00:00:00.000Z'), new Date('2027-02-01T00:00:00.000Z'),
   ));
 
@@ -438,7 +438,7 @@ test('built-in Level definitions require a Role owner and reject assignment to a
     id: 'pcc.level.customer.new', key: 'customer.new', name: 'NEW',
     kind: LevelKind.BUILT_IN, rank: 0, roleKey: 'customer',
   }, authority);
-  profile.assignRole(seller, authority);
+  profile.assignRole(seller, authority, 'Assign seller role');
 
   assert.throws(
     () => profile.assignLevel(seller, customerLevel, authority),
@@ -466,7 +466,7 @@ test('system-provisioned roles cannot be assigned through the ordinary Role assi
   }, authority);
 
   assert.throws(
-    () => profile.assignRole(developer, authority),
+    () => profile.assignRole(developer, authority, 'Attempt developer role assignment'),
     (error) => error?.code === 'PCC_USERS_ROLE_PROVISIONING_REQUIRED',
   );
   assert.equal(profile.getRoleAssignments().length, 0);
@@ -485,7 +485,7 @@ test('legacy persisted unbound built-in Levels remain readable but cannot be ass
     kind: LevelKind.BUILT_IN, rank: 0, protectedLevel: true,
     active: true, version: 1,
   });
-  profile.assignRole(role, authority);
+  profile.assignRole(role, authority, 'Assign role');
 
   assert.throws(
     () => profile.assignLevel(role, legacyLevel, authority),

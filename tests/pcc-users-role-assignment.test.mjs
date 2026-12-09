@@ -198,6 +198,34 @@ test('Admin Role appointment remains separate and requires mayAppointAdmins', as
   assert.equal(approved.profile.roles.length, 1);
 });
 
+test('built-in Role and Level definitions remain protected across creation and restore', async () => {
+  assert.throws(() => RoleDefinition.create({
+    id: 'pcc.role.mutable-built-in', key: 'support.mutable', name: 'Mutable Support',
+    kind: RoleKind.BUILT_IN, rank: 10, protected: false, createdBy: 'definition-owner',
+  }, actor('definition-owner')), error => error?.code === 'PCC_USERS_BUILT_IN_ROLE_MUST_BE_PROTECTED');
+
+  assert.throws(() => LevelDefinition.create({
+    id: 'pcc.level.mutable-built-in', key: 'support.mutable', name: 'Mutable Level',
+    kind: LevelKind.BUILT_IN, rank: 10, roleKey: 'support', protected: false,
+  }, actor('definition-owner')), error => error?.code === 'PCC_USERS_BUILT_IN_LEVEL_MUST_BE_PROTECTED');
+
+  const restoredRole = RoleDefinition.restore({
+    id: 'pcc.role.legacy-unprotected', key: 'support.legacy', name: 'Legacy Support',
+    kind: RoleKind.BUILT_IN, rank: 10, protectedRole: false, adminRole: false,
+    permissions: [], createdBy: 'definition-owner', active: true, version: 1,
+  });
+  assert.throws(() => restoredRole.rename('Modified Legacy Support', actor('definition-owner')),
+    error => error?.code === 'PCC_USERS_PROTECTED_ROLE');
+
+  const restoredLevel = LevelDefinition.restore({
+    id: 'pcc.level.legacy-unprotected', key: 'support.legacy', name: 'Legacy Level',
+    kind: LevelKind.BUILT_IN, rank: 10, roleKey: 'support',
+    protectedLevel: false, active: true, version: 1,
+  });
+  assert.throws(() => restoredLevel.changeRank(20, actor('definition-owner')),
+    error => error?.code === 'PCC_USERS_PROTECTED_LEVEL');
+});
+
 test('only the canonical built-in Admin Role can carry appointment authority', async () => {
   const definitionActor = actor('definition-owner', { mayCreateCustomRoles: true });
   assert.throws(() => RoleDefinition.create({

@@ -139,10 +139,10 @@ export class UserAccessProfile extends AggregateRoot {
   revokeRole(role:RoleId,actor:ActorContext,reason:string):void {
     this.ensureNotSelf(actor);this.ensureTargetScope(actor);if(!actor.authority.hasCapability('mayRevokeAccess')||!actor.authority.canManage(AccessScope.create('RESOURCE','roles',role.getValue()))||this.levels.some(x=>x.roleId===role.getValue()&&(x.status===AssignmentStatus.ACTIVE||x.status===AssignmentStatus.SCHEDULED)&&!actor.authority.canManage(AccessScope.create('RESOURCE','levels',x.levelId))))domainError('PCC_USERS_ACCESS_REVOCATION_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot revoke this Role and its dependent Level assignments.');
     const validatedReason=ChangeReason.create(reason).getValue();
-    const assignment=this.roles.find(x=>x.roleId===role.getValue()&&(x.status===AssignmentStatus.ACTIVE||x.status===AssignmentStatus.SCHEDULED));
-    if(!assignment)domainError('PCC_USERS_ROLE_ASSIGNMENT_NOT_FOUND',PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND,'Active role assignment not found.');
+    const assignments=this.roles.filter(x=>x.roleId===role.getValue()&&(x.status===AssignmentStatus.ACTIVE||x.status===AssignmentStatus.SCHEDULED));
+    if(assignments.length===0)domainError('PCC_USERS_ROLE_ASSIGNMENT_NOT_FOUND',PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND,'Active role assignment not found.');
     const dependentLevels=this.levels.filter(x=>x.roleId===role.getValue()&&(x.status===AssignmentStatus.ACTIVE||x.status===AssignmentStatus.SCHEDULED));
-    assignment.status=AssignmentStatus.REVOKED;
+    assignments.forEach(assignment=>assignment.status=AssignmentStatus.REVOKED);
     for(const level of dependentLevels){
       level.status=AssignmentStatus.REVOKED;
       this.recordEvent(v=>new UserLevelRevokedEvent(this.userId.getValue(),v,role.getValue(),level.levelId,actor.actorId.getValue(),validatedReason));

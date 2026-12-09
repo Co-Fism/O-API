@@ -76,15 +76,14 @@ export class AuthorityHierarchyValidator {
     const rolesById = new Map(roleDefinitions.filter((item): item is RoleDefinition => item !== null).map(item => [item.id.getValue(), item]));
     const levelsById = new Map(levelDefinitions.filter((item): item is LevelDefinition => item !== null).map(item => [item.id.getValue(), item]));
 
-    const roleRanks = new Map<string, { roleRank: number; levelRank: number }>();
+    let targetRoleRank = 0;
+    let targetLevelRank = 0;
     for (const assignment of activeRoles) {
       const role = rolesById.get(assignment.roleId);
       if (!role || !role.isActive()) {
         domainError('PCC_USERS_TARGET_AUTHORITY_UNRESOLVED', PCCUsersErrorReason.INSUFFICIENT_DELEGATION, 'Target Role authority cannot be resolved; hierarchy checks fail closed.');
       }
-      const current = roleRanks.get(assignment.roleId) ?? { roleRank: role.getRank(), levelRank: 0 };
-      current.roleRank = role.getRank();
-      roleRanks.set(assignment.roleId, current);
+      targetRoleRank = Math.max(targetRoleRank, role.getRank());
     }
 
     for (const assignment of activeLevels) {
@@ -97,29 +96,17 @@ export class AuthorityHierarchyValidator {
         || level.getRoleKey() !== role.getKey() || !roleAssignment) {
         domainError('PCC_USERS_TARGET_AUTHORITY_UNRESOLVED', PCCUsersErrorReason.INSUFFICIENT_DELEGATION, 'Target Level authority is inconsistent or unresolved; hierarchy checks fail closed.');
       }
-      const current = roleRanks.get(assignment.roleId);
-      if (!current) {
-        domainError('PCC_USERS_TARGET_AUTHORITY_UNRESOLVED', PCCUsersErrorReason.INSUFFICIENT_DELEGATION, 'Target Level has no valid Role authority.');
-      }
-      current.levelRank = Math.max(current.levelRank, level.getRank());
+      targetLevelRank = Math.max(targetLevelRank, level.getRank());
     }
 
-    let targetRoleRank = 0;
-    let targetLevelRank = 0;
-    for (const authority of roleRanks.values()) {
-      if (authority.roleRank > targetRoleRank
-        || (authority.roleRank === targetRoleRank && authority.levelRank > targetLevelRank)) {
-        targetRoleRank = authority.roleRank;
-        targetLevelRank = authority.levelRank;
-      }
-    }
-
+    // Role and Level ceilings are independent dimensions. The actor must
+    // dominate both dimensions and be strictly higher in at least one.
     const actorRoleRank = actor.authority.maxRoleRank;
     const actorLevelRank = actor.authority.maxLevelRank;
-    const strictlyAbove = actorRoleRank > targetRoleRank
-      || (actorRoleRank === targetRoleRank && actorLevelRank > targetLevelRank);
-    if (!strictlyAbove) {
-      domainError('PCC_USERS_TARGET_AUTHORITY_OUT_OF_HIERARCHY', PCCUsersErrorReason.INSUFFICIENT_DELEGATION, 'Actor must have strictly higher authority than the target to change the target access profile.');
+    const dominatesTarget = actorRoleRank >= targetRoleRank && actorLevelRank >= targetLevelRank;
+    const strictlyHigher = actorRoleRank > targetRoleRank || actorLevelRank > targetLevelRank;
+    if (!dominatesTarget || !strictlyHigher) {
+      domainError('PCC_USERS_TARGET_AUTHORITY_OUT_OF_HIERARCHY', PCCUsersErrorReason.INSUFFICIENT_DELEGATION, 'Actor must strictly dominate both target Role and Level authority ceilings to change the target access profile.');
     }
   }
 }

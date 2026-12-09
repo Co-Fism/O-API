@@ -114,3 +114,56 @@ test('NPCC standard catalog seeding requires both definition-management capabili
   assert.equal(repositories.roleRecords.size, 0);
   assert.equal(repositories.levelRecords.size, 0);
 });
+
+
+test('standard Role identities cannot be forged and protected provisioning roles remain non-assignable', () => {
+  const definitionActor = createActor();
+  assert.throws(() => RoleDefinition.create({
+    id: 'pcc.role.forged-admin', key: 'admin', name: 'Forged Admin',
+    kind: RoleKind.BUILT_IN, rank: 100, adminRole: true, createdBy: definitionActor.actorId.getValue(),
+  }, definitionActor), error => error?.code === 'PCC_USERS_INVALID_STANDARD_ROLE_IDENTITY');
+
+  for (const [id, key] of [
+    ['pcc.role.seller', 'seller'],
+    ['pcc.role.bot', 'bot'],
+    ['pcc.role.developer', 'developer'],
+  ]) {
+    const role = RoleDefinition.create({
+      id, key, name: key, kind: RoleKind.BUILT_IN, rank: 0,
+      assignable: true, createdBy: definitionActor.actorId.getValue(),
+    }, definitionActor);
+    assert.equal(role.isAssignable(), false, key + ' must not be made assignable by caller input');
+  }
+
+  assert.throws(() => RoleDefinition.restore({
+    id: 'pcc.role.bot', key: 'bot', name: 'Bot', kind: RoleKind.BUILT_IN,
+    rank: 0, protectedRole: true, adminRole: false, assignable: true,
+    permissions: [], createdBy: 'bootstrap-owner', active: true, version: 1,
+  }), error => error?.code === 'PCC_USERS_INVALID_STANDARD_ROLE_SNAPSHOT');
+
+  assert.throws(() => RoleDefinition.restore({
+    id: 'pcc.role.forged-admin', key: 'admin', name: 'Forged Admin',
+    kind: RoleKind.BUILT_IN, rank: 100, protectedRole: true, adminRole: true,
+    assignable: true, permissions: [], createdBy: 'bootstrap-owner', active: true, version: 1,
+  }), error => error?.code === 'PCC_USERS_INVALID_STANDARD_ROLE_SNAPSHOT');
+});
+
+test('standard Level identity, owning Role and authority rank cannot be forged on create or restore', () => {
+  const definitionActor = createActor();
+  assert.throws(() => LevelDefinition.create({
+    id: 'pcc.level.customer.new', key: 'customer.new', name: 'Forged Customer Level',
+    kind: LevelKind.BUILT_IN, rank: 40, roleKey: 'admin',
+  }, definitionActor), error => error?.code === 'PCC_USERS_INVALID_STANDARD_LEVEL_IDENTITY');
+
+  assert.throws(() => LevelDefinition.restore({
+    id: 'pcc.level.admin.owner', key: 'admin.owner', name: 'Owner',
+    kind: LevelKind.BUILT_IN, rank: 10, roleKey: 'admin',
+    protectedLevel: true, active: true, version: 1,
+  }), error => error?.code === 'PCC_USERS_INVALID_STANDARD_LEVEL_SNAPSHOT');
+
+  assert.throws(() => LevelDefinition.restore({
+    id: 'pcc.level.admin.owner', key: 'admin.owner', name: 'Owner',
+    kind: LevelKind.BUILT_IN, rank: 40, roleKey: 'customer',
+    protectedLevel: true, active: true, version: 1,
+  }), error => error?.code === 'PCC_USERS_INVALID_STANDARD_LEVEL_SNAPSHOT');
+});

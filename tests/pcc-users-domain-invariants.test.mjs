@@ -294,3 +294,48 @@ test('Role definition mutation requires its dedicated authority capability', () 
     (error) => error?.code === 'PCC_USERS_ROLE_DEFINITION_MANAGEMENT_DENIED',
   );
 });
+
+
+test('Role definition creation cannot exceed the actor role-rank ceiling', () => {
+  assert.throws(
+    () => RoleDefinition.create({
+      id: 'over-ceiling-role',
+      key: 'over.ceiling.role',
+      name: 'Over Ceiling Role',
+      kind: RoleKind.CUSTOM,
+      rank: 101,
+      createdBy: 'owner-1',
+    }, actor('owner-1')),
+    (error) => error?.code === 'PCC_USERS_ROLE_CEILING',
+  );
+});
+
+test('Level definition creation cannot exceed the actor level-rank ceiling', () => {
+  assert.throws(
+    () => LevelDefinition.create({
+      id: 'over-ceiling-level',
+      key: 'over.ceiling.level',
+      name: 'Over Ceiling Level',
+      kind: LevelKind.CUSTOM,
+      rank: 101,
+    }, actor('owner-1')),
+    (error) => error?.code === 'PCC_USERS_LEVEL_CEILING',
+  );
+});
+
+test('permission revocation requires authority over the target user as well as the permission scope', () => {
+  const profile = UserAccessProfile.create('target-user', actor('system'), 'ACTIVE');
+  const permissionScope = AccessScope.create('RESOURCE', 'permissions', 'orders.read');
+  const grantor = actor('owner-1');
+  profile.grantPermission(PermissionCode.create('orders.read'), permissionScope, grantor);
+  const permissionScopeOnly = actor('operator-1', {
+    mayRevokeAccess: true,
+    scopes: [permissionScope],
+  });
+
+  assert.throws(
+    () => profile.revokePermission(PermissionCode.create('orders.read'), permissionScope, permissionScopeOnly),
+    (error) => error?.code === 'PCC_USERS_TARGET_SCOPE_DENIED',
+  );
+  assert.equal(profile.getPermissionAssignments()[0].status, 'ACTIVE');
+});

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { UnauthorizedException } from '@nestjs/common';
 import { UserService } from '../src/Modules/User/Application/Services/User.service.ts';
 import { AuthService } from '../src/Modules/Auth/Application/Services/Auth.service.ts';
+import { UserRepositoryImpl } from '../src/Modules/User/Infrastructure/Repositories/User.repsitory.impl.ts';
 import { OtpChannel } from '../src/Modules/Auth/Domain/Enums/OtpChannel.enum.ts';
 import {
   buildUserInventoryPipeline,
@@ -98,4 +99,34 @@ test('existing-user OTP verification denies missing PCC governance without backf
   );
   assert.equal(registerCalls, 0, 'existing-user OTP verification must not create PCC records');
   assert.equal(readyMarkerCalls, 0, 'login must not mark an unreviewed identity as PCC-ready');
+});
+
+
+test('generic User repository saves cannot overwrite legacy status on existing identities', async () => {
+  const repository = Object.create(UserRepositoryImpl.prototype);
+  let captured;
+  repository.userModel = {
+    updateOne: async (...args) => { captured = args; return { modifiedCount: 1 }; },
+  };
+  const user = {
+    getId: () => ({ getValue: () => '64b000000000000000000099' }),
+    getFullname: () => ({ getValue: () => 'Inventory Test' }),
+    getRole: () => ({ getValue: () => 'USER' }),
+    getStatus: () => ({ getValue: () => 'BLOCKED' }),
+    getCustomerLevel: () => null,
+    getSellerLevel: () => null,
+    getAdminLevel: () => null,
+    getDeveloperLevel: () => null,
+    getCreatedAt: () => new Date('2026-01-01T00:00:00.000Z'),
+    getUpdatedAt: () => new Date('2026-01-02T00:00:00.000Z'),
+    getUsername: () => null,
+    getEmail: () => null,
+    getPassword: () => null,
+    getPhonenumber: () => null,
+  };
+
+  await repository.save(user);
+  assert.equal(captured[1].$set.status, undefined);
+  assert.equal(captured[1].$setOnInsert.status, 'BLOCKED');
+  assert.equal(captured[1].$setOnInsert.pccProvisioningInitialUserStatus, 'BLOCKED');
 });

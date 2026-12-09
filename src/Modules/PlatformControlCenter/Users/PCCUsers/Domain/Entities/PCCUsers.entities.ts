@@ -65,7 +65,7 @@ export class LevelDefinition extends AggregateRoot {
     const level=new LevelDefinition(levelId,key,name,p.kind,p.rank,p.protected??p.kind===LevelKind.BUILT_IN,roleKey,true);level.recordEvent(v=>new AggregateCreatedEvent(level.id.getValue(),v,'LEVEL_DEFINITION',actor.actorId.getValue()));return level;
   }
   static restore(p:{id:string;key:string;name:string;kind:LevelKind;rank:number;roleKey?:string|null;protectedLevel:boolean;active:boolean;version:number}):LevelDefinition{
-    if(!/^[a-z][a-z0-9._-]{1,63}$/.test(p.key)||!p.name?.trim()||!Number.isInteger(p.rank)||p.rank<0||!Number.isInteger(p.version)||p.version<1)domainError('PCC_USERS_INVALID_LEVEL_SNAPSHOT',PCCUsersErrorReason.INVALID_VALUE,'Invalid persisted Level definition.');
+    if(!/^[a-z][a-z0-9._-]{1,63}$/.test(p.key)||!p.name?.trim()||!Number.isInteger(p.rank)||p.rank<0||!Number.isInteger(p.version)||p.version<1||(p.roleKey!==undefined&&p.roleKey!==null&&!/^[a-z][a-z0-9._-]{1,63}$/.test(p.roleKey))||(p.kind===LevelKind.BUILT_IN&&!p.roleKey))domainError('PCC_USERS_INVALID_LEVEL_SNAPSHOT',PCCUsersErrorReason.INVALID_VALUE,'Invalid persisted Level definition.');
     return new LevelDefinition(LevelId.create(p.id),p.key,p.name,p.kind,p.rank,p.protectedLevel,p.roleKey??null,p.active,p.version);
   }
   toSnapshot():{id:string;key:string;name:string;kind:LevelKind;rank:number;roleKey:string|null;protectedLevel:boolean;active:boolean;version:number}{

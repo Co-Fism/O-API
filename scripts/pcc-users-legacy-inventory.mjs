@@ -240,32 +240,31 @@ async function runInventory() {
           if (application.isCurrent) increment(sellerCurrentStatuses, application.status);
         }
 
-        const [orphanProfiles, orphanRegistries, orphanSellerApplications, duplicateProfiles, duplicateRegistries] =
-          await Promise.all([
-            countOrphans(
-              profiles,
-              'users',
-              'userId',
-              { $eq: [{ $toString: '$_id' }, '$$localValue'] },
-              session,
-            ),
-            countOrphans(
-              registries,
-              'users',
-              'userId',
-              { $eq: [{ $toString: '$_id' }, '$$localValue'] },
-              session,
-            ),
-            countOrphans(
-              applications,
-              'users',
-              'applicantUserId',
-              { $eq: [{ $toString: '$_id' }, '$$localValue'] },
-              session,
-            ),
-            countDuplicateKeys(profiles, 'userId', session),
-            countDuplicateKeys(registries, 'userId', session),
-          ]);
+        // MongoDB does not support parallel operations on one transaction session.
+        // Keep every snapshot read sequential so the report is one consistent view.
+        const orphanProfiles = await countOrphans(
+          profiles,
+          'users',
+          'userId',
+          { $eq: [{ $toString: '$_id' }, '$localValue'] },
+          session,
+        );
+        const orphanRegistries = await countOrphans(
+          registries,
+          'users',
+          'userId',
+          { $eq: [{ $toString: '$_id' }, '$localValue'] },
+          session,
+        );
+        const orphanSellerApplications = await countOrphans(
+          applications,
+          'users',
+          'applicantUserId',
+          { $eq: [{ $toString: '$_id' }, '$localValue'] },
+          session,
+        );
+        const duplicateProfiles = await countDuplicateKeys(profiles, 'userId', session);
+        const duplicateRegistries = await countDuplicateKeys(registries, 'userId', session);
 
         report = {
           generatedAt: new Date().toISOString(),

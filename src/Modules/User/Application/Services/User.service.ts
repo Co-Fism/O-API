@@ -81,7 +81,8 @@ class UserService {
     private async ensurePccProvisioned(user: UserTemp): Promise<void> {
         const userId = user.getId().toString();
         const existing = await this.pccUsers.findByUserId(userId);
-        if (!existing) {
+        const hasProfile = await this.pccUsers.hasAccessProfile(userId);
+        if (!existing || !hasProfile) {
             await this.pccUsers.registerUser(userId, toAccountControlStatus(user.getStatus().getValue()));
         }
         const markedReady = await this.userRepository.markPccProvisioningReady(userId);

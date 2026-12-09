@@ -1,0 +1,240 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  AccessScope,
+  ActorContext,
+  AssignmentPeriod,
+  AuthorityCeiling,
+  LevelDefinition,
+  LevelKind,
+  PCCUsersDomainException,
+  RoleDefinition,
+  RoleId,
+  RoleKind,
+  UserAccessProfile,
+  UserId,
+} from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
+import { AssignUserRoleUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/AssignUserRole.use-case.ts';
+import { RevokeUserRoleUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/RevokeUserRole.use-case.ts';
+
+const actor = (id, overrides = {}) => new ActorContext(
+  UserId.create(id),
+  AuthorityCeiling.create({
+    maxRoleRank: 100,
+    maxLevelRank: 40,
+    scopes: [AccessScope.create('PLATFORM', '*')],
+    mayProvisionUserAccessProfile: true,
+    mayManageRoleDefinitions: true,
+    mayManageLevelDefinitions: true,
+    mayAssignRoles: true,
+    mayAssignLevels: true,
+    mayRevokeAccess: true,
+    ...overrides,
+  }),
+  new Date(),
+);
+
+function harness({ targetUserId = 'target-user' } = {}) {
+  const profileRecords = new Map();
+  const roleRecords = new Map();
+  const receipts = new Map();
+  const committedEvents = [];
+  const keyOf = context => `${context.commandName}:${context.idempotencyKey}`;
+
+  const profiles = {
+    async findByUserId(id) {
+      const current = profileRecords.get(id.getValue());
+      return current ? UserAccessProfile.restore(current.toSnapshot()) : null;
+    },
+    async saveIdempotent(profile, expectedVersion, context) {
+      const key = keyOf(context);
+      const prior = receipts.get(key);
+      if (prior) {
+        if (prior.requestFingerprint !== context.requestFingerprint) {
+          const error = new Error('Idempotency conflict');
+          error.code = 'PCC_USERS_IDEMPOTENCY_CONFLICT';
+          throw error;
+        }
+        return { replayed: true, result: prior.result };
+      }
+      const current = profileRecords.get(profile.userId.getValue());
+      if (!current || current.version !== expectedVersion) {
+        const error = new Error('Concurrency conflict');
+        error.code = 'PCC_USERS_CONCURRENCY_CONFLICT';
+        throw error;
+      }
+      const snapshot = profile.toSnapshot();
+      const result = { aggregateType: 'USER_ACCESS_PROFILE', aggregateId: profile.userId.getValue(), snapshot };
+      committedEvents.push(...profile.peekDomainEvents().map(event => event.payload));
+      profile.pullDomainEvents();
+      profileRecords.set(profile.userId.getValue(), UserAccessProfile.restore(snapshot));
+      receipts.set(key, { requestFingerprint: context.requestFingerprint, result });
+      return { replayed: false, result };
+    },
+  };
+  const roles = {
+    async findById(id) { return roleRecords.get(id.getValue()) ?? null; },
+  };
+  const idempotency = {
+    async find(context) {
+      const receipt = receipts.get(keyOf(context));
+      if (!receipt) return null;
+      if (receipt.requestFingerprint !== context.requestFingerprint) {
+        const error = new Error('Idempotency conflict');
+        error.code = 'PCC_USERS_IDEMPOTENCY_CONFLICT';
+        throw error;
+      }
+      return receipt;
+    },
+  };
+
+  const provisioner = actor('system');
+  const profile = UserAccessProfile.create(targetUserId, provisioner, 'ACTIVE');
+  profileRecords.set(targetUserId, profile);
+  const assignActor = actor('access-owner');
+  const role = RoleDefinition.create({
+    id: 'pcc.role.support',
+    key: 'support',
+    name: 'Support',
+    kind: RoleKind.BUILT_IN,
+    rank: 10,
+    createdBy: 'access-owner',
+  }, assignActor);
+  roleRecords.set(role.id.getValue(), role);
+
+  return { profiles, roles, idempotency, profileRecords, roleRecords, receipts, committedEvents, assignActor, role, targetUserId };
+}
+
+test('Role assignment is persisted idempotently with reason and expected version', async () => {
+  const h = harness();
+  const useCase = new AssignUserRoleUseCase(h.profiles, h.roles, h.idempotency);
+  const command = {
+    userId: h.targetUserId,
+    roleId: h.role.id.getValue(),
+    reason: 'Provide customer support coverage',
+    actor: h.assignActor,
+    idempotencyKey: 'role-assign-0001',
+    expectedVersion: 1,
+  };
+
+  const first = await useCase.execute(command);
+  assert.equal(first.replayed, false);
+  assert.equal(first.profile.version, 2);
+  assert.equal(first.profile.roles.length, 1);
+  assert.equal(first.profile.roles[0].roleId, h.role.id.getValue());
+  assert.equal(h.committedEvents.at(-1).reason, command.reason);
+
+  const replay = await useCase.execute(command);
+  assert.equal(replay.replayed, true);
+  assert.deepEqual(replay.profile, first.profile);
+  assert.equal(h.profileRecords.get(h.targetUserId).version, 2);
+  assert.equal(h.committedEvents.filter(event => event.roleId === h.role.id.getValue()).length, 1);
+});
+
+test('Role assignment rejects missing reason and stale profile versions before mutation', async () => {
+  const h = harness();
+  const useCase = new AssignUserRoleUseCase(h.profiles, h.roles, h.idempotency);
+
+  await assert.rejects(
+    () => useCase.execute({
+      userId: h.targetUserId, roleId: h.role.id.getValue(), reason: ' ',
+      actor: h.assignActor, idempotencyKey: 'role-assign-0002', expectedVersion: 1,
+    }),
+    error => error instanceof PCCUsersDomainException && error.code === 'PCC_USERS_ROLE_REASON_INVALID',
+  );
+  await assert.rejects(
+    () => useCase.execute({
+      userId: h.targetUserId, roleId: h.role.id.getValue(), reason: 'Assign role',
+      actor: h.assignActor, idempotencyKey: 'role-assign-0003', expectedVersion: 9,
+    }),
+    error => error instanceof PCCUsersDomainException && error.code === 'PCC_USERS_CONCURRENCY_CONFLICT',
+  );
+  assert.equal(h.profileRecords.get(h.targetUserId).version, 1);
+});
+
+test('Admin Role appointment remains separate and requires mayAppointAdmins', async () => {
+  const h = harness();
+  const adminRole = RoleDefinition.create({
+    id: 'pcc.role.admin',
+    key: 'admin',
+    name: 'Admin',
+    kind: RoleKind.BUILT_IN,
+    rank: 100,
+    adminRole: true,
+    createdBy: 'access-owner',
+  }, h.assignActor);
+  h.roleRecords.set(adminRole.id.getValue(), adminRole);
+  const useCase = new AssignUserRoleUseCase(h.profiles, h.roles, h.idempotency);
+
+  await assert.rejects(
+    () => useCase.execute({
+      userId: h.targetUserId, roleId: adminRole.id.getValue(), reason: 'Admin appointment',
+      actor: actor('access-owner', { mayAppointAdmins: false }),
+      idempotencyKey: 'admin-assign-0001', expectedVersion: 1,
+    }),
+    error => error?.code === 'PCC_USERS_ADMIN_APPOINTMENT_DENIED',
+  );
+
+  const approved = await useCase.execute({
+    userId: h.targetUserId, roleId: adminRole.id.getValue(), reason: 'Approved admin appointment',
+    actor: actor('access-owner', { mayAppointAdmins: true }),
+    idempotencyKey: 'admin-assign-0002', expectedVersion: 1,
+  });
+  assert.equal(approved.profile.roles.length, 1);
+});
+
+test('Role revocation atomically revokes dependent Levels and records reasons', async () => {
+  const h = harness();
+  const level = LevelDefinition.create({
+    id: 'pcc.level.support.standard',
+    key: 'support.standard',
+    name: 'Standard',
+    kind: LevelKind.BUILT_IN,
+    rank: 0,
+    roleKey: 'support',
+  }, h.assignActor);
+
+  const initial = await h.profiles.findByUserId(UserId.create(h.targetUserId));
+  initial.assignRole(h.role, h.assignActor, 'Initial support role assignment');
+  initial.assignLevel(h.role, level, h.assignActor, AssignmentPeriod.create());
+  h.profileRecords.set(h.targetUserId, initial);
+
+  const useCase = new RevokeUserRoleUseCase(h.profiles, h.idempotency);
+  const result = await useCase.execute({
+    userId: h.targetUserId,
+    roleId: h.role.id.getValue(),
+    reason: 'Support responsibilities ended',
+    actor: actor('access-owner', { mayRevokeAccess: true }),
+    idempotencyKey: 'role-revoke-0001',
+    expectedVersion: 3,
+  });
+
+  assert.equal(result.replayed, false);
+  assert.equal(result.profile.roles[0].status, 'REVOKED');
+  assert.equal(result.profile.levels[0].status, 'REVOKED');
+  assert.equal(h.committedEvents.at(-2).reason, 'Support responsibilities ended');
+  assert.equal(h.committedEvents.at(-1).reason, 'Support responsibilities ended');
+});
+
+test('Role revocation is idempotent and rejects a different request under the same key', async () => {
+  const h = harness();
+  const profile = await h.profiles.findByUserId(UserId.create(h.targetUserId));
+  profile.assignRole(h.role, h.assignActor, 'Initial assignment');
+  h.profileRecords.set(h.targetUserId, profile);
+  const useCase = new RevokeUserRoleUseCase(h.profiles, h.idempotency);
+  const command = {
+    userId: h.targetUserId, roleId: h.role.id.getValue(), reason: 'Access removed',
+    actor: actor('access-owner'), idempotencyKey: 'role-revoke-0002', expectedVersion: 2,
+  };
+
+  const first = await useCase.execute(command);
+  const replay = await useCase.execute(command);
+  assert.equal(first.replayed, false);
+  assert.equal(replay.replayed, true);
+  assert.deepEqual(replay.profile, first.profile);
+  await assert.rejects(
+    () => useCase.execute({ ...command, reason: 'Different reason' }),
+    error => error?.code === 'PCC_USERS_IDEMPOTENCY_CONFLICT',
+  );
+});

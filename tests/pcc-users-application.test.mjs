@@ -5,6 +5,8 @@ import { ReplaceRolePermissionsUseCase } from '../src/Modules/PlatformControlCen
 import { CreateAccessPolicyUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/CreateAccessPolicy.use-case.ts';
 import { ChangeUserAccountControlStatusUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/ChangeUserAccountControlStatus.use-case.ts';
 import { GetUserAccountControlStatusHistoryUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/GetUserAccountControlStatusHistory.use-case.ts';
+import { toAccountControlStatus } from '../src/Modules/User/Application/Mappers/UserAccountControlStatus.mapper.ts';
+import { UserStatus } from '../src/Modules/User/Domain/Enums/Status.enum.ts';
 import { PermissionCatalogValidator } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/Services/PCCUsers.domain-services.ts';
 import { AccessScope, AccountControlStatus, ActorContext, AuthorityCeiling, UserAccessProfile, UserId, FixedClock, RoleDefinition, RoleKind, AccessPolicy } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
@@ -224,4 +226,14 @@ test('account-control history query rejects unbounded or invalid pagination', as
   assert.throws(() => usecase.execute({ userId: 'history-target', limit: 101 }));
   assert.throws(() => usecase.execute({ userId: 'history-target', beforeVersion: 0 }));
   assert.equal(reads, 0);
+});
+
+
+test('legacy User statuses map explicitly to fail-closed PCC account-control statuses', () => {
+  assert.equal(toAccountControlStatus(UserStatus.ACTIVE), AccountControlStatus.ACTIVE);
+  assert.equal(toAccountControlStatus(UserStatus.BLOCKED), AccountControlStatus.LOCKED);
+  assert.equal(toAccountControlStatus(UserStatus.SUSPENDED), AccountControlStatus.SUSPENDED);
+  assert.equal(toAccountControlStatus(UserStatus.INACTIVE), AccountControlStatus.DISABLED);
+  assert.equal(toAccountControlStatus(UserStatus.PENDING), AccountControlStatus.DISABLED);
+  assert.equal(toAccountControlStatus(UserStatus.DELETED), AccountControlStatus.DELETED);
 });

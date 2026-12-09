@@ -19,6 +19,7 @@ export class PCCUsersService {
     private readonly profiles: UserAccessProfileRepository,
     private readonly roles: RoleDefinitionRepository,
     private readonly levels: LevelDefinitionRepository,
+    private readonly provisionSellerAccess?: ProvisionSellerAccessUseCase,
   ) {}
 
   registerUser(userId:string,initialStatus:AccountControlStatus,actorId='system:user-provisioning',idempotencyKey?:string):Promise<PCCUserRegistryRecord> {

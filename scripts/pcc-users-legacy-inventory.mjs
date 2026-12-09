@@ -817,7 +817,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
 
 async function countDuplicateCurrentSellerApplications(collection, session) {
   const [result] = await collection.aggregate([
-    { $match: { isCurrent: true } },
+    { $match: { isCurrent: true, applicantUserId: { $type: 'string', $ne: '' } } },
     { $group: { _id: '$applicantUserId', count: { $sum: 1 } } },
     { $match: { count: { $gt: 1 } } },
     { $count: 'duplicateApplicants' },

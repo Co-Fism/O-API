@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PCCActorContextFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/PCCActorContextFactory.ts';
+import { AccessScope } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.ts';
 
 function fixture({ permissions=['pcc.users.account-status.change'], scopes=[{type:'RESOURCE',resource:'users',resourceId:'target-1'}], status='ACTIVE', profileVersion=2, controlVersion=2, rolePermissions=[] }={}) {
   const period={isActive:()=>true};
@@ -10,7 +11,7 @@ function fixture({ permissions=['pcc.users.account-status.change'], scopes=[{typ
     version:profileVersion,getStatus:()=>status,
     getRoleAssignments:()=>[{roleId:'pcc.role.admin',status:'ACTIVE',period}],
     getLevelAssignments:()=>[{roleId:'pcc.role.admin',levelId:'pcc.level.admin.owner',status:'ACTIVE',period}],
-    getPermissionAssignments:()=>permissions.map(code=>({code,scope:{...scopes[0]},status:'ACTIVE',period})),
+    getPermissionAssignments:()=>permissions.map(code=>({code,scope:AccessScope.create(scopes[0].type,scopes[0].resource,scopes[0].resourceId),status:'ACTIVE',period})),
   };
   return new PCCActorContextFactory(
     {getAccountControlProfile:async()=>({status:'ACTIVE',version:controlVersion})},

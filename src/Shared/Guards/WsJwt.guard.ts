@@ -76,7 +76,7 @@ export class WsJwtGuard implements CanActivate {
         throw new UnauthorizedException('Invalid token payload');
       }
 
-      let controlProfile;
+      let controlProfile: Awaited<ReturnType<PCCUsersService['getAccountControlProfile']>>;
       try {
         controlProfile = await this.pccUsers.getAccountControlProfile(payload.sub);
       } catch {
@@ -91,7 +91,8 @@ export class WsJwtGuard implements CanActivate {
       this.logger.log(`WebSocket authenticated: ${payload.sub}`);
 
       return true;
-    } catch {
+    } catch (error) {
+      if (error instanceof ServiceUnavailableException) throw error;
       this.logger.warn('WebSocket connection rejected: Invalid token');
 
       throw new UnauthorizedException('Invalid websocket token');

@@ -1,12 +1,15 @@
 import { CanActivate, ExecutionContext, Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { TokenRevocationService } from '../Security/TokenRevocation.service.js';
+import { PCCUsersService } from '../../Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/PCCUsers.service.js';
+import { AccountControlStatus } from '../../Modules/PlatformControlCenter/Users/PCCUsers/Domain/Enums/PCCUsers.enums.js';
 
 @Injectable()
 class JwtAuthGuard implements CanActivate {
     constructor(
         private readonly jwtService: JwtService,
         private readonly tokenRevocation: TokenRevocationService,
+        private readonly pccUsers: PCCUsersService,
     ) {}
 
     async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -23,6 +26,12 @@ class JwtAuthGuard implements CanActivate {
             }
             if (await this.tokenRevocation.isRevoked(payload)) {
                 throw new UnauthorizedException('token has been revoked');
+            }
+            // JWT validity proves identity only. PCCUsers remains the authority
+            // for account-control status; missing/invalid/unavailable state denies access.
+            const controlProfile = await this.pccUsers.getAccountControlProfile(payload.sub);
+            if (!controlProfile || controlProfile.status !== AccountControlStatus.ACTIVE) {
+                throw new UnauthorizedException('account is not authorized by PCC account-control policy');
             }
             request.user = payload;
             return true;

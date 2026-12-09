@@ -36,6 +36,7 @@ export class RoleDefinition extends AggregateRoot {
     const standardByKey=NPCC_STANDARD_ROLES.find(item=>item.key===key);
     const standardById=NPCC_STANDARD_ROLES.find(item=>item.id===p.id);
     if((standardByKey||standardById)&&(!standardByKey||standardByKey.id!==p.id||p.kind!==RoleKind.BUILT_IN))domainError('PCC_USERS_INVALID_STANDARD_ROLE_IDENTITY',PCCUsersErrorReason.INVALID_VALUE,'A standard Role key and identifier must match the immutable NPCC catalog.');
+    if(standardByKey&&(p.rank!==standardByKey.rank||(p.permissions??[]).length>0))domainError('PCC_USERS_INVALID_STANDARD_ROLE_IDENTITY',PCCUsersErrorReason.INVALID_VALUE,'A standard Role rank and permission set must match the immutable NPCC catalog.');
     const canonicalAdminRole=standardByKey?.adminRole??false;
     const adminRole=p.adminRole??canonicalAdminRole;
     if(adminRole!==canonicalAdminRole||(key==='admin'&&!canonicalAdminRole))domainError('PCC_USERS_INVALID_ADMIN_ROLE_DEFINITION',PCCUsersErrorReason.INVALID_VALUE,'Only the canonical built-in Admin Role may carry administrator appointment authority.');
@@ -50,7 +51,7 @@ export class RoleDefinition extends AggregateRoot {
     const canonicalAdminRole=standardByKey?.adminRole??false;
     if((p.adminRole&&!canonicalAdminRole)||(p.key==='admin'&&!canonicalAdminRole))domainError('PCC_USERS_INVALID_ADMIN_ROLE_SNAPSHOT',PCCUsersErrorReason.INVALID_VALUE,'Persisted administrator authority must belong only to the canonical built-in Admin Role.');
     const assignable=p.assignable??true;
-    if(standardByKey&&assignable!==standardByKey.assignable)domainError('PCC_USERS_INVALID_STANDARD_ROLE_SNAPSHOT',PCCUsersErrorReason.INVALID_VALUE,'Persisted standard Role assignability differs from the immutable NPCC catalog.');
+    if(standardByKey&&(assignable!==standardByKey.assignable||p.rank!==standardByKey.rank||p.permissions.length>0))domainError('PCC_USERS_INVALID_STANDARD_ROLE_SNAPSHOT',PCCUsersErrorReason.INVALID_VALUE,'Persisted standard Role rank, assignability or permission set differs from the immutable NPCC catalog.');
     return new RoleDefinition(RoleId.create(p.id),p.key,p.name,p.description??'',p.kind,p.rank,p.kind===RoleKind.BUILT_IN||p.protectedRole,canonicalAdminRole||p.adminRole,assignable,p.permissions.map(PermissionCode.create),UserId.create(p.createdBy).getValue(),p.active,p.version);
   }
   toSnapshot():{id:string;key:string;name:string;description:string;kind:RoleKind;rank:number;protectedRole:boolean;adminRole:boolean;assignable:boolean;permissions:string[];createdBy:string;active:boolean;version:number}{

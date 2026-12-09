@@ -38,6 +38,7 @@ const actor = (id, overrides = {}) => new ActorContext(
 function harness({ targetUserId = 'target-user' } = {}) {
   const profileRecords = new Map();
   const roleRecords = new Map();
+  const levelRecords = new Map();
   const receipts = new Map();
   const committedEvents = [];
   const keyOf = context => `${context.commandName}:${context.idempotencyKey}`;
@@ -76,6 +77,9 @@ function harness({ targetUserId = 'target-user' } = {}) {
   const roles = {
     async findById(id) { return roleRecords.get(id.getValue()) ?? null; },
   };
+  const levels = {
+    async findById(id) { return levelRecords.get(id.getValue()) ?? null; },
+  };
   const idempotency = {
     async find(context) {
       const receipt = receipts.get(keyOf(context));
@@ -103,12 +107,12 @@ function harness({ targetUserId = 'target-user' } = {}) {
   }, assignActor);
   roleRecords.set(role.id.getValue(), role);
 
-  return { profiles, roles, idempotency, profileRecords, roleRecords, receipts, committedEvents, assignActor, role, targetUserId };
+  return { profiles, roles, levels, idempotency, profileRecords, roleRecords, levelRecords, receipts, committedEvents, assignActor, role, targetUserId };
 }
 
 test('Role assignment is persisted idempotently with reason and expected version', async () => {
   const h = harness();
-  const useCase = new AssignUserRoleUseCase(h.profiles, h.roles, h.idempotency);
+  const useCase = new AssignUserRoleUseCase(h.profiles, h.roles, h.levels, h.idempotency);
   const command = {
     userId: h.targetUserId,
     roleId: h.role.id.getValue(),
@@ -134,7 +138,7 @@ test('Role assignment is persisted idempotently with reason and expected version
 
 test('Role assignment rejects missing reason and stale profile versions before mutation', async () => {
   const h = harness();
-  const useCase = new AssignUserRoleUseCase(h.profiles, h.roles, h.idempotency);
+  const useCase = new AssignUserRoleUseCase(h.profiles, h.roles, h.levels, h.idempotency);
 
   await assert.rejects(
     () => useCase.execute({
@@ -165,7 +169,7 @@ test('Admin Role appointment remains separate and requires mayAppointAdmins', as
     createdBy: 'access-owner',
   }, h.assignActor);
   h.roleRecords.set(adminRole.id.getValue(), adminRole);
-  const useCase = new AssignUserRoleUseCase(h.profiles, h.roles, h.idempotency);
+  const useCase = new AssignUserRoleUseCase(h.profiles, h.roles, h.levels, h.idempotency);
 
   await assert.rejects(
     () => useCase.execute({
@@ -200,7 +204,7 @@ test('Role revocation atomically revokes dependent Levels and records reasons', 
   initial.assignLevel(h.role, level, h.assignActor, AssignmentPeriod.create());
   h.profileRecords.set(h.targetUserId, initial);
 
-  const useCase = new RevokeUserRoleUseCase(h.profiles, h.idempotency);
+  const useCase = new RevokeUserRoleUseCase(h.profiles, h.roles, h.levels, h.idempotency);
   const result = await useCase.execute({
     userId: h.targetUserId,
     roleId: h.role.id.getValue(),
@@ -222,7 +226,7 @@ test('Role revocation is idempotent and rejects a different request under the sa
   const profile = await h.profiles.findByUserId(UserId.create(h.targetUserId));
   profile.assignRole(h.role, h.assignActor, 'Initial assignment');
   h.profileRecords.set(h.targetUserId, profile);
-  const useCase = new RevokeUserRoleUseCase(h.profiles, h.idempotency);
+  const useCase = new RevokeUserRoleUseCase(h.profiles, h.roles, h.levels, h.idempotency);
   const command = {
     userId: h.targetUserId, roleId: h.role.id.getValue(), reason: 'Access removed',
     actor: actor('access-owner'), idempotencyKey: 'role-revoke-0002', expectedVersion: 2,
@@ -252,7 +256,7 @@ test('Seller Role cannot be assigned through the generic PCC Role command', asyn
     createdBy: 'access-owner',
   }, h.assignActor);
   h.roleRecords.set(seller.id.getValue(), seller);
-  const useCase = new AssignUserRoleUseCase(h.profiles, h.roles, h.idempotency);
+  const useCase = new AssignUserRoleUseCase(h.profiles, h.roles, h.levels, h.idempotency);
 
   await assert.rejects(
     () => useCase.execute({
@@ -285,7 +289,7 @@ test('Role revocation removes every active and scheduled assignment for that Rol
   );
   h.profileRecords.set(h.targetUserId, profile);
 
-  const useCase = new RevokeUserRoleUseCase(h.profiles, h.idempotency);
+  const useCase = new RevokeUserRoleUseCase(h.profiles, h.roles, h.levels, h.idempotency);
   const result = await useCase.execute({
     userId: h.targetUserId,
     roleId: h.role.id.getValue(),

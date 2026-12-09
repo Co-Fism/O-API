@@ -125,6 +125,33 @@ test('Level assignment rejects a Level owned by another Role and stale versions'
   assert.equal(h.profileRecords.get(h.targetUserId).version, 2);
 });
 
+test('a Role cannot hold two overlapping Level assignments, even when the Level definitions differ', async () => {
+  const h = harness();
+  const secondLevel = LevelDefinition.create({
+    id: 'pcc.level.support.experienced',
+    key: 'support.experienced',
+    name: 'Experienced',
+    kind: LevelKind.BUILT_IN,
+    rank: 10,
+    roleKey: 'support',
+  }, actor('definition-owner'));
+  h.levelRecords.set(secondLevel.id.getValue(), secondLevel);
+  const useCase = new AssignUserLevelUseCase(h.profiles, h.roles, h.levels, h.idempotency);
+  const first = await useCase.execute({
+    userId: h.targetUserId, roleId: h.role.id.getValue(), levelId: h.level.id.getValue(),
+    reason: 'Assign standard support level', actor: actor('access-owner'),
+    idempotencyKey: 'level-exclusive-first-0001', expectedVersion: 2,
+  });
+  assert.equal(first.profile.version, 3);
+  await assert.rejects(() => useCase.execute({
+    userId: h.targetUserId, roleId: h.role.id.getValue(), levelId: secondLevel.id.getValue(),
+    reason: 'Attempt overlapping higher support level', actor: actor('access-owner'),
+    idempotencyKey: 'level-exclusive-second-0001', expectedVersion: 3,
+  }), error => error?.code === 'PCC_USERS_LEVEL_ALREADY_ASSIGNED');
+  assert.equal(h.profileRecords.get(h.targetUserId).version, 3);
+  assert.equal(h.profileRecords.get(h.targetUserId).toSnapshot().levels.length, 1);
+});
+
 test('Admin Level management remains independent from Admin Role appointment', async () => {
   const h = harness();
   const adminRole = RoleDefinition.create({

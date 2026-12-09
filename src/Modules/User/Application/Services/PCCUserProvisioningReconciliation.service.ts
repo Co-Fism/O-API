@@ -2,6 +2,8 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { randomUUID } from 'node:crypto';
 import { IUserRepository } from '../../Domain/Repositories/User.repository.interface.js';
+import { UserId } from '../../Domain/ValueObjects/UserId.vo.js';
+import { UserRole } from '../../Domain/Enums/Role.enum.js';
 import { PCCUsersService } from '../../../PlatformControlCenter/Users/PCCUsers/Application/Services/PCCUsers.service.js';
 import { toAccountControlStatus } from '../Mappers/UserAccountControlStatus.mapper.js';
 
@@ -52,9 +54,16 @@ export class PCCUserProvisioningReconciliationService {
         if (!candidate) break;
 
         try {
+          const user = await this.users.findById(UserId.createFromPlain(candidate.userId));
+          if (!user) throw new Error('Pending new identity disappeared before PCC provisioning completed.');
+          const initialRole = user.getRole().getValue();
+          if (initialRole !== UserRole.USER && initialRole !== UserRole.CUSTOMER) {
+            throw new Error('Pending new identity has an unsupported initial Role for PCC provisioning.');
+          }
           await this.pccUsers.registerNewUser(
             candidate.userId,
             toAccountControlStatus(candidate.status),
+            initialRole,
           );
           // If this lease expired and another worker reclaimed it, do not
           // overwrite the newer worker's state. Its idempotent PCC command is safe.

@@ -774,7 +774,6 @@ class UserService {
             throw new ForbiddenException('Only USER and CUSTOMER accounts can set an initial password through this endpoint.');
         }
         if (user.getPassword()) throw new ConflictException('This account already has a password.');
-        if (!user.canLogin()) throw new ForbiddenException('Inactive accounts cannot set a password.');
 
         // Validate and hash the new password before consuming the OTP.
         // Weak passwords must not burn a valid verification code.

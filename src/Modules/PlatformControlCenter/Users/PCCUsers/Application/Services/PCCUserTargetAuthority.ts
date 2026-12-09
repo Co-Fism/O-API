@@ -3,6 +3,7 @@ import { AuthorityHierarchyValidator } from '../../Domain/Services/PCCUsers.doma
 import { LevelDefinitionRepository, RoleDefinitionRepository } from '../../Domain/Repositories/PCCUsers.repository-ports.js';
 import { ActorContext, LevelId, RoleId } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
 import { AssignmentStatus } from '../../Domain/Enums/PCCUsers.enums.js';
+import { domainError, PCCUsersErrorReason } from '../../Domain/Shared/DomainCore.js';
 
 /** Resolves every active/scheduled target authority definition before mutation. Missing definitions fail closed in the domain validator. */
 export async function assertTargetAuthorityHierarchy(
@@ -11,6 +12,9 @@ export async function assertTargetAuthorityHierarchy(
   roles: RoleDefinitionRepository,
   levels: LevelDefinitionRepository,
 ): Promise<void> {
+  if (actor.isActingOn(profile.userId)) {
+    domainError('PCC_USERS_SELF_ESCALATION', PCCUsersErrorReason.SELF_ESCALATION, 'Self-escalation is forbidden.');
+  }
   const roleAssignments = profile.getRoleAssignments().filter(item =>
     item.status === AssignmentStatus.ACTIVE || item.status === AssignmentStatus.SCHEDULED,
   );

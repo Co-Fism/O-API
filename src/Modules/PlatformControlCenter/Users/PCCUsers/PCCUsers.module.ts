@@ -36,6 +36,7 @@ import { PCCRoleDefinitionSchema,PCCRoleDefinitionSchemaFactory } from './Infras
 import { PCCLevelDefinitionSchema,PCCLevelDefinitionSchemaFactory } from './Infrastructure/Schemas/PCCLevelDefinition.schema.js';
 import { MongoRoleDefinitionRepository } from './Infrastructure/Repositories/MongoRoleDefinition.repository.js';
 import { MongoLevelDefinitionRepository } from './Infrastructure/Repositories/MongoLevelDefinition.repository.js';
+import { NPCCStandardCatalogSeeder } from './Application/Services/NPCCStandardCatalogSeeder.js';
 
 @Module({
   imports:[MongooseModule.forFeature([
@@ -69,6 +70,7 @@ import { MongoLevelDefinitionRepository } from './Infrastructure/Repositories/Mo
     {provide:PCC_ROLE_DEFINITION_REPOSITORY,useExisting:MongoRoleDefinitionRepository},
     MongoLevelDefinitionRepository,
     {provide:PCC_LEVEL_DEFINITION_REPOSITORY,useExisting:MongoLevelDefinitionRepository},
+    {provide:NPCCStandardCatalogSeeder,useFactory:(roles:MongoRoleDefinitionRepository,levels:MongoLevelDefinitionRepository)=>new NPCCStandardCatalogSeeder(roles,levels),inject:[PCC_ROLE_DEFINITION_REPOSITORY,PCC_LEVEL_DEFINITION_REPOSITORY]},
     MongoDelegationGrantRepository,
     {provide:PCC_DELEGATION_GRANT_REPOSITORY,useExisting:MongoDelegationGrantRepository},
     MongoAccessPolicyRepository,

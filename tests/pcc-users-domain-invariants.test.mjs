@@ -125,6 +125,7 @@ test('Level rank changes advance aggregate version and emit domain events', () =
     name: 'Custom Level',
     kind: LevelKind.CUSTOM,
     rank: 10,
+    roleKey: 'custom.operator',
   }, actor('owner-1'));
 
   level.pullDomainEvents();
@@ -249,6 +250,7 @@ test('inactive Level definitions cannot be assigned', () => {
     name: 'Inactive Level',
     kind: LevelKind.CUSTOM,
     rank: 5,
+    roleKey: 'active.role',
   }, actor('owner-1'));
   profile.assignRole(role, authority);
   level.deactivate(actor('owner-1'));
@@ -394,7 +396,7 @@ test('Level assignment period must be fully contained in its Role assignment per
   }, authority);
   const level = LevelDefinition.create({
     id: 'period-level', key: 'period.level', name: 'Period Level',
-    kind: LevelKind.CUSTOM, rank: 5,
+    kind: LevelKind.CUSTOM, rank: 5, roleKey: 'period.role',
   }, authority);
   profile.assignRole(role, authority, AssignmentPeriod.create(
     new Date('2027-01-01T00:00:00.000Z'), new Date('2027-02-01T00:00:00.000Z'),

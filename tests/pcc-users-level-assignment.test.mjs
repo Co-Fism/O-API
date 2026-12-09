@@ -152,6 +152,35 @@ test('a Role cannot hold two overlapping Level assignments, even when the Level 
   assert.equal(h.profileRecords.get(h.targetUserId).toSnapshot().levels.length, 1);
 });
 
+test('non-overlapping scheduled Levels for the same Role are allowed', async () => {
+  const h = harness();
+  const secondLevel = LevelDefinition.create({
+    id: 'pcc.level.support.experienced',
+    key: 'support.experienced',
+    name: 'Experienced',
+    kind: LevelKind.BUILT_IN,
+    rank: 10,
+    roleKey: 'support',
+  }, actor('definition-owner'));
+  h.levelRecords.set(secondLevel.id.getValue(), secondLevel);
+  const useCase = new AssignUserLevelUseCase(h.profiles, h.roles, h.levels, h.idempotency);
+  const first = await useCase.execute({
+    userId: h.targetUserId, roleId: h.role.id.getValue(), levelId: h.level.id.getValue(),
+    reason: 'Schedule standard support level', actor: actor('access-owner'),
+    idempotencyKey: 'level-schedule-first-0001', expectedVersion: 2,
+    period: { startsAt: '2027-01-01T00:00:00.000Z', endsAt: '2027-02-01T00:00:00.000Z' },
+  });
+  assert.equal(first.profile.levels[0].status, 'SCHEDULED');
+  const second = await useCase.execute({
+    userId: h.targetUserId, roleId: h.role.id.getValue(), levelId: secondLevel.id.getValue(),
+    reason: 'Schedule experienced support level', actor: actor('access-owner'),
+    idempotencyKey: 'level-schedule-second-0001', expectedVersion: 3,
+    period: { startsAt: '2027-02-01T00:00:00.000Z', endsAt: '2027-03-01T00:00:00.000Z' },
+  });
+  assert.equal(second.profile.version, 4);
+  assert.deepEqual(second.profile.levels.map(item => item.status), ['SCHEDULED', 'SCHEDULED']);
+});
+
 test('Admin Level management remains independent from Admin Role appointment', async () => {
   const h = harness();
   const adminRole = RoleDefinition.create({

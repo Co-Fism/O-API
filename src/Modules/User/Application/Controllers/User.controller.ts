@@ -255,7 +255,7 @@ class UserController {
     // admin
     @Throttle({ short: { limit: 10, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
-    @Roles(UserRole.ADMIN)
+    @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
     @ApiTags('User - Administration')
     @ApiBearerAuth()
     @ApiOperation({ summary: 'Block a user account', description: 'Blocks the target account and revokes its active sessions. Requires an Idempotency-Key header.' })
@@ -287,7 +287,7 @@ class UserController {
     // admin
     @Throttle({ short: { limit: 10, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
-    @Roles(UserRole.ADMIN)
+    @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
     @ApiTags('User - Administration')
     @ApiBearerAuth()
     @ApiOperation({ summary: 'Unblock a user account', description: 'Restores the target account to active status. Requires an Idempotency-Key header.' })

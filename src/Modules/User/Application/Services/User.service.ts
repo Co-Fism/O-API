@@ -78,6 +78,18 @@ class UserService {
         user.clearEvents();
     }
 
+    private async ensurePccProvisioned(user: UserTemp): Promise<void> {
+        const userId = user.getId().toString();
+        const existing = await this.pccUsers.findByUserId(userId);
+        if (!existing) {
+            await this.pccUsers.registerUser(userId, toAccountControlStatus(user.getStatus().getValue()));
+        }
+        const markedReady = await this.userRepository.markPccProvisioningReady(userId);
+        if (!markedReady) {
+            throw new ConflictException('PCC user provisioning state could not be finalized; the recovery worker will retry.');
+        }
+    }
+
     private async revokeUserSessions(userId: string, reason: string, actorId?: string): Promise<void> {
         await this.redis.eval(
             `local ids = redis.call('SMEMBERS', KEYS[1])
@@ -200,7 +212,7 @@ class UserService {
         });
 
         await this.userRepository.save(user);
-        await this.pccUsers.registerUser(user.getId().toString(), toAccountControlStatus(user.getStatus().getValue()));
+        await this.ensurePccProvisioned(user);
         this.publishEvents(user);
         return UserResponseMapper.toResponse(user);
     }
@@ -304,6 +316,9 @@ class UserService {
         if (!user.canLogin()) {
             throw new UnauthorizedException('Your account is not active. Please contact support.');
         }
+
+        // A JWT must never be issued while the identity is missing its PCC control profile.
+        await this.ensurePccProvisioned(user);
 
         const userIdValue = user.getId().toString();
         const payload = {

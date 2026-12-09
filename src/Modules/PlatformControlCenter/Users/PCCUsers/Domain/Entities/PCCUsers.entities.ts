@@ -38,7 +38,9 @@ export class RoleDefinition extends AggregateRoot {
   }
   static restore(p:{id:string;key:string;name:string;description?:string;kind:RoleKind;rank:number;protectedRole:boolean;adminRole:boolean;assignable?:boolean;permissions:string[];createdBy:string;active:boolean;version:number}):RoleDefinition{
     if(!/^[a-z][a-z0-9._-]{1,63}$/.test(p.key)||!p.name?.trim()||!Number.isInteger(p.rank)||p.rank<0||!Number.isInteger(p.version)||p.version<1)domainError('PCC_USERS_INVALID_ROLE_SNAPSHOT',PCCUsersErrorReason.INVALID_VALUE,'Invalid persisted Role definition.');
-    return new RoleDefinition(RoleId.create(p.id),p.key,p.name,p.description??'',p.kind,p.rank,p.kind===RoleKind.BUILT_IN||p.protectedRole,p.adminRole,p.assignable??true,p.permissions.map(PermissionCode.create),UserId.create(p.createdBy).getValue(),p.active,p.version);
+    const canonicalAdminRole=p.kind===RoleKind.BUILT_IN&&p.key==='admin';
+    if((p.adminRole&&!canonicalAdminRole)||(p.key==='admin'&&!canonicalAdminRole))domainError('PCC_USERS_INVALID_ADMIN_ROLE_SNAPSHOT',PCCUsersErrorReason.INVALID_VALUE,'Persisted administrator authority must belong only to the canonical built-in Admin Role.');
+    return new RoleDefinition(RoleId.create(p.id),p.key,p.name,p.description??'',p.kind,p.rank,p.kind===RoleKind.BUILT_IN||p.protectedRole,canonicalAdminRole||p.adminRole,p.assignable??true,p.permissions.map(PermissionCode.create),UserId.create(p.createdBy).getValue(),p.active,p.version);
   }
   toSnapshot():{id:string;key:string;name:string;description:string;kind:RoleKind;rank:number;protectedRole:boolean;adminRole:boolean;assignable:boolean;permissions:string[];createdBy:string;active:boolean;version:number}{
     return {id:this.id.getValue(),key:this.key,name:this.name,description:this.description,kind:this.kind,rank:this.rank,protectedRole:this.protectedRole,adminRole:this.adminRole,assignable:this.assignable,permissions:this.getPermissionCodes(),createdBy:this.createdBy,active:this.active,version:this.version};

@@ -134,7 +134,8 @@ For execution tracking, the existing Phase 3 scope is split into two parallel-co
 - Existing UserAccessProfile aggregate, transition matrix, actor/scope checks, domain event, Mongo schema, optimistic repository, and transactional outbox are reused.
 - Profile creation now requires an explicit AccountControlStatus; there is no implicit ACTIVE default.
 - Existing domain and integration fixtures declare their initial status explicitly.
-- New User registration now passes an explicit initial PCC status into provisioning. The provisioning transaction creates the PCC registry, access profile, profile-created event, registration event, and idempotency receipt on one Mongo connection; it never overwrites an existing access profile.
+- UserService registration and AuthService OTP registration both pass an explicit initial PCC status. The compatibility mapper lives at the User Application boundary; the User Domain remains independent of PCCUsers.
+- The provisioning transaction creates the PCC registry, access profile, profile-created event, registration event, and idempotency receipt on one Mongo connection; it never overwrites an existing access profile.
 - The current User-to-PCC initial mapping is explicit and fail-closed: ACTIVE→ACTIVE, BLOCKED→LOCKED, SUSPENDED→SUSPENDED, INACTIVE→DISABLED, PENDING→DISABLED, DELETED→DELETED. These mappings are not enum casts.
 - **Not yet complete:** User identity creation and PCC provisioning are still separate commits/stores. A durable cross-module reconciliation path is required for partial failure; this transaction only makes PCC registry/profile/events/receipt atomic.
 
@@ -143,7 +144,10 @@ For execution tracking, the existing Phase 3 scope is split into two parallel-co
 - Registered the status-change use case in PCCUsersModule.
 - Added a bounded, descending-version status-history query port, Mongo read adapter over immutable pcc_user_events, and query use case.
 - Registered the history query in PCCUsersModule.
-- Added unit coverage for status transition persistence, missing-profile fail-closed behavior, idempotent replay, reason validation, and bounded history pagination.
+- Added unit coverage for explicit legacy-status mapping, status transition persistence, missing-profile fail-closed behavior, idempotent replay, reason validation, and bounded history pagination.
+- Added Mongo Replica Set integration coverage for profile provisioning, idempotent status change, and reading the persisted append-only status history.
 - **Not yet complete:** no public controller/API is wired; trusted User-to-PCC authority-context construction is not implemented; legacy User status commands still mutate User.status; activation/lock/suspend commands are not yet bridged to this use case; no auth guard yet enforces PCC status. Do not claim cutover or end-to-end account control.
+
+Verification script now supports the isolated local Phase 3 replica set at 127.0.0.1:27117/pccusers_phase3_test, in addition to the existing local shop_db target.
 
 The two slices are implementation-in-progress, not accepted. Required domain, application, build, Mongo Replica Set, concurrency, and auth-regression checks must pass with zero skipped tests before acceptance.

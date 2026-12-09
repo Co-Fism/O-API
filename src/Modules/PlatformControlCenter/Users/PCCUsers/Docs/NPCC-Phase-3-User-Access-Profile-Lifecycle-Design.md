@@ -206,7 +206,7 @@ The inventory:
 
 The status mapping in the report is comparison-only: `ACTIVE→ACTIVE`, `BLOCKED→LOCKED`, `SUSPENDED→SUSPENDED`, `INACTIVE→DISABLED`, `PENDING→DISABLED`, `DELETED→DELETED`. It does not authorize applying that mapping to existing users. Seller Application states are reported separately.
 
-Added unit tests for the explicit mapping, unknown-state handling, privacy projection, and immutable User ID joins. These tests are wired into `test:pcc-users-domain`.
+Added unit tests for explicit mapping, unknown-state handling, privacy projection, immutable User ID joins, and the migration decision matrix. Added a real MongoDB Replica Set integration test using a uniquely named isolated database; it verifies snapshot reporting, orphan/duplicate detection, Seller lifecycle separation, candidate/blocker classification, and unchanged source collection counts. Both suites are wired into `test:pcc-users-domain`.
 
 ### Phase 3.3 gates still open
 
@@ -214,7 +214,7 @@ Added unit tests for the explicit mapping, unknown-state handling, privacy proje
 2. Run the inventory against the isolated local Phase 3 replica set first.
 3. Review the report and confirm collection/index integrity before inspecting the main local database.
 4. Inspect all remaining User/Seller lifecycle write paths against the observed data.
-5. Review the report's read-only migration classification and status shadow comparison. A separate apply-capable migration remains gated on that review and verified backup.
+5. Review the report's read-only migration classification and legacy-to-PCC status comparison. A separate apply-capable migration remains gated on that review and verified backup.
 
 **No legacy User record has been changed or migrated by Phase 3.3.** No profile was backfilled, no status was activated, and no production cutover is authorized by this implementation.
 

@@ -17,7 +17,6 @@ import { UserRepositoryImpl } from '../src/Modules/User/Infrastructure/Repositor
 import { UserTemp } from '../src/Modules/User/Domain/Entities/User.entity.ts';
 import { UserRole } from '../src/Modules/User/Domain/Enums/Role.enum.ts';
 import { UserStatus } from '../src/Modules/User/Domain/Enums/Status.enum.ts';
-import { PCCUsersService } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/PCCUsers.service.ts';
 import { PCCUserProvisioningReconciliationService } from '../src/Modules/User/Application/Services/PCCUserProvisioningReconciliation.service.ts';
 
 
@@ -1050,7 +1049,7 @@ test('socket closure during outbox insert is recovered without duplicate state o
 });
 
 
-test('identity creation survives PCC outage and durable reconciliation provisions exactly one profile', async () => {
+test('identity creation survives PCC outage and durable reconciliation provisions exactly one PCC profile', async () => {
   const connection = await mongoose.createConnection(uri, { serverSelectionTimeoutMS: 10_000 }).asPromise();
   try {
     await connection.dropDatabase();
@@ -1073,21 +1072,20 @@ test('identity creation survives PCC outage and durable reconciliation provision
     const actualPccRepository = new MongoPCCUserProvisioningRepository(Registry, Events, Idempotency, Profiles);
     let failFirstAttempt = true;
     const flakyPccRepository = {
-      registerUser: async (...args) => {
+      registerNewUser: async (userId, status) => {
         if (failFirstAttempt) {
           failFirstAttempt = false;
           const error = new Error('sensitive database diagnostics must never be persisted');
           error.code = 'PCC_DATABASE_UNAVAILABLE';
           throw error;
         }
-        return actualPccRepository.registerUser(...args);
+        return actualPccRepository.registerUser(userId, 'system:user-registration', status);
       },
       findByUserId: (...args) => actualPccRepository.findByUserId(...args),
       hasAccessProfile: (...args) => actualPccRepository.hasAccessProfile(...args),
       getAccountControlProfile: (...args) => actualPccRepository.getAccountControlProfile(...args),
     };
-    const pccUsers = new PCCUsersService(flakyPccRepository);
-    const worker = new PCCUserProvisioningReconciliationService(users, pccUsers);
+    const worker = new PCCUserProvisioningReconciliationService(users, flakyPccRepository);
 
     assert.equal(await worker.runBatch(1), 0);
     let persistedUser = await UserModel.findById(userId).lean().exec();

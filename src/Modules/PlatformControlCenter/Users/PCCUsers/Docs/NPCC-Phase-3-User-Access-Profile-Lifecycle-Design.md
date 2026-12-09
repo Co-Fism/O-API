@@ -231,3 +231,13 @@ The source review found two legacy behaviors that would undermine an inventory-f
 - Added regression tests proving missing legacy PCC governance is not silently provisioned by password/OTP login and Seller reviewer eligibility is decided by PCC rather than legacy User status.
 
 These changes intentionally mean an existing account with no PCC registry/profile cannot sign in until its governance record is created through the reviewed migration/provisioning process. This is a fail-closed consequence, not a data-loss operation.
+
+
+### Phase 3.3 execution boundary — readiness without forced migration
+
+- Legacy migration readiness is a read-only assessment capability, not a requirement to migrate every environment. Development databases with disposable or non-commercial data may remain unmigrated; no migration is run as part of build, test, startup, or inventory.
+- The inventory command is diagnostic only. It has no apply mode and cannot create, update, replace, or delete User/PCC records. Its migration plan contains aggregate classifications only; `automaticApplyAllowed` remains `false`.
+- Before any future customer-data migration is designed, the operator must review the inventory, verify a recoverable backup, approve the mapping and conflict policy, and use the same idempotent PCC provisioning contract. A registry orphan or any partial/duplicate/unknown/initial-status-drift record remains a blocker for that specific record; it does not force cleanup of a development database.
+- The inventory classifier receives the immutable `pccProvisioningInitialUserStatus` projection and blocks a candidate when it differs from the current legacy `User.status`. The report regression suite verifies this at the full report boundary, not only in the isolated classifier unit.
+- Seller Application lifecycle remains independent of account-control migration. Existing-user authentication and reviewer authorization must never recreate missing PCC governance from legacy User status; missing governance is denied until an explicitly reviewed provisioning path creates it.
+- No migration is run against `shop_db` by this phase. The local development database is not required to be empty, normalized, or migrated for further PCCUsers development.

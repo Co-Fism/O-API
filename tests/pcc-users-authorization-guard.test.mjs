@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import { RolesGuard } from '../src/Shared/Guards/Roles.guard.ts';
 
 function context(requiredRoles,user) {
+  const request={user};
   return {
+    request,
     getHandler:()=>({}),
     getClass:()=>({}),
-    switchToHttp:()=>({getRequest:()=>({user})}),
+    switchToHttp:()=>({getRequest:()=>request}),
   };
 }
 function guardFor(requiredRoles,access,user) {
@@ -35,8 +37,8 @@ test('PCC ENFORCE authorizes only when the required Role is assigned in PCC',asy
     const request=context(['CUSTOMER'],user);
     const guard=guardFor(['CUSTOMER'],{roles:[{key:'CUSTOMER'}],levels:[{key:'LOYAL'}]},user);
     assert.equal(await guard.canActivate(request),true);
-    assert.deepEqual(request.switchToHttp().getRequest().user.pccRoles,['CUSTOMER']);
-    assert.equal(request.switchToHttp().getRequest().user.pccAuthorizationMode,'ENFORCE');
+    assert.deepEqual(request.request.user.pccRoles,['CUSTOMER']);
+    assert.equal(request.request.user.pccAuthorizationMode,'ENFORCE');
   } finally {
     if(previous===undefined)delete process.env.PCC_AUTHORIZATION_MODE;else process.env.PCC_AUTHORIZATION_MODE=previous;
   }

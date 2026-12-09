@@ -12,10 +12,10 @@ function context() {
   };
 }
 
-function guardFor(profile, profileError) {
+function guardFor(profile, profileError, tokenRevocation = { isRevoked: async () => false }, payload = {}) {
   return new JwtAuthGuard(
-    { verifyAsync: async () => ({ sub: 'user-1', role: 'CUSTOMER' }) },
-    { isRevoked: async () => false },
+    { verifyAsync: async () => ({ sub: 'user-1', role: 'CUSTOMER', pccVer: 1, jti: 'jti-1', ver: 0, ...payload }) },
+    tokenRevocation,
     {
       getAccountControlProfile: async () => {
         if (profileError) throw profileError;
@@ -43,6 +43,32 @@ test('JWT guard denies LOCKED, SUSPENDED, RESTRICTED, DISABLED and DELETED profi
   }
 });
 
+test('JWT guard denies a JWT issued against an older PCC profile version', async () => {
+  const { executionContext } = context();
+  await assert.rejects(
+    () => guardFor({ status: 'ACTIVE', version: 2 }).canActivate(executionContext),
+    error => error.getStatus?.() === 401,
+  );
+});
+
+test('JWT guard rejects legacy JWTs without a PCC profile version', async () => {
+  const { executionContext } = context();
+  await assert.rejects(
+    () => guardFor({ status: 'ACTIVE', version: 1 }, undefined, undefined, { pccVer: undefined }).canActivate(executionContext),
+    error => error.getStatus?.() === 401,
+  );
+});
+
+test('JWT guard fails closed with service unavailable when Redis session validation is unavailable', async () => {
+  const { executionContext } = context();
+  await assert.rejects(
+    () => guardFor({ status: 'ACTIVE', version: 1 }, undefined, {
+      isRevoked: async () => { throw Object.assign(new Error('redis unavailable'), { status: 503 }); },
+    }).canActivate(executionContext),
+    error => error.getStatus?.() === 503,
+  );
+});
+
 test('JWT guard denies missing PCC profiles', async () => {
   const { executionContext } = context();
   await assert.rejects(
@@ -62,7 +88,7 @@ test('JWT guard fails closed with service unavailable when PCC cannot be reached
 test('WebSocket guard also denies non-active PCC profiles', async () => {
   const client = { handshake: { auth: { token: 'test-token' }, headers: {} }, data: {} };
   const guard = new WsJwtGuard(
-    { verifyAsync: async () => ({ sub: 'user-1', role: 'CUSTOMER' }) },
+    { verifyAsync: async () => ({ sub: 'user-1', role: 'CUSTOMER', pccVer: 1, jti: 'jti-1', ver: 0 }) },
     { isRevoked: async () => false },
     { getAccountControlProfile: async () => ({ status: 'SUSPENDED', version: 3 }) },
   );
@@ -72,12 +98,49 @@ test('WebSocket guard also denies non-active PCC profiles', async () => {
   );
 });
 
+test('WebSocket guard fails closed with service unavailable when Redis is unavailable', async () => {
+  const client = { handshake: { auth: { token: 'test-token' }, headers: {} }, data: {} };
+  const guard = new WsJwtGuard(
+    { verifyAsync: async () => ({ sub: 'user-1', role: 'CUSTOMER', pccVer: 1, jti: 'jti-1', ver: 0 }) },
+    { isRevoked: async () => { throw Object.assign(new Error('redis unavailable'), { status: 503 }); } },
+    { getAccountControlProfile: async () => ({ status: 'ACTIVE', version: 1 }) },
+  );
+  await assert.rejects(
+    () => guard.canActivate({ switchToWs: () => ({ getClient: () => client }) }),
+    error => error.getStatus?.() === 503,
+  );
+});
+
 test('Optional JWT guard never attaches a blocked or ungoverned identity', async () => {
   const request = { headers: { authorization: 'Bearer test-token' } };
   const guard = new OptionalJwtAuthGuard(
-    { verifyAsync: async () => ({ sub: 'user-1', role: 'CUSTOMER', jti: 'jti-1', ver: 1 }) },
+    { verifyAsync: async () => ({ sub: 'user-1', role: 'CUSTOMER', jti: 'jti-1', ver: 1, pccVer: 1 }) },
     { isRevoked: async () => false },
     { getAccountControlProfile: async () => ({ status: 'LOCKED', version: 4 }) },
+  );
+  assert.equal(await guard.canActivate({ switchToHttp: () => ({ getRequest: () => request }) }), true);
+  assert.equal(request.user, undefined);
+});
+
+test('Optional JWT guard does not downgrade a Redis outage to anonymous authentication', async () => {
+  const request = { headers: { authorization: 'Bearer test-token' } };
+  const guard = new OptionalJwtAuthGuard(
+    { verifyAsync: async () => ({ sub: 'user-1', role: 'CUSTOMER', jti: 'jti-1', ver: 1, pccVer: 1 }) },
+    { isRevoked: async () => { throw Object.assign(new Error('redis unavailable'), { status: 503 }); } },
+    { getAccountControlProfile: async () => ({ status: 'ACTIVE', version: 1 }) },
+  );
+  await assert.rejects(
+    () => guard.canActivate({ switchToHttp: () => ({ getRequest: () => request }) }),
+    error => error.getStatus?.() === 503,
+  );
+});
+
+test('Optional JWT guard does not attach an identity with an outdated PCC profile version', async () => {
+  const request = { headers: { authorization: 'Bearer test-token' } };
+  const guard = new OptionalJwtAuthGuard(
+    { verifyAsync: async () => ({ sub: 'user-1', role: 'CUSTOMER', jti: 'jti-1', ver: 1, pccVer: 1 }) },
+    { isRevoked: async () => false },
+    { getAccountControlProfile: async () => ({ status: 'ACTIVE', version: 2 }) },
   );
   assert.equal(await guard.canActivate({ switchToHttp: () => ({ getRequest: () => request }) }), true);
   assert.equal(request.user, undefined);

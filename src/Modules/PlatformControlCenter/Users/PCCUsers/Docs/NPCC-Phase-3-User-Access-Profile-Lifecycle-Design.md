@@ -211,7 +211,7 @@ Added unit tests for the explicit mapping, unknown-state handling, privacy proje
 2. Run the inventory against the isolated local Phase 3 replica set first.
 3. Review the report and confirm collection/index integrity before inspecting the main local database.
 4. Inspect all remaining User/Seller lifecycle write paths against the observed data.
-5. Add shadow comparison and migration dry-run only after the inventory report is reviewed.
+5. Review the report's read-only migration classification and status shadow comparison. A separate apply-capable migration remains gated on that review and verified backup.
 
 **No legacy User record has been changed or migrated by Phase 3.3.** No profile was backfilled, no status was activated, and no production cutover is authorized by this implementation.
 

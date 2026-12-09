@@ -257,7 +257,7 @@ The branch already had PCC account-status checks in the HTTP JWT, Optional JWT, 
 
 ### Durable PCC profile-version fence
 
-Every access token issued by User/Auth now includes `pccVer`, the current PCC access-profile aggregate version. HTTP and WebSocket guards require this claim and compare it with the freshly loaded profile version on every authenticated request. Optional JWT only attaches the identity when the versions match.
+Every access token issued by User/Auth, including the Seller Application activation token, now includes `pccVer`, the current PCC access-profile aggregate version. HTTP and WebSocket guards require this claim and compare it with the freshly loaded profile version on every authenticated request. Optional JWT only attaches the identity when the versions match.
 
 This makes a token issued before an account-control change stale even after the account is reactivated. It also invalidates tokens after a PCC access-profile mutation without trusting mutable role/status claims inside the JWT. JWTs issued before this claim was introduced are intentionally rejected and require a fresh sign-in after deployment; there is no silent legacy-token compatibility bypass.
 

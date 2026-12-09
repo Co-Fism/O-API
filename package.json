@@ -48,7 +48,7 @@
     "audit:shared-event-inbox-migration": "node scripts/audit-shared-event-inbox-migration.mjs",
     "audit:shared-event-consumers": "node scripts/audit-shared-event-consumers.mjs",
     "test:shared-event-consumer-inventory": "node --test tests/shared-event-consumer-inventory.test.mjs",
-    "test:pcc-users-domain": "tsx --test tests/pcc-users-domain.test.mjs tests/pcc-users-domain-invariants.test.mjs tests/pcc-users-domain-security.test.mjs tests/pcc-users-application.test.mjs tests/pcc-users-outbox.test.mjs tests/pcc-users-outbox.integration.test.mjs tests/pcc-users-migration-safety.test.mjs",
+    "test:pcc-users-domain": "tsx --test tests/pcc-users-domain.test.mjs tests/pcc-users-domain-invariants.test.mjs tests/pcc-users-domain-security.test.mjs tests/pcc-users-application.test.mjs tests/pcc-users-outbox.test.mjs tests/pcc-users-outbox.integration.test.mjs tests/pcc-users-migration-safety.test.mjs tests/pcc-users-provisioning-reconciliation.test.mjs",
     "audit:pcc-users-persistence": "tsx scripts/audit-pcc-users-persistence.mjs",
     "prepare:pcc-users-index-audit": "tsx scripts/prepare-pcc-users-index-audit.mjs"
   },

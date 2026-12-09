@@ -21,7 +21,8 @@ class JwtAuthGuard implements CanActivate {
         const token = authHeader.slice(7);
         try {
             const payload = await this.jwtService.verifyAsync(token);
-            if (typeof payload.sub !== 'string' || typeof payload.role !== 'string') {
+            if (typeof payload.sub !== 'string' || typeof payload.role !== 'string'
+                || !Number.isSafeInteger(payload.pccVer) || payload.pccVer < 1) {
                 throw new UnauthorizedException('token payload is invalid');
             }
             if (await this.tokenRevocation.isRevoked(payload)) {
@@ -35,7 +36,8 @@ class JwtAuthGuard implements CanActivate {
             } catch {
                 throw new ServiceUnavailableException('PCC account-control service is unavailable');
             }
-            if (!controlProfile || controlProfile.status !== AccountControlStatus.ACTIVE) {
+            if (!controlProfile || controlProfile.status !== AccountControlStatus.ACTIVE
+                || controlProfile.version !== payload.pccVer) {
                 throw new UnauthorizedException('account is not authorized by PCC account-control policy');
             }
             request.user = payload;

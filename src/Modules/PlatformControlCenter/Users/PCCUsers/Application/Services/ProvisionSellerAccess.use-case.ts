@@ -1,6 +1,6 @@
 import { UserAccessProfile } from '../../Domain/Entities/PCCUsers.entities.js';
 import { RoleDefinitionRepository, LevelDefinitionRepository } from '../../Domain/Repositories/PCCUsers.repository-ports.js';
-import { AccessScope, ActorContext, AssignmentPeriod, RoleId, LevelId, UserId } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
+import { ActorContext, AssignmentPeriod, RoleId, LevelId, UserId } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
 import { domainError, PCCUsersErrorReason } from '../../Domain/Shared/DomainCore.js';
 import { PCCUserAccessProfileCommandRepository } from '../Ports/PCCUserCommandRepositories.port.js';
 import { PCCUserCommandIdempotencyRepository } from '../Ports/PCCUserCommandIdempotency.port.js';

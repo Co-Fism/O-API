@@ -309,6 +309,27 @@ test('Admin Role revocation requires appointment authority and separate Admin Le
   assert.equal(approved.profile.levels[0].status, 'REVOKED');
 });
 
+test('Admin appointment removal without dependent Levels does not require Admin Level authority', async () => {
+  const h = harness();
+  const adminRole = RoleDefinition.create({
+    id: 'pcc.role.admin', key: 'admin', name: 'Admin', kind: RoleKind.BUILT_IN,
+    rank: 100, createdBy: 'access-owner',
+  }, h.assignActor);
+  h.roleRecords.set(adminRole.id.getValue(), adminRole);
+  const profile = await h.profiles.findByUserId(UserId.create(h.targetUserId));
+  profile.assignRole(adminRole, actor('initial-admin-appoint', { mayAppointAdmins: true }), 'Initial Admin appointment');
+  h.profileRecords.set(h.targetUserId, profile);
+
+  const revoke = new RevokeUserRoleUseCase(h.profiles, h.roles, h.levels, h.idempotency);
+  const result = await revoke.execute({
+    userId: h.targetUserId, roleId: adminRole.id.getValue(), reason: 'Remove Admin appointment without a Level',
+    actor: actor('owner', { mayRevokeAccess: true, mayAppointAdmins: true, mayManageAdminLevels: false }),
+    idempotencyKey: 'admin-revoke-no-level-0001', expectedVersion: profile.version,
+  });
+  assert.equal(result.profile.roles[0].status, 'REVOKED');
+  assert.equal(result.profile.levels.length, 0);
+});
+
 test('Role revocation atomically revokes dependent Levels and records reasons', async () => {
   const h = harness();
   const level = LevelDefinition.create({

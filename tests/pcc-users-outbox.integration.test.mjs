@@ -122,7 +122,7 @@ test('Mongo replica-set transaction commits state and outbox together and rolls 
     const provisionedProfile = await Profiles.findOne({ userId: 'new-user-1' }).lean();
     assert.equal(provisionedProfile.status, AccountControlStatus.DISABLED);
     assert.equal(provisionedProfile.version, 1);
-    assert.equal(await Events.countDocuments({ aggregateType: 'USER_ACCESS_PROFILE', aggregateId: 'new-user-1', eventType: 'aggregate.created' }), 1);
+    assert.equal(await Events.countDocuments({ aggregateType: 'USER_ACCESS_PROFILE', aggregateId: 'new-user-1', eventType: 'pcc.users.user-access-profile.created' }), 1);
     assert.equal(await Events.countDocuments({ aggregateType: 'USER_REGISTRY', aggregateId: 'new-user-1', eventType: 'PCC_USER_REGISTERED' }), 1);
     assert.equal(await Idempotency.countDocuments({ commandName: 'PCC_USER_REGISTER', idempotencyKey: 'register-request-0001' }), 1);
 

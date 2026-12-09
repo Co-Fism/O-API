@@ -53,7 +53,7 @@ test('a user cannot assign a Role to their own access profile', () => {
   const profile = UserAccessProfile.create('owner-1',actor('system'), 'ACTIVE');
   const role = RoleDefinition.create({
     id: 'pcc.role.support', key: 'support', name: 'Support',
-    kind: RoleKind.BUILT_IN, rank: 5, createdBy: 'system',
+    kind: RoleKind.BUILT_IN, rank: 0, createdBy: 'system',
   }, actor('system'));
   assert.throws(
     () => profile.assignRole(role, actor('owner-1'), 'Assign support role'),
@@ -65,7 +65,7 @@ test('Admin appointment requires its dedicated delegated capability', () => {
   const profile = UserAccessProfile.create('admin-candidate',actor('system'), 'ACTIVE');
   const adminRole = RoleDefinition.create({
     id: 'pcc.role.admin', key: 'admin', name: 'Admin',
-    kind: RoleKind.BUILT_IN, rank: 20, adminRole: true, createdBy: 'system',
+    kind: RoleKind.BUILT_IN, rank: 100, adminRole: true, createdBy: 'system',
   }, actor('system',{mayAppointAdmins:true}));
   assert.throws(
     () => profile.assignRole(adminRole, actor('owner-1', { mayAppointAdmins: false }), 'Appoint administrator'),

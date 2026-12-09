@@ -9,10 +9,12 @@ import { OptionalJwtAuthGuard } from './Guards/OptionalJwtAuth.guard.js';
 import { WsJwtGuard } from './Guards/WsJwt.guard.js';
 import { RolesGuard } from './Guards/Roles.guard.js';
 import { PCCUsersModule } from '../Modules/PlatformControlCenter/Users/PCCUsers/PCCUsers.module.js';
+import { RedisModule } from './Redis/Redis.module.js';
 
 @Module({
     imports: [
         PCCUsersModule,
+        RedisModule,
         JwtModule.registerAsync({
             imports: [ConfigModule],
             inject: [ConfigService],

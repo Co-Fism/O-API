@@ -48,7 +48,7 @@ class UserSchema {
 
     // Immutable initial lifecycle snapshot: retries must not fingerprint a later
     // mutable User.status value as a different registration command.
-    @Prop({ type: String, enum: UserStatus })
+    @Prop({ type: String, enum: UserStatus, immutable: true })
     pccProvisioningInitialUserStatus?: UserStatus;
 
     @Prop({ type: Number, min: 0, default: 0 })
@@ -98,5 +98,14 @@ UserSchemaFactory.index(
 UserSchemaFactory.index(
     { phoneNumber: 1 },
     { unique: true, partialFilterExpression: { phoneNumber: { $type: 'string' } } }
+);
+
+UserSchemaFactory.index(
+    { pccProvisioningState: 1, pccProvisioningNextAttemptAt: 1, createdAt: 1 },
+    { name: 'ix_user_pcc_provisioning_pending' },
+);
+UserSchemaFactory.index(
+    { pccProvisioningState: 1, pccProvisioningLeaseUntil: 1 },
+    { name: 'ix_user_pcc_provisioning_lease' },
 );
 export { type UserDocument, UserSchemaFactory, UserSchema }

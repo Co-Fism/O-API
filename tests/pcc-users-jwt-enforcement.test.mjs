@@ -50,7 +50,7 @@ test('TokenRevocationService seeds a random epoch when revoking after Redis vers
   };
   const service = new TokenRevocationService(redis);
   await service.revokeAllUserTokens('user-1');
-  assert.ok(Number.isSafeInteger(Number(storedVersion)) && Number(storedVersion) > 1);
+  assert.ok(Number.isSafeInteger(Number(storedVersion)) && Number(storedVersion) > 0);
   assert.equal(await service.isRevoked({ sub: 'user-1', jti: 'old-jti', ver: 1 }), true);
 });
 

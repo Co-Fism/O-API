@@ -181,6 +181,17 @@ async function runInventory() {
           developer: {},
         };
         const provisioningInitialStatusDifferences = {};
+        const migrationPlan = {
+          alreadyGoverned: 0,
+          candidateProfilesByMappedStatus: {},
+          deferredToProvisioningReconciliation: 0,
+          blockedRegistryWithoutProfile: 0,
+          blockedProfileWithoutRegistry: 0,
+          blockedDuplicateControlRecords: 0,
+          blockedReadyWithoutControlRecords: 0,
+          blockedUnknownLegacyStatus: 0,
+          blockedExistingStatusMismatch: 0,
+        };
 
         const cursor = users.aggregate(buildUserInventoryPipeline(), {
           session,
@@ -233,6 +244,31 @@ async function runInventory() {
             user.initialStatus !== user.legacyStatus
           ) {
             increment(provisioningInitialStatusDifferences, user.initialStatus + ' -> ' + user.legacyStatus);
+          }
+
+          // Dry-run migration classification only. No userId or personal data is emitted,
+          // and no document is created or changed by this inventory command.
+          if (user.profileCount > 1 || user.registryCount > 1) {
+            migrationPlan.blockedDuplicateControlRecords += 1;
+          } else if (user.registryCount === 1 && user.profileCount === 0) {
+            migrationPlan.blockedRegistryWithoutProfile += 1;
+          } else if (user.profileCount === 1 && user.registryCount === 0) {
+            migrationPlan.blockedProfileWithoutRegistry += 1;
+          } else if (user.profileCount === 1 && user.registryCount === 1) {
+            const mapped = mapLegacyUserStatus(user.legacyStatus);
+            if (mapped !== user.profileStatuses[0]) {
+              migrationPlan.blockedExistingStatusMismatch += 1;
+            } else {
+              migrationPlan.alreadyGoverned += 1;
+            }
+          } else if (user.provisioningState === 'PENDING' || user.provisioningState === 'PROCESSING') {
+            migrationPlan.deferredToProvisioningReconciliation += 1;
+          } else if (user.provisioningState === 'READY') {
+            migrationPlan.blockedReadyWithoutControlRecords += 1;
+          } else {
+            const mapped = mapLegacyUserStatus(user.legacyStatus);
+            if (!mapped) migrationPlan.blockedUnknownLegacyStatus += 1;
+            else increment(migrationPlan.candidateProfilesByMappedStatus, mapped);
           }
         }
 
@@ -336,11 +372,20 @@ async function runInventory() {
             registryDocumentsWithInvalidUserId: malformedRegistryUserIds,
           },
           mapping: LEGACY_TO_PCC_STATUS,
+          migrationPlan: {
+            ...migrationPlan,
+            candidateProfilesByMappedStatus: sortedCounts(migrationPlan.candidateProfilesByMappedStatus),
+            automaticApplyAllowed: false,
+            idempotentProvisioningAvailable: true,
+            requiresReviewedInventoryAndVerifiedBackup: true,
+          },
           notes: [
             'This report is read-only. It does not create, update, delete, or backfill any document.',
             'PENDING is conservatively mapped to DISABLED for comparison only; this does not authorize migration.',
             'Seller application lifecycle states are reported separately and are never cast to UserStatus.',
             'A missing profile, registry, or provisioning marker is reported as an integrity condition, not as ACTIVE.',
+            'Migration plan is classification-only: candidates are counts, not writes; existing mismatches and partial records are blocked.',
+            'PENDING/PROCESSING records are deferred to the durable provisioning reconciler and are never double-provisioned by migration.',
           ],
         };
       }, {

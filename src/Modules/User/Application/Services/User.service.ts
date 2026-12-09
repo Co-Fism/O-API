@@ -48,7 +48,7 @@ import { PCCUsersService } from '../../../PlatformControlCenter/Users/PCCUsers/A
 import { toAccountControlStatus } from '../Mappers/UserAccountControlStatus.mapper.js';
 import { ChangeUserAccountControlStatusUseCase } from '../../../PlatformControlCenter/Users/PCCUsers/Application/Services/ChangeUserAccountControlStatus.use-case.js';
 import { GetUserAccountControlStatusHistoryUseCase } from '../../../PlatformControlCenter/Users/PCCUsers/Application/Services/GetUserAccountControlStatusHistory.use-case.js';
-import { AccessScope, ActorContext, AuthorityCeiling } from '../../../PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.js';
+import { AccessScope, ActorContext, AuthorityCeiling, UserId as PCCUserId } from '../../../PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.js';
 import { AccountControlStatus } from '../../../PlatformControlCenter/Users/PCCUsers/Domain/Enums/PCCUsers.enums.js';
 
 function hashPurposeOtp(purpose: string, requestId: string, userId: string, target: string, code: string): string {
@@ -494,7 +494,7 @@ class UserService {
                         scopes: [AccessScope.create('PLATFORM', 'users')],
                     });
                     const actorContext = new ActorContext(
-                        UserId.create(actorId),
+                        PCCUserId.create(actorId),
                         authority,
                         new Date(),
                     );
@@ -563,7 +563,7 @@ class UserService {
         if (!(await this.pccUsers.hasAccessProfile(targetUserId))) {
             throw new NotFoundException('PCC account-control profile was not found.');
         }
-        return this.getPccAccountStatusHistory.execute({ userId: targetUserId, beforeVersion, limit });
+        return this.getPccAccountStatusHistory.execute({ userId: targetUserId, ...(beforeVersion === undefined ? {} : { beforeVersion }), limit });
     }
 
     // Backward-compatible wrappers use the same policy and revocation path.

@@ -37,6 +37,8 @@ class UserRepositoryImpl implements IUserRepository {
         // Generic User persistence must never mutate account-control compatibility status.
         // Existing records are changed only by projectLegacyStatus after a PCC commit.
         delete data.status;
+        // _id is already the upsert filter and must never appear in the update document.
+        delete data._id;
         await this.userModel.updateOne(
             { _id: user.getId().getValue() },
             {

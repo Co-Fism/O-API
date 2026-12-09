@@ -93,6 +93,12 @@ test('legacy inventory reads a consistent replica-set snapshot and classifies mi
     assert.equal(report.sellerApplications.statuses.APPROVED_ACTIVATION_PENDING, 1);
     assert.equal(report.sellerApplications.statuses.COMPLETED, 1);
     assert.equal(report.migrationPlan.automaticApplyAllowed, false);
+    assert.deepEqual(report.legacyAccessProfileMapping.classifications, {
+      CANDIDATE_STANDARD_ACCESS: 6,
+      REQUIRES_PRIVILEGED_PROVISIONING: 1,
+      REQUIRES_SELLER_TRUSTED_PROVISIONING: 1,
+    });
+    assert.equal(report.legacyAccessProfileMapping.automaticAssignmentAllowed, false);
 
     assert.deepEqual({
       users: await users.countDocuments(),

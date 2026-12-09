@@ -56,7 +56,7 @@ export class PCCUsersService {
     if (new Set(roleIds).size!==roleIds.length) throw new Error('PCC access profile contains duplicate active Role assignments.');
 
     const roleDefinitions=await Promise.all(activeRoles.map(x=>this.roles.findById(RoleId.create(x.roleId))));
-    const resolvedRoles=roleDefinitions.map((role,index)=>{
+    const resolvedRoles=roleDefinitions.map(role=>{
       if(!role||!role.isActive()) throw new Error('PCC access profile contains a missing or inactive Role definition.');
       return {id:role.toSnapshot().id,key:role.getKey().toUpperCase(),rank:role.getRank(),roleKey:role.getKey()};
     });

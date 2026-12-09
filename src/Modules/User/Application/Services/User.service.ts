@@ -111,7 +111,11 @@ class UserService {
 
     private async ensurePccProvisioned(user: UserTemp): Promise<void> {
         const userId = user.getId().toString();
-        await this.pccUsers.registerNewUser(userId, toAccountControlStatus(user.getStatus().getValue()));
+        const initialRole = user.getRole().getValue();
+        if (initialRole !== UserRole.USER && initialRole !== UserRole.CUSTOMER) {
+            throw new ConflictException('New identity has an unsupported initial Role for PCC provisioning.');
+        }
+        await this.pccUsers.registerNewUser(userId, toAccountControlStatus(user.getStatus().getValue()), initialRole);
         const markedReady = await this.userRepository.markPccProvisioningReady(userId);
         if (!markedReady) {
             throw new ConflictException('PCC user provisioning state could not be finalized; the recovery worker will retry.');
@@ -213,7 +217,7 @@ class UserService {
 
     // register
     async register(dto: CreateUserDto): Promise<UserResponseDto> {
-        await this.pccUsers.assertInitialUserRoleProvisioningReady();
+        await this.pccUsers.assertInitialUserRoleProvisioningReady('CUSTOMER');
         const emailVO = Email.create(dto.email);
         if (await this.userRepository.existsByEmail(emailVO)) {
             throw InvalidEmailException.ex(EmailErrorReason.EXISTS, dto.email);

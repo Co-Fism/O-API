@@ -7,6 +7,8 @@ import { MongoPCCUserProvisioningRepository } from '../src/Modules/PlatformContr
 import { PCCUserRegistrySchema, PCCUserRegistrySchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserRegistry.schema.ts';
 import { PCCUserEventSchema, PCCUserEventSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserEvent.schema.ts';
 import { PCCUserCommandIdempotencySchema, PCCUserCommandIdempotencySchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserCommandIdempotency.schema.ts';
+import { PCCUserAccessProfileSchema, PCCUserAccessProfileSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserAccessProfile.schema.ts';
+import { AccountControlStatus } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/Enums/PCCUsers.enums.ts';
 
 const uri = process.env.PCC_USERS_MONGO_URI ?? process.env.MONGO_URI;
 if (!uri) throw new Error('Set PCC_USERS_MONGO_URI (or MONGO_URI) to the local PCCUsers database.');
@@ -26,16 +28,17 @@ try {
   const Registry = connection.model(PCCUserRegistrySchema.name, PCCUserRegistrySchemaFactory);
   const Events = connection.model(PCCUserEventSchema.name, PCCUserEventSchemaFactory);
   const Idempotency = connection.model(PCCUserCommandIdempotencySchema.name, PCCUserCommandIdempotencySchemaFactory);
-  await Promise.all([Registry.init(), Events.init(), Idempotency.init()]);
+  const Profiles = connection.model(PCCUserAccessProfileSchema.name, PCCUserAccessProfileSchemaFactory);
+  await Promise.all([Registry.init(), Events.init(), Idempotency.init(), Profiles.init()]);
 
-  const repository = new MongoPCCUserProvisioningRepository(Registry, Events, Idempotency);
+  const repository = new MongoPCCUserProvisioningRepository(Registry, Events, Idempotency, Profiles);
   const service = new PCCUsersService(repository);
   const suffix = randomUUID();
   const userId = `local-pccusers-verify-${suffix}`;
   const actorId = 'local-verification-owner';
   const idempotencyKey = `local-pccusers-register-${suffix}`;
 
-  const registered = await service.registerUser(userId, actorId, idempotencyKey);
+  const registered = await service.registerUser(userId, AccountControlStatus.DISABLED, actorId, idempotencyKey);
   assert.equal(registered.userId, userId);
   assert.equal(registered.provisioningState, 'REGISTERED');
 
@@ -46,10 +49,13 @@ try {
   assert.deepEqual(replayed, registered);
 
   await assert.rejects(
-    () => service.registerUser(userId, 'different-verification-actor', idempotencyKey),
+    () => service.registerUser(userId, AccountControlStatus.DISABLED, 'different-verification-actor', idempotencyKey),
     error => error?.code === 'PCC_USERS_IDEMPOTENCY_CONFLICT',
   );
 
+  const profile = await Profiles.findOne({ userId }).lean();
+  assert.equal(profile.status, AccountControlStatus.DISABLED);
+  const profileEventCount = await Events.countDocuments({ aggregateType: 'USER_ACCESS_PROFILE', aggregateId: userId, eventType: 'pcc.users.user-access-profile.created' });
   const [registryCount, eventCount, receiptCount] = await Promise.all([
     Registry.countDocuments({ userId }),
     Events.countDocuments({
@@ -67,11 +73,12 @@ try {
   assert.equal(registryCount, 1, 'exactly one registry record must exist');
   assert.equal(eventCount, 1, 'exactly one registration outbox event must exist');
   assert.equal(receiptCount, 1, 'exactly one idempotency receipt must exist');
+  assert.equal(profileEventCount, 1, 'exactly one access-profile creation event must exist');
 
   console.log(`[PROVISIONING_VERIFIED] userId=${userId}`);
-  console.log('[PROVISIONING_VERIFIED] application service -> Mongo repository -> registry + outbox + idempotency committed');
+  console.log('[PROVISIONING_VERIFIED] application service -> Mongo repository -> registry + access profile + outbox + idempotency committed');
   console.log('[IDEMPOTENCY_VERIFIED] replay returned the original result; changed actor was rejected');
-  console.log('[COUNTS] registry=1 event=1 receipt=1');
+  console.log('[COUNTS] registry=1 access-profile=1 registry-event=1 profile-event=1 receipt=1');
   console.log('[NOTE] Test identity and its event/receipt are intentionally retained; no cleanup or database drop was performed.');
 } finally {
   await connection.close();

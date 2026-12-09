@@ -4,6 +4,7 @@ import { GrantUserPermissionUseCase } from '../src/Modules/PlatformControlCenter
 import { ReplaceRolePermissionsUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/ReplaceRolePermissions.use-case.ts';
 import { CreateAccessPolicyUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/CreateAccessPolicy.use-case.ts';
 import { ChangeUserAccountControlStatusUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/ChangeUserAccountControlStatus.use-case.ts';
+import { GetUserAccountControlStatusHistoryUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/GetUserAccountControlStatusHistory.use-case.ts';
 import { PermissionCatalogValidator } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/Services/PCCUsers.domain-services.ts';
 import { AccessScope, AccountControlStatus, ActorContext, AuthorityCeiling, UserAccessProfile, UserId, FixedClock, RoleDefinition, RoleKind, AccessPolicy } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
@@ -196,4 +197,31 @@ test('account-control status command rejects missing reasons before repository a
     reason: ' ', actor: statusActor, idempotencyKey: 'status-change-test-004',
   }), error => error.code === 'PCC_USERS_STATUS_REASON_INVALID');
   assert.equal(profileReads, 0);
+});
+
+
+test('account-control history query uses bounded descending version pagination', async () => {
+  let received;
+  const expected = [{
+    eventId: 'event-2', aggregateVersion: 4, actorId: 'admin',
+    previousStatus: 'ACTIVE', currentStatus: 'SUSPENDED',
+    reason: 'Security review', occurredAt: new Date('2026-12-09T10:00:00Z'),
+  }];
+  const usecase = new GetUserAccountControlStatusHistoryUseCase({
+    listByUserId: async (userId, options) => { received = { userId, options }; return expected; },
+  });
+  const result = await usecase.execute({ userId: 'history-target', beforeVersion: 8, limit: 10 });
+  assert.equal(received.userId, 'history-target');
+  assert.deepEqual(received.options, { beforeVersion: 8, limit: 10 });
+  assert.deepEqual(result, expected);
+});
+
+test('account-control history query rejects unbounded or invalid pagination', async () => {
+  let reads = 0;
+  const usecase = new GetUserAccountControlStatusHistoryUseCase({
+    listByUserId: async () => { reads++; return []; },
+  });
+  await assert.rejects(() => usecase.execute({ userId: 'history-target', limit: 101 }));
+  await assert.rejects(() => usecase.execute({ userId: 'history-target', beforeVersion: 0 }));
+  assert.equal(reads, 0);
 });

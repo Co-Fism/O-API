@@ -32,6 +32,8 @@ interface IUserRepository {
 
     markPccProvisioningRetry(userId: string, leaseId: string, nextAttemptAt: Date, errorCode: string): Promise<boolean>;
 
+    projectLegacyStatus(userId: string, expectedStatus: import('../Enums/Status.enum.js').UserStatus, nextStatus: import('../Enums/Status.enum.js').UserStatus): Promise<boolean>;
+
     saveStatusChange(user: UserTemp, expectedStatus: string): Promise<boolean>;
 
     delete(id: UserId): Promise<void>;

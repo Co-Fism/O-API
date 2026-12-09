@@ -89,6 +89,18 @@ class UserService {
         }
     }
 
+    private assertPccInitialRoleProvisioningAvailable(): void {
+        const mode = (process.env.PCC_AUTHORIZATION_MODE ?? 'SHADOW').trim().toUpperCase();
+        if (mode !== 'SHADOW' && mode !== 'ENFORCE') {
+            throw new ServiceUnavailableException('PCC authorization mode is invalid.');
+        }
+        if (mode === 'ENFORCE') {
+            throw new ServiceUnavailableException(
+                'New account registration is paused until trusted PCC USER-role provisioning is connected.',
+            );
+        }
+    }
+
     private async getActivePccProfileVersion(userId: string): Promise<number> {
         const control = await this.pccUsers.getAccountControlProfile(userId);
         if (!control || control.status !== AccountControlStatus.ACTIVE
@@ -215,6 +227,7 @@ class UserService {
 
     // register
     async register(dto: CreateUserDto): Promise<UserResponseDto> {
+        this.assertPccInitialRoleProvisioningAvailable();
         const emailVO = Email.create(dto.email);
         if (await this.userRepository.existsByEmail(emailVO)) {
             throw InvalidEmailException.ex(EmailErrorReason.EXISTS, dto.email);

@@ -114,6 +114,9 @@ export class AuthService {
             });
             await this.userRepository.save(user);
             await this.pccUsers.registerUser(user.getId().toString(), toAccountControlStatus(user.getStatus().getValue()));
+            if (!(await this.userRepository.markPccProvisioningReady(user.getId().toString()))) {
+                throw new Error('PCC user provisioning state could not be finalized; recovery is pending.');
+            }
 
             const userIdValue = user.getId().toString();
             const payload = { sub: userIdValue, role: user.getRole().getValue(), adminLevel: user.getAdminLevel(), jti: randomUUID(), ver: await this.tokenRevocation.getCurrentVersion(userIdValue) };
@@ -132,6 +135,9 @@ export class AuthService {
         const existingPccRecord = await this.pccUsers.findByUserId(user.getId().toString());
         if (!existingPccRecord) {
             await this.pccUsers.registerUser(user.getId().toString(), toAccountControlStatus(user.getStatus().getValue()));
+        }
+        if (!(await this.userRepository.markPccProvisioningReady(user.getId().toString()))) {
+            throw new Error('PCC user provisioning state could not be finalized; recovery is pending.');
         }
 
         if (!user.canLogin()) {

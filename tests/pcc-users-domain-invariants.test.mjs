@@ -340,7 +340,7 @@ test('permission revocation requires authority over the target user as well as t
   );
   assert.equal(profile.getPermissionAssignments()[0].status, 'ACTIVE');
 
-  const permissionScopeOnly = actor('operator-2', {
+  const targetAndAssignmentScopeRevoker = actor('operator-2', {
     mayRevokeAccess: true,
     scopes: [AccessScope.create('PLATFORM', 'users'), permissionScope],
   });

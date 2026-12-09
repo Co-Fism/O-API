@@ -46,6 +46,11 @@ class UserSchema {
     @Prop({ type: String, enum: ['PENDING', 'PROCESSING', 'READY'], default: 'PENDING' })
     pccProvisioningState!: 'PENDING' | 'PROCESSING' | 'READY';
 
+    // Immutable initial lifecycle snapshot: retries must not fingerprint a later
+    // mutable User.status value as a different registration command.
+    @Prop({ type: String, enum: UserStatus })
+    pccProvisioningInitialUserStatus?: UserStatus;
+
     @Prop({ type: Number, min: 0, default: 0 })
     pccProvisioningAttempts!: number;
 

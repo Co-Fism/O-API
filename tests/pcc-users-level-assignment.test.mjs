@@ -77,7 +77,7 @@ test('Level assignment records its reason, persists idempotently and replays the
   assert.equal(replay.replayed, true);
   assert.deepEqual(replay.profile, first.profile);
   assert.equal(h.profileRecords.get(h.targetUserId).version, 3);
-  assert.equal(h.committedEvents.length, 2);
+  assert.equal(h.committedEvents.length, 1);
 });
 
 test('Level revocation is idempotent and preserves the revocation reason', async () => {

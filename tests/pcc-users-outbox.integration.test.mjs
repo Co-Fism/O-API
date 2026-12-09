@@ -5,6 +5,9 @@ import { spawnSync } from 'node:child_process';
 import { AggregateRoot, DomainEvent } from '../src/Shared/Domain/DomainCore.ts';
 import { PCCUserEventSchema, PCCUserEventSchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserEvent.schema.ts';
 import { MongoPCCUsersAggregateCommitter } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoPCCUsersAggregateCommitter.ts';
+import { MongoPCCUserCommandIdempotencyRepository } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoPCCUserCommandIdempotency.repository.ts';
+import { MongoPCCUserStatusHistoryRepository } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoPCCUserStatusHistory.repository.ts';
+import { ChangeUserAccountControlStatusUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/ChangeUserAccountControlStatus.use-case.ts';
 import { PCCUserRegistrySchema, PCCUserRegistrySchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserRegistry.schema.ts';
 import { PCCUserCommandIdempotencySchema, PCCUserCommandIdempotencySchemaFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Schemas/PCCUserCommandIdempotency.schema.ts';
 import { MongoPCCUserProvisioningRepository } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoPCCUserProvisioning.repository.ts';
@@ -125,6 +128,39 @@ test('Mongo replica-set transaction commits state and outbox together and rolls 
     assert.equal(await Events.countDocuments({ aggregateType: 'USER_ACCESS_PROFILE', aggregateId: 'new-user-1', eventType: 'pcc.users.user-access-profile.created' }), 1);
     assert.equal(await Events.countDocuments({ aggregateType: 'USER_REGISTRY', aggregateId: 'new-user-1', eventType: 'PCC_USER_REGISTERED' }), 1);
     assert.equal(await Idempotency.countDocuments({ commandName: 'PCC_USER_REGISTER', idempotencyKey: 'register-request-0001' }), 1);
+
+    const profileRepository = new MongoUserAccessProfileRepository(Profiles, committer);
+    const statusActor = new ActorContext(UserId.create('status-owner'), AuthorityCeiling.create({
+      maxRoleRank: 10, maxLevelRank: 10, mayChangeAccountStatus: true,
+      scopes: [AccessScope.create('PLATFORM', 'users')],
+    }), new Date());
+    const changeStatus = new ChangeUserAccountControlStatusUseCase(
+      profileRepository,
+      new MongoPCCUserCommandIdempotencyRepository(Idempotency),
+    );
+    const statusCommand = {
+      userId: 'new-user-1',
+      status: AccountControlStatus.ACTIVE,
+      reason: 'Identity verification completed',
+      actor: statusActor,
+      idempotencyKey: 'pcc-status-change-0001',
+      expectedVersion: 1,
+    };
+    const changed = await changeStatus.execute(statusCommand);
+    assert.equal(changed.replayed, false);
+    assert.equal(changed.profile.status, AccountControlStatus.ACTIVE);
+    const replayedStatus = await changeStatus.execute(statusCommand);
+    assert.equal(replayedStatus.replayed, true);
+    assert.deepEqual(replayedStatus.profile, changed.profile);
+    assert.equal(await Profiles.countDocuments({ userId: 'new-user-1', status: AccountControlStatus.ACTIVE, version: 2 }), 1);
+
+    const statusHistory = new MongoPCCUserStatusHistoryRepository(Events);
+    const history = await statusHistory.listByUserId('new-user-1', { limit: 10 });
+    assert.equal(history.length, 1);
+    assert.equal(history[0].actorId, 'status-owner');
+    assert.equal(history[0].previousStatus, AccountControlStatus.DISABLED);
+    assert.equal(history[0].currentStatus, AccountControlStatus.ACTIVE);
+    assert.equal(history[0].reason, 'Identity verification completed');
 
   } finally {
     await connection.close();

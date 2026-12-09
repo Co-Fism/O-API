@@ -431,14 +431,14 @@ test('built-in Level definitions require a Role owner and reject assignment to a
   const profile = UserAccessProfile.create('target-user', actor('system'), 'ACTIVE');
   const authority = actor('owner-1');
   const seller = RoleDefinition.create({
-    id: 'pcc.role.seller', key: 'seller', name: 'Seller',
+    id: 'pcc.role.support', key: 'support', name: 'Support',
     kind: RoleKind.BUILT_IN, rank: 0, createdBy: 'owner-1',
   }, authority);
   const customerLevel = LevelDefinition.create({
     id: 'pcc.level.customer.new', key: 'customer.new', name: 'NEW',
     kind: LevelKind.BUILT_IN, rank: 0, roleKey: 'customer',
   }, authority);
-  profile.assignRole(seller, authority, 'Assign seller role');
+  profile.assignRole(seller, authority, 'Assign support role');
 
   assert.throws(
     () => profile.assignLevel(seller, customerLevel, authority),

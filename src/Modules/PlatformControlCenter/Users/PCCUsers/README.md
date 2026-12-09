@@ -106,17 +106,41 @@ Administrator lifecycle capabilities remain independent:
 These checks are domain-enforced and are not bypassable by calling an Application use case directly. They do not introduce self-approval, self-escalation, automatic Admin provisioning, custom NPCC definitions, or any public unauthenticated mutation endpoint. The checks use the existing optimistic concurrency, idempotency, transactional profile/outbox commit and reasoned audit-event mechanisms.
 
 
-## PCC integration bridge (Phase 4.4 — staged, not a production cutover)
+## PCC integration bridge (Phase 4.4 — connected lifecycle slices, staged cutover)
 
-The first integration slice adds a read-only effective-access resolver to `PCCUsersService`. It resolves only currently effective Role/Level assignments against their persisted definitions, verifies the profile/status projection version, verifies Level ownership, and fails closed on duplicate, missing, inactive or inconsistent definitions. It does not infer assignments from legacy User fields or JWT claims.
+The integration layer now resolves authorization from PCC state rather than treating legacy User fields or JWT role claims as authority.
+
+### Effective access and authenticated actor authority
+
+- `PCCUsersService.getEffectiveAccessProfile` resolves only currently effective Role/Level assignments against active persisted definitions and verifies the access-profile/account-status projection version.
+- `PCCActorContextFactory` constructs command authority from an active PCC profile, its Role/Level definitions, active Role permissions, active direct Permission assignments, the permission catalog, and their scopes. Missing/inactive definitions, permission catalog drift, inactive accounts, or profile/version inconsistency fail closed.
+- Account status changes require the PCC permission `pcc.users.account-status.change` and a matching target-user scope. Status-history reads require `pcc.users.account-status.history.read` and target scope. Legacy User Role/Level and admin-level fields are not used to authorize these commands.
+- The previous User-layer behavior that constructed a privileged `ActorContext` directly from the caller ID has been removed.
+
+### Initial USER provisioning
+
+- New passwordless and credential-based registrations preflight the canonical NPCC USER definition before consuming an OTP or creating an identity.
+- `PCCUsersService.registerNewUser` provisions the registry/profile and assigns only canonical `pcc.role.user` through the ordinary Role command with a dedicated, target-scoped internal provisioning actor. It cannot assign Admin, Seller, Developer, or another user’s Role.
+- The User provisioning reconciliation worker retries the same idempotent initial-USER command for records explicitly marked as pending new-user provisioning. It does not infer Roles for legacy inventory records.
+- Registration is not accepted until the canonical USER catalog is seeded. Catalog seeding remains explicit and must be completed through the trusted bootstrap process.
+
+### Seller Application activation
+
+- The Seller Application must persist the approved activation transition and consume the applicant-bound activation proof before invoking the internal PCC Seller lifecycle bridge.
+- `ProvisionSellerAccessUseCase` can assign only the canonical non-assignable Seller Role and its canonical `SELLER.NEW` Level. Its internal actor has only the Seller lifecycle capability and exact applicant/definition scopes; it has no Admin appointment, status-management, or general Role-assignment authority.
+- The legacy User record is updated only by the internal Seller activation projection after validating the active PCC account state. PCC Seller Role/Level assignment follows with an idempotency key derived from the application ID.
+- If the legacy Seller projection commits but PCC persistence is unavailable, the durable `ACTIVATION_IN_PROGRESS` application state allows the recovery worker to finish the PCC Role/Level assignment. Recovery does not create Seller access from a legacy Seller field alone; it requires the approved application evidence and committed activation workflow state.
+- Seller activation is no longer unconditionally paused in `ENFORCE`; it proceeds only when the canonical Seller Role/Level catalog and active PCC account profile are available.
+
+### Guard modes and remaining migration gates
 
 The HTTP, optional HTTP and WebSocket JWT boundaries recognize `PCC_AUTHORIZATION_MODE`:
 
 - `SHADOW` (default): PCC access is evaluated and attached as `request.user.pccRoles`, `pccLevels` and `pccAuthorizationMode`; the legacy RolesGuard decision remains authoritative for compatibility. PCC resolver errors are not silently ignored.
-- `ENFORCE`: JWT and Role guards require the token Role and every route-required Role to exist in the effective PCC profile. A missing profile, unassigned Role, stale claim, malformed definition or unavailable resolver denies the request. This mode is not safe to enable until the reviewed legacy inventory has been migrated and all downstream services stop making independent decisions from legacy User fields.
+- `ENFORCE`: JWT and Role guards require the token Role and every route-required Role to exist in the effective PCC profile. A missing profile, unassigned Role, stale claim, malformed definition or unavailable resolver denies the request.
 
-New account registration and legacy User Role/Level mutation endpoints (`register`, OTP registration, `registerCustomer`, `promoteUser`, `changeUserRole`, `changeUserLevel`) are deliberately paused with a service-unavailable response in `ENFORCE` mode until trusted initial USER-role provisioning and real authenticated PCC `ActorContext` command paths are connected. This prevents a second source of truth from being mutated after cutover. Seller activation recovery checks the PCC SELLER assignment in `ENFORCE` mode; in `SHADOW` it retains the existing legacy compatibility check. The activation command itself is paused before changing the Seller Application state in `ENFORCE` mode until its trusted PCC SELLER provisioning command is connected.
+Legacy User Role/Level mutation endpoints remain blocked in `ENFORCE` until each operation is routed through an authenticated PCC ActorContext and its corresponding PCC command. This includes legacy promotion, direct Role changes and direct Level changes. Seller lifecycle provisioning is a dedicated trusted workflow and does not reopen those generic legacy mutation endpoints.
 
-Account status already flows through PCC's status command and the legacy User status is only a compatibility projection. However, the current User-facing status-management authorization still needs to be replaced with a PCC-derived actor authority as part of the wider Permission/Scope and security integration work.
+The Customer self-registration transition and full consumer-by-consumer legacy migration remain separate integration work. Existing legacy users must not receive Roles merely because their old User fields or JWT claims contain those values. Inventory and explicit reconciliation are required before broad enforcement.
 
-**Cutover is intentionally gated.** The current integration bridge does not automatically seed the standard catalog, create Role/Level assignments for existing users, or migrate legacy Role/Level data. The read-only inventory/classifier must be run against the intended database, reviewed, and reconciled with explicit trusted provisioning before `PCC_AUTHORIZATION_MODE=ENFORCE` is enabled. Never enable enforcement on an empty/unseeded catalog or before the Seller trusted-provisioning command is connected. No database mutation is performed by this bridge.
+**Cutover is still staged.** The current integration does not automatically seed the catalog, migrate existing users, or enable `ENFORCE`. Before production cutover, seed and verify the standard catalog, provision the initial Owner through a separately reviewed trusted bootstrap boundary, assign and verify the required permission catalog and scopes, review the legacy inventory, migrate approved records, and test every downstream consumer. No database mutation is performed automatically by this integration bridge.

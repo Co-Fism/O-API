@@ -34,6 +34,10 @@ export class PCCActorContextFactory {
       (item.status === AssignmentStatus.ACTIVE || item.status === AssignmentStatus.SCHEDULED) && item.period.isActive(at));
     const activeLevels = profile.getLevelAssignments().filter(item =>
       (item.status === AssignmentStatus.ACTIVE || item.status === AssignmentStatus.SCHEDULED) && item.period.isActive(at));
+    const activeRoleIds = activeRoles.map(item => item.roleId);
+    if (new Set(activeRoleIds).size !== activeRoleIds.length) throw new Error('PCC actor has duplicate active Role assignments.');
+    const activeLevelRoleIds = activeLevels.map(item => item.roleId);
+    if (new Set(activeLevelRoleIds).size !== activeLevelRoleIds.length) throw new Error('PCC actor has multiple active Levels for one Role.');
     const roleDefinitions = await Promise.all(activeRoles.map(item => this.roles.findById(RoleId.create(item.roleId))));
     if (roleDefinitions.some(role => !role || !role.isActive())) {
       throw new Error('PCC actor has a missing or inactive Role definition.');

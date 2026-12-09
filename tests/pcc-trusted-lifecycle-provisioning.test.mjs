@@ -69,3 +69,40 @@ test('Seller Application bridge creates a narrowly scoped non-human lifecycle ac
   assert.equal(command.actor.authority.canManage(AccessScope.create('RESOURCE','roles','pcc.role.seller')),true);
   assert.equal(command.actor.authority.canManage(AccessScope.create('RESOURCE','roles','pcc.role.admin')),false);
 });
+
+
+test('credential registration provisions canonical CUSTOMER Role and CUSTOMER.NEW Level',async()=>{
+  const profile={
+    version:1,
+    roles:[],
+    levels:[],
+    getRoleAssignments(){return this.roles;},
+    getLevelAssignments(){return this.levels;},
+  };
+  let roleCommand;
+  let levelCommand;
+  const service=new PCCUsersService(
+    {registerUser:async()=>({userId:'customer-user-1'})},
+    {findByUserId:async()=>profile},
+    {findByKey:async key=>key==='customer'?{id:{getValue:()=> 'pcc.role.customer'},isActive:()=>true,isAssignable:()=>true}:null},
+    {findByKey:async key=>key==='customer.new'?{id:{getValue:()=> 'pcc.level.customer.new'},getRoleKey:()=> 'customer',isActive:()=>true}:null},
+    undefined,
+    {execute:async input=>{
+      roleCommand=input;
+      profile.roles=[{roleId:input.roleId,status:'ACTIVE',period:{isActive:()=>true}}];
+      profile.version+=1;
+    }},
+    {execute:async input=>{
+      levelCommand=input;
+      profile.levels=[{roleId:input.roleId,levelId:input.levelId,status:'ACTIVE',period:{isActive:()=>true}}];
+      profile.version+=1;
+    }},
+  );
+  await service.registerNewUser('customer-user-1','DISABLED','CUSTOMER');
+  assert.equal(roleCommand.roleId,'pcc.role.customer');
+  assert.equal(levelCommand.roleId,'pcc.role.customer');
+  assert.equal(levelCommand.levelId,'pcc.level.customer.new');
+  assert.equal(roleCommand.actor.authority.maxRoleRank,0);
+  assert.equal(levelCommand.actor.authority.maxLevelRank,0);
+  assert.equal(levelCommand.actor.authority.hasCapability('mayAssignLevels'),true);
+});

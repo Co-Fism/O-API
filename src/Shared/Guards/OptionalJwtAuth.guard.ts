@@ -41,7 +41,22 @@ class OptionalJwtAuthGuard implements CanActivate {
         // never attach a blocked or ungoverned identity to the request.
         if (!controlProfile || controlProfile.status !== AccountControlStatus.ACTIVE
             || controlProfile.version !== payload.pccVer) return true;
-        request.user = payload;
+        const mode = (process.env.PCC_AUTHORIZATION_MODE ?? 'SHADOW').trim().toUpperCase();
+        if (mode !== 'SHADOW' && mode !== 'ENFORCE') {
+            throw new ServiceUnavailableException('PCC authorization mode is invalid');
+        }
+        if (mode === 'ENFORCE') {
+            let access;
+            try {
+                access = await this.pccUsers.getEffectiveAccessProfile(payload.sub);
+            } catch {
+                throw new ServiceUnavailableException('PCC role and level authorization data is unavailable or inconsistent');
+            }
+            if (!access || !access.roles.some(role => role.key === payload.role!.toUpperCase())) return true;
+            request.user = { ...payload, pccRoles: access.roles.map(role => role.key), pccLevels: access.levels, pccAuthorizationMode: mode };
+            return true;
+        }
+        request.user = { ...payload, pccAuthorizationMode: mode };
         return true;
     }
 }

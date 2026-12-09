@@ -7,5 +7,6 @@ export interface PCCUserRegistryRecord {
 export interface PCCUserProvisioningRepository {
   registerUser(userId:string,actorId:string,initialStatus:AccountControlStatus,idempotencyKey?:string):Promise<PCCUserRegistryRecord>;
   findByUserId(userId:string):Promise<PCCUserRegistryRecord|null>;
+  hasAccessProfile(userId:string):Promise<boolean>;
 }
 export const PCC_USER_PROVISIONING_REPOSITORY=Symbol('PCC_USER_PROVISIONING_REPOSITORY');

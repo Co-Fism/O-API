@@ -41,6 +41,7 @@ const actor = (id, overrides = {}) => new ActorContext(
     scopes: [AccessScope.create('PLATFORM', '*')],
     mayProvisionUserAccessProfile: true,
     mayManageRoleDefinitions: true,
+    mayManageLevelDefinitions: true,
     mayAssignRoles: true,
     mayAssignLevels: true,
     mayRevokeAccess: true,

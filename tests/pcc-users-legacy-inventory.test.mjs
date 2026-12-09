@@ -38,6 +38,11 @@ test('inventory aggregation projects only lifecycle metadata and never personal 
   assert.ok(project.profileStatuses);
   assert.ok(project.registryStates);
   assert.ok(project.provisioningState);
+  assert.ok(project.role);
+  assert.ok(project.customerLevel);
+  assert.ok(project.sellerLevel);
+  assert.ok(project.adminLevel);
+  assert.ok(project.developerLevel);
 });
 
 test('inventory joins User identities to PCC records using the immutable string userId', () => {
@@ -127,6 +132,7 @@ test('generic User repository saves cannot overwrite legacy status on existing i
 
   await repository.save(user);
   assert.equal(captured[1].$set.status, undefined);
+  assert.equal(captured[1].$set._id, undefined, 'immutable _id must not be included in $set');
   assert.equal(captured[1].$setOnInsert.status, 'BLOCKED');
   assert.equal(captured[1].$setOnInsert.pccProvisioningInitialUserStatus, 'BLOCKED');
 });

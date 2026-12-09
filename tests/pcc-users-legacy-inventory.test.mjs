@@ -174,6 +174,16 @@ test('legacy migration dry-run blocks partial, duplicate, READY-missing, and unk
   }
 });
 
+test('legacy migration blocks drift from immutable initial status when no PCC control record exists', () => {
+  assert.equal(classifyLegacyMigrationCandidate({
+    legacyStatus: 'BLOCKED',
+    initialStatus: 'ACTIVE',
+    provisioningState: '__MISSING__',
+    profileCount: 0,
+    registryCount: 0,
+  }).classification, 'BLOCK_INITIAL_STATUS_MISMATCH');
+});
+
 test('already governed legacy records are never reset by migration planning', () => {
   assert.deepEqual(classifyLegacyMigrationCandidate({
     legacyStatus: 'SUSPENDED', provisioningState: 'READY',

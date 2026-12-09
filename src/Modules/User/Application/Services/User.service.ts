@@ -64,6 +64,8 @@ class UserService {
         private readonly userRepository: IUserRepository,
         @Inject('REDIS_CLIENT')
         private readonly redis: Redis,
+        @Inject('AUTH_SESSION_REDIS_CLIENT')
+        private readonly authSessionRedis: Redis,
         private readonly eventEmitter: EventEmitter2,
         private readonly jwtService: JwtService,
         private readonly idempotency: IdempotencyService,
@@ -107,7 +109,7 @@ class UserService {
     }
 
     private async revokeUserSessions(userId: string, reason: string, actorId?: string): Promise<void> {
-        await this.redis.eval(
+        await this.authSessionRedis.eval(
             `local ids = redis.call('SMEMBERS', KEYS[1])
             for _, id in ipairs(ids) do redis.call('DEL', ARGV[1] .. id) end
             redis.call('DEL', KEYS[1])

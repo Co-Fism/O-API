@@ -8,6 +8,8 @@ import {
   AuthorityCeiling,
   PCCUsersDomainException,
   UserId,
+  RoleId,
+  LevelId,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 import { NPCCStandardCatalogSeeder } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/NPCCStandardCatalogSeeder.ts';
 import { MongoPCCUsersAggregateCommitter } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoPCCUsersAggregateCommitter.ts';
@@ -95,6 +97,20 @@ test('NPCC standard catalog persists through Mongo repositories, replays idempot
     const sellerLevel = await Levels.findOne({ key: 'seller.new' }).lean().exec();
     assert.equal(customerLevel.roleKey, 'customer');
     assert.equal(sellerLevel.roleKey, 'seller');
+
+    await Roles.updateOne({ key: 'bot' }, { $set: { assignable: true } }).exec();
+    await assert.rejects(
+      () => roleRepository.findById(RoleId.create('pcc.role.bot')),
+      error => error instanceof PCCUsersDomainException && error.code === 'PCC_USERS_INVALID_STANDARD_ROLE_SNAPSHOT',
+    );
+    await Roles.updateOne({ key: 'bot' }, { $set: { assignable: false } }).exec();
+
+    await Levels.updateOne({ key: 'admin.owner' }, { $set: { rank: 10 } }).exec();
+    await assert.rejects(
+      () => levelRepository.findById(LevelId.create('pcc.level.admin.owner')),
+      error => error instanceof PCCUsersDomainException && error.code === 'PCC_USERS_INVALID_STANDARD_LEVEL_SNAPSHOT',
+    );
+    await Levels.updateOne({ key: 'admin.owner' }, { $set: { rank: 40 } }).exec();
 
     await Roles.updateOne({ key: 'admin' }, { $set: { name: 'Tampered Admin' } }).exec();
     await assert.rejects(

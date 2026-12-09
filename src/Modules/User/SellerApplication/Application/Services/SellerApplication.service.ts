@@ -126,18 +126,6 @@ export class SellerApplicationService {
     return legacyRole === UserRole.SELLER;
   }
 
-  private assertSellerPccProvisioningReady(): void {
-    const mode = (process.env.PCC_AUTHORIZATION_MODE ?? 'SHADOW').trim().toUpperCase();
-    if (mode !== 'SHADOW' && mode !== 'ENFORCE') {
-      throw new ServiceUnavailableException('PCC authorization mode is invalid.');
-    }
-    if (mode === 'ENFORCE') {
-      throw new ServiceUnavailableException(
-        'Seller activation is paused until the trusted PCC SELLER provisioning command is connected.',
-      );
-    }
-  }
-
   private async getApplicant(userId: string) {
     const user = await this.users.findById(UserId.createFromPlain(userId));
     if (
@@ -2612,7 +2600,6 @@ export class SellerApplicationService {
   }
 
   async completeActivation(userId: string, dto: CompleteSellerActivationDto) {
-    this.assertSellerPccProvisioningReady();
     const app = await this.model.findOne({
       applicantUserId: userId,
       status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
@@ -2675,15 +2662,28 @@ export class SellerApplicationService {
       current.statusChangedAt = new Date();
       await this.audit(current, 'ACTIVATION_STARTED', userId, { operationId, channel: proof.channel });
       await current.save();
-      const promoted = await this.userService.promoteUser(
-        current.activationApprovedBy!,
+      // Persist the legacy identity projection first. If PCC persistence is
+      // temporarily unavailable, ACTIVATION_IN_PROGRESS remains durable and
+      // the recovery worker completes the PCC Role/Level assignment from this
+      // approved, OTP-consumed workflow state.
+      const promoted = await this.userService.completeSellerActivationFromApprovedApplication(
         userId,
-        {
-          newRole: UserRole.SELLER,
-          username: dto.username,
-          password: dto.password,
-        },
+        dto.username,
+        dto.password,
       );
+      await this.pccUsers.provisionSellerAccessFromApprovedApplication({
+        userId,
+        applicationId: current.id,
+        approvedBy: current.activationApprovedBy!,
+        reason: 'Approved Seller Application completed with verified activation proof.',
+        idempotencyKey: 'seller-application-activation:' + current.id,
+      });
+      const effectiveAccess = await this.pccUsers.getEffectiveAccessProfile(userId);
+      if (!effectiveAccess
+        || !effectiveAccess.roles.some(role => role.key === UserRole.SELLER)
+        || !effectiveAccess.levels.some(level => level.key === 'SELLER.NEW')) {
+        throw new UnauthorizedException('Seller Role and initial Level are not committed in PCC.');
+      }
       const control = await this.pccUsers.getAccountControlProfile(userId);
       if (!control || control.status !== AccountControlStatus.ACTIVE
         || !Number.isSafeInteger(control.version) || control.version < 1) {
@@ -3001,6 +3001,24 @@ export class SellerApplicationService {
         UserId.createFromPlain(application.applicantUserId),
       );
       if (!applicant) continue;
+      // ACTIVATION_IN_PROGRESS is durable evidence that the approved workflow
+      // consumed its activation proof. If the legacy projection committed but
+      // PCC did not, recovery may finish only the canonical Seller Role/Level
+      // assignment; it never infers an assignment from a legacy role alone.
+      if (application.status === SellerApplicationStatus.ACTIVATION_IN_PROGRESS
+        && applicant.getRole().getValue() === UserRole.SELLER
+        && application.activationApprovedBy) {
+        const control = await this.pccUsers.getAccountControlProfile(application.applicantUserId);
+        if (control?.status === AccountControlStatus.ACTIVE) {
+          await this.pccUsers.provisionSellerAccessFromApprovedApplication({
+            userId: application.applicantUserId,
+            applicationId: application.id,
+            approvedBy: application.activationApprovedBy,
+            reason: 'Recovery of an approved Seller activation with committed identity projection.',
+            idempotencyKey: 'seller-application-activation:' + application.id,
+          });
+        }
+      }
       const isSeller = await this.isSellerRoleAuthoritative(application.applicantUserId, applicant.getRole().getValue());
       const isExpired =
         !application.activationExpiresAt ||

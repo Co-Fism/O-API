@@ -143,7 +143,7 @@ test('token revocation Redis outage is surfaced as 503, never converted to an au
     async mget() { throw Object.assign(new Error('Redis connection refused'), { code: 'ECONNREFUSED' }); },
   });
   await assert.rejects(
-    () => revocation.isRevoked({ sub: 'user-1', jti: 'token-1', ver: 0 }),
+    () => revocation.isRevoked({ sub: 'user-1', jti: 'token-1', ver: 1 }),
     error => error instanceof ServiceUnavailableException && error.getStatus() === 503,
   );
 });
@@ -151,8 +151,9 @@ test('token revocation Redis outage is surfaced as 503, never converted to an au
 test('required JWT guard preserves 503 when the revocation store is unavailable', async () => {
   const request = { headers: { authorization: 'Bearer valid-token' } };
   const guard = new JwtAuthGuard(
-    { verifyAsync: async () => ({ sub: 'user-1', role: 'USER', jti: 'token-1', ver: 0 }) },
+    { verifyAsync: async () => ({ sub: 'user-1', role: 'USER', jti: 'token-1', ver: 1, pccVer: 1 }) },
     { isRevoked: async () => { throw new ServiceUnavailableException('revocation unavailable'); } },
+    { getAccountControlProfile: async () => ({ status: 'ACTIVE', version: 1 }) },
   );
   await assert.rejects(
     () => guard.canActivate(authContext(request)),

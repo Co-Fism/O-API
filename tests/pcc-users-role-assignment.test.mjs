@@ -243,6 +243,12 @@ test('only the canonical built-in Admin Role can carry appointment authority', a
     kind: RoleKind.BUILT_IN, rank: 100, createdBy: 'definition-owner',
   }, definitionActor);
   assert.equal(canonicalAdmin.isAdminRole(), true);
+
+  assert.throws(() => RoleDefinition.restore({
+    id: 'pcc.role.persisted-forged-admin', key: 'operator', name: 'Forged Admin',
+    kind: RoleKind.CUSTOM, rank: 10, protectedRole: false, adminRole: true,
+    permissions: [], createdBy: 'definition-owner', active: true, version: 1,
+  }), error => error?.code === 'PCC_USERS_INVALID_ADMIN_ROLE_SNAPSHOT');
 });
 
 test('lower authority cannot mutate a target with a higher scheduled Admin Level', async () => {

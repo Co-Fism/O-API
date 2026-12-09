@@ -190,3 +190,55 @@ test('already governed legacy records are never reset by migration planning', ()
     profileCount: 1, registryCount: 1, profileStatus: 'SUSPENDED',
   }), { classification: 'ALREADY_GOVERNED', mappedStatus: 'SUSPENDED' });
 });
+
+
+test('legacy Role and Level mapping uses canonical PCC identities without inventing secondary Roles', async () => {
+  const { classifyLegacyAccessProfile } = await import('../scripts/pcc-users-legacy-inventory.mjs');
+
+  assert.deepEqual(classifyLegacyAccessProfile({ role: 'USER' }), {
+    classification: 'CANDIDATE_STANDARD_ACCESS',
+    roleId: 'pcc.role.user',
+    roleKey: 'user',
+    levelId: null,
+    levelField: null,
+  });
+  assert.deepEqual(classifyLegacyAccessProfile({ role: 'CUSTOMER', customerLevel: 'LOYAL' }), {
+    classification: 'CANDIDATE_STANDARD_ACCESS',
+    roleId: 'pcc.role.customer',
+    roleKey: 'customer',
+    levelId: 'pcc.level.customer.loyal',
+    levelField: 'customerLevel',
+  });
+  assert.deepEqual(classifyLegacyAccessProfile({ role: 'SELLER', sellerLevel: 'EXPERIENCED' }), {
+    classification: 'REQUIRES_SELLER_TRUSTED_PROVISIONING',
+    roleId: 'pcc.role.seller',
+    roleKey: 'seller',
+    levelId: 'pcc.level.seller.experienced',
+    levelField: 'sellerLevel',
+  });
+  assert.deepEqual(classifyLegacyAccessProfile({ role: 'ADMIN', adminLevel: 'OWNER' }), {
+    classification: 'REQUIRES_PRIVILEGED_PROVISIONING',
+    roleId: 'pcc.role.admin',
+    roleKey: 'admin',
+    levelId: 'pcc.level.admin.owner',
+    levelField: 'adminLevel',
+  });
+  assert.equal(classifyLegacyAccessProfile({ role: 'BOT' }).classification, 'REQUIRES_TRUSTED_PROVISIONING');
+  assert.equal(classifyLegacyAccessProfile({ role: 'DEVELOPER', developerLevel: 'LEAD' }).levelId, 'pcc.level.developer.lead');
+});
+
+test('legacy Role/Level mapping blocks unknown roles, unknown levels and cross-role level fields', async () => {
+  const { classifyLegacyAccessProfile } = await import('../scripts/pcc-users-legacy-inventory.mjs');
+
+  assert.deepEqual(classifyLegacyAccessProfile({ role: 'ROOT' }), {
+    classification: 'BLOCK_UNKNOWN_LEGACY_ROLE',
+  });
+  assert.equal(classifyLegacyAccessProfile({ role: 'CUSTOMER', customerLevel: 'PLATINUM' }).classification, 'BLOCK_UNKNOWN_LEGACY_LEVEL');
+  assert.deepEqual(classifyLegacyAccessProfile({ role: 'SELLER', customerLevel: 'NEW', sellerLevel: 'NEW' }), {
+    classification: 'BLOCK_UNMAPPED_LEGACY_LEVELS',
+    roleId: 'pcc.role.seller',
+    unexpectedLevels: ['customerLevel'],
+  });
+  assert.equal(classifyLegacyAccessProfile({ role: 'SUPPORT', customerLevel: 'NEW' }).classification, 'BLOCK_UNMAPPED_LEGACY_LEVELS');
+  assert.equal(classifyLegacyAccessProfile({ role: 'ADMIN', adminLevel: 'OWNER', sellerLevel: 'TOP' }).classification, 'BLOCK_UNMAPPED_LEGACY_LEVELS');
+});

@@ -7,6 +7,7 @@ import {
   AuthorityCeiling,
   UserId,
   ActorContext,
+  PermissionCode,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
 test('resource-bound PLATFORM scope does not widen to another resource family', () => {
@@ -336,6 +337,16 @@ test('permission revocation requires authority over the target user as well as t
   assert.throws(
     () => profile.revokePermission(PermissionCode.create('orders.read'), permissionScope, permissionScopeOnly),
     (error) => error?.code === 'PCC_USERS_TARGET_SCOPE_DENIED',
+  );
+  assert.equal(profile.getPermissionAssignments()[0].status, 'ACTIVE');
+
+  const permissionScopeOnly = actor('operator-2', {
+    mayRevokeAccess: true,
+    scopes: [AccessScope.create('PLATFORM', 'users'), permissionScope],
+  });
+  assert.throws(
+    () => profile.revokePermission(PermissionCode.create('orders.read'), permissionScope, permissionScopeOnly),
+    (error) => error?.code === 'PCC_USERS_ACCESS_REVOCATION_DENIED',
   );
   assert.equal(profile.getPermissionAssignments()[0].status, 'ACTIVE');
 });

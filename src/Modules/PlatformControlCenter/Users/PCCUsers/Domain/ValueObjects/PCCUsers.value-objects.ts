@@ -65,6 +65,7 @@ export class AssignmentPeriod extends ValueObject {
   get endsAt():Date|null{return this.endTimestamp===null?null:new Date(this.endTimestamp);}
   isActive(at=new SystemClock().now()):boolean{const timestamp=at.getTime();return Number.isFinite(timestamp)&&this.startTimestamp<=timestamp&&(this.endTimestamp===null||timestamp<this.endTimestamp);}
   overlaps(other:AssignmentPeriod):boolean{const thisEnd=this.endTimestamp??Number.POSITIVE_INFINITY,otherEnd=other.endTimestamp??Number.POSITIVE_INFINITY;return this.startTimestamp<otherEnd&&other.startTimestamp<thisEnd;}
+  contains(other:AssignmentPeriod):boolean{return this.startTimestamp<=other.startTimestamp&&(this.endTimestamp===null||(other.endTimestamp!==null&&other.endTimestamp<=this.endTimestamp));}
   protected components():readonly unknown[]{return [this.startTimestamp,this.endTimestamp];}
 }
 export interface AuthorityCapabilities {

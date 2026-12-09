@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty } from '@nestjs/swagger';
 import { IsIn, IsString, MinLength, MaxLength } from 'class-validator';
 import { UserStatus } from '../../Domain/Enums/Status.enum.js';
 

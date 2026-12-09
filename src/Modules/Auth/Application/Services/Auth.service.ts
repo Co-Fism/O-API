@@ -132,23 +132,14 @@ export class AuthService {
             };
         }
 
-        // Backfill only identities not yet registered in PCCUsers. Existing profile state is never reset on login.
+        // Existing identities must pass the reviewed PCC governance state.
+        // Do not create/backfill a PCC profile from legacy User.status during login.
         const userIdForPcc = user.getId().toString();
         const existingPccRecord = await this.pccUsers.findByUserId(userIdForPcc);
         const hasPccProfile = await this.pccUsers.hasAccessProfile(userIdForPcc);
-        if (!existingPccRecord || !hasPccProfile) {
-            await this.pccUsers.registerUser(userIdForPcc, toAccountControlStatus(user.getStatus().getValue()));
-        }
-        if (!(await this.userRepository.markPccProvisioningReady(user.getId().toString()))) {
-            throw new Error('PCC user provisioning state could not be finalized; recovery is pending.');
-        }
-
-        const pccControl = await this.pccUsers.getAccountControlProfile(user.getId().toString());
-        if (!pccControl || pccControl.status !== AccountControlStatus.ACTIVE) {
-            throw new UnauthorizedException('Your account is not active under PCC account-control policy.');
-        }
-        if (!user.canLogin()) {
-            throw new UnauthorizedException('Your account is not active. Please contact support.');
+        const pccControl = await this.pccUsers.getAccountControlProfile(userIdForPcc);
+        if (!existingPccRecord || !hasPccProfile || !pccControl || pccControl.status !== AccountControlStatus.ACTIVE) {
+            throw new UnauthorizedException('Your account is not provisioned or active under PCC account-control policy.');
         }
 
         const userRole = user.getRole().getValue();

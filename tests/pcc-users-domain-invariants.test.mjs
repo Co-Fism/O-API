@@ -469,3 +469,25 @@ test('system-provisioned roles cannot be assigned through the ordinary Role assi
   );
   assert.equal(profile.getRoleAssignments().length, 0);
 });
+
+
+test('legacy persisted unbound built-in Levels remain readable but cannot be assigned', () => {
+  const profile = UserAccessProfile.create('legacy-target', actor('system'), 'ACTIVE');
+  const authority = actor('owner-1');
+  const role = RoleDefinition.create({
+    id: 'legacy-role', key: 'legacy.role', name: 'Legacy Role',
+    kind: RoleKind.BUILT_IN, rank: 0, createdBy: 'owner-1',
+  }, authority);
+  const legacyLevel = LevelDefinition.restore({
+    id: 'legacy-level', key: 'legacy.level', name: 'Legacy Level',
+    kind: LevelKind.BUILT_IN, rank: 0, protectedLevel: true,
+    active: true, version: 1,
+  });
+  profile.assignRole(role, authority);
+
+  assert.throws(
+    () => profile.assignLevel(role, legacyLevel, authority),
+    (error) => error?.code === 'PCC_USERS_ROLE_LEVEL_MISMATCH',
+  );
+  assert.equal(profile.getLevelAssignments().length, 0);
+});

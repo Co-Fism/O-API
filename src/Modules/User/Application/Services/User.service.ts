@@ -91,18 +91,6 @@ class UserService {
         }
     }
 
-    private assertPccInitialRoleProvisioningAvailable(): void {
-        const mode = (process.env.PCC_AUTHORIZATION_MODE ?? 'SHADOW').trim().toUpperCase();
-        if (mode !== 'SHADOW' && mode !== 'ENFORCE') {
-            throw new ServiceUnavailableException('PCC authorization mode is invalid.');
-        }
-        if (mode === 'ENFORCE') {
-            throw new ServiceUnavailableException(
-                'New account registration is paused until trusted PCC USER-role provisioning is connected.',
-            );
-        }
-    }
-
     private async getActivePccProfileVersion(userId: string): Promise<number> {
         const control = await this.pccUsers.getAccountControlProfile(userId);
         if (!control || control.status !== AccountControlStatus.ACTIVE
@@ -123,11 +111,7 @@ class UserService {
 
     private async ensurePccProvisioned(user: UserTemp): Promise<void> {
         const userId = user.getId().toString();
-        const existing = await this.pccUsers.findByUserId(userId);
-        const hasProfile = await this.pccUsers.hasAccessProfile(userId);
-        if (!existing || !hasProfile) {
-            await this.pccUsers.registerUser(userId, toAccountControlStatus(user.getStatus().getValue()));
-        }
+        await this.pccUsers.registerNewUser(userId, toAccountControlStatus(user.getStatus().getValue()));
         const markedReady = await this.userRepository.markPccProvisioningReady(userId);
         if (!markedReady) {
             throw new ConflictException('PCC user provisioning state could not be finalized; the recovery worker will retry.');
@@ -229,7 +213,6 @@ class UserService {
 
     // register
     async register(dto: CreateUserDto): Promise<UserResponseDto> {
-        this.assertPccInitialRoleProvisioningAvailable();
         const emailVO = Email.create(dto.email);
         if (await this.userRepository.existsByEmail(emailVO)) {
             throw InvalidEmailException.ex(EmailErrorReason.EXISTS, dto.email);

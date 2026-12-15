@@ -1,14 +1,42 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
+export interface AddressGeographicAreaResponse {
+  id?: string;
+  name: string;
+}
+
+export interface AddressLocationResponse {
+  countryCode: string;
+  province: AddressGeographicAreaResponse;
+  city: AddressGeographicAreaResponse;
+  district?: AddressGeographicAreaResponse;
+  region?: AddressGeographicAreaResponse;
+}
+
+export interface AddressDetailsResponse {
+  addressLine: string;
+  street?: string;
+  alley?: string;
+  plaque?: string;
+  unit?: string;
+  buildingName?: string;
+  deliveryInstructions?: string;
+}
+
+export interface AddressIdentityResponse {
+  fullName: string;
+  phone: string;
+}
+
 export class AddressAggregateResponseDto {
   @ApiProperty() id!: string;
   @ApiProperty() ownerUserId!: string;
   @ApiProperty() label!: string;
-  @ApiProperty() location!: Record<string, unknown>;
-  @ApiProperty() details!: Record<string, unknown>;
+  @ApiProperty() location!: AddressLocationResponse;
+  @ApiProperty() details!: AddressDetailsResponse;
   @ApiPropertyOptional({ nullable: true }) postalCode!: string | null;
-  @ApiProperty() buyer!: { fullName: string; phone: string };
-  @ApiProperty() recipient!: { fullName: string; phone: string; sameAsBuyer: boolean };
+  @ApiProperty() buyer!: AddressIdentityResponse;
+  @ApiProperty() recipient!: AddressIdentityResponse & { sameAsBuyer: boolean };
   @ApiProperty() isDefault!: boolean;
   @ApiProperty() version!: number;
   @ApiProperty() createdAt!: string;

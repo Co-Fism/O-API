@@ -43,6 +43,8 @@ export class AddressAggregateApplicationService {
     private readonly eventAudit: AddressEventAuditPort,
     @Inject(AddressCountryPolicyRegistry)
     private readonly countryPolicies: AddressCountryPolicyRegistry,
+    @Inject('AddressSenderProfileCompletionEnabled')
+    private readonly senderProfileCompletionEnabled = true,
   ) {}
 
   async create(
@@ -104,7 +106,11 @@ export class AddressAggregateApplicationService {
         ? undefined
         : senderPolicy.normalizeField?.('senderFullName', dto.senderFullName) ?? senderPolicy.normalizeText?.(dto.senderFullName) ?? dto.senderFullName;
       if (requestedSenderName !== undefined) senderPolicy.validateField?.('senderFullName', requestedSenderName);
-      const senderProfile = await this.users.ensureAddressSenderProfile(ownerUserId, requestedSenderName);
+      const senderProfile = await this.users.ensureAddressSenderProfile(
+        ownerUserId,
+        requestedSenderName,
+        this.senderProfileCompletionEnabled,
+      );
       refreshedAccessToken = senderProfile.accessToken;
       const buyer = BuyerIdentity.create({
         fullName: senderPolicy.normalizeField?.('senderFullName', senderProfile.fullName) ?? senderPolicy.normalizeText?.(senderProfile.fullName) ?? senderProfile.fullName,
@@ -233,7 +239,15 @@ export class AddressAggregateApplicationService {
         const requestedCountryCode = dto.location
           ? this.buildLocation(dto.location).getCountryCode()
           : aggregate.getLocation().getCountryCode();
-        const buyer = await this.resolveBuyer(ownerUserId, requestedCountryCode);
+        const senderPolicy = this.countryPolicies.resolve(requestedCountryCode);
+        const requestedSenderName = dto.senderFullName === undefined
+          ? aggregate.getBuyer().getFullName()
+          : senderPolicy.normalizeField?.('senderFullName', dto.senderFullName) ??
+            senderPolicy.normalizeText?.(dto.senderFullName) ?? dto.senderFullName;
+        if (dto.senderFullName !== undefined) senderPolicy.validateField?.('senderFullName', requestedSenderName);
+        // Updates may change this address's sender snapshot, but must never complete
+        // or mutate the canonical User profile as a side effect.
+        const buyer = await this.resolveBuyer(ownerUserId, requestedCountryCode, requestedSenderName);
         const currentBuyer = aggregate.getBuyer();
         const nextBuyer = currentBuyer.getFullName() === buyer.getFullName() &&
           currentBuyer.getPhone() === buyer.getPhone() ? currentBuyer : buyer;
@@ -411,8 +425,12 @@ export class AddressAggregateApplicationService {
     });
   }
 
-  private async resolveBuyer(ownerUserId: string, countryCode: string): Promise<BuyerIdentity> {
-    const profile = await this.users.ensureAddressSenderProfile(ownerUserId);
+  private async resolveBuyer(
+    ownerUserId: string,
+    countryCode: string,
+    senderFullName: string,
+  ): Promise<BuyerIdentity> {
+    const profile = await this.users.ensureAddressSenderProfile(ownerUserId, senderFullName, false);
     const policy = this.countryPolicies.resolve(countryCode);
     return BuyerIdentity.create({
       fullName: policy.normalizeField?.('senderFullName', profile.fullName) ?? policy.normalizeText?.(profile.fullName) ?? profile.fullName,

@@ -18,6 +18,7 @@ on:
       - feature/shared-event-audit-infrastructure
       - Bots/MI-Intelligence
       - feature/address-domain-foundation
+      - feature/address-country-policy-dynamic-validation
   pull_request:
     branches:
       - main
@@ -25,6 +26,7 @@ on:
       - Module/AdvancedUserModule
       - Module/EnterpriseProductSystem
       - feature/shared-event-audit-infrastructure
+      - feature/address-application-integration
   workflow_dispatch:
 
 jobs:

@@ -329,6 +329,7 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
 
     if (this.config.fields) {
       const fieldValues: Readonly<Record<string, string | undefined>> = {
+        label: input.label,
         senderFullName: input.buyer.getFullName(),
         senderPhone: input.buyer.getPhone(),
         recipientFullName: input.recipient.getFullName(),

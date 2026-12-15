@@ -101,7 +101,7 @@ export class AddressAggregatePersistenceMapper {
       label: record.label,
       location,
       details: AddressDetails.create(detailsRecord),
-      ...(record.postalCode ? {
+      ...(record.postalCode !== undefined && record.postalCode !== null ? {
         postalCode: CountryPostalCode.create(location.getCountryCode(), record.postalCode),
       } : {}),
       buyer,

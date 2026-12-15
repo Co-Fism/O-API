@@ -35,9 +35,12 @@ Country-neutral concepts are represented by value objects:
 - `CountryCode`: ISO alpha-2 syntax.
 - `AddressLocation`: province/city and optional district/region, with stable catalog IDs separate from display names.
 - `AddressDetails`: address line and optional street/alley/plaque/unit/building/delivery instructions.
-- `CountryPostalCode`: strict Iranian 10-digit validation and conservative syntax validation elsewhere.
+- `CountryPostalCode`: country-associated normalization and conservative syntax only; country-specific postal requirements are enforced by policies.
 - `BuyerIdentity` and `RecipientIdentity`: independent contact snapshots.
-- `AddressValidationPolicy`: country/market-specific validation extension contract.
+- `AddressValidationPolicy`: versioned country/market-specific validation extension contract.
+- `AddressCountryPolicyRegistry`: explicit policy activation and monotonically increasing policy versions. Iran is enabled by default; other countries are rejected until an explicit policy is registered.
+- `IranAddressValidationPolicy`: preserves Persian/Arabic digit normalization and enforces exactly 10 ASCII digits when an Iranian postal code is supplied.
+- `InternationalAddressValidationPolicy`: conservative structural baseline for one explicitly enabled country; a country may replace it with a stricter policy.
 
 Country-specific rules and geography catalogs must be added as adapters/policies. Do not embed Iran-only assumptions in shared value objects, and do not claim the generic postal-code syntax is a complete validator for every country.
 
@@ -128,3 +131,14 @@ The CI suites include:
 The persistence/application integration suites require a dedicated Mongo replica-set database whose name contains `test`. They cover transaction rollback, audit append failure, ownership isolation, cursor pagination, no-CUSTOMER address creation, update/no-op/version conflict, default switching, default promotion on delete, duplicate concurrent commands, and country/postal validation.
 
 No destructive migration is included. The new collection is `address_aggregates`; legacy `addresses` records are not rewritten or deleted.
+
+
+## Stage C — Iran-first country policy foundation
+
+- New address DTOs default the country code to `IR` when omitted. Clients may explicitly select another country only when that country has an enabled policy.
+- Iran is the only country enabled by the default registry. Iranian postal codes remain optional, but when supplied they must contain exactly 10 digits after Persian/Arabic digit normalization.
+- The generic `CountryPostalCode` value object no longer embeds Iran-only rules. It performs country-neutral normalization/syntax checks; the resolved country policy owns semantic validation.
+- International policies are explicit and versioned. An owner-approved PCC operation may register a country-specific policy (for example, a configured international baseline or a stricter country adapter). Replacing an active policy requires a strictly higher version.
+- Unsupported/unconfigured country codes fail closed before persistence. There is no silent fallback to a permissive generic country policy.
+- The Address module exports its policy registry as a composition contract. PCC must own authentication, authorization, approval, durable policy configuration, and audit of owner changes; it may call the registry only after those checks. Address does not import PCC and does not trust a client-supplied policy.
+- This increment establishes the domain/application policy boundary and Iran default. Durable PCC policy administration and its approval/audit workflow remain an outer integration increment; an in-memory registry update alone must not be presented as a persisted owner configuration.

@@ -16,6 +16,7 @@ const envSchema = z.object({
     }),
     JWT_EXPIRES_IN: z.string().default('1d'),
     AUDIT_AWS_ENABLED: booleanFromEnv.default(false),
+    SHARED_AUDIT_HMAC_KEY: z.string().regex(/^[a-fA-F0-9]{64}$/).optional(),
     AUDIT_AWS_MODE: z.enum(['aws', 'localstack']).default('localstack'),
     AWS_REGION: z.string().regex(/^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]$/).optional(),
     AWS_ENDPOINT: z.string().url().optional(),

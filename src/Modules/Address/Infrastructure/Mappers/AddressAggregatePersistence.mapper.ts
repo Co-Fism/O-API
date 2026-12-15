@@ -9,8 +9,8 @@ import type { AddressAggregatePersistenceSchema } from '../Schemas/AddressAggreg
 type StoredArea = { id?: string; name: string };
 type StoredLocation = {
   countryCode: string;
-  province: StoredArea;
-  city: StoredArea;
+  province?: StoredArea;
+  city?: StoredArea;
   district?: StoredArea;
   region?: StoredArea;
 };
@@ -41,8 +41,8 @@ export class AddressAggregatePersistenceMapper {
       label: aggregate.getLabel(),
       location: {
         countryCode: location.getCountryCode(),
-        province: location.getProvince(),
-        city: location.getCity(),
+        ...(location.getProvince() ? { province: location.getProvince() } : {}),
+        ...(location.getCity() ? { city: location.getCity() } : {}),
         ...(location.getDistrict() ? { district: location.getDistrict() } : {}),
         ...(location.getRegion() ? { region: location.getRegion() } : {}),
       },
@@ -78,8 +78,8 @@ export class AddressAggregatePersistenceMapper {
 
     const location = AddressLocation.create({
       countryCode: locationRecord.countryCode,
-      province: locationRecord.province,
-      city: locationRecord.city,
+      ...(locationRecord.province ? { province: locationRecord.province } : {}),
+      ...(locationRecord.city ? { city: locationRecord.city } : {}),
       ...(locationRecord.district ? { district: locationRecord.district } : {}),
       ...(locationRecord.region ? { region: locationRecord.region } : {}),
     });

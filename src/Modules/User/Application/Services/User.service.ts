@@ -615,6 +615,41 @@ export class UserService {
         };
     }
 
+    async updateFullNameAndRotateToken(
+        userId: string,
+        fullName: string,
+    ): Promise<{ message: string; accessToken: string; user: UserResponseDto }> {
+        const user = await this.userRepository.findById(UserId.createFromPlain(userId));
+        if (!user) throw new UserNotFoundException(userId);
+
+        const normalizedRequestedName = fullName.normalize('NFC').trim().replace(/\\s+/gu, ' ');
+        if (user.getFullname().getValue() === normalizedRequestedName) {
+            throw new BadRequestException('The supplied full name is already set on this account.');
+        }
+
+        user.changeFullName(fullName);
+        // Revoke first: if persistence fails, old sessions remain invalid (fail closed).
+        await this.revokeUserSessions(userId, 'Account full name changed', userId);
+        await this.userRepository.save(user);
+        this.publishEvents(user);
+
+        const userIdValue = user.getId().toString();
+        const accessToken = await this.jwtService.signAsync({
+            sub: userIdValue,
+            role: user.getRole().getValue(),
+            adminLevel: user.getAdminLevel(),
+            jti: randomUUID(),
+            ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
+        });
+        this.securityLogger.tokensCreated({ type: 'access', reason: 'account_full_name_changed' });
+
+        return {
+            message: 'Full name updated. Previous sessions were revoked; use the replacement access token.',
+            accessToken,
+            user: UserResponseMapper.toResponse(user),
+        };
+    }
+
     async updateProfile(userId: string, dto: UpdateUserDto): Promise<UserResponseDto> {
         const user = await this.userRepository.findById(UserId.createFromPlain(userId));
         if (!user) {
@@ -624,10 +659,6 @@ export class UserService {
         if (dto.username) {
             user.changeUsername(dto.username);
         }
-        if (dto.fullname) {
-            user.changeFullName(dto.fullname);
-        }
-
         await this.userRepository.save(user);
         this.publishEvents(user);
         return UserResponseMapper.toResponse(user);

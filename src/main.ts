@@ -66,7 +66,7 @@ async function bootstrap() {
             : '*',
         credentials: true,
         methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-        exposedHeaders: ['X-Request-Id', 'X-Trace-Id'],
+        exposedHeaders: ['X-Request-Id', 'X-Trace-Id', 'ETag'],
     });
     //sentry
     const httpAdapterHost = app.get(HttpAdapterHost);

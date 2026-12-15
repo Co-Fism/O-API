@@ -287,8 +287,15 @@ test('create DTO rejects incomplete recipient identity and untrusted owner field
   });
   const errors = await validate(invalid, { whitelist: true, forbidNonWhitelisted: true });
   assert.ok(errors.some(error => error.property === 'ownerUserId'));
-  const recipientError = errors.find(error => error.property === 'recipient');
-  assert.ok(recipientError?.children?.length);
+  assert.equal(errors.some(error => error.property === 'recipient'), false);
+
+  await assert.rejects(
+    service.create(owners[0], {
+      ...dto('Policy Required Recipient'),
+      recipient: { sameAsBuyer: false },
+    }, context(owners[0])),
+    error => error.getStatus?.() === 400,
+  );
 });
 
 test('canonical Iranian account phone formats are normalized to E.164 snapshots', async () => {

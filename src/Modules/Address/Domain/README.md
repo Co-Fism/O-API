@@ -11,6 +11,24 @@ Address owns saved delivery-location data and recipient details. It does not own
 - The recipient may be another person. The `RecipientIdentity.sameAsBuyer` factory is the only way to mark recipient as buyer, ensuring copied name and phone values are identical at construction time.
 - Order/Checkout must create its own immutable buyer and recipient snapshots at order placement. It must not depend on a mutable saved Address record for historical order data.
 
+## Domain model
+
+- `AddressAggregate` owns the saved destination, owner reference, buyer/recipient snapshots, default state, soft-delete state, timestamps, and aggregate version.
+- Updates are no-op aware, validate cross-field country/postal-code consistency before mutation, and preserve optional postal-code clearing through an explicit `null`.
+- Reconstitution through `restore` does not replay creation events.
+- Domain events are versioned metadata facts: `Address.Created`, `Address.Updated`, `Address.DefaultChanged`, and `Address.Deleted`.
+- Event payloads contain aggregate metadata and allowlisted change names only. Names, phone numbers, postal codes, and address text are deliberately excluded.
+
+## EventAudit integration boundary
+
+`AddressEventAuditPort` is the application-facing contract. `AddressEventAuditAdapter` maps Address domain events to versioned shared `DomainEventEnvelope` records and append-only `AuditRecord` facts through `TransactionalEventAuditAppender`.
+
+The adapter requires an already-active MongoDB `ClientSession`. The appending service writes each event to the shared Outbox and its matching COMMITTED Audit fact using that same session. If either append fails, the caller must abort the business transaction. The caller must clear aggregate events only after the encompassing transaction commits; it must not clear events after an aborted or failed transaction.
+
+The adapter registers strict version-1 schemas for all Address event names. Its audit details contain only aggregate ID, aggregate version, and domain-event ID. No raw address or contact data is sent to EventAudit.
+
+The adapter is a composition boundary, not a dependency of the Address domain. The legacy HTTP/service/repository flow is not yet switched to this aggregate; doing that requires the transactional repository and application-command integration step. Until that integration is completed, the legacy endpoints do not claim transactional EventAudit coverage.
+
 ## Modularity and extension points
 
 Country-neutral concepts are represented by value objects:
@@ -27,7 +45,7 @@ Future address capabilities (for example delivery zones, geocoding, address veri
 
 ## Stage boundary
 
-This foundation does not yet replace the legacy `Address` aggregate, Mongo schema/mapper/repository, HTTP DTOs, or service/controller flow. Those remain compatibility surfaces for the next implementation steps. No database migration or destructive schema change is part of this stage.
+This stage adds the complete core aggregate and the transactional EventAudit adapter, but does not yet replace the legacy `Address` aggregate, Mongo schema/mapper/repository, HTTP DTOs, or service/controller flow. No database migration or destructive schema change is part of this stage.
 
-The domain tests run through the repository CI step:
-`pnpm exec tsx --test tests/address-domain-foundation.test.mjs`.
+The Address domain tests run through CI:
+`pnpm run test:address-domain`.

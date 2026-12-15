@@ -706,6 +706,15 @@ test('country policy can independently omit recipient name or phone and inherit 
     phone: '+4915112222222',
     sameAsBuyer: false,
   });
+  const updatedPhoneOnly = await optionalService.update(owners[3], phoneOnly.id, {
+    expectedVersion: phoneOnly.version,
+    recipient: { sameAsBuyer: false, fullName: 'Updated Recipient' },
+  }, context(owners[3]));
+  assert.deepEqual(updatedPhoneOnly.recipient, {
+    fullName: 'Updated Recipient',
+    phone: updatedPhoneOnly.buyer.phone,
+    sameAsBuyer: false,
+  });
 
   const inherited = await optionalService.create(owners[3], {
     ...dto('Both Inherited'),

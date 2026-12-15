@@ -457,7 +457,6 @@ test('countries without an owner-enabled policy are rejected before persistence'
 
 
 test('owner-configured required postal code policy is enforced before persistence', async () => {
-  const countryPolicies = testCountryPolicies('DE');
   const countryPolicies = new AddressCountryPolicyRegistry([
     configuredTestPolicy('DE', { postalRequired: true, requiredAreas: ['province', 'city'], requiredDetails: ['street'] }),
   ], 'DE');
@@ -492,12 +491,7 @@ test('omitted country code resolves from the active default policy (Iran by defa
 
 
 test('PCC-composed default country changes are applied to new addresses', async () => {
-  const countryPolicies = testCountryPolicies('DE');
-  countryPolicies.registerConfiguration({
-    countryCode: 'DE',
-    policyVersion: 1,
-    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
-  });
+  const countryPolicies = testCountryPolicies('IR');
   countryPolicies.setDefaultCountryCode('DE');
   const policyService = new AddressAggregateApplicationService(
     repository,

@@ -7,6 +7,8 @@ import { validate } from 'class-validator';
 import { CreateAddressAggregateDto } from '../src/Modules/Address/Application/Dtos/CreateAddressAggregate.dto.ts';
 import { UpdateAddressAggregateDto } from '../src/Modules/Address/Application/Dtos/UpdateAddressAggregate.dto.ts';
 import { AddressAggregateApplicationService } from '../src/Modules/Address/Application/Services/AddressAggregateApplication.service.ts';
+import { AddressCountryPolicyRegistry } from '../src/Modules/Address/Domain/Policies/AddressCountryPolicyRegistry.ts';
+import { InternationalAddressValidationPolicy } from '../src/Modules/Address/Domain/Policies/InternationalAddressValidation.policy.ts';
 import { AddressAggregatePersistenceSchema, AddressAggregatePersistenceSchemaFactory } from '../src/Modules/Address/Infrastructure/Schemas/AddressAggregatePersistence.schema.ts';
 import { AddressAggregateMongoRepository } from '../src/Modules/Address/Infrastructure/Repositories/AddressAggregateRepository.mongo.ts';
 import { MongoAddressUnitOfWork } from '../src/Modules/Address/Infrastructure/Transactions/MongoAddressUnitOfWork.ts';
@@ -76,11 +78,14 @@ before(async () => {
       return events.map(event => ({ eventId: event.eventId, auditId: randomUUID(), streamId: 'address-test-stream' }));
     },
   };
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.register(new InternationalAddressValidationPolicy('DE', 1));
   service = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
     { findById: async id => owners.includes(id.toString()) ? fakeUser() : null },
     audit,
+    countryPolicies,
   );
   await model.deleteMany({ ownerUserId: { $in: owners } }).exec();
 });
@@ -369,4 +374,38 @@ test('invalid pagination cursors are rejected rather than silently restarting th
     service.list(owners[1], { limit: 101 }),
     error => error.getStatus?.() === 400,
   );
+});
+
+
+test('Iran country policy rejects malformed postal codes before any aggregate write', async () => {
+  const iranDto = dto('Iran Home');
+  iranDto.location.countryCode = 'IR';
+  iranDto.location.province = { id: 'ir-23', name: 'تهران' };
+  iranDto.location.city = { id: 'ir-23-01', name: 'تهران' };
+  iranDto.postalCode = '12345';
+  const before = await model.countDocuments({ ownerUserId: owners[2] }).exec();
+  await assert.rejects(
+    service.create(owners[2], iranDto, context(owners[2])),
+    error => error.getStatus?.() === 400,
+  );
+  assert.equal(await model.countDocuments({ ownerUserId: owners[2] }).exec(), before);
+});
+
+test('countries without an owner-enabled policy are rejected before persistence', async () => {
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  const restrictedService = new AddressAggregateApplicationService(
+    repository,
+    unitOfWork,
+    { findById: async () => fakeUser() },
+    audit,
+    countryPolicies,
+  );
+  const unsupported = dto('Unsupported Country');
+  unsupported.location.countryCode = 'CA';
+  const before = await model.countDocuments({ ownerUserId: owners[3] }).exec();
+  await assert.rejects(
+    restrictedService.create(owners[3], unsupported, context(owners[3])),
+    error => error.getStatus?.() === 400,
+  );
+  assert.equal(await model.countDocuments({ ownerUserId: owners[3] }).exec(), before);
 });

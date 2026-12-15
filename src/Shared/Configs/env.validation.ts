@@ -8,6 +8,9 @@ const booleanFromEnv = z.preprocess(
 const envSchema = z.object({
     NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
     PORT: z.coerce.number().default(3000),
+    ADDRESS_DEFAULT_COUNTRY_CODE: z.string().regex(/^[A-Za-z]{2}$/).default('IR'),
+    ADDRESS_COUNTRY_POLICY_DIR: z.string().min(1).optional(),
+    ADDRESS_GEOGRAPHY_DIR: z.string().min(1).optional(),
     MONGO_URI: z.string().startsWith('mongodb', {
         message: 'MONGO_URI must be a valid MongoDB connection string',
     }),

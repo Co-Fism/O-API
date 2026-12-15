@@ -29,6 +29,12 @@ export class CreateAddressAggregateDto {
   @Length(1, 32)
   postalCode?: string;
 
+  @ApiPropertyOptional({ description: 'Required only when the authenticated User account still has the OTP placeholder name.' })
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsString()
+  @Length(3, 100)
+  senderFullName?: string;
+
   @ApiProperty({ type: AddressRecipientDto })
   @IsDefined()
   @ValidateNested()

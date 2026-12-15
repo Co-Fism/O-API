@@ -1,6 +1,6 @@
 {
   "countryCode": "IR",
-  "policyVersion": 3,
+  "policyVersion": 4,
   "enabled": true,
   "postalCode": {
     "required": false,

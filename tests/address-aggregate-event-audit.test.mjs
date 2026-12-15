@@ -9,7 +9,6 @@ import { CountryPostalCode } from '../src/Modules/Address/Domain/ValueObjects/Co
 import { AddressEventAuditAdapter, registerAddressDomainEvents } from '../src/Modules/Address/Infrastructure/EventAudit/AddressEventAudit.adapter.ts';
 import { DomainEventSchemaRegistry } from '../src/Shared/EventAudit/Registry/DomainEventSchemaRegistry.ts';
 import { TransactionalEventAuditAppender } from '../src/Shared/EventAudit/Operations/TransactionalEventAuditAppender.ts';
-import { TransactionalEventAuditAppender } from '../src/Shared/EventAudit/Operations/TransactionalEventAuditAppender.ts';
 
 function createAggregate() {
   const buyer = BuyerIdentity.create({ fullName: 'Buyer Private Name', phone: '+989123456789' });

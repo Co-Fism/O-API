@@ -170,3 +170,37 @@ test('rejects symlinked country policy files instead of following external confi
     rmSync(parent, { recursive: true, force: true });
   }
 });
+
+
+test('rejects unsafe regular expressions and invalid field capacities at policy construction', () => {
+  const unsafe = {
+    ...iran,
+    fields: {
+      ...iran.fields,
+      recipientFullName: {
+        ...iran.fields.recipientFullName,
+        pattern: '(a+)+$',
+      },
+    },
+  };
+  assert.throws(() => new ConfiguredCountryAddressValidationPolicy(unsafe), /unsupported or potentially unsafe/);
+
+  const oversized = {
+    ...iran,
+    fields: {
+      ...iran.fields,
+      label: { ...iran.fields.label, maxLength: 81 },
+    },
+  };
+  assert.throws(() => new ConfiguredCountryAddressValidationPolicy(oversized), /domain field capacity/);
+});
+
+test('policy directory loading is all-or-nothing when one country file is invalid', () => withDirectory(directory => {
+  writeFileSync(join(directory, 'IR.json'), JSON.stringify(iran));
+  writeFileSync(join(directory, 'DE.json'), JSON.stringify({
+    ...iran,
+    countryCode: 'DE',
+    fields: { ...iran.fields, unknownField: { required: false, type: 'STRING' } },
+  }));
+  assert.throws(() => AddressCountryPolicyFileLoader.loadFromDirectory(directory, 'IR'));
+}));

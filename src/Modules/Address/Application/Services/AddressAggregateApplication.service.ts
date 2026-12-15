@@ -335,8 +335,14 @@ export class AddressAggregateApplicationService {
     });
   }
 
+  private toAsciiDigits(value: string): string {
+    return value
+      .replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+      .replace(/[٠-٩]/gu, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
+  }
+
   private normalizeAccountPhone(value: string): string {
-    const normalized = value.trim().replace(/[\s()-]/gu, '');
+    const normalized = this.toAsciiDigits(value).trim().replace(/[\s()-]/gu, '');
     if (/^09[0-9]{9}$/.test(normalized)) return `+98${normalized.slice(1)}`;
     if (/^(?:\+98|0098|98)9[0-9]{9}$/.test(normalized)) {
       const digits = normalized.startsWith('+')
@@ -366,10 +372,10 @@ export class AddressAggregateApplicationService {
   }
 
   private normalizeRecipientPhone(value: string, countryCode: string): string {
-    const normalized = this.toAsciiDigits(value).trim().replace(/[\\s()-]/gu, '');
+    const normalized = this.toAsciiDigits(value).trim().replace(/[\s()-]/gu, '');
     if (countryCode === 'IR') {
       if (/^09[0-9]{9}$/.test(normalized)) return `+98${normalized.slice(1)}`;
-      if (/^(?:\\+98|0098|98)9[0-9]{9}$/.test(normalized)) {
+      if (/^(?:\+98|0098|98)9[0-9]{9}$/.test(normalized)) {
         const digits = normalized.startsWith('+')
           ? normalized.slice(1)
           : normalized.startsWith('00')
@@ -378,7 +384,7 @@ export class AddressAggregateApplicationService {
         return `+${digits}`;
       }
     }
-    if (/^\\+[1-9][0-9]{7,14}$/.test(normalized)) return normalized;
+    if (/^\+[1-9][0-9]{7,14}$/.test(normalized)) return normalized;
     throw new BadRequestException('Recipient phone must be a valid E.164 number or a valid Iranian mobile number for IR addresses.');
   }
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { AddressCountryPolicyFileLoader } from '../src/Modules/Address/Infrastructure/Policies/AddressCountryPolicyFileLoader.js';
@@ -151,4 +151,23 @@ test('Iran policy validates a source-backed province/city pair and normalizes it
     getProvince: () => ({ id: 'ir-province-wrong', name: tehran.name }),
   };
   assert.throws(() => policy.validate({ location: mismatchedLocation, details, buyer: { getFullName: () => 'Buyer Person', getPhone: () => '+989123456789' }, recipient: { getFullName: () => 'Buyer Person', getPhone: () => '+989123456789' }, label: 'Home' }));
+});
+
+
+test('rejects symlinked country policy files instead of following external configuration', () => {
+  const parent = mkdtempSync(join(tmpdir(), 'address-policy-symlink-'));
+  const directory = join(parent, 'policies');
+  const outside = join(parent, 'outside.json');
+  try {
+    const { mkdirSync } = await import('node:fs');
+    mkdirSync(directory);
+    writeFileSync(outside, JSON.stringify(iran));
+    symlinkSync(outside, join(directory, 'IR.json'));
+    assert.throws(
+      () => AddressCountryPolicyFileLoader.loadFromDirectory(directory, 'IR'),
+      /regular file/,
+    );
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
 });

@@ -751,6 +751,7 @@ test('create stores an address-specific sender name without requiring a User pro
     senderFullName: 'Different Sender Name',
   }, context(owners[3]));
   assert.equal(created.buyer.fullName, 'Different Sender Name');
+  assert.equal(created.senderFullName, 'Different Sender Name');
   assert.equal(completionFlag, false);
   assert.equal(canonicalAccountName, 'Canonical Account Name');
 });
@@ -762,6 +763,7 @@ test('update changes only the address sender snapshot and leaves the User accoun
     senderFullName: 'Per Address Sender',
   }, context(owners[3]));
   assert.equal(updated.buyer.fullName, 'Per Address Sender');
+  assert.equal(updated.senderFullName, 'Per Address Sender');
   assert.equal(updated.recipient.fullName, 'Per Address Sender');
   assert.equal(updated.version, created.version + 1);
   const stored = await service.get(owners[3], created.id);

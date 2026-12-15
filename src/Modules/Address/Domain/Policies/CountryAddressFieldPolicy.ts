@@ -25,6 +25,18 @@ export function validateCountryAddressFieldRule(field: string, rule: CountryAddr
       !['STRING', 'NAME', 'PHONE', 'POSTAL_CODE', 'ALPHANUMERIC'].includes(rule.type)) {
     throw new InvalidAddressValueException('fields.' + field, 'contains an invalid required flag or field type');
   }
+  const hardMaximums: Readonly<Record<string, number>> = {
+    senderFullName: 100, senderPhone: 16, recipientFullName: 160, recipientPhone: 16,
+    postalCode: 128, label: 80, addressLine: 500, street: 500, alley: 500,
+    plaque: 500, unit: 500, buildingName: 500, deliveryInstructions: 500,
+    province: 256, city: 256, district: 256, region: 256,
+  };
+  const hardMaximum = hardMaximums[field];
+  if (hardMaximum === undefined ||
+      (rule.maxLength !== undefined && rule.maxLength > hardMaximum) ||
+      (rule.minLength !== undefined && rule.minLength > hardMaximum)) {
+    throw new InvalidAddressValueException('fields.' + field, 'exceeds the domain field capacity');
+  }
   if ((rule.minLength !== undefined && (!Number.isSafeInteger(rule.minLength) || rule.minLength < 0)) ||
       (rule.maxLength !== undefined && (!Number.isSafeInteger(rule.maxLength) || rule.maxLength < 1 || rule.maxLength > 4096)) ||
       (rule.minLength !== undefined && rule.maxLength !== undefined && rule.minLength > rule.maxLength)) {

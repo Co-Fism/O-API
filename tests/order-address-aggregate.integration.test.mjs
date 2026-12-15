@@ -101,7 +101,7 @@ function createService(address, overrides = {}) {
       findById: async () => ({ getRole: () => ({ canPurchase: () => true }) }),
     },
     addressService: {
-      get: async (...args) => {
+      getForCheckout: async (...args) => {
         calls.addressLookup = args;
         if (address.getOwnerUserId() !== args[0] || address.isDeleted()) throw new NotFoundException('Address not found.');
         return toAddressResponse(address);

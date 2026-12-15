@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsDefined, IsOptional, IsString, Length, Matches, ValidateNested } from 'class-validator';
+import { IsDefined, IsOptional, IsString, Length, ValidateNested } from 'class-validator';
 import { AddressAreaDto } from './AddressArea.dto.js';
 
 export class AddressLocationDto {

@@ -11,7 +11,7 @@ export class IranAddressValidationPolicy implements AddressValidationPolicy {
       throw new InvalidAddressValueException('countryCode', 'Iran policy can only validate IR addresses');
     }
     const postalCode = input.postalCode?.getValue();
-    if (postalCode !== undefined && !/^\\d{10}$/.test(postalCode)) {
+    if (postalCode !== undefined && !/^\d{10}$/.test(postalCode)) {
       throw new InvalidAddressValueException('postalCode', 'Iranian postal codes must contain exactly 10 digits');
     }
   }

@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, UnauthorizedException, UnprocessableEntityException } from '@nestjs/common';
 import { createHmac, randomInt, randomUUID } from 'node:crypto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
@@ -564,7 +564,7 @@ export class UserService {
             return '+' + digits;
         }
         if (/^\\+[1-9][0-9]{7,14}$/.test(normalized)) return normalized;
-        throw new BadRequestException('The account phone must be a supported Iranian number or international E.164 value.');
+        throw new UnprocessableEntityException('The account phone must be a supported Iranian number or international E.164 value.');
     }
 
     /**
@@ -581,7 +581,7 @@ export class UserService {
         if (!user.canLogin()) throw new ForbiddenException('Inactive accounts cannot register delivery addresses.');
 
         const phone = user.getPhonenumber()?.getValue();
-        if (!phone) throw new BadRequestException('A phone number on the account is required to register a delivery address.');
+        if (!phone) throw new UnprocessableEntityException('A phone number on the account is required to register a delivery address.');
 
         const currentFullName = user.getFullname().getValue();
         let accessToken: string | undefined;

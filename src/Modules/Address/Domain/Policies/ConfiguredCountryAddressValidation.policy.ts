@@ -61,6 +61,14 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
     });
   }
 
+  normalizePhone(value: string): string {
+    const normalized = value.trim().replace(/[\\s()-]/gu, '');
+    if (!/^\\+[1-9][0-9]{7,14}$/.test(normalized)) {
+      throw new InvalidAddressValueException('phone', 'must be a valid E.164 number for this country policy');
+    }
+    return normalized;
+  }
+
   validate(input: Parameters<AddressValidationPolicy['validate']>[0]): void {
     if (input.location.getCountryCode() !== this.countryCode) {
       throw new InvalidAddressValueException('countryCode', 'does not match the configured country policy');

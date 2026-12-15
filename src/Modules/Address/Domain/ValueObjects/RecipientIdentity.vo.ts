@@ -7,17 +7,18 @@ export class RecipientIdentity {
     private constructor(
         private readonly fullName: PersonName,
         private readonly phone: ContactPhone,
-        private readonly isBuyer: boolean,
+        private readonly buyerRecipient: boolean,
     ) {}
 
-    static create(props: { fullName: string; phone: string; isBuyer?: boolean }): RecipientIdentity {
+    static create(props: { fullName: string; phone: string }): RecipientIdentity {
         return new RecipientIdentity(
             PersonName.create(props.fullName),
             ContactPhone.create(props.phone),
-            props.isBuyer ?? false,
+            false,
         );
     }
 
+    /** The only supported way to mark the buyer as recipient guarantees identical snapshot values. */
     static sameAsBuyer(buyer: BuyerIdentity): RecipientIdentity {
         return new RecipientIdentity(
             PersonName.create(buyer.getFullName()),
@@ -28,5 +29,5 @@ export class RecipientIdentity {
 
     getFullName(): string { return this.fullName.getValue(); }
     getPhone(): string { return this.phone.getValue(); }
-    isBuyer(): boolean { return this.isBuyer; }
+    isBuyer(): boolean { return this.buyerRecipient; }
 }

@@ -89,11 +89,15 @@ export function validateCountryAddressField(
   value: string | undefined,
   rule: CountryAddressFieldRule,
 ): void {
-  if (value === undefined || value === null || value.length === 0) {
+  if (value === undefined || value === null) {
     if (rule.required) throw new InvalidAddressValueException(field, 'is required by the active country policy');
     return;
   }
   if (typeof value !== 'string') throw new InvalidAddressValueException(field, 'must be a string');
+  if (value.length === 0) {
+    if (rule.required) throw new InvalidAddressValueException(field, 'is required by the active country policy');
+    return;
+  }
   if (rule.minLength !== undefined && value.length < rule.minLength) {
     throw new InvalidAddressValueException(field, 'is shorter than the active country policy minimum');
   }

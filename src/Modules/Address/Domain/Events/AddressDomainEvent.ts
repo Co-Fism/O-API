@@ -5,8 +5,8 @@ export type AddressEventJsonValue =
   | number
   | boolean
   | null
-  | readonly AddressEventJsonValue[]
-  | { readonly [key: string]: AddressEventJsonValue };
+  | AddressEventJsonValue[]
+  | { [key: string]: AddressEventJsonValue };
 
 export const ADDRESS_DOMAIN_EVENT_NAMES = [
   'Address.Created',
@@ -27,6 +27,14 @@ export interface AddressDomainEvent {
   readonly payload: Readonly<Record<string, AddressEventJsonValue>>;
 }
 
+function freezeJson(value: AddressEventJsonValue): AddressEventJsonValue {
+  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) freezeJson(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
 export function createAddressDomainEvent(input: {
   eventName: AddressDomainEventName;
   aggregateId: string;
@@ -38,11 +46,12 @@ export function createAddressDomainEvent(input: {
       !Number.isFinite(input.occurredAt.getTime())) {
     throw new TypeError('ADDRESS_DOMAIN_EVENT_METADATA_INVALID');
   }
-  const payload = Object.freeze({
+  const payload = {
     aggregateId: input.aggregateId,
     aggregateVersion: input.aggregateVersion,
     ...(input.payload ?? {}),
-  });
+  };
+  freezeJson(payload);
   return Object.freeze({
     eventId: randomUUID(),
     eventName: input.eventName,

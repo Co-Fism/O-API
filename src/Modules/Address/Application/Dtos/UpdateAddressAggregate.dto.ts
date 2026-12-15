@@ -1,0 +1,43 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import { IsInt, IsOptional, IsString, Length, Min, ValidateNested } from 'class-validator';
+import { AddressLocationDto } from './AddressLocation.dto.js';
+import { AddressDetailsDto } from './AddressDetails.dto.js';
+import { AddressRecipientDto } from './AddressRecipient.dto.js';
+
+export class UpdateAddressAggregateDto {
+  @ApiProperty({ description: 'Current aggregate version; stale writes are rejected with HTTP 409.' })
+  @IsInt()
+  @Min(1)
+  expectedVersion!: number;
+
+  @ApiPropertyOptional({ maxLength: 80 })
+  @IsOptional()
+  @IsString()
+  @Length(1, 80)
+  label?: string;
+
+  @ApiPropertyOptional({ type: AddressLocationDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AddressLocationDto)
+  location?: AddressLocationDto;
+
+  @ApiPropertyOptional({ type: AddressDetailsDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AddressDetailsDto)
+  details?: AddressDetailsDto;
+
+  @ApiPropertyOptional({ description: 'Send null to remove an existing postal code.' , nullable: true })
+  @IsOptional()
+  @IsString()
+  @Length(1, 15)
+  postalCode?: string | null;
+
+  @ApiPropertyOptional({ type: AddressRecipientDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AddressRecipientDto)
+  recipient?: AddressRecipientDto;
+}

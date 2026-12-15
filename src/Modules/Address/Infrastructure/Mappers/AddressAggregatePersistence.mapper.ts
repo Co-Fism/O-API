@@ -66,7 +66,7 @@ export class AddressAggregatePersistenceMapper {
       version: aggregate.getVersion(),
       createdAt: aggregate.getCreatedAt(),
       updatedAt: aggregate.getUpdatedAt(),
-      ...(deletedAt ? { deletedAt } : {}),
+      deletedAt: deletedAt ?? null,
     };
   }
 

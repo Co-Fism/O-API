@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
 import { CountryCode } from '../src/Modules/Address/Domain/ValueObjects/CountryCode.vo.ts';
-import { IranAddressValidationPolicy } from '../src/Modules/Address/Domain/Policies/IranAddressValidation.policy.ts';
-import { AddressCountryPolicyRegistry } from '../src/Modules/Address/Domain/Policies/AddressCountryPolicyRegistry.ts';
+import { AddressCountryPolicyFileLoader } from '../src/Modules/Address/Infrastructure/Policies/AddressCountryPolicyFileLoader.ts';
+
+const loadCountryPolicies = (defaultCountryCode = 'IR') =>
+    AddressCountryPolicyFileLoader.loadFromDirectory(resolve(process.cwd(), 'config', 'address-countries'), defaultCountryCode);
 import { PersonName } from '../src/Modules/Address/Domain/ValueObjects/PersonName.vo.ts';
 import { ContactPhone } from '../src/Modules/Address/Domain/ValueObjects/ContactPhone.vo.ts';
 import { BuyerIdentity } from '../src/Modules/Address/Domain/ValueObjects/BuyerIdentity.vo.ts';
@@ -59,59 +62,48 @@ test('Iranian postal digits normalize in the value object and the Iran policy en
     const details = AddressDetails.create({ addressLine: 'خیابان نمونه' });
     const buyer = BuyerIdentity.create({ fullName: 'Buyer Name', phone: '+989123456789' });
     const recipient = RecipientIdentity.sameAsBuyer(buyer);
-    const policy = new IranAddressValidationPolicy();
+    const policy = loadCountryPolicies().resolve('IR');
 
-    assert.equal(policy.policyVersion, 1);
+    assert.equal(policy.policyVersion, 3);
     assert.equal(policy.normalizePhone('۰۹۱۲۳۴۵۶۷۸۹'), '+989123456789');
     assert.equal(policy.normalizePhone('+4915112345678'), '+4915112345678');
-    assert.doesNotThrow(() => policy.validate({ location, details, postalCode: validPostalCode, buyer, recipient }));
+    assert.doesNotThrow(() => policy.validate({
+        location, details, postalCode: validPostalCode, buyer, recipient, label: 'Home',
+    }));
+    assert.doesNotThrow(() => policy.validate({
+        location, details, buyer, recipient, label: 'Home',
+    }));
     assert.throws(() => policy.validate({
         location,
         details,
         postalCode: CountryPostalCode.create('IR', '12345'),
         buyer,
         recipient,
+        label: 'Home',
     }), InvalidAddressValueException);
 });
 
-test('only Iran is enabled by default; international countries require an explicit versioned policy', () => {
-    const registry = new AddressCountryPolicyRegistry();
+test('Iran remains the default while enabled country policies load from versioned JSON files', () => {
+    const registry = loadCountryPolicies();
     assert.equal(registry.getDefaultCountryCode(), 'IR');
-    assert.deepEqual(registry.listRegisteredCountryCodes(), ['IR']);
-    assert.throws(() => registry.resolve('DE'), InvalidAddressValueException);
-
-    registry.registerConfiguration({
-        countryCode: 'DE', policyVersion: 1,
-        postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
-    });
-    assert.equal(registry.resolve('DE').policyVersion, 1);
-    assert.deepEqual(registry.getConfiguration('DE')?.postalCode, {
-        required: true, format: 'DIGITS', minLength: 5, maxLength: 5,
-    });
     assert.deepEqual(registry.listRegisteredCountryCodes(), ['DE', 'IR']);
+    assert.equal(registry.resolve('DE').policyVersion, 1);
+    assert.equal(registry.getConfiguration('DE')?.postalCode.required, true);
+
+    const deConfiguration = registry.getConfiguration('DE');
+    assert.ok(deConfiguration);
+    registry.registerConfiguration({ ...deConfiguration, policyVersion: 2 });
+    assert.equal(registry.resolve('DE').policyVersion, 2);
     assert.throws(
-        () => registry.registerConfiguration({
-            countryCode: 'DE', policyVersion: 1,
-            postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
-        }),
+        () => registry.registerConfiguration({ ...deConfiguration, policyVersion: 2 }),
         InvalidAddressValueException,
     );
-    assert.doesNotThrow(() => registry.registerConfiguration({
-        countryCode: 'DE', policyVersion: 2,
-        postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
-    }));
+
     registry.setDefaultCountryCode('DE');
     assert.equal(registry.getDefaultCountryCode(), 'DE');
     assert.throws(() => registry.setDefaultCountryCode('CA'), InvalidAddressValueException);
-
-    registry.registerConfiguration({
-        countryCode: 'IR',
-        policyVersion: 2,
-        postalCode: { required: true, format: 'DIGITS', minLength: 10, maxLength: 10 },
-    });
-    assert.equal(registry.resolve('IR').policyVersion, 2);
     assert.throws(() => registry.disableCountryPolicy('DE', 2), InvalidAddressValueException);
-    registry.disableCountryPolicy('IR', 2);
+    registry.disableCountryPolicy('IR', 3);
     assert.throws(() => registry.resolve('IR'), InvalidAddressValueException);
 });
 
@@ -154,32 +146,24 @@ test('address details preserve structured Iranian fields and normalize text', ()
 });
 
 
-test('owner-configured international policies enforce configured postal and geography rules', () => {
-    const registry = new AddressCountryPolicyRegistry();
-    registry.registerConfiguration({
-        countryCode: 'DE',
-        policyVersion: 1,
-        postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
-        requiredAdministrativeAreas: ['province', 'city'],
-        requiredDetails: ['street'],
-    });
-    const policy = registry.resolve('DE');
+test('country JSON policy enforces optional geography and required German postal code rules', () => {
+    const policy = loadCountryPolicies().resolve('DE');
     const location = AddressLocation.create({
         countryCode: 'DE',
-        province: { name: 'Hamburg' },
         city: { name: 'Hamburg' },
     });
     const details = AddressDetails.create({ addressLine: 'Example 10', street: 'Example' });
     const buyer = BuyerIdentity.create({ fullName: 'Buyer Name', phone: '+4915112345678' });
     const recipient = RecipientIdentity.sameAsBuyer(buyer);
+    const input = { location, details, buyer, recipient, label: 'Home' };
 
-    assert.throws(() => policy.validate({ location, details, buyer, recipient }), InvalidAddressValueException);
+    assert.throws(() => policy.validate(input), InvalidAddressValueException);
     assert.throws(() => policy.validate({
-        location, details, buyer, recipient,
+        ...input,
         postalCode: CountryPostalCode.create('DE', '12A45'),
     }), InvalidAddressValueException);
     assert.doesNotThrow(() => policy.validate({
-        location, details, buyer, recipient,
+        ...input,
         postalCode: CountryPostalCode.create('DE', '20095'),
     }));
 });

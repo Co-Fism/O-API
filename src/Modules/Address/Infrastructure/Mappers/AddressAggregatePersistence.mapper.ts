@@ -83,6 +83,13 @@ export class AddressAggregatePersistenceMapper {
       ...(locationRecord.region ? { region: locationRecord.region } : {}),
     });
     const buyer = BuyerIdentity.create(buyerRecord);
+    if (typeof recipientRecord.isBuyer !== 'boolean') {
+      throw new TypeError('ADDRESS_PERSISTED_RECIPIENT_FLAG_INVALID');
+    }
+    if (recipientRecord.isBuyer &&
+        (recipientRecord.fullName !== buyerRecord.fullName || recipientRecord.phone !== buyerRecord.phone)) {
+      throw new Error('ADDRESS_PERSISTED_BUYER_RECIPIENT_SNAPSHOT_MISMATCH');
+    }
     const recipient = recipientRecord.isBuyer
       ? RecipientIdentity.sameAsBuyer(buyer)
       : RecipientIdentity.create(recipientRecord);

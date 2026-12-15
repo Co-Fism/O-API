@@ -17,7 +17,7 @@ test('country codes are normalized and strictly alpha-2', () => {
 
 test('person names normalize Unicode and whitespace without accepting controls', () => {
     assert.equal(PersonName.create('  Ali   Ahmadi ').getValue(), 'Ali Ahmadi');
-    assert.throws(() => PersonName.create('Ali\\nAhmadi'), InvalidAddressValueException);
+    assert.throws(() => PersonName.create('Ali\nAhmadi'), InvalidAddressValueException);
     assert.throws(() => PersonName.create('  '), InvalidAddressValueException);
 });
 

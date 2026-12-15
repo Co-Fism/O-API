@@ -6,7 +6,8 @@ Address country behavior is deployment configuration owned by the Address module
 
 Place one JSON file per ISO alpha-2 country code in `config/address-countries/`:
 
-- `IR.json` is the Iran-first default.
+- `IR.json` is the Iran-first default and includes the bundled Iranian province/city catalog.
+- `DE.json` is the second country-policy example. It demonstrates German postal-code and phone normalization; province/city are accepted as localized values until a separately sourced German geography catalog is added.
 - Additional files use the uppercase country code, for example `DE.json`.
 - A policy is enabled unless `enabled: false` is set.
 - Set `ADDRESS_DEFAULT_COUNTRY_CODE=DE` to switch the default to an enabled country.
@@ -17,7 +18,11 @@ No API route accepts or mutates country policy configuration. Adding a valid ena
 
 ## Policy fields
 
-Each file has a monotonically versioned policy identifier, an `enabled` flag, postal-code requirements/format/length/normalization, phone normalization mode, language/locale/direction and address rendering order, Unicode/digit/whitespace normalization, required address fields, and a nested province/city geography catalog.
+Each file has a monotonically versioned policy identifier, an `enabled` flag, postal-code requirements/format/length/normalization, phone normalization mode, language/locale/direction and address rendering order, Unicode/digit/whitespace normalization, per-field rules, and an optional nested province/city geography catalog.
+
+The `fields` object is the authoritative per-field contract when a field is listed. Supported keys are `senderFullName`, `senderPhone`, `recipientFullName`, `recipientPhone`, `province`, `city`, `district`, `region`, `addressLine`, `street`, `alley`, `plaque`, `unit`, `buildingName`, `deliveryInstructions`, and `postalCode`. Every rule declares `required`; it may also declare `minLength`, `maxLength`, `regex`, and `flags`. Regex patterns are compiled at policy load time, limited to 256 characters, disallow backreferences/lookarounds and nested quantified groups, and cannot be supplied by an API request. This keeps validation data-driven without allowing executable policy code or unbounded regular expressions. `requiredAdministrativeAreas`, `requiredDetails`, and `postalCode.required` remain supported for older policy files, but a matching `fields` entry takes precedence.
+
+Sender full name and sender phone are required in the bundled country policies. They are sourced from the authenticated User account, never from Address request fields. If the account holder needs to choose or correct the name, call `PATCH /users/me/full-name` with `{ "fullName": "..." }`; User persists the canonical name, revokes previous sessions, and returns a replacement `accessToken`. Use that replacement token for the subsequent Address create request. Address snapshots the canonical User name and account phone; it does not mutate User itself.
 
 Phone modes are constrained data values, not executable expressions:
 

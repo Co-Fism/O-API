@@ -50,7 +50,7 @@ function fakeUser(phone = '+4915112345678') {
 before(async () => {
   const uri = process.env.ADDRESS_TEST_MONGO_URI;
   if (!uri) throw new Error('ADDRESS_TEST_MONGO_URI is required; application integration tests never silently skip.');
-  const databaseName = new URL(uri).pathname.replace(/^\\/+/, '').split('?')[0];
+  const databaseName = new URL(uri).pathname.replace(/^\/+/, '').split('?')[0];
   if (!/(^|_)test($|_)/i.test(databaseName)) {
     throw new Error('Address application tests require an explicitly named test database.');
   }

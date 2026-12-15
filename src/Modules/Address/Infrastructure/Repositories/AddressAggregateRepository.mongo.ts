@@ -44,12 +44,28 @@ export class AddressAggregateMongoRepository implements AddressAggregateReposito
     return record ? AddressAggregatePersistenceMapper.toDomain(record) : null;
   }
 
-  async findActiveByOwner(ownerUserId: string, session: ClientSession): Promise<AddressAggregate[]> {
+  async findActiveByOwner(
+    ownerUserId: string,
+    session: ClientSession,
+    query: { limit: number; before?: { createdAt: Date; aggregateId: string } } = { limit: 100 },
+  ): Promise<AddressAggregate[]> {
     this.assertActiveTransaction(session);
-    const records = await this.model.find({
-      ownerUserId,
-      deletedAt: null,
-    }).session(session).sort({ createdAt: -1, aggregateId: 1 }).exec();
+    if (!Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > 101) {
+      throw new TypeError('ADDRESS_PAGE_LIMIT_INVALID');
+    }
+    const filter: Record<string, unknown> = { ownerUserId, deletedAt: null };
+    if (query.before) {
+      if (!(query.before.createdAt instanceof Date) || !Number.isFinite(query.before.createdAt.getTime()) ||
+          typeof query.before.aggregateId !== 'string' || !query.before.aggregateId) {
+        throw new TypeError('ADDRESS_PAGE_CURSOR_INVALID');
+      }
+      filter.$or = [
+        { createdAt: { $lt: query.before.createdAt } },
+        { createdAt: query.before.createdAt, aggregateId: { $lt: query.before.aggregateId } },
+      ];
+    }
+    const records = await this.model.find(filter).session(session)
+      .sort({ createdAt: -1, aggregateId: -1 }).limit(query.limit).exec();
     return records.map(record => AddressAggregatePersistenceMapper.toDomain(record));
   }
 

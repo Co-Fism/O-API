@@ -23,11 +23,13 @@
     "locale": "fa-IR",
     "direction": "rtl",
     "addressFormat": [
+      "recipientFullName",
       "province",
       "city",
       "district",
       "addressLine",
-      "postalCode"
+      "postalCode",
+      "countryCode"
     ],
     "labels": {
       "province": "استان",

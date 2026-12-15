@@ -6072,5 +6072,193 @@
       "cityCount": 1455,
       "upstreamLastCommitAt": "2025-01-17T21:13:29Z"
     }
+  },
+  "fields": {
+    "senderFullName": {
+      "required": true,
+      "type": "NAME",
+      "minLength": 3,
+      "maxLength": 100,
+      "pattern": "^[\\p{L}\\p{M}][\\p{L}\\p{M}\\s.'’\\-]{1,99}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true,
+        "unicodeForm": "NFC"
+      }
+    },
+    "senderPhone": {
+      "required": true,
+      "type": "PHONE",
+      "minLength": 9,
+      "maxLength": 16,
+      "pattern": "^\\+[1-9][0-9]{7,14}$",
+      "flags": "u"
+    },
+    "recipientFullName": {
+      "required": true,
+      "type": "NAME",
+      "minLength": 3,
+      "maxLength": 100,
+      "pattern": "^[\\p{L}\\p{M}][\\p{L}\\p{M}\\s.'’\\-]{1,99}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true,
+        "unicodeForm": "NFC"
+      }
+    },
+    "recipientPhone": {
+      "required": true,
+      "type": "PHONE",
+      "minLength": 9,
+      "maxLength": 16,
+      "pattern": "^\\+[1-9][0-9]{7,14}$",
+      "flags": "u"
+    },
+    "postalCode": {
+      "required": false,
+      "type": "POSTAL_CODE",
+      "minLength": 10,
+      "maxLength": 10,
+      "pattern": "^[0-9]{10}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "normalizeDigits": true
+      }
+    },
+    "label": {
+      "required": true,
+      "type": "STRING",
+      "minLength": 1,
+      "maxLength": 80,
+      "pattern": "^.{1,80}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true
+      }
+    },
+    "addressLine": {
+      "required": true,
+      "type": "STRING",
+      "minLength": 1,
+      "maxLength": 500,
+      "pattern": "^.{1,500}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true
+      }
+    },
+    "street": {
+      "required": false,
+      "type": "STRING",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^.{1,200}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true
+      }
+    },
+    "alley": {
+      "required": false,
+      "type": "STRING",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^.{1,200}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true
+      }
+    },
+    "plaque": {
+      "required": false,
+      "type": "STRING",
+      "minLength": 1,
+      "maxLength": 32,
+      "pattern": "^[\\p{L}\\p{N}\\-\\/ ]{1,32}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true
+      }
+    },
+    "unit": {
+      "required": false,
+      "type": "STRING",
+      "minLength": 1,
+      "maxLength": 32,
+      "pattern": "^[\\p{L}\\p{N}\\-\\/ ]{1,32}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true
+      }
+    },
+    "buildingName": {
+      "required": false,
+      "type": "STRING",
+      "minLength": 1,
+      "maxLength": 120,
+      "pattern": "^.{1,120}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true
+      }
+    },
+    "province": {
+      "required": true,
+      "type": "STRING",
+      "minLength": 2,
+      "maxLength": 100,
+      "pattern": "^.{2,100}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true
+      }
+    },
+    "city": {
+      "required": true,
+      "type": "STRING",
+      "minLength": 2,
+      "maxLength": 100,
+      "pattern": "^.{2,100}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true
+      }
+    },
+    "district": {
+      "required": false,
+      "type": "STRING",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^.{1,100}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true
+      }
+    },
+    "region": {
+      "required": false,
+      "type": "STRING",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^.{1,100}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true
+      }
+    }
   }
 }

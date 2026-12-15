@@ -231,3 +231,29 @@ test('country and postal-code mismatch is rejected before any transaction write'
   );
   assert.equal(await model.countDocuments({ ownerUserId: owners[2] }).exec(), beforeCount);
 });
+
+test('semantically identical updates are no-ops and explicit null clears postal code', async () => {
+  const created = await service.create(owners[0], {
+    ...dto('Postal Home'),
+    postalCode: '20095',
+  }, context(owners[0]));
+  const noOp = await service.update(owners[0], created.id, {
+    expectedVersion: 1,
+    label: 'Postal Home',
+    location: dto('unused').location,
+    details: dto('unused').details,
+    postalCode: '20095',
+    recipient: { sameAsBuyer: true },
+  }, context(owners[0]));
+  assert.equal(noOp.version, 1);
+  assert.equal(noOp.postalCode, '20095');
+
+  const cleared = await service.update(owners[0], created.id, {
+    expectedVersion: 1,
+    postalCode: null,
+  }, context(owners[0]));
+  assert.equal(cleared.version, 2);
+  assert.equal(cleared.postalCode, null);
+  const persisted = await model.findOne({ aggregateId: created.id }).exec();
+  assert.equal(persisted.postalCode, null);
+});

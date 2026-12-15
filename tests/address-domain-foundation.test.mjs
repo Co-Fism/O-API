@@ -89,6 +89,13 @@ test('only Iran is enabled by default; international countries require an explic
     registry.setDefaultCountryCode('DE');
     assert.equal(registry.getDefaultCountryCode(), 'DE');
     assert.throws(() => registry.setDefaultCountryCode('CA'), InvalidAddressValueException);
+
+    registry.registerConfiguration({
+        countryCode: 'IR',
+        policyVersion: 2,
+        postalCode: { required: true, format: 'DIGITS', minLength: 10, maxLength: 10 },
+    });
+    assert.equal(registry.resolve('IR').policyVersion, 2);
 });
 
 test('non-Iranian postal codes use country-aware generic validation', () => {
@@ -158,4 +165,11 @@ test('owner-configured international policies enforce configured postal and geog
         location, details, buyer, recipient,
         postalCode: CountryPostalCode.create('DE', '20095'),
     }));
+});
+
+
+test('country-neutral postal value object supports policy-configured lengths up to 32 characters', () => {
+    const value = 'A1B2-C3D4-E5F6-G7H8-I9J0-K1L2-M3N4';
+    assert.equal(value.length, 32);
+    assert.equal(CountryPostalCode.create('CA', value).getValue(), value);
 });

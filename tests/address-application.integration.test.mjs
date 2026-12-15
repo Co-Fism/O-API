@@ -301,3 +301,11 @@ test('create DTO rejects explicit nulls in optional non-nullable nested fields',
   assert.ok(errors.some(error => error.property === 'location'));
   assert.ok(errors.some(error => error.property === 'details'));
 });
+
+test('default address query returns the current default and hides absence', async () => {
+  const created = await service.create(owners[1], dto('Default Query', { isDefault: true }), context(owners[1]));
+  const found = await service.getDefault(owners[1]);
+  assert.equal(found.id, created.id);
+  assert.equal(found.isDefault, true);
+  await assert.rejects(service.getDefault(owners[2]), error => error.getStatus?.() === 404);
+});

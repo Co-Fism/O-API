@@ -72,6 +72,17 @@ export class AddressAggregateController {
     });
   }
 
+  @Get('default')
+  @ApiOperation({ summary: 'Get the authenticated account default address' })
+  async getDefault(
+    @GetUser('sub') ownerUserId: string,
+    @Res({ passthrough: true }) response: HeaderResponse,
+  ) {
+    const result = await this.addresses.getDefault(ownerUserId);
+    response.setHeader('ETag', this.etag(result.version));
+    return result;
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Get one active address owned by the authenticated account' })
   async get(

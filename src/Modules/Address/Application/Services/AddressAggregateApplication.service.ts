@@ -153,18 +153,18 @@ export class AddressAggregateApplicationService {
   ): Promise<AddressAggregateResponseDto> {
     const changed: AddressAggregate[] = [];
     try {
-      const buyer = await this.resolveBuyer(ownerUserId, aggregate.getLocation().getCountryCode());
       const result = await this.unitOfWork.execute(async session => {
         changed.length = 0;
         const aggregate = await this.requireActive(ownerUserId, addressId, session);
         this.assertExpectedVersion(aggregate, dto.expectedVersion);
 
-        const currentBuyer = aggregate.getBuyer();
-        const nextBuyer = currentBuyer.getFullName() === buyer.getFullName() &&
-          currentBuyer.getPhone() === buyer.getPhone() ? currentBuyer : buyer;
         const requestedCountryCode = dto.location
           ? this.buildLocation(dto.location).getCountryCode()
           : aggregate.getLocation().getCountryCode();
+        const buyer = await this.resolveBuyer(ownerUserId, requestedCountryCode);
+        const currentBuyer = aggregate.getBuyer();
+        const nextBuyer = currentBuyer.getFullName() === buyer.getFullName() &&
+          currentBuyer.getPhone() === buyer.getPhone() ? currentBuyer : buyer;
         let nextRecipient = aggregate.getRecipient();
         if (dto.recipient?.sameAsBuyer) {
           nextRecipient = aggregate.getRecipient().isBuyer() && nextBuyer === currentBuyer

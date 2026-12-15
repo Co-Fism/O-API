@@ -96,11 +96,11 @@ test('Address EventAudit adapter appends strict PII-free envelopes and committed
     legalHold: false,
   });
 
-  const captured: Array<{ event: unknown; audit: unknown; session: unknown }> = [];
+  const captured = [];
   const appender = {
     async append(event: unknown, audit: unknown, session: unknown) {
       captured.push({ event, audit, session });
-      const envelope = event as { eventId: string };
+      const envelope = event;
       return { eventId: envelope.eventId, auditId: 'audit-1', streamId: 'address-stream' };
     },
   };
@@ -121,7 +121,7 @@ test('Address EventAudit adapter appends strict PII-free envelopes and committed
   assert.equal(JSON.stringify(envelope.payload).includes('Buyer Private Name'), false);
   assert.equal(JSON.stringify(envelope.payload).includes('+989123456789'), false);
 
-  const audit = captured[0].audit as { evidenceType: string; outcome: string; details: Record<string, unknown> };
+  const audit = captured[0].audit;
   assert.equal(audit.evidenceType, 'COMMITTED');
   assert.equal(audit.outcome, 'SUCCEEDED');
   assert.deepEqual(Object.keys(audit.details).sort(), ['aggregateId', 'aggregateVersion', 'domainEventId']);

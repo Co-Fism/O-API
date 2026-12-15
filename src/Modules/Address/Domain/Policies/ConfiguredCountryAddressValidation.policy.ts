@@ -269,23 +269,23 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
   normalizePhone(value: string): string {
     const phonePolicy = this.config.phone ?? { mode: 'E164' as const };
     const source = phonePolicy.normalizeDigits === false ? value : asciiDigits(value);
-    const compact = source.trim().replace(/[\\s().-]/gu, '');
+    const compact = source.trim().replace(/[\s().-]/gu, '');
     let normalizedPhone: string | undefined;
     if (phonePolicy.mode !== 'E164') {
       const minLength = phonePolicy.nationalMinLength ?? phonePolicy.nationalLength;
       const maxLength = phonePolicy.nationalMaxLength ?? phonePolicy.nationalLength;
       if (phonePolicy.countryCallingCode && minLength && maxLength &&
-          /^\\d+$/.test(compact) && compact.length >= minLength && compact.length <= maxLength) {
+          /^\d+$/.test(compact) && compact.length >= minLength && compact.length <= maxLength) {
         let nationalNumber = compact;
         if (phonePolicy.stripNationalPrefix !== false && phonePolicy.nationalPrefix &&
             nationalNumber.startsWith(phonePolicy.nationalPrefix)) {
           nationalNumber = nationalNumber.slice(phonePolicy.nationalPrefix.length);
         }
         const e164 = phonePolicy.countryCallingCode + nationalNumber;
-        if (/^\\+[1-9][0-9]{7,14}$/.test(e164)) normalizedPhone = e164;
+        if (/^\+[1-9][0-9]{7,14}$/.test(e164)) normalizedPhone = e164;
       }
     }
-    if (!normalizedPhone && /^\\+[1-9][0-9]{7,14}$/.test(compact)) normalizedPhone = compact;
+    if (!normalizedPhone && /^\+[1-9][0-9]{7,14}$/.test(compact)) normalizedPhone = compact;
     if (!normalizedPhone) {
       throw new InvalidAddressValueException('phone', 'does not match the active country phone policy');
     }
@@ -319,7 +319,7 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
     let normalized = this.config.postalCode.normalizeDigits === false || normalization?.normalizePersianArabicDigits === false ? value : asciiDigits(value);
     normalized = normalized.normalize(normalization?.unicodeForm ?? 'NFC');
     if (normalization?.trimWhitespace !== false) normalized = normalized.trim();
-    if (normalization?.collapseWhitespace !== false) normalized = normalized.replace(/\\s+/gu, ' ');
+    if (normalization?.collapseWhitespace !== false) normalized = normalized.replace(/\s+/gu, ' ');
     if (this.config.postalCode.uppercase !== false) normalized = normalized.toUpperCase();
     return normalized;
   }

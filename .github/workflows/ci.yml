@@ -17,6 +17,7 @@ on:
       - Monitoring/HardeningPhaseOne
       - feature/shared-event-audit-infrastructure
       - Bots/MI-Intelligence
+      - feature/address-domain-foundation
   pull_request:
     branches:
       - main
@@ -129,6 +130,10 @@ jobs:
       - name: Build project
         timeout-minutes: 8
         run: pnpm run build
+
+      - name: Test Address domain foundation
+        timeout-minutes: 2
+        run: pnpm exec tsx --test tests/address-domain-foundation.test.mjs
 
       - name: Test Shared Event and Audit contracts
         timeout-minutes: 3

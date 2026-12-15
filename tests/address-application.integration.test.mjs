@@ -664,3 +664,54 @@ test('country changes cannot retain a postal code validated under the previous c
   assert.equal(unchanged.postalCode, '20095');
   assert.equal(unchanged.version, created.version);
 });
+
+
+test('country policy can independently omit recipient name or phone and inherit only the missing buyer field', async () => {
+  const de = countryPolicies.getConfiguration('DE');
+  assert.ok(de);
+  const optionalRegistry = testCountryPolicies('DE');
+  optionalRegistry.registerConfiguration({
+    ...de,
+    policyVersion: de.policyVersion + 1,
+    fields: {
+      ...de.fields,
+      recipientFullName: { ...de.fields.recipientFullName, required: false },
+      recipientPhone: { ...de.fields.recipientPhone, required: false },
+    },
+  });
+  const optionalService = new AddressAggregateApplicationService(
+    repository,
+    unitOfWork,
+    fakeUserService(),
+    audit,
+    optionalRegistry,
+  );
+
+  const nameOnly = await optionalService.create(owners[3], {
+    ...dto('Name Only'),
+    recipient: { sameAsBuyer: false, fullName: 'Recipient Person' },
+  }, context(owners[3]));
+  assert.deepEqual(nameOnly.recipient, {
+    fullName: 'Recipient Person',
+    phone: nameOnly.buyer.phone,
+    sameAsBuyer: false,
+  });
+
+  const phoneOnly = await optionalService.create(owners[3], {
+    ...dto('Phone Only'),
+    recipient: { sameAsBuyer: false, phone: '+4915112222222' },
+  }, context(owners[3]));
+  assert.deepEqual(phoneOnly.recipient, {
+    fullName: phoneOnly.buyer.fullName,
+    phone: '+4915112222222',
+    sameAsBuyer: false,
+  });
+
+  const inherited = await optionalService.create(owners[3], {
+    ...dto('Both Inherited'),
+    recipient: { sameAsBuyer: false },
+  }, context(owners[3]));
+  assert.equal(inherited.recipient.sameAsBuyer, true);
+  assert.equal(inherited.recipient.fullName, inherited.buyer.fullName);
+  assert.equal(inherited.recipient.phone, inherited.buyer.phone);
+});

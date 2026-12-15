@@ -374,7 +374,7 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
     if (this.config.postalCode.required && postalCode === undefined) {
       throw new InvalidAddressValueException('postalCode', 'is required by the active country policy');
     }
-    if (postalCode !== undefined) {
+    if (postalCode !== undefined && !this.config.fields?.postalCode) {
       const rule = this.config.postalCode;
       if (postalCode.length < rule.minLength || postalCode.length > rule.maxLength ||
           (rule.format === 'DIGITS' && !/^\d+$/.test(postalCode)) ||

@@ -32,6 +32,7 @@ export class AddressAggregatePersistenceMapper {
     const details = aggregate.getDetails();
     const buyer = aggregate.getBuyer();
     const recipient = aggregate.getRecipient();
+    const postalCode = aggregate.getPostalCode();
     const deletedAt = aggregate.getDeletedAt();
 
     return {
@@ -54,7 +55,7 @@ export class AddressAggregatePersistenceMapper {
         ...(details.getBuildingName() ? { buildingName: details.getBuildingName() } : {}),
         ...(details.getDeliveryInstructions() ? { deliveryInstructions: details.getDeliveryInstructions() } : {}),
       },
-      ...(aggregate.getPostalCode() ? { postalCode: aggregate.getPostalCode() } : {}),
+      ...(postalCode !== undefined ? { postalCode } : {}),
       buyer: { fullName: buyer.getFullName(), phone: buyer.getPhone() },
       recipient: {
         fullName: recipient.getFullName(),

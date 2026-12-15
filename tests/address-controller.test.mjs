@@ -80,7 +80,7 @@ test('controller rejects malformed pagination and delete versions with HTTP 400'
 });
 
 
-test('new address location DTO defaults the country to Iran when omitted', () => {
+test('new address location DTO preserves omission for registry-based country defaults', () => {
   const location = plainToInstance(AddressLocationDto, {
     province: { id: 'ir-23', name: 'تهران' },
     city: { id: 'ir-23-01', name: 'تهران' },

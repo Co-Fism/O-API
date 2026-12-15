@@ -454,3 +454,30 @@ test('omitted country code resolves from the active default policy (Iran by defa
   const result = await service.create(owners[3], iranDto, context(owners[3]));
   assert.equal(result.location.countryCode, 'IR');
 });
+
+
+test('PCC-composed default country changes are applied to new addresses', async () => {
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
+  countryPolicies.setDefaultCountryCode('DE');
+  const policyService = new AddressAggregateApplicationService(
+    repository,
+    unitOfWork,
+    { findById: async () => fakeUser() },
+    audit,
+    countryPolicies,
+  );
+  const input = {
+    ...dto('Editable Default'),
+    location: {
+      province: { id: 'de-hh', name: 'Hamburg' },
+      city: { id: 'de-hh-city', name: 'Hamburg' },
+    },
+  };
+  const result = await policyService.create(owners[3], input, context(owners[3]));
+  assert.equal(result.location.countryCode, 'DE');
+});

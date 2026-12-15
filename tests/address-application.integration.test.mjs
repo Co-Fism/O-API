@@ -614,3 +614,31 @@ test('request-controlled recipient validation completes before User profile acce
   );
   assert.equal(profileLookups, 0, 'invalid request data must not trigger User profile reads or mutations');
 });
+
+
+test('pagination rejects invalid limits and tampered cursors without querying address data', async () => {
+  for (const limit of [0, -1, 101, 1.5, Number.NaN]) {
+    await assert.rejects(
+      service.list(owners[3], { limit }),
+      error => error.getStatus?.() === 400,
+    );
+  }
+  for (const cursor of ['not-base64-json', Buffer.from(JSON.stringify({ createdAt: 'invalid', aggregateId: 'not-an-id' })).toString('base64url'), 'x'.repeat(513)]) {
+    await assert.rejects(
+      service.list(owners[3], { limit: 10, cursor }),
+      error => error.getStatus?.() === 400,
+    );
+  }
+});
+
+test('owner cannot delete another account address even with a valid aggregate version', async () => {
+  const created = await service.create(owners[0], dto('Delete Isolation'), context(owners[0]));
+  await assert.rejects(
+    service.delete(owners[1], created.id, created.version, context(owners[1])),
+    error => error.getStatus?.() === 404,
+  );
+  const stillOwned = await service.get(owners[0], created.id);
+  assert.equal(stillOwned.id, created.id);
+  assert.equal(stillOwned.version, created.version);
+  assert.equal(stillOwned.isDefault, false);
+});

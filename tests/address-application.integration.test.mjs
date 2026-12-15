@@ -198,6 +198,7 @@ test('account without a canonical phone cannot create an address', async () => {
     unitOfWork,
     { findById: async () => fakeUser(null) },
     audit,
+    countryPolicies,
   );
   await assert.rejects(
     noPhoneService.create(owners[1], dto('No Phone'), context(owners[1])),

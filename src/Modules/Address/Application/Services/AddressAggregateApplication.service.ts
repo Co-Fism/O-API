@@ -75,9 +75,30 @@ export class AddressAggregateApplicationService {
             senderPolicy.normalizePostalCode?.(dto.postalCode) ?? dto.postalCode,
           );
       senderPolicy.validateField?.('postalCode', postalCode?.getValue());
-      const differentRecipient = dto.recipient.sameAsBuyer
-        ? undefined
-        : this.buildRecipient(dto.recipient, undefined, location.getCountryCode());
+      const recipientRules = this.countryPolicies.getConfiguration(location.getCountryCode())?.fields;
+      if (dto.recipient.sameAsBuyer) {
+        if (dto.recipient.fullName !== undefined || dto.recipient.phone !== undefined) {
+          throw new BadRequestException('Recipient identity fields must be omitted when sameAsBuyer is true.');
+        }
+      } else {
+        const recipientNameRequired = recipientRules?.recipientFullName?.required ?? true;
+        const recipientPhoneRequired = recipientRules?.recipientPhone?.required ?? true;
+        if (dto.recipient.fullName === undefined && recipientNameRequired) {
+          throw new BadRequestException('Recipient fullName is required by the active country policy.');
+        }
+        if (dto.recipient.phone === undefined && recipientPhoneRequired) {
+          throw new BadRequestException('Recipient phone is required by the active country policy.');
+        }
+        if (dto.recipient.fullName !== undefined) {
+          const normalizedName = senderPolicy.normalizeField?.('recipientFullName', dto.recipient.fullName) ??
+            senderPolicy.normalizeText?.(dto.recipient.fullName) ?? dto.recipient.fullName;
+          senderPolicy.validateField?.('recipientFullName', normalizedName);
+        }
+        if (dto.recipient.phone !== undefined) {
+          const normalizedPhone = senderPolicy.normalizePhone(dto.recipient.phone);
+          senderPolicy.validateField?.('recipientPhone', normalizedPhone);
+        }
+      }
 
       const requestedSenderName = dto.senderFullName === undefined
         ? undefined
@@ -89,7 +110,7 @@ export class AddressAggregateApplicationService {
         fullName: senderPolicy.normalizeField?.('senderFullName', senderProfile.fullName) ?? senderPolicy.normalizeText?.(senderProfile.fullName) ?? senderProfile.fullName,
         phone: senderProfile.phone,
       });
-      const recipient = differentRecipient ?? RecipientIdentity.sameAsBuyer(buyer);
+      const recipient = this.buildRecipient(dto.recipient, buyer, location.getCountryCode());
       const aggregate = AddressAggregateRoot.create({
         ownerUserId,
         label,
@@ -393,20 +414,35 @@ export class AddressAggregateApplicationService {
 
   private buildRecipient(
     dto: CreateAddressAggregateDto['recipient'],
-    buyer: BuyerIdentity | undefined,
+    buyer: BuyerIdentity,
     countryCode: string,
   ): RecipientIdentity {
     if (dto.sameAsBuyer) {
-      if (!buyer) throw new BadRequestException('Buyer identity is required when recipient is the buyer.');
+      if (dto.fullName !== undefined || dto.phone !== undefined) {
+        throw new BadRequestException('Recipient identity fields must be omitted when sameAsBuyer is true.');
+      }
       return RecipientIdentity.sameAsBuyer(buyer);
     }
-    if (!dto.fullName || !dto.phone) {
-      throw new BadRequestException('Recipient fullName and phone are required when sameAsBuyer is false.');
+
+    const fieldRules = this.countryPolicies.getConfiguration(countryCode)?.fields;
+    const fullNameRequired = fieldRules?.recipientFullName?.required ?? true;
+    const phoneRequired = fieldRules?.recipientPhone?.required ?? true;
+    if (dto.fullName === undefined && fullNameRequired) {
+      throw new BadRequestException('Recipient fullName is required by the active country policy.');
     }
+    if (dto.phone === undefined && phoneRequired) {
+      throw new BadRequestException('Recipient phone is required by the active country policy.');
+    }
+    if (dto.fullName === undefined && dto.phone === undefined) {
+      return RecipientIdentity.sameAsBuyer(buyer);
+    }
+
     const policy = this.countryPolicies.resolve(countryCode);
     return RecipientIdentity.create({
-      fullName: policy.normalizeField?.('recipientFullName', dto.fullName) ?? policy.normalizeText?.(dto.fullName) ?? dto.fullName,
-      phone: policy.normalizePhone(dto.phone),
+      fullName: dto.fullName === undefined
+        ? buyer.getFullName()
+        : policy.normalizeField?.('recipientFullName', dto.fullName) ?? policy.normalizeText?.(dto.fullName) ?? dto.fullName,
+      phone: dto.phone === undefined ? buyer.getPhone() : policy.normalizePhone(dto.phone),
     });
   }
 

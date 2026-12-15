@@ -135,6 +135,10 @@ jobs:
         timeout-minutes: 2
         run: pnpm exec tsx --test tests/address-domain-foundation.test.mjs
 
+      - name: Test Address aggregate lifecycle and EventAudit bridge
+        timeout-minutes: 3
+        run: pnpm run test:address-domain
+
       - name: Test Shared Event and Audit contracts
         timeout-minutes: 3
         run: pnpm run test:shared-event-audit

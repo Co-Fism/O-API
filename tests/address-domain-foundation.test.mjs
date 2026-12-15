@@ -96,8 +96,8 @@ test('only Iran is enabled by default; international countries require an explic
         postalCode: { required: true, format: 'DIGITS', minLength: 10, maxLength: 10 },
     });
     assert.equal(registry.resolve('IR').policyVersion, 2);
-    assert.throws(() => registry.disableCountryPolicy('IR', 2), InvalidAddressValueException);
-    registry.disableCountryPolicy('IR', 1);
+    assert.throws(() => registry.disableCountryPolicy('DE', 2), InvalidAddressValueException);
+    registry.disableCountryPolicy('IR', 2);
     assert.throws(() => registry.resolve('IR'), InvalidAddressValueException);
 });
 

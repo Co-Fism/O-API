@@ -9,7 +9,7 @@ export class AddressLocationDto {
   @IsDefined()
   @IsString()
   @Length(2, 2)
-  @Matches(/^[A-Z]{2}$/)
+  @Matches(/^[A-Za-z]{2}$/)
   countryCode?: string;
 
   @ApiProperty({ type: AddressAreaDto })

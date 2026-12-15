@@ -27,7 +27,7 @@ export class AddressDefaultConflictError extends Error {
 export class AddressAggregateMongoRepository implements AddressAggregateRepositoryPort {
   constructor(
     @InjectModel(AddressAggregatePersistenceSchema.name)
-    private readonly model: Model<AddressAggregatePersistenceDocument>,
+    private readonly model: Model<AddressAggregatePersistenceSchema>,
   ) {}
 
   async onModuleInit(): Promise<void> {

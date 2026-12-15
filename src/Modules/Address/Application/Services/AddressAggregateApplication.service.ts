@@ -360,7 +360,7 @@ export class AddressAggregateApplicationService {
 
   private buildLocation(dto: CreateAddressAggregateDto['location']): AddressLocation {
     return AddressLocation.create({
-      countryCode: dto.countryCode,
+      countryCode: dto.countryCode ?? this.countryPolicies.getDefaultCountryCode(),
       province: dto.province,
       city: dto.city,
       ...(dto.district ? { district: dto.district } : {}),

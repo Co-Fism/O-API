@@ -8,8 +8,8 @@ class OrderInfrastructureMapper {
     static toDomain(doc: OrderDocument): Order {
         const source = doc.shippingAddress;
         const shippingAddress: ShippingAddressSnapshot = {
-            province: source.province,
-            city: source.city,
+            province: source.province ?? null,
+            city: source.city ?? null,
             street: source.street ?? null,
             postalCode: source.postalCode ?? null,
             receiverName: source.receiverName,

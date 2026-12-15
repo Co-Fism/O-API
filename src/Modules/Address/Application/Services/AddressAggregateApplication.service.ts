@@ -155,19 +155,35 @@ export class AddressAggregateApplicationService {
             : RecipientIdentity.sameAsBuyer(nextBuyer);
         }
 
-        const location = dto.location ? this.buildLocation(dto.location) : undefined;
-        const details = dto.details ? this.buildDetails(dto.details) : undefined;
-        const postalCode = Object.prototype.hasOwnProperty.call(dto, 'postalCode')
-          ? dto.postalCode === null
-            ? null
-            : CountryPostalCode.create(location?.getCountryCode() ?? aggregate.getLocation().getCountryCode(), dto.postalCode!)
+        const locationCandidate = dto.location ? this.buildLocation(dto.location) : undefined;
+        const location = locationCandidate && !this.sameLocation(locationCandidate, aggregate.getLocation())
+          ? locationCandidate
           : undefined;
+        const detailsCandidate = dto.details ? this.buildDetails(dto.details) : undefined;
+        const details = detailsCandidate && !this.sameDetails(detailsCandidate, aggregate.getDetails())
+          ? detailsCandidate
+          : undefined;
+        let postalCodeUpdate: CountryPostalCode | null | undefined;
+        if (Object.prototype.hasOwnProperty.call(dto, 'postalCode')) {
+          if (dto.postalCode === null) {
+            if (aggregate.getPostalCode() !== undefined) postalCodeUpdate = null;
+          } else {
+            const candidate = CountryPostalCode.create(
+              location?.getCountryCode() ?? aggregate.getLocation().getCountryCode(),
+              dto.postalCode!,
+            );
+            if (candidate.getValue() !== aggregate.getPostalCode() ||
+                candidate.getCountryCode() !== aggregate.getLocation().getCountryCode()) {
+              postalCodeUpdate = candidate;
+            }
+          }
+        }
 
         aggregate.update({
           ...(dto.label !== undefined ? { label: dto.label } : {}),
           ...(location ? { location } : {}),
           ...(details ? { details } : {}),
-          ...(Object.prototype.hasOwnProperty.call(dto, 'postalCode') ? { postalCode } : {}),
+          ...(postalCodeUpdate !== undefined ? { postalCode: postalCodeUpdate } : {}),
           ...(nextBuyer !== currentBuyer ? { buyer: nextBuyer } : {}),
           ...(nextRecipient !== aggregate.getRecipient() ? { recipient: nextRecipient } : {}),
         });
@@ -372,6 +388,24 @@ export class AddressAggregateApplicationService {
       createdAt: aggregate.getCreatedAt().toISOString(),
       updatedAt: aggregate.getUpdatedAt().toISOString(),
     };
+  }
+
+  private sameLocation(left: AddressLocation, right: AddressLocation): boolean {
+    return left.getCountryCode() === right.getCountryCode() &&
+      JSON.stringify(left.getProvince()) === JSON.stringify(right.getProvince()) &&
+      JSON.stringify(left.getCity()) === JSON.stringify(right.getCity()) &&
+      JSON.stringify(left.getDistrict() ?? null) === JSON.stringify(right.getDistrict() ?? null) &&
+      JSON.stringify(left.getRegion() ?? null) === JSON.stringify(right.getRegion() ?? null);
+  }
+
+  private sameDetails(left: AddressDetails, right: AddressDetails): boolean {
+    return left.getAddressLine() === right.getAddressLine() &&
+      left.getStreet() === right.getStreet() &&
+      left.getAlley() === right.getAlley() &&
+      left.getPlaque() === right.getPlaque() &&
+      left.getUnit() === right.getUnit() &&
+      left.getBuildingName() === right.getBuildingName() &&
+      left.getDeliveryInstructions() === right.getDeliveryInstructions();
   }
 
   private encodeCursor(cursor: Cursor): string {

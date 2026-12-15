@@ -7,6 +7,8 @@ import {
   AddressAggregatePersistenceSchema,
 } from '../Schemas/AddressAggregatePersistence.schema.js';
 import { AddressAggregatePersistenceMapper } from '../Mappers/AddressAggregatePersistence.mapper.js';
+import { AddressAggregateConcurrencyError, AddressDefaultConflictError } from '../../Application/Errors/AddressPersistence.errors.js';
+export { AddressAggregateConcurrencyError, AddressDefaultConflictError } from '../../Application/Errors/AddressPersistence.errors.js';
 
 @Injectable()
 export class AddressAggregateMongoRepository implements AddressAggregateRepositoryPort {

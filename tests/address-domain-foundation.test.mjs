@@ -125,3 +125,34 @@ test('address details preserve structured Iranian fields and normalize text', ()
     assert.equal(details.getUnit(), '۳');
     assert.throws(() => AddressDetails.create({ addressLine: ' ' }), InvalidAddressValueException);
 });
+
+
+test('owner-configured international policies enforce configured postal and geography rules', () => {
+    const registry = new AddressCountryPolicyRegistry();
+    registry.registerConfiguration({
+        countryCode: 'DE',
+        policyVersion: 1,
+        postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+        requiredAdministrativeAreas: ['province', 'city'],
+        requiredDetails: ['street'],
+    });
+    const policy = registry.resolve('DE');
+    const location = AddressLocation.create({
+        countryCode: 'DE',
+        province: { name: 'Hamburg' },
+        city: { name: 'Hamburg' },
+    });
+    const details = AddressDetails.create({ addressLine: 'Example 10', street: 'Example' });
+    const buyer = BuyerIdentity.create({ fullName: 'Buyer Name', phone: '+4915112345678' });
+    const recipient = RecipientIdentity.sameAsBuyer(buyer);
+
+    assert.throws(() => policy.validate({ location, details, buyer, recipient }), InvalidAddressValueException);
+    assert.throws(() => policy.validate({
+        location, details, buyer, recipient,
+        postalCode: CountryPostalCode.create('DE', '12A45'),
+    }), InvalidAddressValueException);
+    assert.doesNotThrow(() => policy.validate({
+        location, details, buyer, recipient,
+        postalCode: CountryPostalCode.create('DE', '20095'),
+    }));
+});

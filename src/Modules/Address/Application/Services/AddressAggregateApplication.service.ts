@@ -6,7 +6,6 @@ import {
   NotFoundException,
   Optional,
   ServiceUnavailableException,
-  UnprocessableEntityException,
 } from '@nestjs/common';
 import type { AddressAggregate } from '../../Domain/Aggregates/Address.aggregate.js';
 import { AddressAggregate as AddressAggregateRoot } from '../../Domain/Aggregates/Address.aggregate.js';

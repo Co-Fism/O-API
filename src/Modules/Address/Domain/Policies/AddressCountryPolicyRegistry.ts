@@ -1,16 +1,15 @@
 import { CountryCode } from '../ValueObjects/CountryCode.vo.js';
 import type { AddressValidationPolicy } from './AddressValidationPolicy.js';
 import { IranAddressValidationPolicy } from './IranAddressValidation.policy.js';
-import { InternationalAddressValidationPolicy } from './InternationalAddressValidation.policy.js';
 import { InvalidAddressValueException } from '../Exceptions/InvalidAddressValue.exception.js';
 
 /**
- * Runtime policy registry. PCC integration must authenticate/authorize owner changes
- * before registering a country-specific policy; the Address domain never imports PCC.
+ * Runtime policy registry. Only Iran is enabled by default. PCC integration must
+ * authenticate/authorize owner changes and persist policy configuration before
+ * registering another country; Address itself has no PCC dependency.
  */
 export class AddressCountryPolicyRegistry {
   private readonly policies = new Map<string, AddressValidationPolicy>();
-  private readonly international = new InternationalAddressValidationPolicy();
 
   constructor(policies: readonly AddressValidationPolicy[] = [new IranAddressValidationPolicy()]) {
     for (const policy of policies) this.register(policy);
@@ -22,16 +21,24 @@ export class AddressCountryPolicyRegistry {
 
   resolve(countryCode: string): AddressValidationPolicy {
     const normalized = CountryCode.create(countryCode).getValue();
-    return this.policies.get(normalized) ?? this.international;
+    const policy = this.policies.get(normalized);
+    if (!policy) {
+      throw new InvalidAddressValueException('countryCode', 'address policy is not enabled for this country');
+    }
+    return policy;
   }
 
   register(policy: AddressValidationPolicy): void {
     if (!policy || typeof policy.countryCode !== 'string' ||
         !Number.isSafeInteger(policy.policyVersion) || policy.policyVersion < 1 ||
-        policy.countryCode === '*') {
+        typeof policy.validate !== 'function' || policy.countryCode === '*') {
       throw new InvalidAddressValueException('countryPolicy', 'contains invalid policy metadata');
     }
     const countryCode = CountryCode.create(policy.countryCode).getValue();
+    const existing = this.policies.get(countryCode);
+    if (existing && policy.policyVersion <= existing.policyVersion) {
+      throw new InvalidAddressValueException('policyVersion', 'must increase when a country policy is replaced');
+    }
     this.policies.set(countryCode, policy);
   }
 

@@ -4,21 +4,22 @@ import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { IOrderRepository } from '../../Domain/Repositories/Order.repository.interface.js';
 import { IProductRepository } from '../../../Product/Domain/Repositories/Product.repository.interface.js';
 import { ICartRepository } from '../../../Cart/Domain/Repositories/Cart.repository.interface.js';
-import { IUserRepository } from '../../../User/Domain/Repositories/User.repository.interface.js'; // add
+import { IUserRepository } from '../../../User/Domain/Repositories/User.repository.interface.js';
 
 import { Order } from '../../Domain/Entities/Order.entity.js';
 import { OrderItem } from '../../Domain/ValueObjects/OrderItem.vo.js';
 import { OrderStatus } from '../../Domain/Enums/OrderStatus.enum.js';
 import { ProductId } from '../../../Product/Domain/ValueObjects/ProductId.vo.js';
-import { UserId } from '../../../User/Domain/ValueObjects/UserId.vo.js'; // add
+import { UserId } from '../../../User/Domain/ValueObjects/UserId.vo.js';
 
 import { PaymentGateway } from '../../../Payment/Domain/Enums/PaymentGateway.enum.js';
 import { PaymentService } from '../../../Payment/Application/Services/Payment.service.js';
 import { PaymentSucceededEvent } from '../../../Payment/Domain/Events/PaymentSucceeded.event.js';
 import { ProductReduceStock } from '../../../Product/Domain/Enums/ProductReduceStock.enum.js';
 import { OrderStatusChangedEvent } from '../../Domain/Events/OrderStatusChanged.event.js';
-import { OrderPaidEvent } from '../../Domain/Events/OrderPaid.event.js'; // make this event
-import { IAddressRepository } from '../../../Address/Domain/Repositories/Address.repository.interface.js';
+import { OrderPaidEvent } from '../../Domain/Events/OrderPaid.event.js';
+import type { AddressAggregateRepositoryPort } from '../../../Address/Application/Ports/AddressAggregateRepository.port.js';
+import type { AddressUnitOfWorkPort } from '../../../Address/Application/Ports/AddressUnitOfWork.port.js';
 import { CheckoutDto } from '../Dtos/Checkout.dto.js';
 import { IWalletRepository } from '../../../Wallet/Domain/Repositories/Wallet.repository.interface.js';
 import { StructuredLogService } from '../../../../Shared/Monitoring/StructuredLog.service.js';
@@ -34,8 +35,10 @@ class OrderService {
         private readonly cartRepository: ICartRepository,
         @Inject('IUserRepository')
         private readonly userRepository: IUserRepository,
-        @Inject('IAddressRepository')
-        private readonly addressRepository: IAddressRepository,
+        @Inject('AddressAggregateRepositoryPort')
+        private readonly addressRepository: AddressAggregateRepositoryPort,
+        @Inject('AddressUnitOfWorkPort')
+        private readonly addressUnitOfWork: AddressUnitOfWorkPort,
         @Inject('IWalletRepository')
         private readonly walletRepository: IWalletRepository,
         private readonly paymentService: PaymentService,
@@ -43,21 +46,52 @@ class OrderService {
         private readonly structuredLogs: StructuredLogService,
     ) { }
 
-    // checkout
+    // Checkout resolves the current owned Address aggregate, then copies a complete
+    // immutable shipping snapshot into Order. Orders never read Address after creation.
     async checkout(userId: string, dto: CheckoutDto): Promise<Order> {
         const user = await this.userRepository.findById(UserId.createFromPlain(userId));
         if (!user || !user.getRole().canPurchase()) {
             throw new ForbiddenException('Only registered customers and authorized purchasing roles can place orders.');
         }
 
-        const address = await this.addressRepository.findById(dto.addressId);
-        if (!address) {
+        const address = await this.addressUnitOfWork.execute(session =>
+            this.addressRepository.findById(dto.addressId, userId, session),
+        );
+        if (!address || address.isDeleted()) {
             throw new NotFoundException('Address not found.');
         }
 
-        if (address.getUserId() !== userId) {
-            throw new ForbiddenException('You do not have access to this address.');
-        }
+        const location = address.getLocation();
+        const details = address.getDetails();
+        const buyer = address.getBuyer();
+        const recipient = address.getRecipient();
+        const postalCode = address.getPostalCode() ?? null;
+        const shippingAddress = Object.freeze({
+            countryCode: location.getCountryCode(),
+            province: location.getProvince().name,
+            city: location.getCity().name,
+            district: location.getDistrict()?.name ?? null,
+            region: location.getRegion()?.name ?? null,
+            addressLine: details.getAddressLine(),
+            street: details.getStreet() ?? null,
+            alley: details.getAlley() ?? null,
+            plaque: details.getPlaque() ?? null,
+            unit: details.getUnit() ?? null,
+            buildingName: details.getBuildingName() ?? null,
+            deliveryInstructions: details.getDeliveryInstructions() ?? null,
+            postalCode,
+            buyer: Object.freeze({ fullName: buyer.getFullName(), phone: buyer.getPhone() }),
+            recipient: Object.freeze({
+                fullName: recipient.getFullName(),
+                phone: recipient.getPhone(),
+                sameAsBuyer: recipient.isBuyer(),
+            }),
+            // Retain legacy display fields for existing Order consumers while
+            // persisting the full country-neutral snapshot alongside them.
+            receiverName: recipient.getFullName(),
+            receiverPhone: recipient.getPhone(),
+        });
+
         const cart = await this.cartRepository.findByUserId(userId);
         if (!cart || cart.getItems().length === 0) {
             throw new BadRequestException('Cart is Empty.');
@@ -86,18 +120,11 @@ class OrderService {
             ));
         }
         const order = Order.create({
-            userId: userId,
+            userId,
             items: orderItems,
             totalPrice: orderItems.reduce((sum, item) => sum + item.getTotalPrice(), 0),
             addressId: address.getId(),
-            shippingAddress: {
-                province: address.getProvince(),
-                city: address.getCity(),
-                street: address.getStreet(),
-                postalCode: address.getPostalCode(),
-                receiverName: address.getReceiverName(),
-                receiverPhone: address.getReceiverPhone(),
-            },
+            shippingAddress,
         });
         await this.orderRepository.save(order);
         void this.structuredLogs.record('business', 'info', 'order.created', {
@@ -128,7 +155,7 @@ class OrderService {
 
         return { redirectUrl: paymentResult.redirectUrl };
     }
-    // pay with wallet
+
     async payWithWallet(orderId: string, userId: string): Promise<{ message: string }> {
         const order = await this.orderRepository.findById(orderId);
         if (!order) throw new NotFoundException('Order not found.');
@@ -160,8 +187,8 @@ class OrderService {
         const user = await this.userRepository.findById(UserId.createFromPlain(userId));
         this.eventEmitter.emit(
             'OrderPaidEvent',
-            new OrderPaidEvent( 
-                order.getStringId(), 
+            new OrderPaidEvent(
+                order.getStringId(),
                 'WALLET_PAYMENT',
                 order.getTotalPrice(),
                 user?.getEmail()?.getValue() ?? null,
@@ -171,7 +198,7 @@ class OrderService {
 
         return { message: 'Payment successful via wallet.' };
     }
-    // payment
+
     @OnEvent('PaymentSucceededEvent')
     async handlePaymentSucceeded(event: PaymentSucceededEvent): Promise<void> {
         const order = await this.orderRepository.findById(event.orderId);
@@ -188,10 +215,7 @@ class OrderService {
             }
         }
 
-        // fetch user
         const user = await this.userRepository.findById(UserId.createFromPlain(order.getUserId()));
-
-        // emit order paid
         this.eventEmitter.emit(
             'OrderPaidEvent',
             new OrderPaidEvent(
@@ -204,7 +228,6 @@ class OrderService {
         );
     }
 
-    // status
     async changeOrderStatus(
         orderId: string,
         newStatus: OrderStatus,
@@ -234,15 +257,12 @@ class OrderService {
                 throw new BadRequestException('The status is invalid.');
         }
 
-        await this.orderRepository.save(order); // remove duplicate
+        await this.orderRepository.save(order);
         void this.structuredLogs.record('business', 'info', 'order.status_changed', {
             newStatus: order.getStatus(),
         }, 'Order status changed');
 
-        // fetch user
         const user = await this.userRepository.findById(UserId.createFromPlain(order.getUserId()));
-
-        // emit event
         this.eventEmitter.emit(
             'OrderStatusChangedEvent',
             new OrderStatusChangedEvent(
@@ -256,7 +276,6 @@ class OrderService {
         return order;
     }
 
-    // my orders
     async getMyOrders(userId: string): Promise<Order[]> {
         return this.orderRepository.findByUserId(userId);
     }

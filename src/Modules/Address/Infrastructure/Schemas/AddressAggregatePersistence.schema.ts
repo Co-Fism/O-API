@@ -45,8 +45,8 @@ export class AddressAggregatePersistenceSchema {
   @Prop({ type: Date, required: true })
   updatedAt!: Date;
 
-  @Prop({ type: Date, required: false })
-  deletedAt?: Date;
+  @Prop({ type: Date, required: false, default: null })
+  deletedAt?: Date | null;
 }
 
 export const AddressAggregatePersistenceSchemaFactory =
@@ -69,7 +69,7 @@ AddressAggregatePersistenceSchemaFactory.index(
     name: 'uniq_active_default_address_per_owner',
     partialFilterExpression: {
       isDefault: true,
-      deletedAt: { $exists: false },
+      deletedAt: null,
     },
   },
 );

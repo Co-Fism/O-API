@@ -55,7 +55,7 @@ export class AddressAggregatePersistenceMapper {
         ...(details.getBuildingName() ? { buildingName: details.getBuildingName() } : {}),
         ...(details.getDeliveryInstructions() ? { deliveryInstructions: details.getDeliveryInstructions() } : {}),
       },
-      ...(postalCode !== undefined ? { postalCode } : {}),
+      postalCode: postalCode ?? null,
       buyer: { fullName: buyer.getFullName(), phone: buyer.getPhone() },
       recipient: {
         fullName: recipient.getFullName(),

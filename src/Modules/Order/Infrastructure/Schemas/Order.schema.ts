@@ -12,8 +12,8 @@ class OrderIdentitySnapshotSchema {
 @Schema({ _id: false })
 export class ShippingAddressSchema {
     // Legacy display fields remain readable for historical orders.
-    @Prop({ type: String, required: true }) province!: string;
-    @Prop({ type: String, required: true }) city!: string;
+    @Prop({ type: String, required: false, default: null }) province!: string | null;
+    @Prop({ type: String, required: false, default: null }) city!: string | null;
     @Prop({ type: String, required: false, default: null }) street!: string | null;
     @Prop({ type: String, required: false, default: null }) postalCode!: string | null;
     @Prop({ type: String, required: true }) receiverName!: string;

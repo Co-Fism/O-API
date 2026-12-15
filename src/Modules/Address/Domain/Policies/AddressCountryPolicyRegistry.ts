@@ -12,13 +12,29 @@ import { InvalidAddressValueException } from '../Exceptions/InvalidAddressValue.
  */
 export class AddressCountryPolicyRegistry {
   private readonly policies = new Map<string, AddressValidationPolicy>();
+  private defaultCountryCode: string;
 
-  constructor(policies: readonly AddressValidationPolicy[] = [new IranAddressValidationPolicy()]) {
+  constructor(
+    policies: readonly AddressValidationPolicy[] = [new IranAddressValidationPolicy()],
+    defaultCountryCode = 'IR',
+  ) {
     for (const policy of policies) this.register(policy);
+    this.defaultCountryCode = CountryCode.create(defaultCountryCode).getValue();
+    if (!this.policies.has(this.defaultCountryCode)) {
+      throw new InvalidAddressValueException('defaultCountryCode', 'must have an enabled country policy');
+    }
   }
 
   getDefaultCountryCode(): string {
-    return 'IR';
+    return this.defaultCountryCode;
+  }
+
+  setDefaultCountryCode(countryCode: string): void {
+    const normalized = CountryCode.create(countryCode).getValue();
+    if (!this.policies.has(normalized)) {
+      throw new InvalidAddressValueException('defaultCountryCode', 'must have an enabled country policy');
+    }
+    this.defaultCountryCode = normalized;
   }
 
   resolve(countryCode: string): AddressValidationPolicy {

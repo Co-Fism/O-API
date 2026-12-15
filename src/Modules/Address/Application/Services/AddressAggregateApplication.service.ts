@@ -55,8 +55,12 @@ export class AddressAggregateApplicationService {
     const changed: AddressAggregate[] = [];
     try {
       const location = this.buildLocation(dto.location);
-      const senderProfile = await this.users.ensureAddressSenderProfile(ownerUserId, dto.senderFullName);
       const senderPolicy = this.countryPolicies.resolve(location.getCountryCode());
+      const requestedSenderName = dto.senderFullName === undefined
+        ? undefined
+        : senderPolicy.normalizeField?.('senderFullName', dto.senderFullName) ?? senderPolicy.normalizeText?.(dto.senderFullName) ?? dto.senderFullName;
+      if (requestedSenderName !== undefined) senderPolicy.validateField?.('senderFullName', requestedSenderName);
+      const senderProfile = await this.users.ensureAddressSenderProfile(ownerUserId, requestedSenderName);
       const buyer = BuyerIdentity.create({
         fullName: senderPolicy.normalizeField?.('senderFullName', senderProfile.fullName) ?? senderPolicy.normalizeText?.(senderProfile.fullName) ?? senderProfile.fullName,
         phone: senderPolicy.normalizePhone(senderProfile.phone),

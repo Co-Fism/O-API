@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CountryCode } from '../src/Modules/Address/Domain/ValueObjects/CountryCode.vo.ts';
+import { IranAddressValidationPolicy } from '../src/Modules/Address/Domain/Policies/IranAddressValidation.policy.ts';
+import { InternationalAddressValidationPolicy } from '../src/Modules/Address/Domain/Policies/InternationalAddressValidation.policy.ts';
+import { AddressCountryPolicyRegistry } from '../src/Modules/Address/Domain/Policies/AddressCountryPolicyRegistry.ts';
 import { PersonName } from '../src/Modules/Address/Domain/ValueObjects/PersonName.vo.ts';
 import { ContactPhone } from '../src/Modules/Address/Domain/ValueObjects/ContactPhone.vo.ts';
 import { BuyerIdentity } from '../src/Modules/Address/Domain/ValueObjects/BuyerIdentity.vo.ts';
@@ -43,10 +46,46 @@ test('buyer and recipient remain distinct, with an explicit same-as-buyer operat
     assert.equal(sameBuyer.isBuyer(), true);
 });
 
-test('Iranian postal codes normalize Persian and Arabic digits and enforce ten digits', () => {
-    assert.equal(CountryPostalCode.create('IR', '۱۲۳۴۵۶۷۸۹۰').getValue(), '1234567890');
+test('Iranian postal digits normalize in the value object and the Iran policy enforces exactly ten digits', () => {
+    const validPostalCode = CountryPostalCode.create('IR', '۱۲۳۴۵۶۷۸۹۰');
+    assert.equal(validPostalCode.getValue(), '1234567890');
     assert.equal(CountryPostalCode.create('IR', '١٢٣٤٥٦٧٨٩٠').getValue(), '1234567890');
-    assert.throws(() => CountryPostalCode.create('IR', '12345'), InvalidAddressValueException);
+
+    const location = AddressLocation.create({
+        countryCode: 'IR',
+        province: { name: 'تهران' },
+        city: { name: 'تهران' },
+    });
+    const details = AddressDetails.create({ addressLine: 'خیابان نمونه' });
+    const buyer = BuyerIdentity.create({ fullName: 'Buyer Name', phone: '+989123456789' });
+    const recipient = RecipientIdentity.sameAsBuyer(buyer);
+    const policy = new IranAddressValidationPolicy();
+
+    assert.equal(policy.policyVersion, 1);
+    assert.doesNotThrow(() => policy.validate({ location, details, postalCode: validPostalCode, buyer, recipient }));
+    assert.throws(() => policy.validate({
+        location,
+        details,
+        postalCode: CountryPostalCode.create('IR', '12345'),
+        buyer,
+        recipient,
+    }), InvalidAddressValueException);
+});
+
+test('only Iran is enabled by default; international countries require an explicit versioned policy', () => {
+    const registry = new AddressCountryPolicyRegistry();
+    assert.equal(registry.getDefaultCountryCode(), 'IR');
+    assert.deepEqual(registry.listRegisteredCountryCodes(), ['IR']);
+    assert.throws(() => registry.resolve('DE'), InvalidAddressValueException);
+
+    registry.register(new InternationalAddressValidationPolicy('DE', 1));
+    assert.equal(registry.resolve('DE').policyVersion, 1);
+    assert.deepEqual(registry.listRegisteredCountryCodes(), ['DE', 'IR']);
+    assert.throws(
+        () => registry.register(new InternationalAddressValidationPolicy('DE', 1)),
+        InvalidAddressValueException,
+    );
+    assert.doesNotThrow(() => registry.register(new InternationalAddressValidationPolicy('DE', 2)));
 });
 
 test('non-Iranian postal codes use country-aware generic validation', () => {

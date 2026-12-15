@@ -22,7 +22,7 @@ class Phonenumber {
             const national = input
                 .replace(/^(?:\+98|0098|98)/u, '')
                 .replace(/^0/u, '');
-            return new Phonenumber(this.IR_E164_PREFIX + national);
+            return new Phonenumber(Phonenumber.IR_E164_PREFIX + national);
         }
 
         if (!this.E164_REGEX.test(input)) {
@@ -35,13 +35,13 @@ class Phonenumber {
 
     /** Legacy aliases keep national-format Iranian accounts discoverable after E.164 canonicalization. */
     getLookupValues(): readonly string[] {
-        if (!this.value.startsWith(this.IR_E164_PREFIX)) return [this.value];
-        const national = this.value.slice(this.IR_E164_PREFIX.length);
+        if (!this.value.startsWith(Phonenumber.IR_E164_PREFIX)) return [this.value];
+        const national = this.value.slice(Phonenumber.IR_E164_PREFIX.length);
         return [this.value, '0' + national, '98' + national, '0098' + national, national];
     }
 
     toDisplayFormat(): string {
-        if (this.value.startsWith(this.IR_E164_PREFIX) && /^9[0-9]{9}$/.test(this.value.slice(3))) {
+        if (this.value.startsWith(Phonenumber.IR_E164_PREFIX) && /^9[0-9]{9}$/.test(this.value.slice(3))) {
             const national = '0' + this.value.slice(3);
             return national.slice(0, 4) + ' ' + national.slice(4, 7) + ' ' + national.slice(7);
         }

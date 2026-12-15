@@ -383,6 +383,14 @@ export class AddressAggregateApplicationService {
     const details = aggregate.getDetails();
     const buyer = aggregate.getBuyer();
     const recipient = aggregate.getRecipient();
+    const district = location.getDistrict();
+    const region = location.getRegion();
+    const street = details.getStreet();
+    const alley = details.getAlley();
+    const plaque = details.getPlaque();
+    const unit = details.getUnit();
+    const buildingName = details.getBuildingName();
+    const deliveryInstructions = details.getDeliveryInstructions();
     return {
       id: aggregate.getId(),
       ownerUserId: aggregate.getOwnerUserId(),
@@ -391,17 +399,17 @@ export class AddressAggregateApplicationService {
         countryCode: location.getCountryCode(),
         province: location.getProvince(),
         city: location.getCity(),
-        ...(location.getDistrict() ? { district: location.getDistrict() } : {}),
-        ...(location.getRegion() ? { region: location.getRegion() } : {}),
+        ...(district !== undefined ? { district } : {}),
+        ...(region !== undefined ? { region } : {}),
       },
       details: {
         addressLine: details.getAddressLine(),
-        ...(details.getStreet() ? { street: details.getStreet() } : {}),
-        ...(details.getAlley() ? { alley: details.getAlley() } : {}),
-        ...(details.getPlaque() ? { plaque: details.getPlaque() } : {}),
-        ...(details.getUnit() ? { unit: details.getUnit() } : {}),
-        ...(details.getBuildingName() ? { buildingName: details.getBuildingName() } : {}),
-        ...(details.getDeliveryInstructions() ? { deliveryInstructions: details.getDeliveryInstructions() } : {}),
+        ...(street !== undefined ? { street } : {}),
+        ...(alley !== undefined ? { alley } : {}),
+        ...(plaque !== undefined ? { plaque } : {}),
+        ...(unit !== undefined ? { unit } : {}),
+        ...(buildingName !== undefined ? { buildingName } : {}),
+        ...(deliveryInstructions !== undefined ? { deliveryInstructions } : {}),
       },
       postalCode: aggregate.getPostalCode() ?? null,
       buyer: { fullName: buyer.getFullName(), phone: buyer.getPhone() },

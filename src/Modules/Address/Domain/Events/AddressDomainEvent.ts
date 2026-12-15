@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import type { JsonValue } from '../../../../Shared/EventAudit/Contracts/JsonValue.js';
+
+export type AddressEventJsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly AddressEventJsonValue[]
+  | { readonly [key: string]: AddressEventJsonValue };
 
 export const ADDRESS_DOMAIN_EVENT_NAMES = [
   'Address.Created',
@@ -15,9 +22,9 @@ export interface AddressDomainEvent {
   readonly eventName: AddressDomainEventName;
   readonly aggregateId: string;
   readonly aggregateVersion: number;
-  readonly occurredAt: Date;
+  readonly occurredAt: string;
   /** Deliberately metadata-only: no names, phones, postal codes or address text. */
-  readonly payload: Readonly<Record<string, JsonValue>>;
+  readonly payload: Readonly<Record<string, AddressEventJsonValue>>;
 }
 
 export function createAddressDomainEvent(input: {
@@ -25,7 +32,7 @@ export function createAddressDomainEvent(input: {
   aggregateId: string;
   aggregateVersion: number;
   occurredAt: Date;
-  payload?: Record<string, JsonValue>;
+  payload?: Record<string, AddressEventJsonValue>;
 }): AddressDomainEvent {
   if (!Number.isSafeInteger(input.aggregateVersion) || input.aggregateVersion < 1 ||
       !Number.isFinite(input.occurredAt.getTime())) {
@@ -41,7 +48,7 @@ export function createAddressDomainEvent(input: {
     eventName: input.eventName,
     aggregateId: input.aggregateId,
     aggregateVersion: input.aggregateVersion,
-    occurredAt: new Date(input.occurredAt),
+    occurredAt: input.occurredAt.toISOString(),
     payload,
   });
 }

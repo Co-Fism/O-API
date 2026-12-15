@@ -7,7 +7,11 @@ import { AddressAggregatePersistenceSchema, AddressAggregatePersistenceSchemaFac
 import { AddressAggregateMongoRepository } from '../src/Modules/Address/Infrastructure/Repositories/AddressAggregateRepository.mongo.ts';
 import { MongoAddressUnitOfWork } from '../src/Modules/Address/Infrastructure/Transactions/MongoAddressUnitOfWork.ts';
 
-const owners = [new mongoose.Types.ObjectId().toHexString(), new mongoose.Types.ObjectId().toHexString()];
+const owners = [
+  new mongoose.Types.ObjectId().toHexString(),
+  new mongoose.Types.ObjectId().toHexString(),
+  new mongoose.Types.ObjectId().toHexString(),
+];
 const context = owner => ({ operationId: randomUUID(), correlationId: randomUUID(), actorId: owner });
 let connection;
 let model;
@@ -179,4 +183,51 @@ test('account without a canonical phone cannot create an address', async () => {
     noPhoneService.create(owners[1], dto('No Phone'), context(owners[1])),
     error => error.getStatus?.() === 422,
   );
+});
+
+
+test('failed Audit append rolls back a default switch without leaving either aggregate changed', async () => {
+  const first = await service.create(owners[2], dto('Audit Primary', { isDefault: true }), context(owners[2]));
+  await new Promise(resolve => setTimeout(resolve, 5));
+  const second = await service.create(owners[2], dto('Audit Secondary'), context(owners[2]));
+  audit.failNext = true;
+  await assert.rejects(
+    service.setDefault(owners[2], second.id, second.version, context(owners[2])),
+    /ADDRESS_TEST_AUDIT_APPEND_FAILED/,
+  );
+  assert.equal((await service.get(owners[2], first.id)).isDefault, true);
+  assert.equal((await service.get(owners[2], second.id)).isDefault, false);
+});
+
+test('concurrent duplicate default commands serialize and stale retry is rejected', async () => {
+  const first = await service.create(owners[2], dto('Concurrent Primary', { isDefault: true }), context(owners[2]));
+  await new Promise(resolve => setTimeout(resolve, 5));
+  const target = await service.create(owners[2], dto('Concurrent Target'), context(owners[2]));
+  const outcomes = await Promise.allSettled([
+    service.setDefault(owners[2], target.id, target.version, context(owners[2])),
+    service.setDefault(owners[2], target.id, target.version, context(owners[2])),
+  ]);
+  assert.equal(outcomes.filter(item => item.status === 'fulfilled').length, 1);
+  assert.equal(outcomes.filter(item => item.status === 'rejected' && item.reason.getStatus?.() === 409).length, 1);
+  const defaults = await model.find({ ownerUserId: owners[2], isDefault: true, deletedAt: null }).exec();
+  assert.equal(defaults.length, 1);
+  assert.equal(defaults[0].aggregateId, target.id);
+  assert.ok(first.id);
+});
+
+test('country and postal-code mismatch is rejected before any transaction write', async () => {
+  const beforeCount = await model.countDocuments({ ownerUserId: owners[2] }).exec();
+  await assert.rejects(
+    service.create(owners[2], {
+      ...dto('Invalid Postal'),
+      location: {
+        countryCode: 'IR',
+        province: { name: 'Tehran' },
+        city: { name: 'Tehran' },
+      },
+      postalCode: '12345',
+    }, context(owners[2])),
+    error => error.getStatus?.() === 400,
+  );
+  assert.equal(await model.countDocuments({ ownerUserId: owners[2] }).exec(), beforeCount);
 });

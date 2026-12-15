@@ -145,6 +145,12 @@ jobs:
           ADDRESS_TEST_MONGO_URI: mongodb://127.0.0.1:27017/address_stage_b_test?replicaSet=rs0
         run: pnpm run test:address-persistence
 
+      - name: Test Address aggregate application API commands and fault scenarios
+        timeout-minutes: 5
+        env:
+          ADDRESS_TEST_MONGO_URI: mongodb://127.0.0.1:27017/address_stage_b_test?replicaSet=rs0
+        run: pnpm run test:address-application
+
       - name: Test Shared Event and Audit contracts
         timeout-minutes: 3
         run: pnpm run test:shared-event-audit

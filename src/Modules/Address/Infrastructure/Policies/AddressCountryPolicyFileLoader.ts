@@ -74,7 +74,53 @@ export class AddressCountryPolicyFileLoader {
       seen.add(config.countryCode);
       if (config.enabled === false) continue;
 
-      const policy = new ConfiguredCountryAddressValidationPolicy(config);
+      let resolvedConfig = config;
+      const datasetFile = config.geography?.datasetFile;
+      if (datasetFile !== undefined) {
+        if (typeof datasetFile !== 'string' || datasetFile !== config.countryCode + '.json' ||
+            !/^[A-Z]{2}\\.json$/.test(datasetFile)) {
+          throw new InvalidAddressValueException('geography.datasetFile', 'must be the matching ISO country code JSON filename');
+        }
+        const geographyDirectory = resolve(
+          process.env.ADDRESS_COUNTRY_GEOGRAPHY_DIR?.trim() || resolve(process.cwd(), 'config', 'address-geography'),
+        );
+        let realGeographyDirectory: string;
+        let realDatasetPath: string;
+        try {
+          realGeographyDirectory = realpathSync(geographyDirectory);
+          if (!statSync(realGeographyDirectory).isDirectory()) throw new Error('not-directory');
+          realDatasetPath = realpathSync(join(realGeographyDirectory, datasetFile));
+          if (!realDatasetPath.startsWith(realGeographyDirectory + sep)) throw new Error('outside-geography-directory');
+          const datasetStat = statSync(realDatasetPath);
+          if (!datasetStat.isFile() || datasetStat.size > 10 * 1024 * 1024) throw new Error('invalid-geography-size');
+        } catch {
+          throw new InvalidAddressValueException('geography.datasetFile', 'is missing, inaccessible, or outside the configured geography directory');
+        }
+        let dataset: unknown;
+        try {
+          dataset = JSON.parse(readFileSync(realDatasetPath, 'utf8')) as unknown;
+        } catch {
+          throw new InvalidAddressValueException('geography.datasetFile', 'contains invalid JSON');
+        }
+        if (!dataset || typeof dataset !== 'object' || Array.isArray(dataset)) {
+          throw new InvalidAddressValueException('geography.datasetFile', 'must contain a JSON object');
+        }
+        const source = dataset as { countryCode?: unknown; datasetVersion?: unknown; provinces?: unknown };
+        if (source.countryCode !== config.countryCode ||
+            !Number.isSafeInteger(source.datasetVersion) || (source.datasetVersion as number) < 1 ||
+            !Array.isArray(source.provinces)) {
+          throw new InvalidAddressValueException('geography.datasetFile', 'countryCode, datasetVersion, or provinces are invalid');
+        }
+        resolvedConfig = {
+          ...config,
+          geography: {
+            ...config.geography!,
+            provinces: source.provinces as NonNullable<CountryAddressPolicyConfiguration['geography']>['provinces'],
+          },
+        };
+      }
+
+      const policy = new ConfiguredCountryAddressValidationPolicy(resolvedConfig);
       policies.push(policy);
       const digest = createHash('sha256').update(fileContent!).digest('hex');
       this.logger.log({

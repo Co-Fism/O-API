@@ -248,7 +248,8 @@ export class UserService {
     async checkLoginIdentifier(dto: CheckLoginIdentifierDto): Promise<{ role: string, requiresPassword: boolean }> {
         let user = null;
 
-        if (/^(\+98|0098|98|0)?9[0-9]{9}$/.test(dto.identifier)) {
+        const compactIdentifier = dto.identifier.trim().replace(/[\s\-()]/g, '');
+        if (/^(?:\+98|0098|98|0)?9[0-9]{9}$/.test(compactIdentifier) || /^\+[1-9][0-9]{7,14}$/.test(compactIdentifier)) {
             user = await this.userRepository.findByPhone(Phonenumber.create(dto.identifier));
         }
         else if (dto.identifier.includes('@')) {

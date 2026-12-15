@@ -89,8 +89,8 @@ export class AddressAggregate extends AggregateRoot {
   /** Reconstitution never emits domain events. The persistence mapper must validate its source. */
   static restore(snapshot: AddressAggregateSnapshot): AddressAggregate {
     this.validateOwner(snapshot.ownerUserId);
-    this.normalizeLabel(snapshot.label);
-    if (typeof snapshot.id !== 'string' || !snapshot.id.trim() ||
+    const normalizedLabel = this.normalizeLabel(snapshot.label);
+    if (typeof snapshot.id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(snapshot.id) ||
         !Number.isSafeInteger(snapshot.version) || snapshot.version < 1 ||
         !(snapshot.createdAt instanceof Date) || !(snapshot.updatedAt instanceof Date) ||
         !Number.isFinite(snapshot.createdAt.getTime()) || !Number.isFinite(snapshot.updatedAt.getTime()) ||
@@ -101,7 +101,7 @@ export class AddressAggregate extends AggregateRoot {
     this.assertValueObjects(snapshot);
     this.assertPostalCountry(snapshot.location, snapshot.postalCode);
     return new AddressAggregate(
-      snapshot.id, snapshot.ownerUserId, snapshot.label, snapshot.location, snapshot.details,
+      snapshot.id, snapshot.ownerUserId, normalizedLabel, snapshot.location, snapshot.details,
       snapshot.postalCode, snapshot.buyer, snapshot.recipient, snapshot.isDefault,
       snapshot.version, new Date(snapshot.createdAt), new Date(snapshot.updatedAt),
       snapshot.deletedAt ? new Date(snapshot.deletedAt) : undefined,

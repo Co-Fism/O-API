@@ -1,7 +1,7 @@
 import { ContactPhone } from './ContactPhone.vo.js';
 import { PersonName } from './PersonName.vo.js';
 
-/** Snapshot of the account holder placing/owning the address. It is not the delivery recipient. */
+/** Address-scoped buyer/sender snapshot. This is not the canonical User account profile. */
 export class BuyerIdentity {
     private constructor(
         private readonly fullName: PersonName,

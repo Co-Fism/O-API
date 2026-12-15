@@ -27,8 +27,8 @@ export class AddressLocation {
         const validateArea = (field: string, area: GeographicArea | undefined, required: boolean): void => {
             if (!area && !required) return;
             const name = area?.name?.normalize('NFC').trim();
-            if (!name || name.length > 120 || /[\u0000-\u001F\u007F]/u.test(name)) {
-                throw new InvalidAddressValueException(field, 'name must contain 1-120 printable characters');
+            if (!name || name.length > 256 || /[\u0000-\u001F\u007F]/u.test(name)) {
+                throw new InvalidAddressValueException(field, 'name must contain 1-256 printable characters');
             }
             if (area?.id !== undefined && (!area.id.trim() || area.id.length > 128)) {
                 throw new InvalidAddressValueException(`${field}.id`, 'must contain 1-128 characters');

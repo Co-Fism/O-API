@@ -1,0 +1,86 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { CountryCode } from '../src/Modules/Address/Domain/ValueObjects/CountryCode.vo.ts';
+import { PersonName } from '../src/Modules/Address/Domain/ValueObjects/PersonName.vo.ts';
+import { ContactPhone } from '../src/Modules/Address/Domain/ValueObjects/ContactPhone.vo.ts';
+import { BuyerIdentity } from '../src/Modules/Address/Domain/ValueObjects/BuyerIdentity.vo.ts';
+import { RecipientIdentity } from '../src/Modules/Address/Domain/ValueObjects/RecipientIdentity.vo.ts';
+import { CountryPostalCode } from '../src/Modules/Address/Domain/ValueObjects/CountryPostalCode.vo.ts';
+import { AddressLocation } from '../src/Modules/Address/Domain/ValueObjects/AddressLocation.vo.ts';
+import { AddressDetails } from '../src/Modules/Address/Domain/ValueObjects/AddressDetails.vo.ts';
+import { InvalidAddressValueException } from '../src/Modules/Address/Domain/Exceptions/InvalidAddressValue.exception.ts';
+
+test('country codes are normalized and strictly alpha-2', () => {
+    assert.equal(CountryCode.create('ir').getValue(), 'IR');
+    assert.throws(() => CountryCode.create('Iran'), InvalidAddressValueException);
+});
+
+test('person names normalize Unicode and whitespace without accepting controls', () => {
+    assert.equal(PersonName.create('  Ali   Ahmadi ').getValue(), 'Ali Ahmadi');
+    assert.throws(() => PersonName.create('Ali\\nAhmadi'), InvalidAddressValueException);
+    assert.throws(() => PersonName.create('  '), InvalidAddressValueException);
+});
+
+test('contact phones require E.164 and do not guess a country', () => {
+    assert.equal(ContactPhone.create('+989123456789').getValue(), '+989123456789');
+    assert.throws(() => ContactPhone.create('09123456789'), InvalidAddressValueException);
+});
+
+test('buyer and recipient remain distinct, with an explicit same-as-buyer operation', () => {
+    const buyer = BuyerIdentity.create({ fullName: 'Buyer Name', phone: '+989123456789' });
+    const recipient = RecipientIdentity.create({
+        fullName: 'Recipient Name',
+        phone: '+989876543210',
+    });
+    const sameBuyer = RecipientIdentity.sameAsBuyer(buyer);
+
+    assert.equal(recipient.getFullName(), 'Recipient Name');
+    assert.equal(recipient.isBuyer(), false);
+    assert.equal(sameBuyer.getFullName(), buyer.getFullName());
+    assert.equal(sameBuyer.getPhone(), buyer.getPhone());
+    assert.equal(sameBuyer.isBuyer(), true);
+});
+
+test('Iranian postal codes normalize Persian and Arabic digits and enforce ten digits', () => {
+    assert.equal(CountryPostalCode.create('IR', '۱۲۳۴۵۶۷۸۹۰').getValue(), '1234567890');
+    assert.equal(CountryPostalCode.create('IR', '١٢٣٤٥٦٧٨٩٠').getValue(), '1234567890');
+    assert.throws(() => CountryPostalCode.create('IR', '12345'), InvalidAddressValueException);
+});
+
+test('non-Iranian postal codes use country-aware generic validation', () => {
+    assert.equal(CountryPostalCode.create('DE', '10115').getValue(), '10115');
+    assert.equal(CountryPostalCode.create('CA', 'K1A 0B1').getValue(), 'K1A 0B1');
+    assert.throws(() => CountryPostalCode.create('DE', '!!!'), InvalidAddressValueException);
+});
+
+test('location keeps stable geographic identifiers separate from labels', () => {
+    const location = AddressLocation.create({
+        countryCode: 'IR',
+        province: { id: 'ir-23', name: 'تهران' },
+        city: { id: 'ir-23-01', name: 'تهران' },
+        district: { id: 'district-1', name: 'منطقه ۱' },
+    });
+    assert.equal(location.getCountryCode(), 'IR');
+    assert.equal(location.getProvince().id, 'ir-23');
+    assert.equal(location.getDistrict()?.name, 'منطقه ۱');
+    assert.throws(() => AddressLocation.create({
+        countryCode: 'IR',
+        province: { name: '' },
+        city: { name: 'تهران' },
+    }), InvalidAddressValueException);
+});
+
+test('address details preserve structured Iranian fields and normalize text', () => {
+    const details = AddressDetails.create({
+        addressLine: ' تهران، خیابان ولیعصر ',
+        street: 'ولیعصر',
+        alley: 'کوچه اول',
+        plaque: '۱۲',
+        unit: '۳',
+        buildingName: 'ساختمان نمونه',
+    });
+    assert.equal(details.getAddressLine(), 'تهران، خیابان ولیعصر');
+    assert.equal(details.getPlaque(), '۱۲');
+    assert.equal(details.getUnit(), '۳');
+    assert.throws(() => AddressDetails.create({ addressLine: ' ' }), InvalidAddressValueException);
+});

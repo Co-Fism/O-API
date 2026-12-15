@@ -116,6 +116,14 @@ export class AddressAggregateApplicationService {
     };
   }
 
+  async getDefault(ownerUserId: string): Promise<AddressAggregateResponseDto> {
+    const aggregate = await this.unitOfWork.execute(session =>
+      this.repository.findDefaultByOwner(ownerUserId, session),
+    );
+    if (!aggregate || aggregate.isDeleted()) throw new NotFoundException('Default address not found.');
+    return this.toResponse(aggregate);
+  }
+
   async get(ownerUserId: string, addressId: string): Promise<AddressAggregateResponseDto> {
     const aggregate = await this.unitOfWork.execute(session =>
       this.repository.findById(addressId, ownerUserId, session),

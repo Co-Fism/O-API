@@ -28,12 +28,15 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
     if (!config || typeof config !== 'object') {
       throw new InvalidAddressValueException('countryPolicy', 'configuration is required');
     }
+    if (typeof config.countryCode !== 'string') {
+      throw new InvalidAddressValueException('countryCode', 'must be an ISO alpha-2 string');
+    }
     const countryCode = CountryCode.create(config.countryCode).getValue();
     if (!Number.isSafeInteger(config.policyVersion) || config.policyVersion < 1) {
       throw new InvalidAddressValueException('policyVersion', 'must be a positive integer');
     }
     const postal = config.postalCode;
-    if (!postal || typeof postal.required !== 'boolean' ||
+    if (!postal || typeof postal !== 'object' || Array.isArray(postal) || typeof postal.required !== 'boolean' ||
         !['ALPHANUMERIC', 'DIGITS'].includes(postal.format) ||
         !Number.isSafeInteger(postal.minLength) || !Number.isSafeInteger(postal.maxLength) ||
         postal.minLength < 1 || postal.maxLength > 32 || postal.minLength > postal.maxLength) {
@@ -41,6 +44,10 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
     }
     const allowedAreas: readonly string[] = ['province', 'city', 'district', 'region'];
     const allowedDetails: readonly string[] = ['street', 'alley', 'plaque', 'unit', 'buildingName'];
+    if ((config.requiredAdministrativeAreas !== undefined && !Array.isArray(config.requiredAdministrativeAreas)) ||
+        (config.requiredDetails !== undefined && !Array.isArray(config.requiredDetails))) {
+      throw new InvalidAddressValueException('countryPolicy', 'required fields must be arrays');
+    }
     const areas = [...(config.requiredAdministrativeAreas ?? [])];
     const details = [...(config.requiredDetails ?? [])];
     if (areas.some(value => !allowedAreas.includes(value)) ||

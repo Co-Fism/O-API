@@ -11,16 +11,16 @@ export interface GeographicArea {
 export class AddressLocation {
     private constructor(
         private readonly countryCode: CountryCode,
-        private readonly province: GeographicArea,
-        private readonly city: GeographicArea,
+        private readonly province?: GeographicArea,
+        private readonly city?: GeographicArea,
         private readonly district?: GeographicArea,
         private readonly region?: GeographicArea,
     ) {}
 
     static create(props: {
         countryCode: string;
-        province: GeographicArea;
-        city: GeographicArea;
+        province?: GeographicArea;
+        city?: GeographicArea;
         district?: GeographicArea;
         region?: GeographicArea;
     }): AddressLocation {
@@ -35,23 +35,23 @@ export class AddressLocation {
             }
         };
 
-        validateArea('province', props.province, true);
-        validateArea('city', props.city, true);
+        validateArea('province', props.province, false);
+        validateArea('city', props.city, false);
         validateArea('district', props.district, false);
         validateArea('region', props.region, false);
 
         return new AddressLocation(
             CountryCode.create(props.countryCode),
-            { ...props.province, name: props.province.name.normalize('NFC').trim() },
-            { ...props.city, name: props.city.name.normalize('NFC').trim() },
+            props.province ? { ...props.province, name: props.province.name.normalize('NFC').trim() } : undefined,
+            props.city ? { ...props.city, name: props.city.name.normalize('NFC').trim() } : undefined,
             props.district ? { ...props.district, name: props.district.name.normalize('NFC').trim() } : undefined,
             props.region ? { ...props.region, name: props.region.name.normalize('NFC').trim() } : undefined,
         );
     }
 
     getCountryCode(): string { return this.countryCode.getValue(); }
-    getProvince(): GeographicArea { return { ...this.province }; }
-    getCity(): GeographicArea { return { ...this.city }; }
+    getProvince(): GeographicArea | undefined { return this.province ? { ...this.province } : undefined; }
+    getCity(): GeographicArea | undefined { return this.city ? { ...this.city } : undefined; }
     getDistrict(): GeographicArea | undefined { return this.district ? { ...this.district } : undefined; }
     getRegion(): GeographicArea | undefined { return this.region ? { ...this.region } : undefined; }
 }

@@ -12,17 +12,19 @@ export class AddressLocationDto {
   @Matches(/^[A-Za-z]{2}$/)
   countryCode?: string;
 
-  @ApiProperty({ type: AddressAreaDto })
+  @ApiPropertyOptional({ type: AddressAreaDto })
+  @ValidateIf((_object, value) => value !== undefined)
   @IsDefined()
   @ValidateNested()
   @Type(() => AddressAreaDto)
-  province!: AddressAreaDto;
+  province?: AddressAreaDto;
 
-  @ApiProperty({ type: AddressAreaDto })
+  @ApiPropertyOptional({ type: AddressAreaDto })
+  @ValidateIf((_object, value) => value !== undefined)
   @IsDefined()
   @ValidateNested()
   @Type(() => AddressAreaDto)
-  city!: AddressAreaDto;
+  city?: AddressAreaDto;
 
   @ApiPropertyOptional({ type: AddressAreaDto })
   @ValidateIf((_object, value) => value !== undefined)

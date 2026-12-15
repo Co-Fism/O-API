@@ -80,6 +80,9 @@ export class AddressCountryPolicyRegistry {
   }
 
   registerConfiguration(config: CountryAddressPolicyConfiguration): void {
+    if (!config.fields) {
+      throw new InvalidAddressValueException('fields', 'registered country policies must define JSON field validation rules');
+    }
     this.register(new ConfiguredCountryAddressValidationPolicy(config));
   }
 

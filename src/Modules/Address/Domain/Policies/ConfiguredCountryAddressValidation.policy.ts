@@ -82,6 +82,7 @@ export interface CountryAddressPolicyConfiguration {
     readonly collapseWhitespace: boolean;
   };
   readonly geography?: {
+    readonly datasetVersion?: number;
     readonly enforceCatalog: boolean;
     readonly provinceLabel?: string;
     readonly cityLabel?: string;
@@ -216,7 +217,8 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
     }
 
     if (config.geography) {
-      if (typeof config.geography.enforceCatalog !== 'boolean' || !Array.isArray(config.geography.provinces)) {
+      if ((config.geography.datasetVersion !== undefined && (!Number.isSafeInteger(config.geography.datasetVersion) || config.geography.datasetVersion < 1)) ||
+          typeof config.geography.enforceCatalog !== 'boolean' || !Array.isArray(config.geography.provinces)) {
         throw new InvalidAddressValueException('geography', 'must include enforceCatalog and a provinces array');
       }
       const provinceIds = new Set<string>();

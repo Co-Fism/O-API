@@ -134,7 +134,7 @@ test('cursor pagination returns stable pages without duplicates', async () => {
   const first = await service.list(owners[1], { limit: 1 });
   assert.equal(first.items.length, 1);
   assert.ok(first.nextCursor);
-  const second = await service.list(owners[1], { limit: 1, cursor: first.nextCursor! });
+  const second = await service.list(owners[1], { limit: 1, cursor: first.nextCursor });
   assert.equal(second.items.length, 1);
   assert.notEqual(second.items[0].id, first.items[0].id);
   assert.ok(second.nextCursor);

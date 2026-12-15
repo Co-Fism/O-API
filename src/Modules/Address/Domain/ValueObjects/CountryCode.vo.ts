@@ -5,7 +5,7 @@ export class CountryCode {
     private constructor(private readonly value: string) {}
 
     static create(value: string): CountryCode {
-        const normalized = value?.trim().toUpperCase();
+        const normalized = typeof value === 'string' ? value.trim().toUpperCase() : '';
         if (!normalized || !/^[A-Z]{2}$/.test(normalized)) {
             throw new InvalidAddressValueException('countryCode', 'expected an ISO alpha-2 code');
         }

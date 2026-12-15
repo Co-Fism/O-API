@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, Length } from 'class-validator';
+import { IsString, Length, ValidateIf } from 'class-validator';
 
 export class AddressDetailsDto {
   @ApiProperty({ maxLength: 500 })
@@ -8,7 +8,7 @@ export class AddressDetailsDto {
   addressLine!: string;
 
   @ApiPropertyOptional({ maxLength: 500 })
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsString()
   @Length(0, 500)
   street?: string;

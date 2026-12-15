@@ -1,10 +1,6 @@
 import { InvalidAddressValueException } from '../Exceptions/InvalidAddressValue.exception.js';
 import { CountryCode } from './CountryCode.vo.js';
 
-const toAsciiDigits = (value: string): string => value
-    .replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
-    .replace(/[٠-٩]/gu, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
-
 /**
  * Country-associated postal code syntax only.
  * Country-specific requirements (including Iran's 10-digit rule) belong to policies.
@@ -17,16 +13,14 @@ export class CountryPostalCode {
 
     static create(countryCode: CountryCode | string, value: string): CountryPostalCode {
         const country = typeof countryCode === 'string' ? CountryCode.create(countryCode) : countryCode;
-        const normalized = toAsciiDigits(value?.trim() ?? '').replace(/\s+/gu, ' ');
-        const valid = /^[A-Z0-9][A-Z0-9 -]{0,31}$/i.test(normalized);
-
-        if (!valid) {
+        const normalized = value?.normalize('NFC').trim() ?? '';
+        if (!normalized || normalized.length > 128 || /[\u0000-\u001F\u007F]/u.test(normalized)) {
             throw new InvalidAddressValueException(
                 'postalCode',
-                'postal code must contain 1-32 letters, digits, spaces, or hyphens',
+                'must contain 1-128 printable characters; country-specific syntax is enforced by the active JSON policy',
             );
         }
-        return new CountryPostalCode(normalized.toUpperCase(), country);
+        return new CountryPostalCode(normalized, country);
     }
 
     getValue(): string { return this.value; }

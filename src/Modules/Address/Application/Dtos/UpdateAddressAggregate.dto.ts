@@ -37,6 +37,16 @@ export class UpdateAddressAggregateDto {
   @Length(1, 32)
   postalCode?: string | null;
 
+  @ApiPropertyOptional({
+    description: 'Overrides the sender name snapshot for this address only; it never changes the authenticated User account full name.',
+    minLength: 3,
+    maxLength: 100,
+  })
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsString()
+  @Length(3, 100)
+  senderFullName?: string;
+
   @ApiPropertyOptional({ type: AddressRecipientDto })
   @ValidateIf((_object, value) => value !== undefined)
   @IsDefined()

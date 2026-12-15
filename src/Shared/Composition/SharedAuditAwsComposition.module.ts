@@ -9,7 +9,6 @@ import { MongoAppendOnlyAuditStore } from '../EventAudit/Persistence/MongoAppend
 import { MongoDomainEventOutboxStore } from '../EventAudit/Persistence/MongoDomainEventOutboxStore.js';
 import { DomainEventSchemaRegistry } from '../EventAudit/Registry/DomainEventSchemaRegistry.js';
 import { TransactionalEventAuditAppender } from '../EventAudit/Operations/TransactionalEventAuditAppender.js';
-import { getConnectionToken } from '@nestjs/mongoose';
 
 export interface SharedAuditAwsCompositionOptions {
   aws: AwsModuleOptions;

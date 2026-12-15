@@ -26,8 +26,8 @@ export class AddressDetails {
                 if (required) throw new InvalidAddressValueException(field, 'is required');
                 return undefined;
             }
-            const result = value.normalize('NFC').trim().replace(/\\s+/gu, ' ');
-            if ((!result && required) || result.length > 500 || /[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]/u.test(result)) {
+            const result = value.normalize('NFC').trim().replace(/\s+/gu, ' ');
+            if ((!result && required) || result.length > 500 || /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(result)) {
                 throw new InvalidAddressValueException(field, required ? 'is required and must be at most 500 characters' : 'must be at most 500 printable characters');
             }
             return result || undefined;

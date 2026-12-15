@@ -41,6 +41,7 @@ export class AddressAggregateResponseDto {
   @ApiProperty() version!: number;
   @ApiProperty() createdAt!: string;
   @ApiProperty() updatedAt!: string;
+  @ApiPropertyOptional({ description: 'Returned only when the User module completed the sender profile and revoked the previous sessions.' }) accessToken?: string;
 }
 
 export class AddressAggregatePageResponseDto {

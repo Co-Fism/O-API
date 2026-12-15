@@ -271,13 +271,13 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
     if (geography?.enforceCatalog) {
       const province = input.location.getProvince();
       const provinceEntry = geography.provinces.find(item =>
-        (province.id && item.id === province.id) || item.name === province.name);
+        province.id ? item.id === province.id : item.name === province.name);
       if (!provinceEntry) {
         throw new InvalidAddressValueException('province', 'is not present in the active country geography catalog');
       }
       const city = input.location.getCity();
       const cityEntry = provinceEntry.cities.find(item =>
-        (city.id && item.id === city.id) || item.name === city.name);
+        city.id ? item.id === city.id : item.name === city.name);
       if (!cityEntry) {
         throw new InvalidAddressValueException('city', 'does not belong to the selected province in the active geography catalog');
       }

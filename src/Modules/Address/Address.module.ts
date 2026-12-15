@@ -60,6 +60,6 @@ import { TransactionalEventAuditAppender } from '../../Shared/EventAudit/Operati
       ],
     },
   ],
-  exports: ['IAddressRepository', 'AddressAggregateRepositoryPort', 'AddressUnitOfWorkPort'],
+  exports: [AddressAggregateApplicationService],
 })
 export class AddressModule {}

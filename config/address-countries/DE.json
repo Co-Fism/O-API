@@ -25,6 +25,7 @@
     "direction": "ltr",
     "addressFormat": [
       "recipientFullName",
+      "addressLine",
       "street",
       "plaque",
       "unit",

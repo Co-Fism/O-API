@@ -11,14 +11,14 @@ export class IranAddressValidationPolicy implements AddressValidationPolicy {
       .replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
       .replace(/[٠-٩]/gu, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
       .trim()
-      .replace(/[\\s()-]/gu, '');
+      .replace(/[\s()-]/gu, '');
     if (/^09[0-9]{9}$/.test(normalized)) return `+98${normalized.slice(1)}`;
-    if (/^(?:\\+98|0098|98)9[0-9]{9}$/.test(normalized)) {
+    if (/^(?:\+98|0098|98)9[0-9]{9}$/.test(normalized)) {
       const digits = normalized.startsWith('+') ? normalized.slice(1)
         : normalized.startsWith('00') ? normalized.slice(2) : normalized;
       return `+${digits}`;
     }
-    if (/^\\+[1-9][0-9]{7,14}$/.test(normalized)) return normalized;
+    if (/^\+[1-9][0-9]{7,14}$/.test(normalized)) return normalized;
     throw new InvalidAddressValueException('phone', 'must be an E.164 number or an Iranian mobile number');
   }
 

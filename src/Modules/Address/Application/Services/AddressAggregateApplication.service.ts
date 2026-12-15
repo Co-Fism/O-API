@@ -127,7 +127,7 @@ export class AddressAggregateApplicationService {
       this.repository.findDefaultByOwner(ownerUserId, session),
     );
     if (!aggregate || aggregate.isDeleted()) throw new NotFoundException('Default address not found.');
-    return this.toResponse(aggregate);
+    return this.toCurrentIdentityResponse(ownerUserId, aggregate);
   }
 
   async get(ownerUserId: string, addressId: string): Promise<AddressAggregateResponseDto> {
@@ -135,7 +135,7 @@ export class AddressAggregateApplicationService {
       this.repository.findById(addressId, ownerUserId, session),
     );
     if (!aggregate || aggregate.isDeleted()) throw new NotFoundException('Address not found.');
-    return this.toResponse(aggregate);
+    return this.toCurrentIdentityResponse(ownerUserId, aggregate);
   }
 
   async update(
@@ -431,11 +431,32 @@ export class AddressAggregateApplicationService {
     for (const aggregate of aggregates) aggregate.clearEvents();
   }
 
-  private toResponse(aggregate: AddressAggregate): AddressAggregateResponseDto {
+  private async toCurrentIdentityResponse(
+    ownerUserId: string,
+    aggregate: AddressAggregate,
+  ): Promise<AddressAggregateResponseDto> {
     const location = aggregate.getLocation();
     const details = aggregate.getDetails();
-    const buyer = aggregate.getBuyer();
-    const recipient = aggregate.getRecipient();
+    const buyer = await this.resolveBuyer(ownerUserId, location.getCountryCode());
+    const recipient = aggregate.getRecipient().isBuyer()
+      ? RecipientIdentity.sameAsBuyer(buyer)
+      : aggregate.getRecipient();
+    const postalValue = aggregate.getPostalCode();
+    const postalCode = postalValue
+      ? CountryPostalCode.create(location.getCountryCode(), postalValue)
+      : undefined;
+    this.validateCountryPolicy(location, details, postalCode, buyer, recipient);
+    return this.toResponse(aggregate, { buyer, recipient });
+  }
+
+  private toResponse(
+    aggregate: AddressAggregate,
+    identity?: { buyer: BuyerIdentity; recipient: RecipientIdentity },
+  ): AddressAggregateResponseDto {
+    const location = aggregate.getLocation();
+    const details = aggregate.getDetails();
+    const buyer = identity?.buyer ?? aggregate.getBuyer();
+    const recipient = identity?.recipient ?? aggregate.getRecipient();
     const district = location.getDistrict();
     const region = location.getRegion();
     const street = details.getStreet();

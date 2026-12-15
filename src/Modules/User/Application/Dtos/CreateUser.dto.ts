@@ -34,8 +34,8 @@ class CreateUserDto {
     @ApiProperty({ description: 'Phone number', example: '09123456789' }) 
     @IsString()
     @IsNotEmpty()
-    @Matches(/^(\+98|0098|98|0)?9[0-9]{9}$/, {
-        message: "phoneNumber should have 11 digits and start with 09",
+    @Matches(/^(?:\+[1-9][0-9]{7,14}|(?:\+98|0098|98|0)?9[0-9]{9})$/, {
+        message: "phoneNumber must be a supported Iranian national number or a valid E.164 number",
     })
     phoneNumber!: string;
 }

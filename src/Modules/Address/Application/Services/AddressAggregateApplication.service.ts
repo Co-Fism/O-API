@@ -69,7 +69,7 @@ export class AddressAggregateApplicationService {
             location.getCountryCode(),
             this.countryPolicies.resolve(location.getCountryCode()).normalizePostalCode?.(dto.postalCode) ?? dto.postalCode,
           );
-      this.validateCountryPolicy(location, details, postalCode, buyer, recipient);
+      this.validateCountryPolicy(location, details, postalCode, buyer, recipient, dto.label);
       const aggregate = AddressAggregateRoot.create({
         ownerUserId,
         label: dto.label,
@@ -318,6 +318,7 @@ export class AddressAggregateApplicationService {
     postalCode: CountryPostalCode | undefined,
     buyer: BuyerIdentity,
     recipient: RecipientIdentity,
+    label?: string,
   ): void {
     const policy = this.countryPolicies.resolve(location.getCountryCode());
     policy.validate({
@@ -326,6 +327,7 @@ export class AddressAggregateApplicationService {
       ...(postalCode ? { postalCode } : {}),
       buyer,
       recipient,
+      ...(label !== undefined ? { label } : {}),
     });
   }
 
@@ -374,34 +376,35 @@ export class AddressAggregateApplicationService {
     }
     const policy = this.countryPolicies.resolve(countryCode);
     return RecipientIdentity.create({
-      fullName: policy.normalizeText?.(dto.fullName) ?? dto.fullName,
+      fullName: policy.normalizeField?.('recipientFullName', dto.fullName) ?? policy.normalizeText?.(dto.fullName) ?? dto.fullName,
       phone: policy.normalizePhone(dto.phone),
     });
   }
 
   private buildLocation(dto: CreateAddressAggregateDto['location']): AddressLocation {
     const countryCode = dto.countryCode ?? this.countryPolicies.getDefaultCountryCode();
-    const normalize = (value: string): string => this.countryPolicies.resolve(countryCode).normalizeText?.(value) ?? value;
+    const policy = this.countryPolicies.resolve(countryCode);
+    const normalize = (field: string, value: string): string => policy.normalizeField?.(field, value) ?? policy.normalizeText?.(value) ?? value;
     return AddressLocation.create({
       countryCode,
-      province: { ...dto.province, name: normalize(dto.province.name) },
-      city: { ...dto.city, name: normalize(dto.city.name) },
-      ...(dto.district ? { district: { ...dto.district, name: normalize(dto.district.name) } } : {}),
-      ...(dto.region ? { region: { ...dto.region, name: normalize(dto.region.name) } } : {}),
+      province: { ...dto.province, name: normalize('province', dto.province.name) },
+      city: { ...dto.city, name: normalize('city', dto.city.name) },
+      ...(dto.district ? { district: { ...dto.district, name: normalize('district', dto.district.name) } } : {}),
+      ...(dto.region ? { region: { ...dto.region, name: normalize('region', dto.region.name) } } : {}),
     });
   }
 
   private buildDetails(dto: CreateAddressAggregateDto['details'], countryCode: string): AddressDetails {
     const policy = this.countryPolicies.resolve(countryCode);
-    const normalize = (value: string): string => policy.normalizeText?.(value) ?? value;
+    const normalize = (field: string, value: string): string => policy.normalizeField?.(field, value) ?? policy.normalizeText?.(value) ?? value;
     return AddressDetails.create({
-      addressLine: normalize(dto.addressLine),
-      ...(dto.street !== undefined ? { street: normalize(dto.street) } : {}),
-      ...(dto.alley !== undefined ? { alley: normalize(dto.alley) } : {}),
-      ...(dto.plaque !== undefined ? { plaque: normalize(dto.plaque) } : {}),
-      ...(dto.unit !== undefined ? { unit: normalize(dto.unit) } : {}),
-      ...(dto.buildingName !== undefined ? { buildingName: normalize(dto.buildingName) } : {}),
-      ...(dto.deliveryInstructions !== undefined ? { deliveryInstructions: normalize(dto.deliveryInstructions) } : {}),
+      addressLine: normalize('addressLine', dto.addressLine),
+      ...(dto.street !== undefined ? { street: normalize('street', dto.street) } : {}),
+      ...(dto.alley !== undefined ? { alley: normalize('alley', dto.alley) } : {}),
+      ...(dto.plaque !== undefined ? { plaque: normalize('plaque', dto.plaque) } : {}),
+      ...(dto.unit !== undefined ? { unit: normalize('unit', dto.unit) } : {}),
+      ...(dto.buildingName !== undefined ? { buildingName: normalize('buildingName', dto.buildingName) } : {}),
+      ...(dto.deliveryInstructions !== undefined ? { deliveryInstructions: normalize('deliveryInstructions', dto.deliveryInstructions) } : {}),
     });
   }
 

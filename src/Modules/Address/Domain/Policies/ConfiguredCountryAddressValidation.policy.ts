@@ -390,8 +390,12 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
       const policyFieldValues: Partial<Record<AddressPolicyField, string | undefined>> = {};
       const buyer = input.buyer as BuyerIdentity | undefined;
       const recipient = input.recipient as RecipientIdentity | undefined;
-      const details = input.details as AddressDetails & {
-        getAddressLine?: () => string;
+      const details = input.details as AddressDetails;
+      const readDetail = (method: string): string | undefined => {
+        const getter = (details as unknown as Record<string, unknown>)[method];
+        return typeof getter === 'function'
+          ? (getter as () => string | undefined).call(details)
+          : undefined;
       };
       if (this.config.fields.senderFullName && typeof buyer?.getFullName === 'function') {
         policyFieldValues.senderFullName = buyer.getFullName();
@@ -409,15 +413,13 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
       if (this.config.fields.city) policyFieldValues.city = input.location.getCity().name;
       if (this.config.fields.district) policyFieldValues.district = input.location.getDistrict()?.name;
       if (this.config.fields.region) policyFieldValues.region = input.location.getRegion()?.name;
-      if (this.config.fields.addressLine && typeof details.getAddressLine === 'function') {
-        policyFieldValues.addressLine = details.getAddressLine();
-      }
-      if (this.config.fields.street) policyFieldValues.street = details.getStreet();
-      if (this.config.fields.alley) policyFieldValues.alley = details.getAlley();
-      if (this.config.fields.plaque) policyFieldValues.plaque = details.getPlaque();
-      if (this.config.fields.unit) policyFieldValues.unit = details.getUnit();
-      if (this.config.fields.buildingName) policyFieldValues.buildingName = details.getBuildingName();
-      if (this.config.fields.deliveryInstructions) policyFieldValues.deliveryInstructions = details.getDeliveryInstructions();
+      if (this.config.fields.addressLine) policyFieldValues.addressLine = readDetail('getAddressLine');
+      if (this.config.fields.street) policyFieldValues.street = readDetail('getStreet');
+      if (this.config.fields.alley) policyFieldValues.alley = readDetail('getAlley');
+      if (this.config.fields.plaque) policyFieldValues.plaque = readDetail('getPlaque');
+      if (this.config.fields.unit) policyFieldValues.unit = readDetail('getUnit');
+      if (this.config.fields.buildingName) policyFieldValues.buildingName = readDetail('getBuildingName');
+      if (this.config.fields.deliveryInstructions) policyFieldValues.deliveryInstructions = readDetail('getDeliveryInstructions');
       if (this.config.fields.postalCode) policyFieldValues.postalCode = postalCode;
       const recipientIsBuyer = typeof recipient?.isBuyer === 'function' && recipient.isBuyer();
       const recipientNameUsesBuyerIdentity = typeof recipient?.getFullName === 'function' &&

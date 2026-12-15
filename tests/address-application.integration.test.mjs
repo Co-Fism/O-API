@@ -273,3 +273,14 @@ test('create DTO rejects incomplete recipient identity and untrusted owner field
   const recipientError = errors.find(error => error.property === 'recipient');
   assert.ok(recipientError?.children?.length);
 });
+
+test('canonical Iranian account phone formats are normalized to E.164 snapshots', async () => {
+  const iranianUserService = new AddressAggregateApplicationService(
+    { findById: async () => null },
+    new MongoAddressUnitOfWork(connection),
+    { findById: async () => fakeUser('09123456789') },
+    audit,
+  );
+  const created = await iranianUserService.create(owners[2], dto('Iran Phone'), context(owners[2]));
+  assert.equal(created.buyer.phone, '+989123456789');
+});

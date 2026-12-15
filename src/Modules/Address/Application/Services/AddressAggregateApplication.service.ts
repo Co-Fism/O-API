@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
   Inject,
   Injectable,
   NotFoundException,
@@ -50,28 +51,45 @@ export class AddressAggregateApplicationService {
     context: AddressAuditContext,
   ): Promise<AddressAggregateResponseDto> {
     const changed: AddressAggregate[] = [];
+    let refreshedAccessToken: string | undefined;
     try {
       const location = this.buildLocation(dto.location);
       const senderPolicy = this.countryPolicies.resolve(location.getCountryCode());
+      senderPolicy.validateLocation?.(location);
+
+      // Complete every request-controlled validation before mutating the User profile.
+      const label = senderPolicy.normalizeField?.('label', dto.label) ?? senderPolicy.normalizeText?.(dto.label) ?? dto.label;
+      senderPolicy.validateField?.('label', label);
+      const details = this.buildDetails(dto.details, location.getCountryCode());
+      senderPolicy.validateField?.('addressLine', details.getAddressLine());
+      senderPolicy.validateField?.('street', details.getStreet());
+      senderPolicy.validateField?.('alley', details.getAlley());
+      senderPolicy.validateField?.('plaque', details.getPlaque());
+      senderPolicy.validateField?.('unit', details.getUnit());
+      senderPolicy.validateField?.('buildingName', details.getBuildingName());
+      senderPolicy.validateField?.('deliveryInstructions', details.getDeliveryInstructions());
+      const postalCode = dto.postalCode === undefined
+        ? undefined
+        : CountryPostalCode.create(
+            location.getCountryCode(),
+            senderPolicy.normalizePostalCode?.(dto.postalCode) ?? dto.postalCode,
+          );
+      senderPolicy.validateField?.('postalCode', postalCode?.getValue());
+      const differentRecipient = dto.recipient.sameAsBuyer
+        ? undefined
+        : this.buildRecipient(dto.recipient, undefined, location.getCountryCode());
+
       const requestedSenderName = dto.senderFullName === undefined
         ? undefined
         : senderPolicy.normalizeField?.('senderFullName', dto.senderFullName) ?? senderPolicy.normalizeText?.(dto.senderFullName) ?? dto.senderFullName;
       if (requestedSenderName !== undefined) senderPolicy.validateField?.('senderFullName', requestedSenderName);
       const senderProfile = await this.users.ensureAddressSenderProfile(ownerUserId, requestedSenderName);
+      refreshedAccessToken = senderProfile.accessToken;
       const buyer = BuyerIdentity.create({
         fullName: senderPolicy.normalizeField?.('senderFullName', senderProfile.fullName) ?? senderPolicy.normalizeText?.(senderProfile.fullName) ?? senderProfile.fullName,
         phone: senderProfile.phone,
       });
-      const label = senderPolicy.normalizeField?.('label', dto.label) ?? senderPolicy.normalizeText?.(dto.label) ?? dto.label;
-      const recipient = this.buildRecipient(dto.recipient, buyer, location.getCountryCode());
-      const details = this.buildDetails(dto.details, location.getCountryCode());
-      const postalCode = dto.postalCode === undefined
-        ? undefined
-        : CountryPostalCode.create(
-            location.getCountryCode(),
-            this.countryPolicies.resolve(location.getCountryCode()).normalizePostalCode?.(dto.postalCode) ?? dto.postalCode,
-          );
-      this.validateCountryPolicy(location, details, postalCode, buyer, recipient, label);
+      const recipient = differentRecipient ?? RecipientIdentity.sameAsBuyer(buyer);
       const aggregate = AddressAggregateRoot.create({
         ownerUserId,
         label,
@@ -82,6 +100,7 @@ export class AddressAggregateApplicationService {
         recipient,
         isDefault: dto.isDefault ?? false,
       });
+      this.validateCountryPolicy(location, details, postalCode, buyer, recipient, label);
 
       const result = await this.unitOfWork.execute(async session => {
         changed.length = 0;
@@ -99,9 +118,37 @@ export class AddressAggregateApplicationService {
         return this.toResponse(aggregate);
       });
       this.clearCommittedEvents(changed);
-      return senderProfile.accessToken ? { ...result, accessToken: senderProfile.accessToken } : result;
+      return refreshedAccessToken ? { ...result, accessToken: refreshedAccessToken } : result;
     } catch (error) {
-      this.translateError(error);
+      let translated: unknown = error;
+      try {
+        this.translateError(error);
+      } catch (mappedError) {
+        translated = mappedError;
+      }
+      if (refreshedAccessToken) {
+        if (translated instanceof HttpException) {
+          const response = translated.getResponse();
+          const payload = typeof response === 'string'
+            ? { message: response }
+            : response && typeof response === 'object'
+              ? response as Record<string, unknown>
+              : { message: 'Address creation failed after account profile completion.' };
+          throw new HttpException({
+            ...payload,
+            code: 'ADDRESS_PROFILE_COMPLETED_RETRY_REQUIRED',
+            profileCompleted: true,
+            accessToken: refreshedAccessToken,
+          }, translated.getStatus());
+        }
+        throw new ServiceUnavailableException({
+          code: 'ADDRESS_PROFILE_COMPLETED_RETRY_REQUIRED',
+          message: 'The User profile was completed and previous sessions were revoked. Retry address creation with this access token.',
+          profileCompleted: true,
+          accessToken: refreshedAccessToken,
+        });
+      }
+      throw translated;
     }
   }
 
@@ -344,10 +391,13 @@ export class AddressAggregateApplicationService {
 
   private buildRecipient(
     dto: CreateAddressAggregateDto['recipient'],
-    buyer: BuyerIdentity,
+    buyer: BuyerIdentity | undefined,
     countryCode: string,
   ): RecipientIdentity {
-    if (dto.sameAsBuyer) return RecipientIdentity.sameAsBuyer(buyer);
+    if (dto.sameAsBuyer) {
+      if (!buyer) throw new BadRequestException('Buyer identity is required when recipient is the buyer.');
+      return RecipientIdentity.sameAsBuyer(buyer);
+    }
     if (!dto.fullName || !dto.phone) {
       throw new BadRequestException('Recipient fullName and phone are required when sameAsBuyer is false.');
     }

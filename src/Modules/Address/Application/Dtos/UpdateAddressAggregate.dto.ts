@@ -31,10 +31,10 @@ export class UpdateAddressAggregateDto {
   @Type(() => AddressDetailsDto)
   details?: AddressDetailsDto;
 
-  @ApiPropertyOptional({ description: 'Send null to remove an existing postal code.' , nullable: true })
+  @ApiPropertyOptional({ description: 'Send null to remove an existing postal code.', maxLength: 32, nullable: true })
   @IsOptional()
   @IsString()
-  @Length(1, 15)
+  @Length(1, 32)
   postalCode?: string | null;
 
   @ApiPropertyOptional({ type: AddressRecipientDto })

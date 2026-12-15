@@ -167,7 +167,7 @@ export class SharedAuditAwsCompositionModule {
         DomainEventSchemaRegistry,
         MongoDomainEventOutboxStore,
         TransactionalEventAuditAppender,
-        auditModule,
+        SharedAuditModule,
       ],
     };
   }

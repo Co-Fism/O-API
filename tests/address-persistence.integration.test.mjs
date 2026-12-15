@@ -157,7 +157,7 @@ test('one active default per owner is enforced and switching defaults is atomic'
   const defaults = await model.find({
     ownerUserId,
     isDefault: true,
-    deletedAt: { $exists: false },
+    deletedAt: null,
   }).exec();
   assert.equal(defaults.length, 1);
   assert.equal(defaults[0].aggregateId, second.getId());

@@ -31,7 +31,7 @@ export class AddressLocation {
                 throw new InvalidAddressValueException(field, 'name must contain 1-120 printable characters');
             }
             if (area?.id !== undefined && (!area.id.trim() || area.id.length > 128)) {
-                throw new InvalidAddressValueException(\`\${field}.id\`, 'must contain 1-128 characters');
+                throw new InvalidAddressValueException(`${field}.id`, 'must contain 1-128 characters');
             }
         };
 

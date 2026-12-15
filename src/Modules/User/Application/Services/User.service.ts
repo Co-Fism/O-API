@@ -552,6 +552,21 @@ export class UserService {
     }
 
     // profile
+    private normalizeAddressAccountPhone(value: string): string {
+        const ascii = value
+            .replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+            .replace(/[٠-٩]/gu, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
+        const normalized = ascii.trim().replace(/[\\s().-]/gu, '');
+        if (/^09[0-9]{9}$/.test(normalized)) return '+98' + normalized.slice(1);
+        if (/^(?:\\+98|0098|98)9[0-9]{9}$/.test(normalized)) {
+            const digits = normalized.startsWith('+') ? normalized.slice(1)
+                : normalized.startsWith('00') ? normalized.slice(2) : normalized;
+            return '+' + digits;
+        }
+        if (/^\\+[1-9][0-9]{7,14}$/.test(normalized)) return normalized;
+        throw new BadRequestException('The account phone must be a supported Iranian number or international E.164 value.');
+    }
+
     /**
      * Address onboarding obtains sender identity only from the authenticated account.
      * A placeholder OTP profile must be completed here so session revocation and token
@@ -594,7 +609,7 @@ export class UserService {
 
         return {
             fullName: user.getFullname().getValue(),
-            phone,
+            phone: this.normalizeAddressAccountPhone(phone),
             ...(accessToken ? { accessToken } : {}),
         };
     }

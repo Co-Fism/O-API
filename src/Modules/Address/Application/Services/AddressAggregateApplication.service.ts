@@ -7,7 +7,6 @@ import {
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
 import type { AddressAggregate } from '../../Domain/Aggregates/Address.aggregate.js';
 import { AddressAggregate as AddressAggregateRoot } from '../../Domain/Aggregates/Address.aggregate.js';
 import { InvalidAddressValueException } from '../../Domain/Exceptions/InvalidAddressValue.exception.js';
@@ -259,12 +258,7 @@ export class AddressAggregateApplicationService {
   }
 
   private async resolveBuyer(ownerUserId: string): Promise<BuyerIdentity> {
-    let user;
-    try {
-      user = await this.users.findById(UserId.createFromPlain(ownerUserId));
-    } catch {
-      throw new NotFoundException('Account not found.');
-    }
+    const user = await this.users.findById(UserId.createFromPlain(ownerUserId));
     if (!user) throw new NotFoundException('Account not found.');
     const phone = user.getPhonenumber()?.getValue();
     if (!phone) {

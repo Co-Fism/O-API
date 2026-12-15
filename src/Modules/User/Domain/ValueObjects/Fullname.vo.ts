@@ -3,7 +3,7 @@ import { InvalidFullnameException, FullnameErrorReason } from "../Exceptions/Ful
 class Fullname {
     private static readonly MIN_LENGTH = 3;
     private static readonly MAX_LENGTH = 100;
-    private static readonly VALID_REGEX = /^[\p{L}\p{M}]+(?:[ .’'\-][\p{L}\p{M}]+)*$/u;
+    private static readonly VALID_REGEX = /^[\p{L}\p{M}]+(?:[ .’'\-\u200C][\p{L}\p{M}]+)*$/u;
 
     private constructor(private readonly value: string) { }
 

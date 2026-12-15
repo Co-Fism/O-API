@@ -4,7 +4,6 @@ import {
   Inject,
   Injectable,
   NotFoundException,
-  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import type { AddressAggregate } from '../../Domain/Aggregates/Address.aggregate.js';
@@ -41,9 +40,8 @@ export class AddressAggregateApplicationService {
     private readonly users: UserService,
     @Inject('AddressEventAuditPort')
     private readonly eventAudit: AddressEventAuditPort,
-    @Optional()
     @Inject(AddressCountryPolicyRegistry)
-    private readonly countryPolicies: AddressCountryPolicyRegistry = new AddressCountryPolicyRegistry(),
+    private readonly countryPolicies: AddressCountryPolicyRegistry,
   ) {}
 
   async create(

@@ -14,6 +14,7 @@ test('aggregate controller exposes every versioned address route', () => {
   assert.equal(Reflect.getMetadata(PATH_METADATA, AddressAggregateController), 'addresses/v2');
   route('create', RequestMethod.POST, '/');
   route('list', RequestMethod.GET, '/');
+  route('getDefault', RequestMethod.GET, 'default');
   route('get', RequestMethod.GET, ':id');
   route('update', RequestMethod.PATCH, ':id');
   route('setDefault', RequestMethod.POST, ':id/default');
@@ -26,6 +27,7 @@ test('controller binds trusted actor and request correlation, exposes ETags, and
   const service = {
     async create(...args) { calls.push(['create', ...args]); return result; },
     async list(...args) { calls.push(['list', ...args]); return { items: [], nextCursor: null }; },
+    async getDefault(...args) { calls.push(['getDefault', ...args]); return result; },
     async get(...args) { calls.push(['get', ...args]); return result; },
     async update(...args) { calls.push(['update', ...args]); return result; },
     async setDefault(...args) { calls.push(['setDefault', ...args]); return result; },
@@ -48,19 +50,23 @@ test('controller binds trusted actor and request correlation, exposes ETags, and
   await controller.list('owner-1', '50', 'opaque-cursor');
   assert.deepEqual(calls[1], ['list', 'owner-1', { limit: 50, cursor: 'opaque-cursor' }]);
 
+  await controller.getDefault('owner-1', response);
+  assert.equal(response.headers.ETag, '"7"');
+  assert.deepEqual(calls[2], ['getDefault', 'owner-1']);
+
   await controller.get('owner-1', 'address-id', response);
   assert.equal(response.headers.ETag, '"7"');
 
   await controller.update('owner-1', 'address-id', { expectedVersion: 6 }, request, response);
-  assert.equal(calls[3][0], 'update');
+  assert.equal(calls[4][0], 'update');
 
   await controller.setDefault('owner-1', 'address-id', { expectedVersion: 6 }, request, response);
-  assert.deepEqual(calls[4].slice(0, 3), ['setDefault', 'owner-1', 'address-id']);
-  assert.equal(calls[4][3], 6);
+  assert.deepEqual(calls[5].slice(0, 3), ['setDefault', 'owner-1', 'address-id']);
+  assert.equal(calls[5][3], 6);
 
   await controller.delete('owner-1', 'address-id', '6', request);
-  assert.deepEqual(calls[5].slice(0, 3), ['delete', 'owner-1', 'address-id']);
-  assert.equal(calls[5][3], 6);
+  assert.deepEqual(calls[6].slice(0, 3), ['delete', 'owner-1', 'address-id']);
+  assert.equal(calls[6][3], 6);
 });
 
 test('controller rejects malformed pagination and delete versions with HTTP 400', async () => {

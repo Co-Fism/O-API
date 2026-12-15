@@ -8,6 +8,7 @@ import { CreateAddressAggregateDto } from '../src/Modules/Address/Application/Dt
 import { UpdateAddressAggregateDto } from '../src/Modules/Address/Application/Dtos/UpdateAddressAggregate.dto.ts';
 import { AddressAggregateApplicationService } from '../src/Modules/Address/Application/Services/AddressAggregateApplication.service.ts';
 import { AddressCountryPolicyRegistry } from '../src/Modules/Address/Domain/Policies/AddressCountryPolicyRegistry.ts';
+import { ConfiguredCountryAddressValidationPolicy } from '../src/Modules/Address/Domain/Policies/ConfiguredCountryAddressValidation.policy.ts';
 import { AddressAggregatePersistenceSchema, AddressAggregatePersistenceSchemaFactory } from '../src/Modules/Address/Infrastructure/Schemas/AddressAggregatePersistence.schema.ts';
 import { AddressAggregateMongoRepository } from '../src/Modules/Address/Infrastructure/Repositories/AddressAggregateRepository.mongo.ts';
 import { MongoAddressUnitOfWork } from '../src/Modules/Address/Infrastructure/Transactions/MongoAddressUnitOfWork.ts';
@@ -49,6 +50,32 @@ function fakeUser(phone = '+4915112345678') {
     getFullname: () => ({ getValue: () => 'Buyer Snapshot' }),
     getPhonenumber: () => phone ? ({ getValue: () => phone }) : null,
   };
+}
+
+function configuredTestPolicy(countryCode, options = {}) {
+  const isIran = countryCode === 'IR';
+  return new ConfiguredCountryAddressValidationPolicy({
+    countryCode,
+    policyVersion: 1,
+    postalCode: {
+      required: options.postalRequired ?? false,
+      format: isIran ? 'DIGITS' : 'ALPHANUMERIC',
+      minLength: options.postalRequired ? 5 : (isIran ? 10 : 1),
+      maxLength: isIran ? 10 : 15,
+    },
+    phone: isIran
+      ? { mode: 'NATIONAL_OR_E164', countryCallingCode: '+98', nationalPrefix: '0', nationalMinLength: 11, nationalMaxLength: 11 }
+      : { mode: 'E164' },
+    requiredAdministrativeAreas: options.requiredAreas ?? (isIran ? ['province', 'city'] : []),
+    requiredDetails: options.requiredDetails ?? [],
+  });
+}
+
+function testCountryPolicies(defaultCountryCode = 'IR') {
+  return new AddressCountryPolicyRegistry([
+    configuredTestPolicy('IR'),
+    configuredTestPolicy('DE'),
+  ], defaultCountryCode);
 }
 
 function fakeUserService(phone = '+4915112345678') {
@@ -94,12 +121,7 @@ before(async () => {
       return events.map(event => ({ eventId: event.eventId, auditId: randomUUID(), streamId: 'address-test-stream' }));
     },
   };
-  countryPolicies = new AddressCountryPolicyRegistry();
-  countryPolicies.registerConfiguration({
-    countryCode: 'DE',
-    policyVersion: 1,
-    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
-  });
+  countryPolicies = testCountryPolicies('IR');
   service = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -214,6 +236,7 @@ test('account without a canonical phone cannot create an address', async () => {
     unitOfWork,
     fakeUserService(null),
     audit,
+    countryPolicies,
   );
   await assert.rejects(
     noPhoneService.create(owners[1], dto('No Phone'), context(owners[1])),
@@ -414,7 +437,7 @@ test('Iran country policy rejects malformed postal codes before any aggregate wr
 });
 
 test('countries without an owner-enabled policy are rejected before persistence', async () => {
-  const countryPolicies = new AddressCountryPolicyRegistry();
+  const countryPolicies = testCountryPolicies('DE');
   const restrictedService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -434,14 +457,10 @@ test('countries without an owner-enabled policy are rejected before persistence'
 
 
 test('owner-configured required postal code policy is enforced before persistence', async () => {
-  const countryPolicies = new AddressCountryPolicyRegistry();
-  countryPolicies.registerConfiguration({
-    countryCode: 'DE',
-    policyVersion: 1,
-    postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
-    requiredAdministrativeAreas: ['province', 'city'],
-    requiredDetails: ['street'],
-  });
+  const countryPolicies = testCountryPolicies('DE');
+  const countryPolicies = new AddressCountryPolicyRegistry([
+    configuredTestPolicy('DE', { postalRequired: true, requiredAreas: ['province', 'city'], requiredDetails: ['street'] }),
+  ], 'DE');
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -473,7 +492,7 @@ test('omitted country code resolves from the active default policy (Iran by defa
 
 
 test('PCC-composed default country changes are applied to new addresses', async () => {
-  const countryPolicies = new AddressCountryPolicyRegistry();
+  const countryPolicies = testCountryPolicies('DE');
   countryPolicies.registerConfiguration({
     countryCode: 'DE',
     policyVersion: 1,

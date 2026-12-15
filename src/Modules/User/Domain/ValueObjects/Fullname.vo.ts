@@ -3,7 +3,7 @@ import { InvalidFullnameException, FullnameErrorReason } from "../Exceptions/Ful
 class Fullname {
     private static readonly MIN_LENGTH = 3;
     private static readonly MAX_LENGTH = 100;
-    private static readonly VALID_REGEX = /^[\\p{L}\\p{M}]+(?:[ .’'\\-][\\p{L}\\p{M}]+)*$/u;
+    private static readonly VALID_REGEX = /^[\p{L}\p{M}]+(?:[ .’'\-][\p{L}\p{M}]+)*$/u;
 
     private constructor(private readonly value: string) { }
 
@@ -11,7 +11,7 @@ class Fullname {
         if (typeof value !== 'string') {
             throw InvalidFullnameException.ex(FullnameErrorReason.INVALID_CHARS);
         }
-        const normalized = value.normalize('NFC').trim().replace(/\\s+/gu, ' ');
+        const normalized = value.normalize('NFC').trim().replace(/\s+/gu, ' ');
         if (normalized.length < this.MIN_LENGTH) {
             throw InvalidFullnameException.ex(FullnameErrorReason.TOO_SHORT);
         }

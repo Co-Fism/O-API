@@ -21,7 +21,8 @@ class Phonenumber{
         return this.value;
     }
     toDisplayFormat(): string {
-        // 09123456789 → 0912 345 6789
+        // Keep international E.164 values intact; retain the legacy Iranian national display.
+        if (this.value.startsWith('+')) return this.value;
         return `${this.value.slice(0, 4)} ${this.value.slice(4, 7)} ${this.value.slice(7)}`;
     }
     equals(other: Phonenumber): boolean {

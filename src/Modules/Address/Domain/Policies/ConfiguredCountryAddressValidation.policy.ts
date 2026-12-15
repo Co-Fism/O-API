@@ -81,7 +81,7 @@ export interface CountryAddressPolicyConfiguration {
   readonly requiredAdministrativeAreas?: readonly AddressAdministrativeArea[];
   readonly requiredDetails?: readonly AddressDetailField[];
   /** Per-field required/type/length/regex/normalization rules supplied by country JSON. */
-  readonly fields?: Readonly<Record<string, CountryAddressFieldRule>>;
+  readonly fields: Readonly<Record<string, CountryAddressFieldRule>>;
 }
 
 function asciiDigits(value: string): string {
@@ -147,6 +147,9 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
       throw new InvalidAddressValueException('countryPolicy', 'contains unsupported or duplicate required fields');
     }
 
+    if (!config.fields || typeof config.fields !== 'object' || Array.isArray(config.fields)) {
+      throw new InvalidAddressValueException('fields', 'a country JSON policy must define per-field validation rules');
+    }
     if (config.fields !== undefined) {
       if (!config.fields || typeof config.fields !== 'object' || Array.isArray(config.fields)) {
         throw new InvalidAddressValueException('fields', 'must be an object keyed by supported address field names');

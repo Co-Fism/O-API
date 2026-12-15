@@ -8,6 +8,7 @@ import { RecipientIdentity } from '../src/Modules/Address/Domain/ValueObjects/Re
 import { CountryPostalCode } from '../src/Modules/Address/Domain/ValueObjects/CountryPostalCode.vo.ts';
 import { AddressEventAuditAdapter, registerAddressDomainEvents } from '../src/Modules/Address/Infrastructure/EventAudit/AddressEventAudit.adapter.ts';
 import { DomainEventSchemaRegistry } from '../src/Shared/EventAudit/Registry/DomainEventSchemaRegistry.ts';
+import { TransactionalEventAuditAppender } from '../src/Shared/EventAudit/Operations/TransactionalEventAuditAppender.ts';
 
 function createAggregate() {
   const buyer = BuyerIdentity.create({ fullName: 'Buyer Private Name', phone: '+989123456789' });
@@ -113,15 +114,17 @@ test('Address EventAudit adapter appends strict PII-free envelopes and committed
   }, session);
 
   assert.equal(results.length, 1);
-  assert.equal(captured.length, 1);
-  assert.equal(captured[0].session, session);
-  const envelope = registry.parse(captured[0].event);
+  assert.equal(outboxCalls.length, 1);
+  assert.equal(auditCalls.length, 1);
+  assert.equal(outboxCalls[0].session, session);
+  assert.equal(auditCalls[0].session, session);
+  const envelope = registry.parse(outboxCalls[0].event);
   assert.equal(envelope.module, 'Address');
   assert.equal(envelope.eventName, 'Address.Created');
   assert.equal(JSON.stringify(envelope.payload).includes('Buyer Private Name'), false);
   assert.equal(JSON.stringify(envelope.payload).includes('+989123456789'), false);
 
-  const audit = captured[0].audit;
+  const audit = auditCalls[0].record;
   assert.equal(audit.evidenceType, 'COMMITTED');
   assert.equal(audit.outcome, 'SUCCEEDED');
   assert.deepEqual(Object.keys(audit.details).sort(), ['aggregateId', 'aggregateVersion', 'domainEventId']);

@@ -327,3 +327,18 @@ test('class-transformed partial update leaves omitted postal code untouched', as
   assert.equal(updated.postalCode, '20095');
   assert.equal(updated.version, 2);
 });
+
+test('missing Shared EventAudit composition fails closed with HTTP 503 and no write', async () => {
+  const beforeCount = await model.countDocuments({ ownerUserId: owners[2] }).exec();
+  const unavailableAuditService = new AddressAggregateApplicationService(
+    { findById: async () => null },
+    new MongoAddressUnitOfWork(connection),
+    { findById: async () => fakeUser() },
+    { append: async () => { throw new Error('ADDRESS_EVENT_AUDIT_UNAVAILABLE'); } },
+  );
+  await assert.rejects(
+    unavailableAuditService.create(owners[2], dto('Audit Required'), context(owners[2])),
+    error => error.getStatus?.() === 503,
+  );
+  assert.equal(await model.countDocuments({ ownerUserId: owners[2] }).exec(), beforeCount);
+});

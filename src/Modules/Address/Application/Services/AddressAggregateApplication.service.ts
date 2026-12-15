@@ -346,14 +346,30 @@ export class AddressAggregateApplicationService {
     buyer: BuyerIdentity,
     countryCode: string,
   ): RecipientIdentity {
-    if (dto.sameAsBuyer) return RecipientIdentity.sameAsBuyer(buyer);
-    if (!dto.fullName || !dto.phone) {
-      throw new BadRequestException('Recipient fullName and phone are required when sameAsBuyer is false.');
+    if (dto.sameAsBuyer) {
+      if (dto.fullName !== undefined || dto.phone !== undefined) {
+        throw new BadRequestException('Recipient identity fields must be omitted when sameAsBuyer is true.');
+      }
+      return RecipientIdentity.sameAsBuyer(buyer);
     }
     const policy = this.countryPolicies.resolve(countryCode);
+    const configuration = this.countryPolicies.getConfiguration(countryCode);
+    const fullNameRequired = configuration?.fields?.recipientFullName?.required ?? true;
+    const phoneRequired = configuration?.fields?.recipientPhone?.required ?? true;
+    if (dto.fullName === undefined && fullNameRequired) {
+      throw new BadRequestException('Recipient fullName is required by the active country policy.');
+    }
+    if (dto.phone === undefined && phoneRequired) {
+      throw new BadRequestException('Recipient phone is required by the active country policy.');
+    }
+    if (dto.fullName === undefined && dto.phone === undefined) {
+      return RecipientIdentity.sameAsBuyer(buyer);
+    }
     return RecipientIdentity.create({
-      fullName: policy.normalizeText?.(dto.fullName) ?? dto.fullName,
-      phone: policy.normalizePhone(dto.phone),
+      fullName: dto.fullName
+        ? policy.normalizeText?.(dto.fullName) ?? dto.fullName
+        : buyer.getFullName(),
+      phone: dto.phone ? policy.normalizePhone(dto.phone) : buyer.getPhone(),
     });
   }
 

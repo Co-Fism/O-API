@@ -284,3 +284,20 @@ test('canonical Iranian account phone formats are normalized to E.164 snapshots'
   const created = await iranianUserService.create(owners[2], dto('Iran Phone'), context(owners[2]));
   assert.equal(created.buyer.phone, '+989123456789');
 });
+
+test('create DTO rejects explicit nulls in optional non-nullable nested fields', async () => {
+  const invalid = plainToInstance(CreateAddressAggregateDto, {
+    ...dto('Null Fields'),
+    location: {
+      ...dto('unused').location,
+      region: null,
+    },
+    details: {
+      addressLine: 'Street 1',
+      street: null,
+    },
+  });
+  const errors = await validate(invalid, { whitelist: true, forbidNonWhitelisted: true });
+  assert.ok(errors.some(error => error.property === 'location'));
+  assert.ok(errors.some(error => error.property === 'details'));
+});

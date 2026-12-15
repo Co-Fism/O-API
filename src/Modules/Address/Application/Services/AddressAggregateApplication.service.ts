@@ -282,7 +282,7 @@ export class AddressAggregateApplicationService {
     if (!user) throw new NotFoundException('Account not found.');
     const phone = user.getPhonenumber()?.getValue();
     if (!phone) {
-      throw new UnprocessableEntityException('A verified account phone is required to save a delivery address.');
+      throw new UnprocessableEntityException('A valid account phone is required to save a delivery address.');
     }
     return BuyerIdentity.create({
       fullName: user.getFullname().getValue(),

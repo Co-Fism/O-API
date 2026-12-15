@@ -58,8 +58,9 @@ test('rejects unknown geography identifiers when catalog enforcement is enabled'
     getRegion: () => undefined,
   };
   const details = {
+    getAddressLine: () => 'Example Road 1',
     getStreet: () => undefined, getAlley: () => undefined, getPlaque: () => undefined,
-    getUnit: () => undefined, getBuildingName: () => undefined,
+    getUnit: () => undefined, getBuildingName: () => undefined, getDeliveryInstructions: () => undefined,
   };
   assert.throws(() => policy.validate({ location, details, buyer: {}, recipient: {} }));
 });
@@ -121,7 +122,7 @@ test('Iran policy validates a source-backed province/city pair and normalizes it
     getStreet: () => undefined, getAlley: () => undefined, getPlaque: () => undefined,
     getUnit: () => undefined, getBuildingName: () => undefined,
   };
-  assert.doesNotThrow(() => policy.validate({ location, details, buyer: {}, recipient: {} }));
+  assert.doesNotThrow(() => policy.validate({ location, details, buyer: { getFullName: () => 'Buyer Person', getPhone: () => '+989123456789' }, recipient: { getFullName: () => 'Buyer Person', getPhone: () => '+989123456789' }, label: 'Home' }));
   const mismatchedLocation = {
     ...location,
     getProvince: () => ({ id: 'ir-province-wrong', name: tehran.name }),

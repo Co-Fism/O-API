@@ -86,4 +86,10 @@ test('new address location DTO defaults the country to Iran when omitted', () =>
     city: { id: 'ir-23-01', name: 'تهران' },
   });
   assert.equal(location.countryCode, undefined);
+  const lowercase = plainToInstance(AddressLocationDto, {
+    countryCode: 'ir',
+    province: { name: 'تهران' },
+    city: { name: 'تهران' },
+  });
+  assert.equal(lowercase.countryCode, 'ir');
 });

@@ -202,7 +202,8 @@ export class AddressAggregateApplicationService {
         let policyPostalCode: CountryPostalCode | undefined;
         if (postalCodeUpdate instanceof CountryPostalCode) {
           policyPostalCode = postalCodeUpdate;
-        } else if (postalCodeUpdate === undefined && !location && aggregate.getPostalCode() !== undefined) {
+        } else if (postalCodeUpdate === undefined && aggregate.getPostalCode() !== undefined &&
+            policyLocation.getCountryCode() === aggregate.getLocation().getCountryCode()) {
           policyPostalCode = CountryPostalCode.create(policyLocation.getCountryCode(), aggregate.getPostalCode()!);
         }
         this.validateCountryPolicy(policyLocation, policyDetails, policyPostalCode, nextBuyer, nextRecipient);

@@ -27,7 +27,7 @@ The adapter requires an already-active MongoDB `ClientSession`. The appending se
 
 The adapter registers strict version-1 schemas for all Address event names. Its audit details contain only aggregate ID, aggregate version, and domain-event ID. No raw address or contact data is sent to EventAudit.
 
-The adapter is a composition boundary, not a dependency of the Address domain. The legacy HTTP/service/repository flow is not yet switched to this aggregate; doing that requires the transactional repository and application-command integration step. Until that integration is completed, the legacy endpoints do not claim transactional EventAudit coverage.
+The adapter is a composition boundary, not a dependency of the Address domain. The new aggregate-backed `/addresses/v2` command routes call it inside the same MongoDB transaction as aggregate persistence. The legacy `/addresses` routes remain on their legacy entity/repository during the compatibility period and do not claim transactional EventAudit coverage.
 
 ## Modularity and extension points
 
@@ -45,7 +45,7 @@ Future address capabilities (for example delivery zones, geocoding, address veri
 
 ## Stage boundary
 
-This stage adds the complete core aggregate and the transactional EventAudit adapter, but does not yet replace the legacy `Address` aggregate, Mongo schema/mapper/repository, HTTP DTOs, or service/controller flow. No database migration or destructive schema change is part of this stage.
+Stage A added the core aggregate and transactional EventAudit adapter. Stage B adds a separate persistence model, application commands/queries, and a versioned HTTP API. The legacy `addresses` collection and its controller/service remain available and unchanged during this compatibility period. No migration or destructive schema change is part of this stage.
 
 The Address domain tests run through CI:
 `pnpm run test:address-domain`.
@@ -64,3 +64,66 @@ Stage B starts the application-integration cutover without replacing the legacy 
 - Integration tests run against a dedicated database whose name explicitly contains `test`; they cover round-trip mapping, transaction rollback, optimistic concurrency, default uniqueness/switching, soft deletion, and preservation of pending events.
 
 This is the persistence foundation only. The legacy controller/service still uses the legacy entity and currently retains its previous customer-role check. Do not claim that the public Address API has been cut over, that legacy records are visible through the new aggregate repository, or that legacy endpoint writes are covered by the new EventAudit adapter. The next integration increment must add transactional application commands, connect the adapter to the real shared EventAudit composition, and only then plan a compatibility-safe API cutover. No destructive migration is part of Stage B.
+
+
+## Stage B — aggregate-backed API and failure semantics
+
+### HTTP routes
+
+All routes below require a valid JWT. They operate only on the authenticated account's aggregate records; the owner ID is never accepted from the request body.
+
+| Method | Route | Purpose |
+|---|---|---|
+| POST | `/addresses/v2` | Create an address |
+| GET | `/addresses/v2` | Cursor-paginated list of active addresses |
+| GET | `/addresses/v2/:id` | Read one owned active address |
+| PATCH | `/addresses/v2/:id` | Partially update supported address fields |
+| POST | `/addresses/v2/:id/default` | Set an address as default |
+| DELETE | `/addresses/v2/:id?expectedVersion=N` | Soft-delete an address |
+
+The legacy `/addresses` endpoints are intentionally not silently redirected to the new aggregate collection. This avoids hiding or orphaning existing ObjectId-based records before a separately reviewed compatibility/migration plan.
+
+### Request contract
+
+Create requires:
+- `label`
+- `location`: ISO alpha-2 `countryCode`, `province`, `city`, optional `district`/`region`
+- `details`: `addressLine` and optional structured street/alley/plaque/unit/building/delivery instructions
+- `recipient`: `{ "sameAsBuyer": true }` or `{ "sameAsBuyer": false, "fullName": "...", "phone": "+..." }`
+- optional `postalCode` and `isDefault`
+
+The buyer snapshot is read from the canonical User account. The caller cannot supply or override it. Address creation does not require the account to have the CUSTOMER role; it requires an existing account with a usable phone snapshot. This keeps address-book setup independent from the later USER-to-CUSTOMER purchase transition.
+
+Update accepts any subset of `label`, `location`, `details`, `postalCode`, and `recipient`, plus a required positive `expectedVersion`. Send `postalCode: null` to clear it. A changed location must remain consistent with any retained postal code; clients changing countries should supply a matching postal code or explicitly clear it. Buyer identity is refreshed from User when an address is edited; a recipient marked `sameAsBuyer` is refreshed with it.
+
+Set-default accepts `{ "expectedVersion": N }`. Delete requires `expectedVersion` as a query parameter. Read and mutation responses expose an `ETag` containing the aggregate version; the version is also present in the response body.
+
+List accepts `limit` (1–100, default 25) and an opaque `cursor`. Pagination is stable on `createdAt` plus aggregate ID and remains owner-scoped.
+
+### Transaction and failure guarantees
+
+- Every mutation saves the aggregate, any previous/new default aggregate, and all corresponding Outbox + COMMITTED Audit records inside one Mongo transaction and one session.
+- Aggregate events are cleared only after `withTransaction` reports a successful commit. A failed append or commit leaves the business state unchanged.
+- Mongo transaction callback retries do not publish network events. The operation/correlation identifiers are created once at the HTTP boundary and reused for the command's event/audit append.
+- Optimistic version checks reject stale client updates with HTTP 409. Concurrent default changes are serialized by Mongo transaction conflicts and protected by the unique active-default index.
+- Deleting the current default promotes the newest remaining active address in the same transaction. Deleting the last address leaves no default.
+- Cross-account reads and writes return 404, so the API does not reveal whether another account owns a given ID.
+- Invalid DTO/domain values return 400; missing account/address returns 404; an account without a usable phone snapshot returns 422; stale versions/default uniqueness return 409.
+- If the Shared EventAudit composition is unavailable, aggregate mutation commands fail closed with 503 before commit. No business write is allowed to bypass Audit.
+
+### Shared EventAudit composition
+
+For local development, set a dedicated stable 32-byte key as 64 hex characters in `SHARED_AUDIT_HMAC_KEY` (generate with `openssl rand -hex 32`). This key must be separate from JWT and Seller Application keys and must remain stable across restarts. The local composition is forbidden in production.
+
+For production, enable the existing AWS/KMS/S3 Shared EventAudit composition. Do not use the local HMAC composition as production key custody. If neither composition is configured, the new aggregate API intentionally returns 503 for commands that require an Audit append.
+
+### Verification
+
+The CI suites include:
+- `pnpm run test:address-domain`
+- `pnpm run test:address-persistence`
+- `pnpm run test:address-application`
+
+The persistence/application integration suites require a dedicated Mongo replica-set database whose name contains `test`. They cover transaction rollback, audit append failure, ownership isolation, cursor pagination, no-CUSTOMER address creation, update/no-op/version conflict, default switching, default promotion on delete, duplicate concurrent commands, and country/postal validation.
+
+No destructive migration is included. The new collection is `address_aggregates`; legacy `addresses` records are not rewritten or deleted.

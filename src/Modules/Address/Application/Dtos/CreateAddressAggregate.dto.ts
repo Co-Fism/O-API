@@ -23,10 +23,10 @@ export class CreateAddressAggregateDto {
   @Type(() => AddressDetailsDto)
   details!: AddressDetailsDto;
 
-  @ApiPropertyOptional({ example: '20095' })
+  @ApiPropertyOptional({ example: '20095', maxLength: 32 })
   @ValidateIf((_object, value) => value !== undefined)
   @IsString()
-  @Length(1, 15)
+  @Length(1, 32)
   postalCode?: string;
 
   @ApiProperty({ type: AddressRecipientDto })

@@ -68,7 +68,15 @@ class UserRepositoryImpl implements IUserRepository {
         return UserInfrastructureMapper.toDomain(doc);
     }
     async findByPhone(phone: Phonenumber): Promise<UserTemp | null> {
-        const doc = await this.userModel.findOne({ phoneNumber: { $in: phone.getLookupValues() } });
+        const matches = await this.userModel
+            .find({ phoneNumber: { $in: phone.getLookupValues() } })
+            .limit(2)
+            .exec();
+        if (matches.length > 1) {
+            // Legacy phone aliases must never make login select an arbitrary account.
+            throw new Error('USER_PHONE_IDENTITY_AMBIGUOUS');
+        }
+        const doc = matches[0];
         if (!doc) return null;
         return UserInfrastructureMapper.toDomain(doc);
     }

@@ -25,10 +25,7 @@ import type { AddressEventAuditPort, AddressAuditContext } from '../Ports/Addres
 import type { CreateAddressAggregateDto } from '../Dtos/CreateAddressAggregate.dto.js';
 import type { UpdateAddressAggregateDto } from '../Dtos/UpdateAddressAggregate.dto.js';
 import type { AddressAggregateResponseDto, AddressAggregatePageResponseDto } from '../Dtos/AddressAggregateResponse.dto.js';
-import {
-  AddressAggregateConcurrencyError,
-  AddressDefaultConflictError,
-} from '../../Infrastructure/Repositories/AddressAggregateRepository.mongo.js';
+import { AddressAggregateConcurrencyError, AddressDefaultConflictError } from '../Errors/AddressPersistence.errors.js';
 
 type Cursor = { createdAt: string; aggregateId: string };
 
@@ -55,8 +52,8 @@ export class AddressAggregateApplicationService {
   ): Promise<AddressAggregateResponseDto> {
     const changed: AddressAggregate[] = [];
     try {
-      const buyer = await this.resolveBuyer(ownerUserId);
       const location = this.buildLocation(dto.location);
+      const buyer = await this.resolveBuyer(ownerUserId, location.getCountryCode());
       const recipient = this.buildRecipient(dto.recipient, buyer, location.getCountryCode());
       const details = this.buildDetails(dto.details, location.getCountryCode());
       const postalCode = dto.postalCode === undefined
@@ -149,18 +146,18 @@ export class AddressAggregateApplicationService {
   ): Promise<AddressAggregateResponseDto> {
     const changed: AddressAggregate[] = [];
     try {
-      const buyer = await this.resolveBuyer(ownerUserId);
       const result = await this.unitOfWork.execute(async session => {
         changed.length = 0;
         const aggregate = await this.requireActive(ownerUserId, addressId, session);
         this.assertExpectedVersion(aggregate, dto.expectedVersion);
 
-        const currentBuyer = aggregate.getBuyer();
-        const nextBuyer = currentBuyer.getFullName() === buyer.getFullName() &&
-          currentBuyer.getPhone() === buyer.getPhone() ? currentBuyer : buyer;
         const requestedCountryCode = dto.location
           ? this.buildLocation(dto.location).getCountryCode()
           : aggregate.getLocation().getCountryCode();
+        const buyer = await this.resolveBuyer(ownerUserId, requestedCountryCode);
+        const currentBuyer = aggregate.getBuyer();
+        const nextBuyer = currentBuyer.getFullName() === buyer.getFullName() &&
+          currentBuyer.getPhone() === buyer.getPhone() ? currentBuyer : buyer;
         let nextRecipient = aggregate.getRecipient();
         if (dto.recipient?.sameAsBuyer) {
           nextRecipient = aggregate.getRecipient().isBuyer() && nextBuyer === currentBuyer
@@ -325,38 +322,19 @@ export class AddressAggregateApplicationService {
     });
   }
 
-  private async resolveBuyer(ownerUserId: string): Promise<BuyerIdentity> {
+  private async resolveBuyer(ownerUserId: string, countryCode: string): Promise<BuyerIdentity> {
     const user = await this.users.findById(UserId.createFromPlain(ownerUserId));
     if (!user) throw new NotFoundException('Account not found.');
     const accountPhone = user.getPhonenumber()?.getValue();
     if (!accountPhone) {
       throw new UnprocessableEntityException('A valid account phone is required to save a delivery address.');
     }
+    const policy = this.countryPolicies.resolve(countryCode);
+    const fullName = policy.normalizeText?.(user.getFullname().getValue()) ?? user.getFullname().getValue();
     return BuyerIdentity.create({
-      fullName: user.getFullname().getValue(),
-      phone: this.normalizeAccountPhone(accountPhone),
+      fullName,
+      phone: policy.normalizePhone(accountPhone),
     });
-  }
-
-  private toAsciiDigits(value: string): string {
-    return value
-      .replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
-      .replace(/[٠-٩]/gu, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
-  }
-
-  private normalizeAccountPhone(value: string): string {
-    const normalized = this.toAsciiDigits(value).trim().replace(/[\s()-]/gu, '');
-    if (/^09[0-9]{9}$/.test(normalized)) return `+98${normalized.slice(1)}`;
-    if (/^(?:\+98|0098|98)9[0-9]{9}$/.test(normalized)) {
-      const digits = normalized.startsWith('+')
-        ? normalized.slice(1)
-        : normalized.startsWith('00')
-          ? normalized.slice(2)
-          : normalized;
-      return `+${digits}`;
-    }
-    if (/^\+[1-9][0-9]{7,14}$/.test(normalized)) return normalized;
-    throw new UnprocessableEntityException('The account phone cannot be normalized to E.164.');
   }
 
   private buildRecipient(

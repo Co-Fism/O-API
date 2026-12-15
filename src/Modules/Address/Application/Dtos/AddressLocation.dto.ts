@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsDefined, IsOptional, IsString, Length, ValidateNested } from 'class-validator';
+import { IsDefined, IsString, Length, ValidateIf, ValidateNested } from 'class-validator';
 import { AddressAreaDto } from './AddressArea.dto.js';
 
 export class AddressLocationDto {
@@ -23,7 +23,8 @@ export class AddressLocationDto {
   city!: AddressAreaDto;
 
   @ApiPropertyOptional({ type: AddressAreaDto })
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsDefined()
   @ValidateNested()
   @Type(() => AddressAreaDto)
   district?: AddressAreaDto;

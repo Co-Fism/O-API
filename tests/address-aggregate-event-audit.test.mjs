@@ -146,3 +146,33 @@ test('Address EventAudit adapter fails closed outside an active transaction', as
     /ADDRESS_EVENT_AUDIT_REQUIRES_ACTIVE_TRANSACTION/,
   );
 });
+
+test('country/postal invariants and invalid timestamps fail before mutating aggregate state', () => {
+  const address = createAggregate();
+  const originalVersion = address.getVersion();
+  const originalLabel = address.getLabel();
+  const germanLocation = AddressLocation.create({
+    countryCode: 'DE',
+    province: { id: 'de-berlin', name: 'Berlin' },
+    city: { id: 'de-berlin-city', name: 'Berlin' },
+  });
+
+  assert.throws(() => address.update({ location: germanLocation }));
+  assert.equal(address.getLocation().getCountryCode(), 'IR');
+  assert.equal(address.getVersion(), originalVersion);
+  assert.equal(address.getLabel(), originalLabel);
+
+  assert.throws(() => address.update({ label: 'Changed' }, new Date(Number.NaN)));
+  assert.equal(address.getLabel(), originalLabel);
+  assert.equal(address.getVersion(), originalVersion);
+
+  assert.throws(() => AddressAggregate.create({
+    ownerUserId: 'user-123',
+    label: 'Home',
+    location: germanLocation,
+    details: AddressDetails.create({ addressLine: 'Berlin' }),
+    postalCode: CountryPostalCode.create('IR', '1234567890'),
+    buyer: BuyerIdentity.create({ fullName: 'Buyer', phone: '+4915112345678' }),
+    recipient: RecipientIdentity.create({ fullName: 'Recipient', phone: '+4915112345678' }),
+  }), /country must match/);
+});

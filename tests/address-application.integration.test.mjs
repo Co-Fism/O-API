@@ -1,0 +1,179 @@
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { AddressAggregateApplicationService } from '../src/Modules/Address/Application/Services/AddressAggregateApplication.service.ts';
+import { AddressAggregatePersistenceSchema, AddressAggregatePersistenceSchemaFactory } from '../src/Modules/Address/Infrastructure/Schemas/AddressAggregatePersistence.schema.ts';
+import { AddressAggregateMongoRepository } from '../src/Modules/Address/Infrastructure/Repositories/AddressAggregateRepository.mongo.ts';
+import { MongoAddressUnitOfWork } from '../src/Modules/Address/Infrastructure/Transactions/MongoAddressUnitOfWork.ts';
+
+const owners = [new mongoose.Types.ObjectId().toHexString(), new mongoose.Types.ObjectId().toHexString()];
+const context = owner => ({ operationId: crypto.randomUUID(), correlationId: crypto.randomUUID(), actorId: owner });
+let connection;
+let model;
+let service;
+let audit;
+
+function dto(label, options = {}) {
+  return {
+    label,
+    location: {
+      countryCode: 'DE',
+      province: { id: 'de-hh', name: 'Hamburg' },
+      city: { id: 'de-hh-city', name: 'Hamburg' },
+    },
+    details: { addressLine: 'Example Street 10', street: 'Example Street', unit: '4B' },
+    recipient: options.sameAsBuyer === false
+      ? { sameAsBuyer: false, fullName: 'Recipient Person', phone: '+4915111111111' }
+      : { sameAsBuyer: true },
+    ...(options.isDefault === undefined ? {} : { isDefault: options.isDefault }),
+  };
+}
+
+function fakeUser(phone = '+4915112345678') {
+  return {
+    // Deliberately has no getRole() method: Address must not require CUSTOMER role.
+    getFullname: () => ({ getValue: () => 'Buyer Snapshot' }),
+    getPhonenumber: () => phone ? ({ getValue: () => phone }) : null,
+  };
+}
+
+before(async () => {
+  const uri = process.env.ADDRESS_TEST_MONGO_URI;
+  if (!uri) throw new Error('ADDRESS_TEST_MONGO_URI is required; application integration tests never silently skip.');
+  const databaseName = new URL(uri).pathname.replace(/^\\/+/, '').split('?')[0];
+  if (!/(^|_)test($|_)/i.test(databaseName)) {
+    throw new Error('Address application tests require an explicitly named test database.');
+  }
+  connection = await mongoose.createConnection(uri).asPromise();
+  model = connection.model(AddressAggregatePersistenceSchema.name, AddressAggregatePersistenceSchemaFactory);
+  const repository = new AddressAggregateMongoRepository(model);
+  await repository.onModuleInit();
+  const unitOfWork = new MongoAddressUnitOfWork(connection);
+  audit = {
+    calls: [],
+    failNext: false,
+    async append(events, auditContext, session) {
+      assert.equal(session.inTransaction(), true, 'audit append must share the business transaction');
+      assert.ok(auditContext.operationId);
+      assert.ok(auditContext.correlationId);
+      if (this.failNext) {
+        this.failNext = false;
+        throw new Error('ADDRESS_TEST_AUDIT_APPEND_FAILED');
+      }
+      this.calls.push(...events);
+      return events.map(event => ({ eventId: event.eventId, auditId: crypto.randomUUID(), streamId: 'address-test-stream' }));
+    },
+  };
+  service = new AddressAggregateApplicationService(
+    repository,
+    unitOfWork,
+    { findById: async id => owners.includes(id.toString()) ? fakeUser() : null },
+    audit,
+  );
+  await model.deleteMany({ ownerUserId: { $in: owners } }).exec();
+});
+
+after(async () => {
+  if (connection) {
+    await model.deleteMany({ ownerUserId: { $in: owners } }).exec();
+    await connection.close();
+  }
+});
+
+test('USER account can create address without a CUSTOMER role and buyer/recipient snapshots are separated', async () => {
+  const result = await service.create(owners[0], dto('Home', { sameAsBuyer: false, isDefault: true }), context(owners[0]));
+  assert.equal(result.label, 'Home');
+  assert.equal(result.isDefault, true);
+  assert.deepEqual(result.buyer, { fullName: 'Buyer Snapshot', phone: '+4915112345678' });
+  assert.deepEqual(result.recipient, { fullName: 'Recipient Person', phone: '+4915111111111', sameAsBuyer: false });
+  assert.equal(result.version, 1);
+  assert.ok(audit.calls.some(event => event.eventName === 'Address.Created'));
+});
+
+test('update edits supplied fields, refreshes buyer snapshot, and rejects stale versions', async () => {
+  const created = await service.create(owners[0], dto('Office'), context(owners[0]));
+  const updated = await service.update(owners[0], created.id, {
+    expectedVersion: 1,
+    label: 'Work',
+    details: { addressLine: 'New Road 5', unit: '12' },
+    recipient: { sameAsBuyer: false, fullName: 'Another Recipient', phone: '+4915112222222' },
+  }, context(owners[0]));
+  assert.equal(updated.label, 'Work');
+  assert.equal(updated.details.addressLine, 'New Road 5');
+  assert.equal(updated.recipient.fullName, 'Another Recipient');
+  assert.equal(updated.version, 2);
+  await assert.rejects(
+    service.update(owners[0], created.id, { expectedVersion: 1, label: 'Stale' }, context(owners[0])),
+    error => error.getStatus?.() === 409,
+  );
+});
+
+test('get and mutation operations conceal addresses belonging to another account', async () => {
+  const created = await service.create(owners[0], dto('Private'), context(owners[0]));
+  await assert.rejects(service.get(owners[1], created.id), error => error.getStatus?.() === 404);
+  await assert.rejects(
+    service.update(owners[1], created.id, { expectedVersion: 1, label: 'Takeover' }, context(owners[1])),
+    error => error.getStatus?.() === 404,
+  );
+});
+
+test('cursor pagination returns stable pages without duplicates', async () => {
+  await service.create(owners[1], dto('One'), context(owners[1]));
+  await service.create(owners[1], dto('Two'), context(owners[1]));
+  await service.create(owners[1], dto('Three'), context(owners[1]));
+  const first = await service.list(owners[1], { limit: 1 });
+  assert.equal(first.items.length, 1);
+  assert.ok(first.nextCursor);
+  const second = await service.list(owners[1], { limit: 1, cursor: first.nextCursor! });
+  assert.equal(second.items.length, 1);
+  assert.notEqual(second.items[0].id, first.items[0].id);
+  assert.ok(second.nextCursor);
+});
+
+test('setting default switches old and new addresses in one transaction', async () => {
+  const first = await service.create(owners[1], dto('Primary', { isDefault: true }), context(owners[1]));
+  const second = await service.create(owners[1], dto('Secondary'), context(owners[1]));
+  const switched = await service.setDefault(owners[1], second.id, second.version, context(owners[1]));
+  assert.equal(switched.isDefault, true);
+  const previous = await service.get(owners[1], first.id);
+  assert.equal(previous.isDefault, false);
+  assert.equal(previous.version, 2);
+  assert.equal(switched.version, 2);
+  const defaults = await model.find({ ownerUserId: owners[1], isDefault: true, deletedAt: null }).exec();
+  assert.equal(defaults.length, 1);
+});
+
+test('deleting the default promotes the newest remaining address atomically', async () => {
+  const first = await service.create(owners[0], dto('First', { isDefault: true }), context(owners[0]));
+  const second = await service.create(owners[0], dto('Second'), context(owners[0]));
+  const deleted = await service.delete(owners[0], first.id, first.version, context(owners[0]));
+  assert.equal(deleted.deleted, true);
+  assert.equal(deleted.promotedDefaultId, second.id);
+  const promoted = await service.get(owners[0], second.id);
+  assert.equal(promoted.isDefault, true);
+  await assert.rejects(service.get(owners[0], first.id), error => error.getStatus?.() === 404);
+});
+
+test('audit append failure aborts the aggregate write and leaves no partial address', async () => {
+  const beforeCount = await model.countDocuments({ ownerUserId: owners[0] }).exec();
+  audit.failNext = true;
+  await assert.rejects(
+    service.create(owners[0], dto('Must Roll Back'), context(owners[0])),
+    /ADDRESS_TEST_AUDIT_APPEND_FAILED/,
+  );
+  const afterCount = await model.countDocuments({ ownerUserId: owners[0] }).exec();
+  assert.equal(afterCount, beforeCount);
+});
+
+test('account without a canonical phone cannot create an address', async () => {
+  const noPhoneService = new AddressAggregateApplicationService(
+    { findById: async () => null },
+    new MongoAddressUnitOfWork(connection),
+    { findById: async () => fakeUser(null) },
+    audit,
+  );
+  await assert.rejects(
+    noPhoneService.create(owners[1], dto('No Phone'), context(owners[1])),
+    error => error.getStatus?.() === 422,
+  );
+});

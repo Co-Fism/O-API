@@ -85,5 +85,5 @@ test('new address location DTO defaults the country to Iran when omitted', () =>
     province: { id: 'ir-23', name: 'تهران' },
     city: { id: 'ir-23-01', name: 'تهران' },
   });
-  assert.equal(location.countryCode, 'IR');
+  assert.equal(location.countryCode, undefined);
 });

@@ -51,7 +51,7 @@ export function validateCountryAddressFieldRule(field: string, rule: CountryAddr
   }
   if (rule.pattern !== undefined) {
     if (typeof rule.pattern !== 'string' || rule.pattern.length < 1 || rule.pattern.length > 256 ||
-        /\\[1-9]|\\k<|\(\?[=!<]|\(\?:[^)]*[+*{][^)]*\)[+*{]|\([^)]*\\|[^)]*\)[+*{]/u.test(rule.pattern)) {
+        /\\[1-9]|\\k<|\(\?[=!<]|\([^)]*[+*{][^)]*\)[+*{]|\([^)]*\|[^)]*\)[+*{]/u.test(rule.pattern)) {
       throw new InvalidAddressValueException('fields.' + field + '.pattern', 'contains unsupported or potentially unsafe regular-expression constructs');
     }
     try {

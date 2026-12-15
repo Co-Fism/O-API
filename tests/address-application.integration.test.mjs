@@ -415,3 +415,28 @@ test('countries without an owner-enabled policy are rejected before persistence'
   );
   assert.equal(await model.countDocuments({ ownerUserId: owners[3] }).exec(), before);
 });
+
+
+test('owner-configured required postal code policy is enforced before persistence', async () => {
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+    requiredAdministrativeAreas: ['province', 'city'],
+    requiredDetails: ['street'],
+  });
+  const policyService = new AddressAggregateApplicationService(
+    repository,
+    unitOfWork,
+    { findById: async () => fakeUser() },
+    audit,
+    countryPolicies,
+  );
+  const before = await model.countDocuments({ ownerUserId: owners[3] }).exec();
+  await assert.rejects(
+    policyService.create(owners[3], dto('Missing German Postal'), context(owners[3])),
+    error => error.getStatus?.() === 400,
+  );
+  assert.equal(await model.countDocuments({ ownerUserId: owners[3] }).exec(), before);
+});

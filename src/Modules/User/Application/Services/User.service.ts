@@ -560,7 +560,7 @@ class UserService {
         const user = await this.userRepository.findById(UserId.createFromPlain(userId));
         if (!user) throw new UserNotFoundException(userId);
 
-        const normalizedRequestedName = dto.fullName.normalize('NFC').trim().replace(/\\s+/gu, ' ');
+        const normalizedRequestedName = dto.fullName.normalize('NFC').trim().replace(/\s+/gu, ' ');
         if (user.getFullname().getValue() === normalizedRequestedName) {
             throw new BadRequestException('The supplied full name is already set on this account.');
         }

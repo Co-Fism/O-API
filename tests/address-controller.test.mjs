@@ -4,6 +4,8 @@ import 'reflect-metadata';
 import { RequestMethod } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { AddressAggregateController } from '../src/Modules/Address/Application/Controllers/AddressAggregate.controller.ts';
+import { plainToInstance } from 'class-transformer';
+import { AddressLocationDto } from '../src/Modules/Address/Application/Dtos/AddressLocation.dto.ts';
 
 function route(method, expectedMethod, expectedPath) {
   assert.equal(Reflect.getMetadata(METHOD_METADATA, AddressAggregateController.prototype[method]), expectedMethod);
@@ -75,4 +77,13 @@ test('controller rejects malformed pagination and delete versions with HTTP 400'
   await assert.rejects(controller.list('owner-1', '1e2'), error => error.getStatus?.() === 400);
   await assert.rejects(controller.delete('owner-1', 'address-id', '0', {}), error => error.getStatus?.() === 400);
   await assert.rejects(controller.delete('owner-1', 'address-id', 'invalid', {}), error => error.getStatus?.() === 400);
+});
+
+
+test('new address location DTO defaults the country to Iran when omitted', () => {
+  const location = plainToInstance(AddressLocationDto, {
+    province: { id: 'ir-23', name: 'تهران' },
+    city: { id: 'ir-23-01', name: 'تهران' },
+  });
+  assert.equal(location.countryCode, 'IR');
 });

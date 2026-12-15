@@ -75,6 +75,14 @@ const envSchema = z.object({
     SMTP_GREETING_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
     SMTP_SOCKET_TIMEOUT_MS: z.coerce.number().int().positive().default(20000),
 }).superRefine((config, ctx) => {
+    if (config.NODE_ENV === 'production' && config.SHARED_AUDIT_HMAC_KEY) {
+        ctx.addIssue({
+            code: 'custom',
+            path: ['SHARED_AUDIT_HMAC_KEY'],
+            message: 'Production must use the AWS/KMS Shared EventAudit composition, not a local HMAC key.',
+        });
+    }
+
     if (config.AUDIT_AWS_ENABLED) {
         for (const key of ['AWS_REGION', 'AUDIT_AWS_KMS_ACTIVE_KEY_ARN', 'AUDIT_AWS_KMS_VERIFICATION_KEY_ARNS', 'AUDIT_AWS_S3_BUCKET'] as const) {
             if (!config[key]) ctx.addIssue({ code: 'custom', path: [key], message: `${key} is required when AUDIT_AWS_ENABLED=true.` });

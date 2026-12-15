@@ -80,6 +80,10 @@ test('aggregate persistence round-trips buyer and recipient snapshots without to
   assert.equal(restored.getLocation().getCity().name, 'Hamburg');
   assert.equal(restored.getDetails().getUnit(), '4B');
   assert.equal(restored.getAddressEvents().length, 0);
+  const crossOwner = await unitOfWork.execute(session =>
+    repository.findById(aggregate.getId(), 'another-owner', session),
+  );
+  assert.equal(crossOwner, null, 'aggregate reads must be owner-scoped');
   assert.equal(await connection.collection('addresses').countDocuments({}), 0);
 });
 
@@ -173,4 +177,26 @@ test('soft deletion is persisted and excluded from active owner listings', async
   );
   assert.equal(active.some(item => item.getId() === aggregate.getId()), false);
   assert.equal(deleted?.isDeleted(), true);
+});
+
+
+test('repository reads fail closed without an active transaction', async () => {
+  await assert.rejects(
+    repository.findById('00000000-0000-4000-8000-000000000000', ownerUserId, { inTransaction: () => false }),
+    /ADDRESS_AGGREGATE_REPOSITORY_REQUIRES_ACTIVE_TRANSACTION/,
+  );
+});
+
+test('persistence mapper rejects a corrupted same-as-buyer recipient snapshot', async () => {
+  const aggregate = createAggregate({ recipientIsBuyer: true });
+  await persistNew(aggregate);
+  await model.updateOne(
+    { aggregateId: aggregate.getId() },
+    { $set: { 'recipient.fullName': 'Tampered Recipient' } },
+  ).exec();
+
+  await assert.rejects(
+    unitOfWork.execute(session => repository.findById(aggregate.getId(), ownerUserId, session)),
+    /ADDRESS_PERSISTED_BUYER_RECIPIENT_SNAPSHOT_MISMATCH/,
+  );
 });

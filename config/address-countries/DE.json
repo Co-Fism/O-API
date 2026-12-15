@@ -231,6 +231,18 @@
         "trim": true,
         "collapseWhitespace": true
       }
+    },
+    "deliveryInstructions": {
+      "required": false,
+      "type": "STRING",
+      "minLength": 1,
+      "maxLength": 500,
+      "pattern": "^.{1,500}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true
+      }
     }
   }
 }

@@ -582,6 +582,7 @@ export class UserService {
 
         const phone = user.getPhonenumber()?.getValue();
         if (!phone) throw new UnprocessableEntityException('A phone number on the account is required to register a delivery address.');
+        const normalizedPhone = this.normalizeAddressAccountPhone(phone);
 
         const currentFullName = user.getFullname().getValue();
         let accessToken: string | undefined;
@@ -609,7 +610,7 @@ export class UserService {
 
         return {
             fullName: user.getFullname().getValue(),
-            phone: this.normalizeAddressAccountPhone(phone),
+            phone: normalizedPhone,
             ...(accessToken ? { accessToken } : {}),
         };
     }

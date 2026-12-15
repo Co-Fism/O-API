@@ -367,25 +367,8 @@ export class AddressAggregateApplicationService {
     }
     return RecipientIdentity.create({
       fullName: dto.fullName,
-      phone: this.normalizeRecipientPhone(dto.phone, countryCode),
+      phone: this.countryPolicies.resolve(countryCode).normalizePhone(dto.phone),
     });
-  }
-
-  private normalizeRecipientPhone(value: string, countryCode: string): string {
-    const normalized = this.toAsciiDigits(value).trim().replace(/[\s()-]/gu, '');
-    if (countryCode === 'IR') {
-      if (/^09[0-9]{9}$/.test(normalized)) return `+98${normalized.slice(1)}`;
-      if (/^(?:\+98|0098|98)9[0-9]{9}$/.test(normalized)) {
-        const digits = normalized.startsWith('+')
-          ? normalized.slice(1)
-          : normalized.startsWith('00')
-            ? normalized.slice(2)
-            : normalized;
-        return `+${digits}`;
-      }
-    }
-    if (/^\+[1-9][0-9]{7,14}$/.test(normalized)) return normalized;
-    throw new BadRequestException('Recipient phone must be a valid E.164 number or a valid Iranian mobile number for IR addresses.');
   }
 
   private buildLocation(dto: CreateAddressAggregateDto['location']): AddressLocation {

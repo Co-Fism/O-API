@@ -4,6 +4,20 @@ import type { AddressValidationPolicy } from './AddressValidationPolicy.js';
 
 export type AddressAdministrativeArea = 'province' | 'city' | 'district' | 'region';
 export type AddressDetailField = 'street' | 'alley' | 'plaque' | 'unit' | 'buildingName';
+export type AddressPolicyField =
+  | 'senderFullName' | 'senderPhone' | 'recipientFullName' | 'recipientPhone'
+  | 'province' | 'city' | 'district' | 'region'
+  | 'addressLine' | 'street' | 'alley' | 'plaque' | 'unit' | 'buildingName'
+  | 'deliveryInstructions' | 'postalCode';
+
+export interface CountryAddressFieldRule {
+  readonly required: boolean;
+  readonly minLength?: number;
+  readonly maxLength?: number;
+  /** A bounded, policy-owned regular expression. Never supplied by an API request. */
+  readonly regex?: string;
+  readonly flags?: string;
+}
 
 export interface CountryGeographicCity {
   readonly id: string;
@@ -77,6 +91,8 @@ export interface CountryAddressPolicyConfiguration {
   };
   readonly requiredAdministrativeAreas?: readonly AddressAdministrativeArea[];
   readonly requiredDetails?: readonly AddressDetailField[];
+  /** Per-field requiredness and validation. When present, this is authoritative for listed fields. */
+  readonly fields?: Readonly<Partial<Record<AddressPolicyField, CountryAddressFieldRule>>>;
 }
 
 function asciiDigits(value: string): string {
@@ -90,6 +106,7 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
   readonly countryCode: string;
   readonly policyVersion: number;
   private readonly config: CountryAddressPolicyConfiguration;
+  private readonly fieldRegexes = new Map<AddressPolicyField, RegExp>();
 
   constructor(config: CountryAddressPolicyConfiguration) {
     if (!config || typeof config !== 'object' || Array.isArray(config)) {
@@ -129,6 +146,42 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
          (phone.nationalPrefix !== undefined && !/^\d{1,4}$/.test(phone.nationalPrefix)) ||
          (phone.mode === 'IR_MOBILE_OR_E164' && !phone.nationalPrefix))) {
       throw new InvalidAddressValueException('phonePolicy', 'national phone configuration is incomplete or invalid');
+    }
+
+    const allowedPolicyFields: readonly AddressPolicyField[] = [
+      'senderFullName', 'senderPhone', 'recipientFullName', 'recipientPhone',
+      'province', 'city', 'district', 'region', 'addressLine', 'street', 'alley',
+      'plaque', 'unit', 'buildingName', 'deliveryInstructions', 'postalCode',
+    ];
+    if (config.fields !== undefined && (!config.fields || typeof config.fields !== 'object' || Array.isArray(config.fields))) {
+      throw new InvalidAddressValueException('fields', 'must be an object keyed by supported address fields');
+    }
+    for (const [rawField, rawRule] of Object.entries(config.fields ?? {})) {
+      const field = rawField as AddressPolicyField;
+      if (!allowedPolicyFields.includes(field) || !rawRule || typeof rawRule !== 'object' ||
+          typeof rawRule.required !== 'boolean') {
+        throw new InvalidAddressValueException('fields.' + rawField, 'contains an unsupported field or invalid required flag');
+      }
+      if ((rawRule.minLength !== undefined && (!Number.isSafeInteger(rawRule.minLength) || rawRule.minLength < 0 || rawRule.minLength > 500)) ||
+          (rawRule.maxLength !== undefined && (!Number.isSafeInteger(rawRule.maxLength) || rawRule.maxLength < 1 || rawRule.maxLength > 500)) ||
+          (rawRule.minLength !== undefined && rawRule.maxLength !== undefined && rawRule.minLength > rawRule.maxLength)) {
+        throw new InvalidAddressValueException('fields.' + rawField, 'contains invalid length bounds');
+      }
+      if (rawRule.regex !== undefined) {
+        const flags = rawRule.flags ?? 'u';
+        if (typeof rawRule.regex !== 'string' || rawRule.regex.length === 0 || rawRule.regex.length > 256 ||
+            typeof flags !== 'string' || !/^(?:i?u?|u?i?)$/.test(flags) || new Set(flags).size !== flags.length ||
+            /\\[1-9]|\(\?[=!<]|\([^)]*(?:[+*]|\{\d)[^)]*\)(?:[+*]|\{)/u.test(rawRule.regex)) {
+          throw new InvalidAddressValueException('fields.' + rawField + '.regex', 'is invalid or exceeds the safe regular-expression subset');
+        }
+        try {
+          this.fieldRegexes.set(field, new RegExp(rawRule.regex, flags));
+        } catch {
+          throw new InvalidAddressValueException('fields.' + rawField + '.regex', 'is not a valid regular expression');
+        }
+      } else if (rawRule.flags !== undefined) {
+        throw new InvalidAddressValueException('fields.' + rawField + '.flags', 'requires a regex value');
+      }
     }
 
     const allowedAreas: readonly string[] = ['province', 'city', 'district', 'region'];
@@ -222,6 +275,7 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
       }) } : {}),
       requiredAdministrativeAreas: Object.freeze(areas),
       requiredDetails: Object.freeze(details),
+      ...(config.fields ? { fields: Object.freeze(Object.fromEntries(Object.entries(config.fields).map(([key, value]) => [key, Object.freeze({ ...value })])) as CountryAddressPolicyConfiguration['fields']) } : {}),
     });
   }
 
@@ -269,6 +323,24 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
     return normalized;
   }
 
+  private validateConfiguredField(field: AddressPolicyField, value: string | undefined): void {
+    const rule = this.config.fields?.[field];
+    if (!rule) return;
+    const candidate = value?.trim() ?? '';
+    if (!candidate) {
+      if (rule.required) throw new InvalidAddressValueException(field, 'is required by the active country policy');
+      return;
+    }
+    if ((rule.minLength !== undefined && candidate.length < rule.minLength) ||
+        (rule.maxLength !== undefined && candidate.length > rule.maxLength)) {
+      throw new InvalidAddressValueException(field, 'does not satisfy the active country length policy');
+    }
+    const expression = this.fieldRegexes.get(field);
+    if (expression && !expression.test(candidate)) {
+      throw new InvalidAddressValueException(field, 'does not match the active country regular-expression policy');
+    }
+  }
+
   validate(input: Parameters<AddressValidationPolicy['validate']>[0]): void {
     if (input.location.getCountryCode() !== this.countryCode) {
       throw new InvalidAddressValueException('countryCode', 'does not match the configured country policy');
@@ -300,6 +372,28 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
     }
 
     const postalCode = input.postalCode?.getValue();
+    const policyFieldValues: Partial<Record<AddressPolicyField, string | undefined>> = {
+      senderFullName: input.buyer.getFullName(),
+      senderPhone: input.buyer.getPhone(),
+      recipientFullName: input.recipient.getFullName(),
+      recipientPhone: input.recipient.getPhone(),
+      province: input.location.getProvince().name,
+      city: input.location.getCity().name,
+      district: input.location.getDistrict()?.name,
+      region: input.location.getRegion()?.name,
+      addressLine: input.details.getAddressLine(),
+      street: input.details.getStreet(),
+      alley: input.details.getAlley(),
+      plaque: input.details.getPlaque(),
+      unit: input.details.getUnit(),
+      buildingName: input.details.getBuildingName(),
+      deliveryInstructions: input.details.getDeliveryInstructions(),
+      postalCode,
+    };
+    for (const [field, value] of Object.entries(policyFieldValues)) {
+      if (input.recipient.isBuyer() && (field === 'recipientFullName' || field === 'recipientPhone')) continue;
+      this.validateConfiguredField(field as AddressPolicyField, value);
+    }
     if (this.config.postalCode.required && postalCode === undefined) {
       throw new InvalidAddressValueException('postalCode', 'is required by the active country policy');
     }

@@ -54,47 +54,25 @@ function fakeUser(phone = '+4915112345678') {
 
 function configuredTestPolicy(countryCode, options = {}) {
   const isIran = countryCode === 'IR';
+  const requiredAreas = options.requiredAreas ?? (isIran ? ['province', 'city'] : []);
+  const requiredDetails = options.requiredDetails ?? [];
+  const postalRequired = options.postalRequired ?? false;
   return new ConfiguredCountryAddressValidationPolicy({
     countryCode,
     policyVersion: 1,
     postalCode: {
-      required: options.postalRequired ?? false,
+      required: postalRequired,
       format: isIran ? 'DIGITS' : 'ALPHANUMERIC',
-      minLength: options.postalRequired ? 5 : (isIran ? 10 : 1),
-      maxLength: isIran ? 10 : 15,
+      minLength: options.postalMin ?? (postalRequired ? 5 : (isIran ? 10 : 1)),
+      maxLength: options.postalMax ?? (isIran ? 10 : 15),
     },
     phone: isIran
       ? { mode: 'NATIONAL_OR_E164', countryCallingCode: '+98', nationalPrefix: '0', nationalMinLength: 11, nationalMaxLength: 11 }
       : { mode: 'E164' },
-    requiredAdministrativeAreas: options.requiredAreas ?? (isIran ? ['province', 'city'] : []),
-    requiredDetails: options.requiredDetails ?? [],
+    requiredAdministrativeAreas: requiredAreas,
+    requiredDetails,
     fields: {
       senderFullName: { required: true, type: 'NAME', minLength: 3, maxLength: 100, pattern: '^[\\p{L}\\p{M}][\\p{L}\\p{M}\\s.\u0027’\\-]{1,99}
-}
-
-function testCountryPolicies(defaultCountryCode = 'IR') {
-  return new AddressCountryPolicyRegistry([
-    configuredTestPolicy('IR'),
-    configuredTestPolicy('DE'),
-  ], defaultCountryCode);
-}
-
-function fakeUserService(phone = '+4915112345678') {
-  return {
-    async ensureAddressSenderProfile() {
-      if (!phone) throw Object.assign(new Error('A phone number on the account is required.'), { getStatus: () => 422 });
-      const ascii = phone.replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
-      const compact = ascii.trim().replace(/[\s().-]/gu, '');
-      const normalized = /^09[0-9]{9}$/.test(compact)
-        ? '+98' + compact.slice(1)
-        : /^(?:\\+98|0098|98)9[0-9]{9}$/.test(compact)
-          ? '+' + (compact.startsWith('+') ? compact.slice(1) : compact.startsWith('00') ? compact.slice(2) : compact)
-          : compact;
-      return { fullName: 'Buyer Snapshot', phone: normalized };
-    },
-  };
-}
-
 before(async () => {
   const uri = process.env.ADDRESS_TEST_MONGO_URI;
   if (!uri) throw new Error('ADDRESS_TEST_MONGO_URI is required; application integration tests never silently skip.');
@@ -237,7 +215,6 @@ test('account without a canonical phone cannot create an address', async () => {
     unitOfWork,
     fakeUserService(null),
     audit,
-    countryPolicies,
   );
   await assert.rejects(
     noPhoneService.create(owners[1], dto('No Phone'), context(owners[1])),
@@ -529,31 +506,6 @@ test('Iranian recipient national mobile numbers normalize Persian digits to E.16
 });
 , flags: 'u' },
       senderPhone: { required: true, type: 'PHONE', minLength: 9, maxLength: 16, pattern: '^\\+[1-9][0-9]{7,14}
-}
-
-function testCountryPolicies(defaultCountryCode = 'IR') {
-  return new AddressCountryPolicyRegistry([
-    configuredTestPolicy('IR'),
-    configuredTestPolicy('DE'),
-  ], defaultCountryCode);
-}
-
-function fakeUserService(phone = '+4915112345678') {
-  return {
-    async ensureAddressSenderProfile() {
-      if (!phone) throw Object.assign(new Error('A phone number on the account is required.'), { getStatus: () => 422 });
-      const ascii = phone.replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
-      const compact = ascii.trim().replace(/[\s().-]/gu, '');
-      const normalized = /^09[0-9]{9}$/.test(compact)
-        ? '+98' + compact.slice(1)
-        : /^(?:\\+98|0098|98)9[0-9]{9}$/.test(compact)
-          ? '+' + (compact.startsWith('+') ? compact.slice(1) : compact.startsWith('00') ? compact.slice(2) : compact)
-          : compact;
-      return { fullName: 'Buyer Snapshot', phone: normalized };
-    },
-  };
-}
-
 before(async () => {
   const uri = process.env.ADDRESS_TEST_MONGO_URI;
   if (!uri) throw new Error('ADDRESS_TEST_MONGO_URI is required; application integration tests never silently skip.');
@@ -581,11 +533,16 @@ before(async () => {
       return events.map(event => ({ eventId: event.eventId, auditId: randomUUID(), streamId: 'address-test-stream' }));
     },
   };
-  countryPolicies = testCountryPolicies('IR');
+  countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   service = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(),
+    { findById: async id => owners.includes(id.toString()) ? fakeUser() : null },
     audit,
     countryPolicies,
   );
@@ -794,7 +751,7 @@ test('canonical Iranian account phone formats are normalized to E.164 snapshots'
   const iranianUserService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService('۰۹۱۲۳۴۵۶۷۸۹'),
+    { findById: async () => fakeUser('۰۹۱۲۳۴۵۶۷۸۹') },
     audit,
     countryPolicies,
   );
@@ -897,7 +854,7 @@ test('Iran country policy rejects malformed postal codes before any aggregate wr
 });
 
 test('countries without an owner-enabled policy are rejected before persistence', async () => {
-  const countryPolicies = testCountryPolicies('DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
   const restrictedService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -917,9 +874,14 @@ test('countries without an owner-enabled policy are rejected before persistence'
 
 
 test('owner-configured required postal code policy is enforced before persistence', async () => {
-  const countryPolicies = new AddressCountryPolicyRegistry([
-    configuredTestPolicy('DE', { postalRequired: true, requiredAreas: ['province', 'city'], requiredDetails: ['street'] }),
-  ], 'DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+    requiredAdministrativeAreas: ['province', 'city'],
+    requiredDetails: ['street'],
+  });
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -951,7 +913,12 @@ test('omitted country code resolves from the active default policy (Iran by defa
 
 
 test('PCC-composed default country changes are applied to new addresses', async () => {
-  const countryPolicies = testCountryPolicies('IR');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   countryPolicies.setDefaultCountryCode('DE');
   const policyService = new AddressAggregateApplicationService(
     repository,
@@ -988,31 +955,6 @@ test('Iranian recipient national mobile numbers normalize Persian digits to E.16
 });
 , flags: 'u' },
       recipientFullName: { required: true, type: 'NAME', minLength: 1, maxLength: 160, pattern: '^.{1,160}
-}
-
-function testCountryPolicies(defaultCountryCode = 'IR') {
-  return new AddressCountryPolicyRegistry([
-    configuredTestPolicy('IR'),
-    configuredTestPolicy('DE'),
-  ], defaultCountryCode);
-}
-
-function fakeUserService(phone = '+4915112345678') {
-  return {
-    async ensureAddressSenderProfile() {
-      if (!phone) throw Object.assign(new Error('A phone number on the account is required.'), { getStatus: () => 422 });
-      const ascii = phone.replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
-      const compact = ascii.trim().replace(/[\s().-]/gu, '');
-      const normalized = /^09[0-9]{9}$/.test(compact)
-        ? '+98' + compact.slice(1)
-        : /^(?:\\+98|0098|98)9[0-9]{9}$/.test(compact)
-          ? '+' + (compact.startsWith('+') ? compact.slice(1) : compact.startsWith('00') ? compact.slice(2) : compact)
-          : compact;
-      return { fullName: 'Buyer Snapshot', phone: normalized };
-    },
-  };
-}
-
 before(async () => {
   const uri = process.env.ADDRESS_TEST_MONGO_URI;
   if (!uri) throw new Error('ADDRESS_TEST_MONGO_URI is required; application integration tests never silently skip.');
@@ -1040,11 +982,16 @@ before(async () => {
       return events.map(event => ({ eventId: event.eventId, auditId: randomUUID(), streamId: 'address-test-stream' }));
     },
   };
-  countryPolicies = testCountryPolicies('IR');
+  countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   service = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(),
+    { findById: async id => owners.includes(id.toString()) ? fakeUser() : null },
     audit,
     countryPolicies,
   );
@@ -1153,9 +1100,8 @@ test('account without a canonical phone cannot create an address', async () => {
   const noPhoneService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(null),
+    { findById: async () => fakeUser(null) },
     audit,
-    countryPolicies,
   );
   await assert.rejects(
     noPhoneService.create(owners[1], dto('No Phone'), context(owners[1])),
@@ -1253,7 +1199,7 @@ test('canonical Iranian account phone formats are normalized to E.164 snapshots'
   const iranianUserService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService('۰۹۱۲۳۴۵۶۷۸۹'),
+    { findById: async () => fakeUser('۰۹۱۲۳۴۵۶۷۸۹') },
     audit,
     countryPolicies,
   );
@@ -1356,7 +1302,7 @@ test('Iran country policy rejects malformed postal codes before any aggregate wr
 });
 
 test('countries without an owner-enabled policy are rejected before persistence', async () => {
-  const countryPolicies = testCountryPolicies('DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
   const restrictedService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -1376,9 +1322,14 @@ test('countries without an owner-enabled policy are rejected before persistence'
 
 
 test('owner-configured required postal code policy is enforced before persistence', async () => {
-  const countryPolicies = new AddressCountryPolicyRegistry([
-    configuredTestPolicy('DE', { postalRequired: true, requiredAreas: ['province', 'city'], requiredDetails: ['street'] }),
-  ], 'DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+    requiredAdministrativeAreas: ['province', 'city'],
+    requiredDetails: ['street'],
+  });
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -1410,7 +1361,12 @@ test('omitted country code resolves from the active default policy (Iran by defa
 
 
 test('PCC-composed default country changes are applied to new addresses', async () => {
-  const countryPolicies = testCountryPolicies('IR');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   countryPolicies.setDefaultCountryCode('DE');
   const policyService = new AddressAggregateApplicationService(
     repository,
@@ -1447,31 +1403,6 @@ test('Iranian recipient national mobile numbers normalize Persian digits to E.16
 });
 , flags: 'u' },
       recipientPhone: { required: true, type: 'PHONE', minLength: 9, maxLength: 16, pattern: '^\\+[1-9][0-9]{7,14}
-}
-
-function testCountryPolicies(defaultCountryCode = 'IR') {
-  return new AddressCountryPolicyRegistry([
-    configuredTestPolicy('IR'),
-    configuredTestPolicy('DE'),
-  ], defaultCountryCode);
-}
-
-function fakeUserService(phone = '+4915112345678') {
-  return {
-    async ensureAddressSenderProfile() {
-      if (!phone) throw Object.assign(new Error('A phone number on the account is required.'), { getStatus: () => 422 });
-      const ascii = phone.replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
-      const compact = ascii.trim().replace(/[\s().-]/gu, '');
-      const normalized = /^09[0-9]{9}$/.test(compact)
-        ? '+98' + compact.slice(1)
-        : /^(?:\\+98|0098|98)9[0-9]{9}$/.test(compact)
-          ? '+' + (compact.startsWith('+') ? compact.slice(1) : compact.startsWith('00') ? compact.slice(2) : compact)
-          : compact;
-      return { fullName: 'Buyer Snapshot', phone: normalized };
-    },
-  };
-}
-
 before(async () => {
   const uri = process.env.ADDRESS_TEST_MONGO_URI;
   if (!uri) throw new Error('ADDRESS_TEST_MONGO_URI is required; application integration tests never silently skip.');
@@ -1499,11 +1430,16 @@ before(async () => {
       return events.map(event => ({ eventId: event.eventId, auditId: randomUUID(), streamId: 'address-test-stream' }));
     },
   };
-  countryPolicies = testCountryPolicies('IR');
+  countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   service = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(),
+    { findById: async id => owners.includes(id.toString()) ? fakeUser() : null },
     audit,
     countryPolicies,
   );
@@ -1612,9 +1548,8 @@ test('account without a canonical phone cannot create an address', async () => {
   const noPhoneService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(null),
+    { findById: async () => fakeUser(null) },
     audit,
-    countryPolicies,
   );
   await assert.rejects(
     noPhoneService.create(owners[1], dto('No Phone'), context(owners[1])),
@@ -1712,7 +1647,7 @@ test('canonical Iranian account phone formats are normalized to E.164 snapshots'
   const iranianUserService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService('۰۹۱۲۳۴۵۶۷۸۹'),
+    { findById: async () => fakeUser('۰۹۱۲۳۴۵۶۷۸۹') },
     audit,
     countryPolicies,
   );
@@ -1815,7 +1750,7 @@ test('Iran country policy rejects malformed postal codes before any aggregate wr
 });
 
 test('countries without an owner-enabled policy are rejected before persistence', async () => {
-  const countryPolicies = testCountryPolicies('DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
   const restrictedService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -1835,9 +1770,14 @@ test('countries without an owner-enabled policy are rejected before persistence'
 
 
 test('owner-configured required postal code policy is enforced before persistence', async () => {
-  const countryPolicies = new AddressCountryPolicyRegistry([
-    configuredTestPolicy('DE', { postalRequired: true, requiredAreas: ['province', 'city'], requiredDetails: ['street'] }),
-  ], 'DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+    requiredAdministrativeAreas: ['province', 'city'],
+    requiredDetails: ['street'],
+  });
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -1869,7 +1809,12 @@ test('omitted country code resolves from the active default policy (Iran by defa
 
 
 test('PCC-composed default country changes are applied to new addresses', async () => {
-  const countryPolicies = testCountryPolicies('IR');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   countryPolicies.setDefaultCountryCode('DE');
   const policyService = new AddressAggregateApplicationService(
     repository,
@@ -1906,35 +1851,10 @@ test('Iranian recipient national mobile numbers normalize Persian digits to E.16
 });
 , flags: 'u' },
       postalCode: {
-        required: options.postalRequired ?? false, type: 'POSTAL_CODE',
-        minLength: options.postalRequired ? 5 : (isIran ? 10 : 1),
-        maxLength: isIran ? 10 : 15,
+        required: postalRequired, type: 'POSTAL_CODE',
+        minLength: options.postalMin ?? (postalRequired ? 5 : (isIran ? 10 : 1)),
+        maxLength: options.postalMax ?? (isIran ? 10 : 15),
         pattern: isIran ? '^[0-9]{10}
-}
-
-function testCountryPolicies(defaultCountryCode = 'IR') {
-  return new AddressCountryPolicyRegistry([
-    configuredTestPolicy('IR'),
-    configuredTestPolicy('DE'),
-  ], defaultCountryCode);
-}
-
-function fakeUserService(phone = '+4915112345678') {
-  return {
-    async ensureAddressSenderProfile() {
-      if (!phone) throw Object.assign(new Error('A phone number on the account is required.'), { getStatus: () => 422 });
-      const ascii = phone.replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
-      const compact = ascii.trim().replace(/[\s().-]/gu, '');
-      const normalized = /^09[0-9]{9}$/.test(compact)
-        ? '+98' + compact.slice(1)
-        : /^(?:\\+98|0098|98)9[0-9]{9}$/.test(compact)
-          ? '+' + (compact.startsWith('+') ? compact.slice(1) : compact.startsWith('00') ? compact.slice(2) : compact)
-          : compact;
-      return { fullName: 'Buyer Snapshot', phone: normalized };
-    },
-  };
-}
-
 before(async () => {
   const uri = process.env.ADDRESS_TEST_MONGO_URI;
   if (!uri) throw new Error('ADDRESS_TEST_MONGO_URI is required; application integration tests never silently skip.');
@@ -1962,11 +1882,16 @@ before(async () => {
       return events.map(event => ({ eventId: event.eventId, auditId: randomUUID(), streamId: 'address-test-stream' }));
     },
   };
-  countryPolicies = testCountryPolicies('IR');
+  countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   service = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(),
+    { findById: async id => owners.includes(id.toString()) ? fakeUser() : null },
     audit,
     countryPolicies,
   );
@@ -2075,9 +2000,8 @@ test('account without a canonical phone cannot create an address', async () => {
   const noPhoneService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(null),
+    { findById: async () => fakeUser(null) },
     audit,
-    countryPolicies,
   );
   await assert.rejects(
     noPhoneService.create(owners[1], dto('No Phone'), context(owners[1])),
@@ -2175,7 +2099,7 @@ test('canonical Iranian account phone formats are normalized to E.164 snapshots'
   const iranianUserService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService('۰۹۱۲۳۴۵۶۷۸۹'),
+    { findById: async () => fakeUser('۰۹۱۲۳۴۵۶۷۸۹') },
     audit,
     countryPolicies,
   );
@@ -2278,7 +2202,7 @@ test('Iran country policy rejects malformed postal codes before any aggregate wr
 });
 
 test('countries without an owner-enabled policy are rejected before persistence', async () => {
-  const countryPolicies = testCountryPolicies('DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
   const restrictedService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -2298,9 +2222,14 @@ test('countries without an owner-enabled policy are rejected before persistence'
 
 
 test('owner-configured required postal code policy is enforced before persistence', async () => {
-  const countryPolicies = new AddressCountryPolicyRegistry([
-    configuredTestPolicy('DE', { postalRequired: true, requiredAreas: ['province', 'city'], requiredDetails: ['street'] }),
-  ], 'DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+    requiredAdministrativeAreas: ['province', 'city'],
+    requiredDetails: ['street'],
+  });
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -2332,7 +2261,12 @@ test('omitted country code resolves from the active default policy (Iran by defa
 
 
 test('PCC-composed default country changes are applied to new addresses', async () => {
-  const countryPolicies = testCountryPolicies('IR');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   countryPolicies.setDefaultCountryCode('DE');
   const policyService = new AddressAggregateApplicationService(
     repository,
@@ -2367,32 +2301,7 @@ test('Iranian recipient national mobile numbers normalize Persian digits to E.16
   assert.equal(result.location.countryCode, 'IR');
   assert.equal(result.recipient.phone, '+989123456789');
 });
- : (options.postalRequired ? '^[0-9]{5}
-}
-
-function testCountryPolicies(defaultCountryCode = 'IR') {
-  return new AddressCountryPolicyRegistry([
-    configuredTestPolicy('IR'),
-    configuredTestPolicy('DE'),
-  ], defaultCountryCode);
-}
-
-function fakeUserService(phone = '+4915112345678') {
-  return {
-    async ensureAddressSenderProfile() {
-      if (!phone) throw Object.assign(new Error('A phone number on the account is required.'), { getStatus: () => 422 });
-      const ascii = phone.replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
-      const compact = ascii.trim().replace(/[\s().-]/gu, '');
-      const normalized = /^09[0-9]{9}$/.test(compact)
-        ? '+98' + compact.slice(1)
-        : /^(?:\\+98|0098|98)9[0-9]{9}$/.test(compact)
-          ? '+' + (compact.startsWith('+') ? compact.slice(1) : compact.startsWith('00') ? compact.slice(2) : compact)
-          : compact;
-      return { fullName: 'Buyer Snapshot', phone: normalized };
-    },
-  };
-}
-
+ : (postalRequired ? '^[0-9]{5}
 before(async () => {
   const uri = process.env.ADDRESS_TEST_MONGO_URI;
   if (!uri) throw new Error('ADDRESS_TEST_MONGO_URI is required; application integration tests never silently skip.');
@@ -2420,11 +2329,16 @@ before(async () => {
       return events.map(event => ({ eventId: event.eventId, auditId: randomUUID(), streamId: 'address-test-stream' }));
     },
   };
-  countryPolicies = testCountryPolicies('IR');
+  countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   service = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(),
+    { findById: async id => owners.includes(id.toString()) ? fakeUser() : null },
     audit,
     countryPolicies,
   );
@@ -2533,9 +2447,8 @@ test('account without a canonical phone cannot create an address', async () => {
   const noPhoneService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(null),
+    { findById: async () => fakeUser(null) },
     audit,
-    countryPolicies,
   );
   await assert.rejects(
     noPhoneService.create(owners[1], dto('No Phone'), context(owners[1])),
@@ -2633,7 +2546,7 @@ test('canonical Iranian account phone formats are normalized to E.164 snapshots'
   const iranianUserService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService('۰۹۱۲۳۴۵۶۷۸۹'),
+    { findById: async () => fakeUser('۰۹۱۲۳۴۵۶۷۸۹') },
     audit,
     countryPolicies,
   );
@@ -2736,7 +2649,7 @@ test('Iran country policy rejects malformed postal codes before any aggregate wr
 });
 
 test('countries without an owner-enabled policy are rejected before persistence', async () => {
-  const countryPolicies = testCountryPolicies('DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
   const restrictedService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -2756,9 +2669,14 @@ test('countries without an owner-enabled policy are rejected before persistence'
 
 
 test('owner-configured required postal code policy is enforced before persistence', async () => {
-  const countryPolicies = new AddressCountryPolicyRegistry([
-    configuredTestPolicy('DE', { postalRequired: true, requiredAreas: ['province', 'city'], requiredDetails: ['street'] }),
-  ], 'DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+    requiredAdministrativeAreas: ['province', 'city'],
+    requiredDetails: ['street'],
+  });
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -2790,7 +2708,12 @@ test('omitted country code resolves from the active default policy (Iran by defa
 
 
 test('PCC-composed default country changes are applied to new addresses', async () => {
-  const countryPolicies = testCountryPolicies('IR');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   countryPolicies.setDefaultCountryCode('DE');
   const policyService = new AddressAggregateApplicationService(
     repository,
@@ -2826,31 +2749,6 @@ test('Iranian recipient national mobile numbers normalize Persian digits to E.16
   assert.equal(result.recipient.phone, '+989123456789');
 });
  : '^[A-Z0-9][A-Z0-9 -]{0,14}
-}
-
-function testCountryPolicies(defaultCountryCode = 'IR') {
-  return new AddressCountryPolicyRegistry([
-    configuredTestPolicy('IR'),
-    configuredTestPolicy('DE'),
-  ], defaultCountryCode);
-}
-
-function fakeUserService(phone = '+4915112345678') {
-  return {
-    async ensureAddressSenderProfile() {
-      if (!phone) throw Object.assign(new Error('A phone number on the account is required.'), { getStatus: () => 422 });
-      const ascii = phone.replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
-      const compact = ascii.trim().replace(/[\s().-]/gu, '');
-      const normalized = /^09[0-9]{9}$/.test(compact)
-        ? '+98' + compact.slice(1)
-        : /^(?:\\+98|0098|98)9[0-9]{9}$/.test(compact)
-          ? '+' + (compact.startsWith('+') ? compact.slice(1) : compact.startsWith('00') ? compact.slice(2) : compact)
-          : compact;
-      return { fullName: 'Buyer Snapshot', phone: normalized };
-    },
-  };
-}
-
 before(async () => {
   const uri = process.env.ADDRESS_TEST_MONGO_URI;
   if (!uri) throw new Error('ADDRESS_TEST_MONGO_URI is required; application integration tests never silently skip.');
@@ -2878,11 +2776,16 @@ before(async () => {
       return events.map(event => ({ eventId: event.eventId, auditId: randomUUID(), streamId: 'address-test-stream' }));
     },
   };
-  countryPolicies = testCountryPolicies('IR');
+  countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   service = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(),
+    { findById: async id => owners.includes(id.toString()) ? fakeUser() : null },
     audit,
     countryPolicies,
   );
@@ -2991,9 +2894,8 @@ test('account without a canonical phone cannot create an address', async () => {
   const noPhoneService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(null),
+    { findById: async () => fakeUser(null) },
     audit,
-    countryPolicies,
   );
   await assert.rejects(
     noPhoneService.create(owners[1], dto('No Phone'), context(owners[1])),
@@ -3091,7 +2993,7 @@ test('canonical Iranian account phone formats are normalized to E.164 snapshots'
   const iranianUserService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService('۰۹۱۲۳۴۵۶۷۸۹'),
+    { findById: async () => fakeUser('۰۹۱۲۳۴۵۶۷۸۹') },
     audit,
     countryPolicies,
   );
@@ -3194,7 +3096,7 @@ test('Iran country policy rejects malformed postal codes before any aggregate wr
 });
 
 test('countries without an owner-enabled policy are rejected before persistence', async () => {
-  const countryPolicies = testCountryPolicies('DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
   const restrictedService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -3214,9 +3116,14 @@ test('countries without an owner-enabled policy are rejected before persistence'
 
 
 test('owner-configured required postal code policy is enforced before persistence', async () => {
-  const countryPolicies = new AddressCountryPolicyRegistry([
-    configuredTestPolicy('DE', { postalRequired: true, requiredAreas: ['province', 'city'], requiredDetails: ['street'] }),
-  ], 'DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+    requiredAdministrativeAreas: ['province', 'city'],
+    requiredDetails: ['street'],
+  });
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -3248,7 +3155,12 @@ test('omitted country code resolves from the active default policy (Iran by defa
 
 
 test('PCC-composed default country changes are applied to new addresses', async () => {
-  const countryPolicies = testCountryPolicies('IR');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   countryPolicies.setDefaultCountryCode('DE');
   const policyService = new AddressAggregateApplicationService(
     repository,
@@ -3287,31 +3199,6 @@ test('Iranian recipient national mobile numbers normalize Persian digits to E.16
         flags: 'u',
       },
       label: { required: true, type: 'STRING', minLength: 1, maxLength: 80, pattern: '^.{1,80}
-}
-
-function testCountryPolicies(defaultCountryCode = 'IR') {
-  return new AddressCountryPolicyRegistry([
-    configuredTestPolicy('IR'),
-    configuredTestPolicy('DE'),
-  ], defaultCountryCode);
-}
-
-function fakeUserService(phone = '+4915112345678') {
-  return {
-    async ensureAddressSenderProfile() {
-      if (!phone) throw Object.assign(new Error('A phone number on the account is required.'), { getStatus: () => 422 });
-      const ascii = phone.replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
-      const compact = ascii.trim().replace(/[\s().-]/gu, '');
-      const normalized = /^09[0-9]{9}$/.test(compact)
-        ? '+98' + compact.slice(1)
-        : /^(?:\\+98|0098|98)9[0-9]{9}$/.test(compact)
-          ? '+' + (compact.startsWith('+') ? compact.slice(1) : compact.startsWith('00') ? compact.slice(2) : compact)
-          : compact;
-      return { fullName: 'Buyer Snapshot', phone: normalized };
-    },
-  };
-}
-
 before(async () => {
   const uri = process.env.ADDRESS_TEST_MONGO_URI;
   if (!uri) throw new Error('ADDRESS_TEST_MONGO_URI is required; application integration tests never silently skip.');
@@ -3339,11 +3226,16 @@ before(async () => {
       return events.map(event => ({ eventId: event.eventId, auditId: randomUUID(), streamId: 'address-test-stream' }));
     },
   };
-  countryPolicies = testCountryPolicies('IR');
+  countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   service = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(),
+    { findById: async id => owners.includes(id.toString()) ? fakeUser() : null },
     audit,
     countryPolicies,
   );
@@ -3452,9 +3344,8 @@ test('account without a canonical phone cannot create an address', async () => {
   const noPhoneService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(null),
+    { findById: async () => fakeUser(null) },
     audit,
-    countryPolicies,
   );
   await assert.rejects(
     noPhoneService.create(owners[1], dto('No Phone'), context(owners[1])),
@@ -3552,7 +3443,7 @@ test('canonical Iranian account phone formats are normalized to E.164 snapshots'
   const iranianUserService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService('۰۹۱۲۳۴۵۶۷۸۹'),
+    { findById: async () => fakeUser('۰۹۱۲۳۴۵۶۷۸۹') },
     audit,
     countryPolicies,
   );
@@ -3655,7 +3546,7 @@ test('Iran country policy rejects malformed postal codes before any aggregate wr
 });
 
 test('countries without an owner-enabled policy are rejected before persistence', async () => {
-  const countryPolicies = testCountryPolicies('DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
   const restrictedService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -3675,9 +3566,14 @@ test('countries without an owner-enabled policy are rejected before persistence'
 
 
 test('owner-configured required postal code policy is enforced before persistence', async () => {
-  const countryPolicies = new AddressCountryPolicyRegistry([
-    configuredTestPolicy('DE', { postalRequired: true, requiredAreas: ['province', 'city'], requiredDetails: ['street'] }),
-  ], 'DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+    requiredAdministrativeAreas: ['province', 'city'],
+    requiredDetails: ['street'],
+  });
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -3709,7 +3605,12 @@ test('omitted country code resolves from the active default policy (Iran by defa
 
 
 test('PCC-composed default country changes are applied to new addresses', async () => {
-  const countryPolicies = testCountryPolicies('IR');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   countryPolicies.setDefaultCountryCode('DE');
   const policyService = new AddressAggregateApplicationService(
     repository,
@@ -3746,31 +3647,6 @@ test('Iranian recipient national mobile numbers normalize Persian digits to E.16
 });
 , flags: 'u' },
       addressLine: { required: true, type: 'STRING', minLength: 1, maxLength: 500, pattern: '^.{1,500}
-}
-
-function testCountryPolicies(defaultCountryCode = 'IR') {
-  return new AddressCountryPolicyRegistry([
-    configuredTestPolicy('IR'),
-    configuredTestPolicy('DE'),
-  ], defaultCountryCode);
-}
-
-function fakeUserService(phone = '+4915112345678') {
-  return {
-    async ensureAddressSenderProfile() {
-      if (!phone) throw Object.assign(new Error('A phone number on the account is required.'), { getStatus: () => 422 });
-      const ascii = phone.replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
-      const compact = ascii.trim().replace(/[\s().-]/gu, '');
-      const normalized = /^09[0-9]{9}$/.test(compact)
-        ? '+98' + compact.slice(1)
-        : /^(?:\\+98|0098|98)9[0-9]{9}$/.test(compact)
-          ? '+' + (compact.startsWith('+') ? compact.slice(1) : compact.startsWith('00') ? compact.slice(2) : compact)
-          : compact;
-      return { fullName: 'Buyer Snapshot', phone: normalized };
-    },
-  };
-}
-
 before(async () => {
   const uri = process.env.ADDRESS_TEST_MONGO_URI;
   if (!uri) throw new Error('ADDRESS_TEST_MONGO_URI is required; application integration tests never silently skip.');
@@ -3798,11 +3674,16 @@ before(async () => {
       return events.map(event => ({ eventId: event.eventId, auditId: randomUUID(), streamId: 'address-test-stream' }));
     },
   };
-  countryPolicies = testCountryPolicies('IR');
+  countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   service = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(),
+    { findById: async id => owners.includes(id.toString()) ? fakeUser() : null },
     audit,
     countryPolicies,
   );
@@ -3911,9 +3792,8 @@ test('account without a canonical phone cannot create an address', async () => {
   const noPhoneService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(null),
+    { findById: async () => fakeUser(null) },
     audit,
-    countryPolicies,
   );
   await assert.rejects(
     noPhoneService.create(owners[1], dto('No Phone'), context(owners[1])),
@@ -4011,7 +3891,7 @@ test('canonical Iranian account phone formats are normalized to E.164 snapshots'
   const iranianUserService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService('۰۹۱۲۳۴۵۶۷۸۹'),
+    { findById: async () => fakeUser('۰۹۱۲۳۴۵۶۷۸۹') },
     audit,
     countryPolicies,
   );
@@ -4114,7 +3994,7 @@ test('Iran country policy rejects malformed postal codes before any aggregate wr
 });
 
 test('countries without an owner-enabled policy are rejected before persistence', async () => {
-  const countryPolicies = testCountryPolicies('DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
   const restrictedService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -4134,9 +4014,14 @@ test('countries without an owner-enabled policy are rejected before persistence'
 
 
 test('owner-configured required postal code policy is enforced before persistence', async () => {
-  const countryPolicies = new AddressCountryPolicyRegistry([
-    configuredTestPolicy('DE', { postalRequired: true, requiredAreas: ['province', 'city'], requiredDetails: ['street'] }),
-  ], 'DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+    requiredAdministrativeAreas: ['province', 'city'],
+    requiredDetails: ['street'],
+  });
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -4168,7 +4053,12 @@ test('omitted country code resolves from the active default policy (Iran by defa
 
 
 test('PCC-composed default country changes are applied to new addresses', async () => {
-  const countryPolicies = testCountryPolicies('IR');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   countryPolicies.setDefaultCountryCode('DE');
   const policyService = new AddressAggregateApplicationService(
     repository,
@@ -4204,32 +4094,7 @@ test('Iranian recipient national mobile numbers normalize Persian digits to E.16
   assert.equal(result.recipient.phone, '+989123456789');
 });
 , flags: 'u' },
-      street: { required: (options.requiredDetails ?? []).includes('street'), type: 'STRING', minLength: 1, maxLength: 500, pattern: '^.{1,500}
-}
-
-function testCountryPolicies(defaultCountryCode = 'IR') {
-  return new AddressCountryPolicyRegistry([
-    configuredTestPolicy('IR'),
-    configuredTestPolicy('DE'),
-  ], defaultCountryCode);
-}
-
-function fakeUserService(phone = '+4915112345678') {
-  return {
-    async ensureAddressSenderProfile() {
-      if (!phone) throw Object.assign(new Error('A phone number on the account is required.'), { getStatus: () => 422 });
-      const ascii = phone.replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
-      const compact = ascii.trim().replace(/[\s().-]/gu, '');
-      const normalized = /^09[0-9]{9}$/.test(compact)
-        ? '+98' + compact.slice(1)
-        : /^(?:\\+98|0098|98)9[0-9]{9}$/.test(compact)
-          ? '+' + (compact.startsWith('+') ? compact.slice(1) : compact.startsWith('00') ? compact.slice(2) : compact)
-          : compact;
-      return { fullName: 'Buyer Snapshot', phone: normalized };
-    },
-  };
-}
-
+      street: { required: requiredDetails.includes('street'), type: 'STRING', minLength: 1, maxLength: 500, pattern: '^.{1,500}
 before(async () => {
   const uri = process.env.ADDRESS_TEST_MONGO_URI;
   if (!uri) throw new Error('ADDRESS_TEST_MONGO_URI is required; application integration tests never silently skip.');
@@ -4257,11 +4122,16 @@ before(async () => {
       return events.map(event => ({ eventId: event.eventId, auditId: randomUUID(), streamId: 'address-test-stream' }));
     },
   };
-  countryPolicies = testCountryPolicies('IR');
+  countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   service = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(),
+    { findById: async id => owners.includes(id.toString()) ? fakeUser() : null },
     audit,
     countryPolicies,
   );
@@ -4370,9 +4240,8 @@ test('account without a canonical phone cannot create an address', async () => {
   const noPhoneService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(null),
+    { findById: async () => fakeUser(null) },
     audit,
-    countryPolicies,
   );
   await assert.rejects(
     noPhoneService.create(owners[1], dto('No Phone'), context(owners[1])),
@@ -4470,7 +4339,7 @@ test('canonical Iranian account phone formats are normalized to E.164 snapshots'
   const iranianUserService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService('۰۹۱۲۳۴۵۶۷۸۹'),
+    { findById: async () => fakeUser('۰۹۱۲۳۴۵۶۷۸۹') },
     audit,
     countryPolicies,
   );
@@ -4573,7 +4442,7 @@ test('Iran country policy rejects malformed postal codes before any aggregate wr
 });
 
 test('countries without an owner-enabled policy are rejected before persistence', async () => {
-  const countryPolicies = testCountryPolicies('DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
   const restrictedService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -4593,9 +4462,14 @@ test('countries without an owner-enabled policy are rejected before persistence'
 
 
 test('owner-configured required postal code policy is enforced before persistence', async () => {
-  const countryPolicies = new AddressCountryPolicyRegistry([
-    configuredTestPolicy('DE', { postalRequired: true, requiredAreas: ['province', 'city'], requiredDetails: ['street'] }),
-  ], 'DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+    requiredAdministrativeAreas: ['province', 'city'],
+    requiredDetails: ['street'],
+  });
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -4627,7 +4501,12 @@ test('omitted country code resolves from the active default policy (Iran by defa
 
 
 test('PCC-composed default country changes are applied to new addresses', async () => {
-  const countryPolicies = testCountryPolicies('IR');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   countryPolicies.setDefaultCountryCode('DE');
   const policyService = new AddressAggregateApplicationService(
     repository,
@@ -4663,32 +4542,7 @@ test('Iranian recipient national mobile numbers normalize Persian digits to E.16
   assert.equal(result.recipient.phone, '+989123456789');
 });
 , flags: 'u' },
-      alley: { required: (options.requiredDetails ?? []).includes('alley'), type: 'STRING', minLength: 1, maxLength: 500, pattern: '^.{1,500}
-}
-
-function testCountryPolicies(defaultCountryCode = 'IR') {
-  return new AddressCountryPolicyRegistry([
-    configuredTestPolicy('IR'),
-    configuredTestPolicy('DE'),
-  ], defaultCountryCode);
-}
-
-function fakeUserService(phone = '+4915112345678') {
-  return {
-    async ensureAddressSenderProfile() {
-      if (!phone) throw Object.assign(new Error('A phone number on the account is required.'), { getStatus: () => 422 });
-      const ascii = phone.replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
-      const compact = ascii.trim().replace(/[\s().-]/gu, '');
-      const normalized = /^09[0-9]{9}$/.test(compact)
-        ? '+98' + compact.slice(1)
-        : /^(?:\\+98|0098|98)9[0-9]{9}$/.test(compact)
-          ? '+' + (compact.startsWith('+') ? compact.slice(1) : compact.startsWith('00') ? compact.slice(2) : compact)
-          : compact;
-      return { fullName: 'Buyer Snapshot', phone: normalized };
-    },
-  };
-}
-
+      alley: { required: requiredDetails.includes('alley'), type: 'STRING', minLength: 1, maxLength: 500, pattern: '^.{1,500}
 before(async () => {
   const uri = process.env.ADDRESS_TEST_MONGO_URI;
   if (!uri) throw new Error('ADDRESS_TEST_MONGO_URI is required; application integration tests never silently skip.');
@@ -4716,11 +4570,16 @@ before(async () => {
       return events.map(event => ({ eventId: event.eventId, auditId: randomUUID(), streamId: 'address-test-stream' }));
     },
   };
-  countryPolicies = testCountryPolicies('IR');
+  countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   service = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(),
+    { findById: async id => owners.includes(id.toString()) ? fakeUser() : null },
     audit,
     countryPolicies,
   );
@@ -4829,9 +4688,8 @@ test('account without a canonical phone cannot create an address', async () => {
   const noPhoneService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(null),
+    { findById: async () => fakeUser(null) },
     audit,
-    countryPolicies,
   );
   await assert.rejects(
     noPhoneService.create(owners[1], dto('No Phone'), context(owners[1])),
@@ -4929,7 +4787,7 @@ test('canonical Iranian account phone formats are normalized to E.164 snapshots'
   const iranianUserService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService('۰۹۱۲۳۴۵۶۷۸۹'),
+    { findById: async () => fakeUser('۰۹۱۲۳۴۵۶۷۸۹') },
     audit,
     countryPolicies,
   );
@@ -5032,7 +4890,7 @@ test('Iran country policy rejects malformed postal codes before any aggregate wr
 });
 
 test('countries without an owner-enabled policy are rejected before persistence', async () => {
-  const countryPolicies = testCountryPolicies('DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
   const restrictedService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -5052,9 +4910,14 @@ test('countries without an owner-enabled policy are rejected before persistence'
 
 
 test('owner-configured required postal code policy is enforced before persistence', async () => {
-  const countryPolicies = new AddressCountryPolicyRegistry([
-    configuredTestPolicy('DE', { postalRequired: true, requiredAreas: ['province', 'city'], requiredDetails: ['street'] }),
-  ], 'DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+    requiredAdministrativeAreas: ['province', 'city'],
+    requiredDetails: ['street'],
+  });
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -5086,7 +4949,12 @@ test('omitted country code resolves from the active default policy (Iran by defa
 
 
 test('PCC-composed default country changes are applied to new addresses', async () => {
-  const countryPolicies = testCountryPolicies('IR');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   countryPolicies.setDefaultCountryCode('DE');
   const policyService = new AddressAggregateApplicationService(
     repository,
@@ -5122,32 +4990,7 @@ test('Iranian recipient national mobile numbers normalize Persian digits to E.16
   assert.equal(result.recipient.phone, '+989123456789');
 });
 , flags: 'u' },
-      plaque: { required: (options.requiredDetails ?? []).includes('plaque'), type: 'STRING', minLength: 1, maxLength: 500, pattern: '^.{1,500}
-}
-
-function testCountryPolicies(defaultCountryCode = 'IR') {
-  return new AddressCountryPolicyRegistry([
-    configuredTestPolicy('IR'),
-    configuredTestPolicy('DE'),
-  ], defaultCountryCode);
-}
-
-function fakeUserService(phone = '+4915112345678') {
-  return {
-    async ensureAddressSenderProfile() {
-      if (!phone) throw Object.assign(new Error('A phone number on the account is required.'), { getStatus: () => 422 });
-      const ascii = phone.replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
-      const compact = ascii.trim().replace(/[\s().-]/gu, '');
-      const normalized = /^09[0-9]{9}$/.test(compact)
-        ? '+98' + compact.slice(1)
-        : /^(?:\\+98|0098|98)9[0-9]{9}$/.test(compact)
-          ? '+' + (compact.startsWith('+') ? compact.slice(1) : compact.startsWith('00') ? compact.slice(2) : compact)
-          : compact;
-      return { fullName: 'Buyer Snapshot', phone: normalized };
-    },
-  };
-}
-
+      plaque: { required: requiredDetails.includes('plaque'), type: 'STRING', minLength: 1, maxLength: 500, pattern: '^.{1,500}
 before(async () => {
   const uri = process.env.ADDRESS_TEST_MONGO_URI;
   if (!uri) throw new Error('ADDRESS_TEST_MONGO_URI is required; application integration tests never silently skip.');
@@ -5175,11 +5018,16 @@ before(async () => {
       return events.map(event => ({ eventId: event.eventId, auditId: randomUUID(), streamId: 'address-test-stream' }));
     },
   };
-  countryPolicies = testCountryPolicies('IR');
+  countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   service = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(),
+    { findById: async id => owners.includes(id.toString()) ? fakeUser() : null },
     audit,
     countryPolicies,
   );
@@ -5288,9 +5136,8 @@ test('account without a canonical phone cannot create an address', async () => {
   const noPhoneService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(null),
+    { findById: async () => fakeUser(null) },
     audit,
-    countryPolicies,
   );
   await assert.rejects(
     noPhoneService.create(owners[1], dto('No Phone'), context(owners[1])),
@@ -5388,7 +5235,7 @@ test('canonical Iranian account phone formats are normalized to E.164 snapshots'
   const iranianUserService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService('۰۹۱۲۳۴۵۶۷۸۹'),
+    { findById: async () => fakeUser('۰۹۱۲۳۴۵۶۷۸۹') },
     audit,
     countryPolicies,
   );
@@ -5491,7 +5338,7 @@ test('Iran country policy rejects malformed postal codes before any aggregate wr
 });
 
 test('countries without an owner-enabled policy are rejected before persistence', async () => {
-  const countryPolicies = testCountryPolicies('DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
   const restrictedService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -5511,9 +5358,14 @@ test('countries without an owner-enabled policy are rejected before persistence'
 
 
 test('owner-configured required postal code policy is enforced before persistence', async () => {
-  const countryPolicies = new AddressCountryPolicyRegistry([
-    configuredTestPolicy('DE', { postalRequired: true, requiredAreas: ['province', 'city'], requiredDetails: ['street'] }),
-  ], 'DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+    requiredAdministrativeAreas: ['province', 'city'],
+    requiredDetails: ['street'],
+  });
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -5545,7 +5397,12 @@ test('omitted country code resolves from the active default policy (Iran by defa
 
 
 test('PCC-composed default country changes are applied to new addresses', async () => {
-  const countryPolicies = testCountryPolicies('IR');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   countryPolicies.setDefaultCountryCode('DE');
   const policyService = new AddressAggregateApplicationService(
     repository,
@@ -5581,32 +5438,7 @@ test('Iranian recipient national mobile numbers normalize Persian digits to E.16
   assert.equal(result.recipient.phone, '+989123456789');
 });
 , flags: 'u' },
-      unit: { required: (options.requiredDetails ?? []).includes('unit'), type: 'STRING', minLength: 1, maxLength: 500, pattern: '^.{1,500}
-}
-
-function testCountryPolicies(defaultCountryCode = 'IR') {
-  return new AddressCountryPolicyRegistry([
-    configuredTestPolicy('IR'),
-    configuredTestPolicy('DE'),
-  ], defaultCountryCode);
-}
-
-function fakeUserService(phone = '+4915112345678') {
-  return {
-    async ensureAddressSenderProfile() {
-      if (!phone) throw Object.assign(new Error('A phone number on the account is required.'), { getStatus: () => 422 });
-      const ascii = phone.replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
-      const compact = ascii.trim().replace(/[\s().-]/gu, '');
-      const normalized = /^09[0-9]{9}$/.test(compact)
-        ? '+98' + compact.slice(1)
-        : /^(?:\\+98|0098|98)9[0-9]{9}$/.test(compact)
-          ? '+' + (compact.startsWith('+') ? compact.slice(1) : compact.startsWith('00') ? compact.slice(2) : compact)
-          : compact;
-      return { fullName: 'Buyer Snapshot', phone: normalized };
-    },
-  };
-}
-
+      unit: { required: requiredDetails.includes('unit'), type: 'STRING', minLength: 1, maxLength: 500, pattern: '^.{1,500}
 before(async () => {
   const uri = process.env.ADDRESS_TEST_MONGO_URI;
   if (!uri) throw new Error('ADDRESS_TEST_MONGO_URI is required; application integration tests never silently skip.');
@@ -5634,11 +5466,16 @@ before(async () => {
       return events.map(event => ({ eventId: event.eventId, auditId: randomUUID(), streamId: 'address-test-stream' }));
     },
   };
-  countryPolicies = testCountryPolicies('IR');
+  countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   service = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(),
+    { findById: async id => owners.includes(id.toString()) ? fakeUser() : null },
     audit,
     countryPolicies,
   );
@@ -5747,9 +5584,8 @@ test('account without a canonical phone cannot create an address', async () => {
   const noPhoneService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(null),
+    { findById: async () => fakeUser(null) },
     audit,
-    countryPolicies,
   );
   await assert.rejects(
     noPhoneService.create(owners[1], dto('No Phone'), context(owners[1])),
@@ -5847,7 +5683,7 @@ test('canonical Iranian account phone formats are normalized to E.164 snapshots'
   const iranianUserService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService('۰۹۱۲۳۴۵۶۷۸۹'),
+    { findById: async () => fakeUser('۰۹۱۲۳۴۵۶۷۸۹') },
     audit,
     countryPolicies,
   );
@@ -5950,7 +5786,7 @@ test('Iran country policy rejects malformed postal codes before any aggregate wr
 });
 
 test('countries without an owner-enabled policy are rejected before persistence', async () => {
-  const countryPolicies = testCountryPolicies('DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
   const restrictedService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -5970,9 +5806,14 @@ test('countries without an owner-enabled policy are rejected before persistence'
 
 
 test('owner-configured required postal code policy is enforced before persistence', async () => {
-  const countryPolicies = new AddressCountryPolicyRegistry([
-    configuredTestPolicy('DE', { postalRequired: true, requiredAreas: ['province', 'city'], requiredDetails: ['street'] }),
-  ], 'DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+    requiredAdministrativeAreas: ['province', 'city'],
+    requiredDetails: ['street'],
+  });
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -6004,7 +5845,12 @@ test('omitted country code resolves from the active default policy (Iran by defa
 
 
 test('PCC-composed default country changes are applied to new addresses', async () => {
-  const countryPolicies = testCountryPolicies('IR');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   countryPolicies.setDefaultCountryCode('DE');
   const policyService = new AddressAggregateApplicationService(
     repository,
@@ -6040,32 +5886,7 @@ test('Iranian recipient national mobile numbers normalize Persian digits to E.16
   assert.equal(result.recipient.phone, '+989123456789');
 });
 , flags: 'u' },
-      buildingName: { required: (options.requiredDetails ?? []).includes('buildingName'), type: 'STRING', minLength: 1, maxLength: 500, pattern: '^.{1,500}
-}
-
-function testCountryPolicies(defaultCountryCode = 'IR') {
-  return new AddressCountryPolicyRegistry([
-    configuredTestPolicy('IR'),
-    configuredTestPolicy('DE'),
-  ], defaultCountryCode);
-}
-
-function fakeUserService(phone = '+4915112345678') {
-  return {
-    async ensureAddressSenderProfile() {
-      if (!phone) throw Object.assign(new Error('A phone number on the account is required.'), { getStatus: () => 422 });
-      const ascii = phone.replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
-      const compact = ascii.trim().replace(/[\s().-]/gu, '');
-      const normalized = /^09[0-9]{9}$/.test(compact)
-        ? '+98' + compact.slice(1)
-        : /^(?:\\+98|0098|98)9[0-9]{9}$/.test(compact)
-          ? '+' + (compact.startsWith('+') ? compact.slice(1) : compact.startsWith('00') ? compact.slice(2) : compact)
-          : compact;
-      return { fullName: 'Buyer Snapshot', phone: normalized };
-    },
-  };
-}
-
+      buildingName: { required: requiredDetails.includes('buildingName'), type: 'STRING', minLength: 1, maxLength: 500, pattern: '^.{1,500}
 before(async () => {
   const uri = process.env.ADDRESS_TEST_MONGO_URI;
   if (!uri) throw new Error('ADDRESS_TEST_MONGO_URI is required; application integration tests never silently skip.');
@@ -6093,11 +5914,16 @@ before(async () => {
       return events.map(event => ({ eventId: event.eventId, auditId: randomUUID(), streamId: 'address-test-stream' }));
     },
   };
-  countryPolicies = testCountryPolicies('IR');
+  countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   service = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(),
+    { findById: async id => owners.includes(id.toString()) ? fakeUser() : null },
     audit,
     countryPolicies,
   );
@@ -6206,9 +6032,8 @@ test('account without a canonical phone cannot create an address', async () => {
   const noPhoneService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(null),
+    { findById: async () => fakeUser(null) },
     audit,
-    countryPolicies,
   );
   await assert.rejects(
     noPhoneService.create(owners[1], dto('No Phone'), context(owners[1])),
@@ -6306,7 +6131,7 @@ test('canonical Iranian account phone formats are normalized to E.164 snapshots'
   const iranianUserService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService('۰۹۱۲۳۴۵۶۷۸۹'),
+    { findById: async () => fakeUser('۰۹۱۲۳۴۵۶۷۸۹') },
     audit,
     countryPolicies,
   );
@@ -6409,7 +6234,7 @@ test('Iran country policy rejects malformed postal codes before any aggregate wr
 });
 
 test('countries without an owner-enabled policy are rejected before persistence', async () => {
-  const countryPolicies = testCountryPolicies('DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
   const restrictedService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -6429,9 +6254,14 @@ test('countries without an owner-enabled policy are rejected before persistence'
 
 
 test('owner-configured required postal code policy is enforced before persistence', async () => {
-  const countryPolicies = new AddressCountryPolicyRegistry([
-    configuredTestPolicy('DE', { postalRequired: true, requiredAreas: ['province', 'city'], requiredDetails: ['street'] }),
-  ], 'DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+    requiredAdministrativeAreas: ['province', 'city'],
+    requiredDetails: ['street'],
+  });
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -6463,7 +6293,12 @@ test('omitted country code resolves from the active default policy (Iran by defa
 
 
 test('PCC-composed default country changes are applied to new addresses', async () => {
-  const countryPolicies = testCountryPolicies('IR');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   countryPolicies.setDefaultCountryCode('DE');
   const policyService = new AddressAggregateApplicationService(
     repository,
@@ -6500,31 +6335,6 @@ test('Iranian recipient national mobile numbers normalize Persian digits to E.16
 });
 , flags: 'u' },
       deliveryInstructions: { required: false, type: 'STRING', minLength: 1, maxLength: 500, pattern: '^.{1,500}
-}
-
-function testCountryPolicies(defaultCountryCode = 'IR') {
-  return new AddressCountryPolicyRegistry([
-    configuredTestPolicy('IR'),
-    configuredTestPolicy('DE'),
-  ], defaultCountryCode);
-}
-
-function fakeUserService(phone = '+4915112345678') {
-  return {
-    async ensureAddressSenderProfile() {
-      if (!phone) throw Object.assign(new Error('A phone number on the account is required.'), { getStatus: () => 422 });
-      const ascii = phone.replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
-      const compact = ascii.trim().replace(/[\s().-]/gu, '');
-      const normalized = /^09[0-9]{9}$/.test(compact)
-        ? '+98' + compact.slice(1)
-        : /^(?:\\+98|0098|98)9[0-9]{9}$/.test(compact)
-          ? '+' + (compact.startsWith('+') ? compact.slice(1) : compact.startsWith('00') ? compact.slice(2) : compact)
-          : compact;
-      return { fullName: 'Buyer Snapshot', phone: normalized };
-    },
-  };
-}
-
 before(async () => {
   const uri = process.env.ADDRESS_TEST_MONGO_URI;
   if (!uri) throw new Error('ADDRESS_TEST_MONGO_URI is required; application integration tests never silently skip.');
@@ -6552,11 +6362,16 @@ before(async () => {
       return events.map(event => ({ eventId: event.eventId, auditId: randomUUID(), streamId: 'address-test-stream' }));
     },
   };
-  countryPolicies = testCountryPolicies('IR');
+  countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   service = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(),
+    { findById: async id => owners.includes(id.toString()) ? fakeUser() : null },
     audit,
     countryPolicies,
   );
@@ -6665,9 +6480,8 @@ test('account without a canonical phone cannot create an address', async () => {
   const noPhoneService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(null),
+    { findById: async () => fakeUser(null) },
     audit,
-    countryPolicies,
   );
   await assert.rejects(
     noPhoneService.create(owners[1], dto('No Phone'), context(owners[1])),
@@ -6765,7 +6579,7 @@ test('canonical Iranian account phone formats are normalized to E.164 snapshots'
   const iranianUserService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService('۰۹۱۲۳۴۵۶۷۸۹'),
+    { findById: async () => fakeUser('۰۹۱۲۳۴۵۶۷۸۹') },
     audit,
     countryPolicies,
   );
@@ -6868,7 +6682,7 @@ test('Iran country policy rejects malformed postal codes before any aggregate wr
 });
 
 test('countries without an owner-enabled policy are rejected before persistence', async () => {
-  const countryPolicies = testCountryPolicies('DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
   const restrictedService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -6888,9 +6702,14 @@ test('countries without an owner-enabled policy are rejected before persistence'
 
 
 test('owner-configured required postal code policy is enforced before persistence', async () => {
-  const countryPolicies = new AddressCountryPolicyRegistry([
-    configuredTestPolicy('DE', { postalRequired: true, requiredAreas: ['province', 'city'], requiredDetails: ['street'] }),
-  ], 'DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+    requiredAdministrativeAreas: ['province', 'city'],
+    requiredDetails: ['street'],
+  });
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -6922,7 +6741,12 @@ test('omitted country code resolves from the active default policy (Iran by defa
 
 
 test('PCC-composed default country changes are applied to new addresses', async () => {
-  const countryPolicies = testCountryPolicies('IR');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   countryPolicies.setDefaultCountryCode('DE');
   const policyService = new AddressAggregateApplicationService(
     repository,
@@ -6958,32 +6782,7 @@ test('Iranian recipient national mobile numbers normalize Persian digits to E.16
   assert.equal(result.recipient.phone, '+989123456789');
 });
 , flags: 'u' },
-      province: { required: (options.requiredAreas ?? (isIran ? ['province', 'city'] : [])).includes('province'), type: 'STRING', minLength: 1, maxLength: 256, pattern: '^.{1,256}
-}
-
-function testCountryPolicies(defaultCountryCode = 'IR') {
-  return new AddressCountryPolicyRegistry([
-    configuredTestPolicy('IR'),
-    configuredTestPolicy('DE'),
-  ], defaultCountryCode);
-}
-
-function fakeUserService(phone = '+4915112345678') {
-  return {
-    async ensureAddressSenderProfile() {
-      if (!phone) throw Object.assign(new Error('A phone number on the account is required.'), { getStatus: () => 422 });
-      const ascii = phone.replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
-      const compact = ascii.trim().replace(/[\s().-]/gu, '');
-      const normalized = /^09[0-9]{9}$/.test(compact)
-        ? '+98' + compact.slice(1)
-        : /^(?:\\+98|0098|98)9[0-9]{9}$/.test(compact)
-          ? '+' + (compact.startsWith('+') ? compact.slice(1) : compact.startsWith('00') ? compact.slice(2) : compact)
-          : compact;
-      return { fullName: 'Buyer Snapshot', phone: normalized };
-    },
-  };
-}
-
+      province: { required: requiredAreas.includes('province'), type: 'STRING', minLength: 1, maxLength: 256, pattern: '^.{1,256}
 before(async () => {
   const uri = process.env.ADDRESS_TEST_MONGO_URI;
   if (!uri) throw new Error('ADDRESS_TEST_MONGO_URI is required; application integration tests never silently skip.');
@@ -7011,11 +6810,16 @@ before(async () => {
       return events.map(event => ({ eventId: event.eventId, auditId: randomUUID(), streamId: 'address-test-stream' }));
     },
   };
-  countryPolicies = testCountryPolicies('IR');
+  countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   service = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(),
+    { findById: async id => owners.includes(id.toString()) ? fakeUser() : null },
     audit,
     countryPolicies,
   );
@@ -7124,9 +6928,8 @@ test('account without a canonical phone cannot create an address', async () => {
   const noPhoneService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(null),
+    { findById: async () => fakeUser(null) },
     audit,
-    countryPolicies,
   );
   await assert.rejects(
     noPhoneService.create(owners[1], dto('No Phone'), context(owners[1])),
@@ -7224,7 +7027,7 @@ test('canonical Iranian account phone formats are normalized to E.164 snapshots'
   const iranianUserService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService('۰۹۱۲۳۴۵۶۷۸۹'),
+    { findById: async () => fakeUser('۰۹۱۲۳۴۵۶۷۸۹') },
     audit,
     countryPolicies,
   );
@@ -7327,7 +7130,7 @@ test('Iran country policy rejects malformed postal codes before any aggregate wr
 });
 
 test('countries without an owner-enabled policy are rejected before persistence', async () => {
-  const countryPolicies = testCountryPolicies('DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
   const restrictedService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -7347,9 +7150,14 @@ test('countries without an owner-enabled policy are rejected before persistence'
 
 
 test('owner-configured required postal code policy is enforced before persistence', async () => {
-  const countryPolicies = new AddressCountryPolicyRegistry([
-    configuredTestPolicy('DE', { postalRequired: true, requiredAreas: ['province', 'city'], requiredDetails: ['street'] }),
-  ], 'DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+    requiredAdministrativeAreas: ['province', 'city'],
+    requiredDetails: ['street'],
+  });
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -7381,7 +7189,12 @@ test('omitted country code resolves from the active default policy (Iran by defa
 
 
 test('PCC-composed default country changes are applied to new addresses', async () => {
-  const countryPolicies = testCountryPolicies('IR');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   countryPolicies.setDefaultCountryCode('DE');
   const policyService = new AddressAggregateApplicationService(
     repository,
@@ -7417,32 +7230,7 @@ test('Iranian recipient national mobile numbers normalize Persian digits to E.16
   assert.equal(result.recipient.phone, '+989123456789');
 });
 , flags: 'u' },
-      city: { required: (options.requiredAreas ?? (isIran ? ['province', 'city'] : [])).includes('city'), type: 'STRING', minLength: 1, maxLength: 256, pattern: '^.{1,256}
-}
-
-function testCountryPolicies(defaultCountryCode = 'IR') {
-  return new AddressCountryPolicyRegistry([
-    configuredTestPolicy('IR'),
-    configuredTestPolicy('DE'),
-  ], defaultCountryCode);
-}
-
-function fakeUserService(phone = '+4915112345678') {
-  return {
-    async ensureAddressSenderProfile() {
-      if (!phone) throw Object.assign(new Error('A phone number on the account is required.'), { getStatus: () => 422 });
-      const ascii = phone.replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
-      const compact = ascii.trim().replace(/[\s().-]/gu, '');
-      const normalized = /^09[0-9]{9}$/.test(compact)
-        ? '+98' + compact.slice(1)
-        : /^(?:\\+98|0098|98)9[0-9]{9}$/.test(compact)
-          ? '+' + (compact.startsWith('+') ? compact.slice(1) : compact.startsWith('00') ? compact.slice(2) : compact)
-          : compact;
-      return { fullName: 'Buyer Snapshot', phone: normalized };
-    },
-  };
-}
-
+      city: { required: requiredAreas.includes('city'), type: 'STRING', minLength: 1, maxLength: 256, pattern: '^.{1,256}
 before(async () => {
   const uri = process.env.ADDRESS_TEST_MONGO_URI;
   if (!uri) throw new Error('ADDRESS_TEST_MONGO_URI is required; application integration tests never silently skip.');
@@ -7470,11 +7258,16 @@ before(async () => {
       return events.map(event => ({ eventId: event.eventId, auditId: randomUUID(), streamId: 'address-test-stream' }));
     },
   };
-  countryPolicies = testCountryPolicies('IR');
+  countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   service = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(),
+    { findById: async id => owners.includes(id.toString()) ? fakeUser() : null },
     audit,
     countryPolicies,
   );
@@ -7583,9 +7376,8 @@ test('account without a canonical phone cannot create an address', async () => {
   const noPhoneService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(null),
+    { findById: async () => fakeUser(null) },
     audit,
-    countryPolicies,
   );
   await assert.rejects(
     noPhoneService.create(owners[1], dto('No Phone'), context(owners[1])),
@@ -7683,7 +7475,7 @@ test('canonical Iranian account phone formats are normalized to E.164 snapshots'
   const iranianUserService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService('۰۹۱۲۳۴۵۶۷۸۹'),
+    { findById: async () => fakeUser('۰۹۱۲۳۴۵۶۷۸۹') },
     audit,
     countryPolicies,
   );
@@ -7786,7 +7578,7 @@ test('Iran country policy rejects malformed postal codes before any aggregate wr
 });
 
 test('countries without an owner-enabled policy are rejected before persistence', async () => {
-  const countryPolicies = testCountryPolicies('DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
   const restrictedService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -7806,9 +7598,14 @@ test('countries without an owner-enabled policy are rejected before persistence'
 
 
 test('owner-configured required postal code policy is enforced before persistence', async () => {
-  const countryPolicies = new AddressCountryPolicyRegistry([
-    configuredTestPolicy('DE', { postalRequired: true, requiredAreas: ['province', 'city'], requiredDetails: ['street'] }),
-  ], 'DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+    requiredAdministrativeAreas: ['province', 'city'],
+    requiredDetails: ['street'],
+  });
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -7840,7 +7637,12 @@ test('omitted country code resolves from the active default policy (Iran by defa
 
 
 test('PCC-composed default country changes are applied to new addresses', async () => {
-  const countryPolicies = testCountryPolicies('IR');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   countryPolicies.setDefaultCountryCode('DE');
   const policyService = new AddressAggregateApplicationService(
     repository,
@@ -7876,32 +7678,7 @@ test('Iranian recipient national mobile numbers normalize Persian digits to E.16
   assert.equal(result.recipient.phone, '+989123456789');
 });
 , flags: 'u' },
-      district: { required: (options.requiredAreas ?? []).includes('district'), type: 'STRING', minLength: 1, maxLength: 256, pattern: '^.{1,256}
-}
-
-function testCountryPolicies(defaultCountryCode = 'IR') {
-  return new AddressCountryPolicyRegistry([
-    configuredTestPolicy('IR'),
-    configuredTestPolicy('DE'),
-  ], defaultCountryCode);
-}
-
-function fakeUserService(phone = '+4915112345678') {
-  return {
-    async ensureAddressSenderProfile() {
-      if (!phone) throw Object.assign(new Error('A phone number on the account is required.'), { getStatus: () => 422 });
-      const ascii = phone.replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
-      const compact = ascii.trim().replace(/[\s().-]/gu, '');
-      const normalized = /^09[0-9]{9}$/.test(compact)
-        ? '+98' + compact.slice(1)
-        : /^(?:\\+98|0098|98)9[0-9]{9}$/.test(compact)
-          ? '+' + (compact.startsWith('+') ? compact.slice(1) : compact.startsWith('00') ? compact.slice(2) : compact)
-          : compact;
-      return { fullName: 'Buyer Snapshot', phone: normalized };
-    },
-  };
-}
-
+      district: { required: requiredAreas.includes('district'), type: 'STRING', minLength: 1, maxLength: 256, pattern: '^.{1,256}
 before(async () => {
   const uri = process.env.ADDRESS_TEST_MONGO_URI;
   if (!uri) throw new Error('ADDRESS_TEST_MONGO_URI is required; application integration tests never silently skip.');
@@ -7929,11 +7706,16 @@ before(async () => {
       return events.map(event => ({ eventId: event.eventId, auditId: randomUUID(), streamId: 'address-test-stream' }));
     },
   };
-  countryPolicies = testCountryPolicies('IR');
+  countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   service = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(),
+    { findById: async id => owners.includes(id.toString()) ? fakeUser() : null },
     audit,
     countryPolicies,
   );
@@ -8042,9 +7824,8 @@ test('account without a canonical phone cannot create an address', async () => {
   const noPhoneService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(null),
+    { findById: async () => fakeUser(null) },
     audit,
-    countryPolicies,
   );
   await assert.rejects(
     noPhoneService.create(owners[1], dto('No Phone'), context(owners[1])),
@@ -8142,7 +7923,7 @@ test('canonical Iranian account phone formats are normalized to E.164 snapshots'
   const iranianUserService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService('۰۹۱۲۳۴۵۶۷۸۹'),
+    { findById: async () => fakeUser('۰۹۱۲۳۴۵۶۷۸۹') },
     audit,
     countryPolicies,
   );
@@ -8245,7 +8026,7 @@ test('Iran country policy rejects malformed postal codes before any aggregate wr
 });
 
 test('countries without an owner-enabled policy are rejected before persistence', async () => {
-  const countryPolicies = testCountryPolicies('DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
   const restrictedService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -8265,9 +8046,14 @@ test('countries without an owner-enabled policy are rejected before persistence'
 
 
 test('owner-configured required postal code policy is enforced before persistence', async () => {
-  const countryPolicies = new AddressCountryPolicyRegistry([
-    configuredTestPolicy('DE', { postalRequired: true, requiredAreas: ['province', 'city'], requiredDetails: ['street'] }),
-  ], 'DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+    requiredAdministrativeAreas: ['province', 'city'],
+    requiredDetails: ['street'],
+  });
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -8299,7 +8085,12 @@ test('omitted country code resolves from the active default policy (Iran by defa
 
 
 test('PCC-composed default country changes are applied to new addresses', async () => {
-  const countryPolicies = testCountryPolicies('IR');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   countryPolicies.setDefaultCountryCode('DE');
   const policyService = new AddressAggregateApplicationService(
     repository,
@@ -8335,32 +8126,7 @@ test('Iranian recipient national mobile numbers normalize Persian digits to E.16
   assert.equal(result.recipient.phone, '+989123456789');
 });
 , flags: 'u' },
-      region: { required: (options.requiredAreas ?? []).includes('region'), type: 'STRING', minLength: 1, maxLength: 256, pattern: '^.{1,256}
-}
-
-function testCountryPolicies(defaultCountryCode = 'IR') {
-  return new AddressCountryPolicyRegistry([
-    configuredTestPolicy('IR'),
-    configuredTestPolicy('DE'),
-  ], defaultCountryCode);
-}
-
-function fakeUserService(phone = '+4915112345678') {
-  return {
-    async ensureAddressSenderProfile() {
-      if (!phone) throw Object.assign(new Error('A phone number on the account is required.'), { getStatus: () => 422 });
-      const ascii = phone.replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
-      const compact = ascii.trim().replace(/[\s().-]/gu, '');
-      const normalized = /^09[0-9]{9}$/.test(compact)
-        ? '+98' + compact.slice(1)
-        : /^(?:\\+98|0098|98)9[0-9]{9}$/.test(compact)
-          ? '+' + (compact.startsWith('+') ? compact.slice(1) : compact.startsWith('00') ? compact.slice(2) : compact)
-          : compact;
-      return { fullName: 'Buyer Snapshot', phone: normalized };
-    },
-  };
-}
-
+      region: { required: requiredAreas.includes('region'), type: 'STRING', minLength: 1, maxLength: 256, pattern: '^.{1,256}
 before(async () => {
   const uri = process.env.ADDRESS_TEST_MONGO_URI;
   if (!uri) throw new Error('ADDRESS_TEST_MONGO_URI is required; application integration tests never silently skip.');
@@ -8388,11 +8154,16 @@ before(async () => {
       return events.map(event => ({ eventId: event.eventId, auditId: randomUUID(), streamId: 'address-test-stream' }));
     },
   };
-  countryPolicies = testCountryPolicies('IR');
+  countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   service = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(),
+    { findById: async id => owners.includes(id.toString()) ? fakeUser() : null },
     audit,
     countryPolicies,
   );
@@ -8501,9 +8272,8 @@ test('account without a canonical phone cannot create an address', async () => {
   const noPhoneService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(null),
+    { findById: async () => fakeUser(null) },
     audit,
-    countryPolicies,
   );
   await assert.rejects(
     noPhoneService.create(owners[1], dto('No Phone'), context(owners[1])),
@@ -8601,7 +8371,7 @@ test('canonical Iranian account phone formats are normalized to E.164 snapshots'
   const iranianUserService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService('۰۹۱۲۳۴۵۶۷۸۹'),
+    { findById: async () => fakeUser('۰۹۱۲۳۴۵۶۷۸۹') },
     audit,
     countryPolicies,
   );
@@ -8704,7 +8474,7 @@ test('Iran country policy rejects malformed postal codes before any aggregate wr
 });
 
 test('countries without an owner-enabled policy are rejected before persistence', async () => {
-  const countryPolicies = testCountryPolicies('DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
   const restrictedService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -8724,9 +8494,14 @@ test('countries without an owner-enabled policy are rejected before persistence'
 
 
 test('owner-configured required postal code policy is enforced before persistence', async () => {
-  const countryPolicies = new AddressCountryPolicyRegistry([
-    configuredTestPolicy('DE', { postalRequired: true, requiredAreas: ['province', 'city'], requiredDetails: ['street'] }),
-  ], 'DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+    requiredAdministrativeAreas: ['province', 'city'],
+    requiredDetails: ['street'],
+  });
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -8758,7 +8533,12 @@ test('omitted country code resolves from the active default policy (Iran by defa
 
 
 test('PCC-composed default country changes are applied to new addresses', async () => {
-  const countryPolicies = testCountryPolicies('IR');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   countryPolicies.setDefaultCountryCode('DE');
   const policyService = new AddressAggregateApplicationService(
     repository,
@@ -8813,7 +8593,7 @@ function fakeUserService(phone = '+4915112345678') {
       const compact = ascii.trim().replace(/[\s().-]/gu, '');
       const normalized = /^09[0-9]{9}$/.test(compact)
         ? '+98' + compact.slice(1)
-        : /^(?:\\+98|0098|98)9[0-9]{9}$/.test(compact)
+        : /^(?:\+98|0098|98)9[0-9]{9}$/.test(compact)
           ? '+' + (compact.startsWith('+') ? compact.slice(1) : compact.startsWith('00') ? compact.slice(2) : compact)
           : compact;
       return { fullName: 'Buyer Snapshot', phone: normalized };
@@ -8848,11 +8628,16 @@ before(async () => {
       return events.map(event => ({ eventId: event.eventId, auditId: randomUUID(), streamId: 'address-test-stream' }));
     },
   };
-  countryPolicies = testCountryPolicies('IR');
+  countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   service = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(),
+    { findById: async id => owners.includes(id.toString()) ? fakeUser() : null },
     audit,
     countryPolicies,
   );
@@ -8961,9 +8746,8 @@ test('account without a canonical phone cannot create an address', async () => {
   const noPhoneService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService(null),
+    { findById: async () => fakeUser(null) },
     audit,
-    countryPolicies,
   );
   await assert.rejects(
     noPhoneService.create(owners[1], dto('No Phone'), context(owners[1])),
@@ -9061,7 +8845,7 @@ test('canonical Iranian account phone formats are normalized to E.164 snapshots'
   const iranianUserService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    fakeUserService('۰۹۱۲۳۴۵۶۷۸۹'),
+    { findById: async () => fakeUser('۰۹۱۲۳۴۵۶۷۸۹') },
     audit,
     countryPolicies,
   );
@@ -9164,7 +8948,7 @@ test('Iran country policy rejects malformed postal codes before any aggregate wr
 });
 
 test('countries without an owner-enabled policy are rejected before persistence', async () => {
-  const countryPolicies = testCountryPolicies('DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
   const restrictedService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -9184,9 +8968,14 @@ test('countries without an owner-enabled policy are rejected before persistence'
 
 
 test('owner-configured required postal code policy is enforced before persistence', async () => {
-  const countryPolicies = new AddressCountryPolicyRegistry([
-    configuredTestPolicy('DE', { postalRequired: true, requiredAreas: ['province', 'city'], requiredDetails: ['street'] }),
-  ], 'DE');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+    requiredAdministrativeAreas: ['province', 'city'],
+    requiredDetails: ['street'],
+  });
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -9218,7 +9007,12 @@ test('omitted country code resolves from the active default policy (Iran by defa
 
 
 test('PCC-composed default country changes are applied to new addresses', async () => {
-  const countryPolicies = testCountryPolicies('IR');
+  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   countryPolicies.setDefaultCountryCode('DE');
   const policyService = new AddressAggregateApplicationService(
     repository,

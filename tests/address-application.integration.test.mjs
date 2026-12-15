@@ -83,7 +83,7 @@ function fakeUserService(phone = '+4915112345678') {
     async ensureAddressSenderProfile() {
       if (!phone) throw Object.assign(new Error('A phone number on the account is required.'), { getStatus: () => 422 });
       const ascii = phone.replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
-      const compact = ascii.trim().replace(/[\\s().-]/gu, '');
+      const compact = ascii.trim().replace(/[\s().-]/gu, '');
       const normalized = /^09[0-9]{9}$/.test(compact)
         ? '+98' + compact.slice(1)
         : /^(?:\\+98|0098|98)9[0-9]{9}$/.test(compact)

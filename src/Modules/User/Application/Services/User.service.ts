@@ -571,8 +571,8 @@ export class UserService {
         const currentFullName = user.getFullname().getValue();
         let accessToken: string | undefined;
         if (currentFullName.trim().toLocaleLowerCase() === 'new user') {
-            if (!requestedFullName?.trim()) {
-                throw new BadRequestException('senderFullName is required to complete the account profile before creating an address.');
+            if (!requestedFullName?.trim() || requestedFullName.trim().toLocaleLowerCase() === 'new user') {
+                throw new BadRequestException('A real senderFullName is required to complete the account profile before creating an address.');
             }
             user.changeFullName(requestedFullName.trim());
             // Revoke first: if persistence fails, old sessions remain invalid (fail closed).

@@ -73,6 +73,9 @@ export class AddressCountryPolicyFileLoader {
       }
       seen.add(config.countryCode);
       if (config.enabled === false) continue;
+      if (!config.fields || typeof config.fields !== 'object' || Array.isArray(config.fields)) {
+        throw new InvalidAddressValueException('fields', entry.name + ' must define JSON field validation rules');
+      }
 
       let resolvedConfig = config;
       let geographyDigest: string | null = null;

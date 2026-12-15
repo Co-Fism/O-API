@@ -1,20 +1,23 @@
 import { z } from 'zod';
 import type { ClientSession } from 'mongoose';
-import { createAuditRecord, createDomainEventEnvelope, DomainEventSchemaRegistry, TransactionalEventAuditAppender } from '../../../../Shared/EventAudit/index.js';
+import { createAuditRecord } from '../../../../Shared/EventAudit/Contracts/AuditRecord.js';
+import { createDomainEventEnvelope } from '../../../../Shared/EventAudit/Contracts/DomainEventEnvelope.js';
 import type { EventRetentionPolicy } from '../../../../Shared/EventAudit/Contracts/EventRetentionPolicy.js';
+import { DomainEventSchemaRegistry } from '../../../../Shared/EventAudit/Registry/DomainEventSchemaRegistry.js';
+import { TransactionalEventAuditAppender } from '../../../../Shared/EventAudit/Operations/TransactionalEventAuditAppender.js';
 import type { AddressDomainEvent } from '../../Domain/Events/AddressDomainEvent.js';
 import type { AddressAuditContext, AddressEventAuditPort } from '../../Application/Ports/AddressEventAudit.port.js';
 
 const metadataPayload = z.object({
   aggregateId: z.string().uuid(),
   aggregateVersion: z.number().int().positive(),
-}).passthrough();
+}).strict();
 
 const updatedPayload = metadataPayload.extend({
   changedFields: z.array(z.enum(['label', 'location', 'details', 'postalCode', 'buyer', 'recipient'])).min(1).max(6),
-});
+}).strict();
 
-const defaultPayload = metadataPayload.extend({ isDefault: z.boolean() });
+const defaultPayload = metadataPayload.extend({ isDefault: z.boolean() }).strict();
 
 /** Register the versioned, PII-free Address event contracts at the composition boundary. */
 export function registerAddressDomainEvents(
@@ -49,10 +52,10 @@ export class AddressEventAuditAdapter implements AddressEventAuditPort {
       throw new Error('ADDRESS_EVENT_AUDIT_REQUIRES_ACTIVE_TRANSACTION');
     }
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(context.operationId) ||
-        !context.correlationId.trim() || context.correlationId.length > 128) {
+        typeof context.correlationId !== 'string' || !context.correlationId.trim() || context.correlationId.length > 128) {
       throw new TypeError('ADDRESS_AUDIT_CONTEXT_INVALID');
     }
-    const results = [];
+    const results: { eventId: string; auditId: string; streamId: string }[] = [];
     for (const event of events) {
       const envelope = createDomainEventEnvelope({
         module: 'Address',

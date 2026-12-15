@@ -61,6 +61,16 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
     });
   }
 
+  getConfiguration(): CountryAddressPolicyConfiguration {
+    return {
+      countryCode: this.config.countryCode,
+      policyVersion: this.config.policyVersion,
+      postalCode: { ...this.config.postalCode },
+      requiredAdministrativeAreas: [...(this.config.requiredAdministrativeAreas ?? [])],
+      requiredDetails: [...(this.config.requiredDetails ?? [])],
+    };
+  }
+
   normalizePhone(value: string): string {
     const normalized = value.trim().replace(/[\s()-]/gu, '');
     if (!/^\+[1-9][0-9]{7,14}$/.test(normalized)) {

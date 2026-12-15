@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { ClientSession, FilterQuery, Model } from 'mongoose';
+import type { ClientSession, Model } from 'mongoose';
 import { InjectModel } from '@nestjs/mongoose';
 import type { AddressAggregate } from '../../Domain/Aggregates/Address.aggregate.js';
 import type { AddressAggregateRepositoryPort } from '../../Application/Ports/AddressAggregateRepository.port.js';
@@ -53,19 +53,24 @@ export class AddressAggregateMongoRepository implements AddressAggregateReposito
     if (!Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > 101) {
       throw new TypeError('ADDRESS_PAGE_LIMIT_INVALID');
     }
-    const filter: FilterQuery<AddressAggregatePersistenceSchema> = { ownerUserId, deletedAt: null };
+    let cursorFilter = {};
     if (query.before) {
       if (!(query.before.createdAt instanceof Date) || !Number.isFinite(query.before.createdAt.getTime()) ||
           typeof query.before.aggregateId !== 'string' || !query.before.aggregateId) {
         throw new TypeError('ADDRESS_PAGE_CURSOR_INVALID');
       }
-      filter.$or = [
-        { createdAt: { $lt: query.before.createdAt } },
-        { createdAt: query.before.createdAt, aggregateId: { $lt: query.before.aggregateId } },
-      ];
+      cursorFilter = {
+        $or: [
+          { createdAt: { $lt: query.before.createdAt } },
+          { createdAt: query.before.createdAt, aggregateId: { $lt: query.before.aggregateId } },
+        ],
+      };
     }
-    const records = await this.model.find(filter).session(session)
-      .sort({ createdAt: -1, aggregateId: -1 }).limit(query.limit).exec();
+    const records = await this.model.find({
+      ownerUserId,
+      deletedAt: null,
+      ...cursorFilter,
+    }).session(session).sort({ createdAt: -1, aggregateId: -1 }).limit(query.limit).exec();
     return records.map(record => AddressAggregatePersistenceMapper.toDomain(record));
   }
 

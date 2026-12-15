@@ -64,6 +64,21 @@ export class AddressCountryPolicyRegistry {
     this.policies.set(countryCode, policy);
   }
 
+  disableCountryPolicy(countryCode: string, expectedPolicyVersion: number): void {
+    const normalized = CountryCode.create(countryCode).getValue();
+    if (normalized === this.defaultCountryCode) {
+      throw new InvalidAddressValueException('countryCode', 'the active default country policy cannot be disabled');
+    }
+    const existing = this.policies.get(normalized);
+    if (!existing) {
+      throw new InvalidAddressValueException('countryCode', 'no enabled policy exists for this country');
+    }
+    if (!Number.isSafeInteger(expectedPolicyVersion) || existing.policyVersion !== expectedPolicyVersion) {
+      throw new InvalidAddressValueException('policyVersion', 'does not match the currently enabled country policy');
+    }
+    this.policies.delete(normalized);
+  }
+
   listRegisteredCountryCodes(): string[] {
     return [...this.policies.keys()].sort();
   }

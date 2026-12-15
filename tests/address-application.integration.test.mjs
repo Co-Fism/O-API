@@ -295,7 +295,7 @@ test('canonical Iranian account phone formats are normalized to E.164 snapshots'
   const iranianUserService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    { findById: async () => fakeUser('09123456789') },
+    { findById: async () => fakeUser('۰۹۱۲۳۴۵۶۷۸۹') },
     audit,
     countryPolicies,
   );
@@ -480,4 +480,20 @@ test('PCC-composed default country changes are applied to new addresses', async 
   };
   const result = await policyService.create(owners[3], input, context(owners[3]));
   assert.equal(result.location.countryCode, 'DE');
+});
+
+
+test('Iranian recipient national mobile numbers normalize Persian digits to E.164', async () => {
+  const iranDto = {
+    ...dto('Iran Recipient'),
+    location: {
+      countryCode: 'IR',
+      province: { id: 'ir-23', name: 'تهران' },
+      city: { id: 'ir-23-01', name: 'تهران' },
+    },
+    recipient: { sameAsBuyer: false, fullName: 'گیرنده نمونه', phone: '۰۹۱۲۳۴۵۶۷۸۹' },
+  };
+  const result = await service.create(owners[3], iranDto, context(owners[3]));
+  assert.equal(result.location.countryCode, 'IR');
+  assert.equal(result.recipient.phone, '+989123456789');
 });

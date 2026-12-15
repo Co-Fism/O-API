@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsOptional, IsPhoneNumber, IsString, Length, ValidateIf } from 'class-validator';
+import { IsBoolean, IsString, Length, ValidateIf } from 'class-validator';
 
 export class AddressRecipientDto {
   @ApiProperty({ description: 'When true, recipient snapshot is copied from the canonical buyer identity.' })

@@ -139,6 +139,12 @@ jobs:
         timeout-minutes: 3
         run: pnpm run test:address-domain
 
+      - name: Test Address aggregate Mongo persistence and transactional concurrency
+        timeout-minutes: 4
+        env:
+          ADDRESS_TEST_MONGO_URI: mongodb://127.0.0.1:27017/address_stage_b_test?replicaSet=rs0
+        run: pnpm run test:address-persistence
+
       - name: Test Shared Event and Audit contracts
         timeout-minutes: 3
         run: pnpm run test:shared-event-audit

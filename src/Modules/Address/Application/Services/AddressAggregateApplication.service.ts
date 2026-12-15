@@ -299,9 +299,9 @@ export class AddressAggregateApplicationService {
   }
 
   private normalizeAccountPhone(value: string): string {
-    const normalized = value.trim().replace(/[\\s\\-()]/gu, '');
+    const normalized = value.trim().replace(/[\s()-]/gu, '');
     if (/^09[0-9]{9}$/.test(normalized)) return `+98${normalized.slice(1)}`;
-    if (/^(?:\\+98|0098|98)9[0-9]{9}$/.test(normalized)) {
+    if (/^(?:\+98|0098|98)9[0-9]{9}$/.test(normalized)) {
       const digits = normalized.startsWith('+')
         ? normalized.slice(1)
         : normalized.startsWith('00')

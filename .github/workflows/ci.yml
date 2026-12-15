@@ -223,7 +223,7 @@ jobs:
         run: pnpm exec tsx --test tests/shared-event-audit-mongo-failover.integration.test.mjs
 
       - name: Verify required Enterprise Product and Seller Application suites
-        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem'
+        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem' || github.ref == 'refs/heads/feature/address-country-policy-dynamic-validation' || github.head_ref == 'feature/address-country-policy-dynamic-validation'
         shell: bash
         run: |
           node --input-type=module <<'NODE'
@@ -339,16 +339,16 @@ jobs:
         run: pnpm run test:api-load
 
       - name: Test Enterprise Product domain
-        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem'
+        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem' || github.ref == 'refs/heads/feature/address-country-policy-dynamic-validation' || github.head_ref == 'feature/address-country-policy-dynamic-validation'
         timeout-minutes: 4
         run: pnpm run test:enterprise-product
 
       - name: Test Seller Application domain, security, OTP and recovery
-        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem'
+        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem' || github.ref == 'refs/heads/feature/address-country-policy-dynamic-validation' || github.head_ref == 'feature/address-country-policy-dynamic-validation'
         timeout-minutes: 12
         run: pnpm run test:seller-application
 
       - name: Test Seller Application live HTTP E2E and dependency connectivity
-        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem'
+        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem' || github.ref == 'refs/heads/feature/address-country-policy-dynamic-validation' || github.head_ref == 'feature/address-country-policy-dynamic-validation'
         timeout-minutes: 12
         run: pnpm run test:seller-application-e2e

@@ -47,7 +47,8 @@
     "test:address-domain": "tsx --test tests/address-domain-foundation.test.mjs tests/address-aggregate-event-audit.test.mjs",
     "test:address-persistence": "tsx --test tests/address-persistence.integration.test.mjs",
     "test:address-application": "tsx --test tests/address-application.integration.test.mjs tests/address-controller.test.mjs",
-    "test:order-address-integration": "tsx --test tests/order-address-aggregate.integration.test.mjs"
+    "test:order-address-integration": "tsx --test tests/order-address-aggregate.integration.test.mjs",
+    "test:address-country-policy-config": "tsx --test tests/address-country-policy-config.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-kms": "^3.1185.0",

@@ -1,0 +1,96 @@
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { isAbsolute, join, resolve, sep } from 'node:path';
+import { Logger } from '@nestjs/common';
+import { AddressCountryPolicyRegistry } from '../../Domain/Policies/AddressCountryPolicyRegistry.js';
+import { ConfiguredCountryAddressValidationPolicy, type CountryAddressPolicyConfiguration } from '../../Domain/Policies/ConfiguredCountryAddressValidation.policy.js';
+import { InvalidAddressValueException } from '../../Domain/Exceptions/InvalidAddressValue.exception.js';
+
+/**
+ * Loads immutable deployment configuration. A process restart is the activation
+ * boundary; PCC can later replace this loader with a durable, authorized source.
+ */
+export class AddressCountryPolicyFileLoader {
+  private static readonly logger = new Logger(AddressCountryPolicyFileLoader.name);
+
+  static loadFromEnvironment(): AddressCountryPolicyRegistry {
+    const directory = process.env.ADDRESS_COUNTRY_POLICY_DIR?.trim() ||
+      resolve(process.cwd(), 'config', 'address-countries');
+    const defaultCountryCode = process.env.ADDRESS_DEFAULT_COUNTRY_CODE?.trim().toUpperCase() || 'IR';
+    return this.loadFromDirectory(directory, defaultCountryCode);
+  }
+
+  static loadFromDirectory(directory: string, defaultCountryCode = 'IR'): AddressCountryPolicyRegistry {
+    const absoluteDirectory = resolve(directory);
+    if (!isAbsolute(absoluteDirectory)) {
+      throw new InvalidAddressValueException('countryPolicyDirectory', 'must resolve to an absolute directory');
+    }
+    let realDirectory: string;
+    try {
+      realDirectory = realpathSync(absoluteDirectory);
+      if (!statSync(realDirectory).isDirectory()) throw new Error('not-directory');
+    } catch {
+      throw new InvalidAddressValueException('countryPolicyDirectory', 'does not exist or is not accessible');
+    }
+
+    const entries = readdirSync(realDirectory, { withFileTypes: true })
+      .filter(entry => entry.isFile() && entry.name.endsWith('.json'))
+      .sort((left, right) => left.name.localeCompare(right.name));
+    if (entries.length === 0) {
+      throw new InvalidAddressValueException('countryPolicyDirectory', 'contains no country JSON policy files');
+    }
+
+    const policies: ConfiguredCountryAddressValidationPolicy[] = [];
+    const seen = new Set<string>();
+    for (const entry of entries) {
+      const filePath = join(realDirectory, entry.name);
+      const realFilePath = realpathSync(filePath);
+      if (!realFilePath.startsWith(realDirectory + sep)) {
+        throw new InvalidAddressValueException('countryPolicyFile', 'must remain inside the configured policy directory');
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(readFileSync(realFilePath, 'utf8')) as unknown;
+      } catch {
+        throw new InvalidAddressValueException('countryPolicyFile', entry.name + ' contains invalid JSON');
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new InvalidAddressValueException('countryPolicyFile', entry.name + ' must contain a JSON object');
+      }
+      const config = parsed as CountryAddressPolicyConfiguration;
+      const expectedName = typeof config.countryCode === 'string' ? config.countryCode.toUpperCase() + '.json' : '';
+      if (entry.name !== expectedName) {
+        throw new InvalidAddressValueException('countryPolicyFile', 'filename must match the ISO countryCode plus .json');
+      }
+      if (seen.has(config.countryCode)) {
+        throw new InvalidAddressValueException('countryPolicyFile', 'contains duplicate country policies');
+      }
+      seen.add(config.countryCode);
+      if (config.enabled === false) continue;
+
+      const policy = new ConfiguredCountryAddressValidationPolicy(config);
+      policies.push(policy);
+      const digest = createHash('sha256').update(readFileSync(realFilePath)).digest('hex');
+      this.logger.log({
+        event: 'address.country-policy.loaded',
+        countryCode: policy.countryCode,
+        policyVersion: policy.policyVersion,
+        configSha256: digest,
+        file: entry.name,
+      });
+    }
+
+    if (policies.length === 0) {
+      throw new InvalidAddressValueException('countryPolicyDirectory', 'contains no enabled country policies');
+    }
+    const registry = new AddressCountryPolicyRegistry(policies, defaultCountryCode);
+    this.logger.log({
+      event: 'address.country-policy.registry-ready',
+      defaultCountryCode: registry.getDefaultCountryCode(),
+      enabledCountryCodes: registry.listRegisteredCountryCodes(),
+      policyCount: policies.length,
+    });
+    registry.onPolicyEvent(event => this.logger.log({ event: 'address.country-policy.registry-event', ...event }));
+    return registry;
+  }
+}

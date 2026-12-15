@@ -151,6 +151,10 @@ jobs:
           ADDRESS_TEST_MONGO_URI: mongodb://127.0.0.1:27017/address_stage_b_test?replicaSet=rs0
         run: pnpm run test:address-application
 
+      - name: Test Address country JSON policy loading, validation and lifecycle events
+        timeout-minutes: 3
+        run: pnpm run test:address-country-policy-config
+
       - name: Test Order checkout against Address aggregate snapshots
         timeout-minutes: 3
         run: pnpm run test:order-address-integration

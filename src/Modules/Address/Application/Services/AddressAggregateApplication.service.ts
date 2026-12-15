@@ -58,10 +58,13 @@ export class AddressAggregateApplicationService {
       const buyer = await this.resolveBuyer(ownerUserId);
       const location = this.buildLocation(dto.location);
       const recipient = this.buildRecipient(dto.recipient, buyer, location.getCountryCode());
-      const details = this.buildDetails(dto.details);
+      const details = this.buildDetails(dto.details, location.getCountryCode());
       const postalCode = dto.postalCode === undefined
         ? undefined
-        : CountryPostalCode.create(location.getCountryCode(), dto.postalCode);
+        : CountryPostalCode.create(
+            location.getCountryCode(),
+            this.countryPolicies.resolve(location.getCountryCode()).normalizePostalCode?.(dto.postalCode) ?? dto.postalCode,
+          );
       this.validateCountryPolicy(location, details, postalCode, buyer, recipient);
       const aggregate = AddressAggregateRoot.create({
         ownerUserId,
@@ -180,7 +183,7 @@ export class AddressAggregateApplicationService {
         const location = locationCandidate && !this.sameLocation(locationCandidate, aggregate.getLocation())
           ? locationCandidate
           : undefined;
-        const detailsCandidate = dto.details ? this.buildDetails(dto.details) : undefined;
+        const detailsCandidate = dto.details ? this.buildDetails(dto.details, requestedCountryCode) : undefined;
         const details = detailsCandidate && !this.sameDetails(detailsCandidate, aggregate.getDetails())
           ? detailsCandidate
           : undefined;
@@ -191,7 +194,7 @@ export class AddressAggregateApplicationService {
           } else {
             const candidate = CountryPostalCode.create(
               location?.getCountryCode() ?? aggregate.getLocation().getCountryCode(),
-              dto.postalCode!,
+              this.countryPolicies.resolve(location?.getCountryCode() ?? aggregate.getLocation().getCountryCode()).normalizePostalCode?.(dto.postalCode!) ?? dto.postalCode!,
             );
             if (candidate.getValue() !== aggregate.getPostalCode() ||
                 candidate.getCountryCode() !== aggregate.getLocation().getCountryCode()) {
@@ -365,31 +368,36 @@ export class AddressAggregateApplicationService {
     if (!dto.fullName || !dto.phone) {
       throw new BadRequestException('Recipient fullName and phone are required when sameAsBuyer is false.');
     }
+    const policy = this.countryPolicies.resolve(countryCode);
     return RecipientIdentity.create({
-      fullName: dto.fullName,
-      phone: this.countryPolicies.resolve(countryCode).normalizePhone(dto.phone),
+      fullName: policy.normalizeText?.(dto.fullName) ?? dto.fullName,
+      phone: policy.normalizePhone(dto.phone),
     });
   }
 
   private buildLocation(dto: CreateAddressAggregateDto['location']): AddressLocation {
+    const countryCode = dto.countryCode ?? this.countryPolicies.getDefaultCountryCode();
+    const normalize = (value: string): string => this.countryPolicies.resolve(countryCode).normalizeText?.(value) ?? value;
     return AddressLocation.create({
-      countryCode: dto.countryCode ?? this.countryPolicies.getDefaultCountryCode(),
-      province: dto.province,
-      city: dto.city,
-      ...(dto.district ? { district: dto.district } : {}),
-      ...(dto.region ? { region: dto.region } : {}),
+      countryCode,
+      province: { ...dto.province, name: normalize(dto.province.name) },
+      city: { ...dto.city, name: normalize(dto.city.name) },
+      ...(dto.district ? { district: { ...dto.district, name: normalize(dto.district.name) } } : {}),
+      ...(dto.region ? { region: { ...dto.region, name: normalize(dto.region.name) } } : {}),
     });
   }
 
-  private buildDetails(dto: CreateAddressAggregateDto['details']): AddressDetails {
+  private buildDetails(dto: CreateAddressAggregateDto['details'], countryCode: string): AddressDetails {
+    const policy = this.countryPolicies.resolve(countryCode);
+    const normalize = (value: string): string => policy.normalizeText?.(value) ?? value;
     return AddressDetails.create({
-      addressLine: dto.addressLine,
-      ...(dto.street !== undefined ? { street: dto.street } : {}),
-      ...(dto.alley !== undefined ? { alley: dto.alley } : {}),
-      ...(dto.plaque !== undefined ? { plaque: dto.plaque } : {}),
-      ...(dto.unit !== undefined ? { unit: dto.unit } : {}),
-      ...(dto.buildingName !== undefined ? { buildingName: dto.buildingName } : {}),
-      ...(dto.deliveryInstructions !== undefined ? { deliveryInstructions: dto.deliveryInstructions } : {}),
+      addressLine: normalize(dto.addressLine),
+      ...(dto.street !== undefined ? { street: normalize(dto.street) } : {}),
+      ...(dto.alley !== undefined ? { alley: normalize(dto.alley) } : {}),
+      ...(dto.plaque !== undefined ? { plaque: normalize(dto.plaque) } : {}),
+      ...(dto.unit !== undefined ? { unit: normalize(dto.unit) } : {}),
+      ...(dto.buildingName !== undefined ? { buildingName: normalize(dto.buildingName) } : {}),
+      ...(dto.deliveryInstructions !== undefined ? { deliveryInstructions: normalize(dto.deliveryInstructions) } : {}),
     });
   }
 

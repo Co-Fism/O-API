@@ -1,0 +1,368 @@
+{
+  "countryCode": "IR",
+  "policyVersion": 2,
+  "enabled": true,
+  "postalCode": {
+    "required": false,
+    "format": "DIGITS",
+    "minLength": 10,
+    "maxLength": 10,
+    "normalizeDigits": true,
+    "uppercase": false
+  },
+  "phone": {
+    "mode": "IR_MOBILE_OR_E164",
+    "countryCallingCode": "+98",
+    "nationalPrefix": "0",
+    "nationalLength": 11,
+    "normalizeDigits": true
+  },
+  "presentation": {
+    "language": "fa",
+    "locale": "fa-IR",
+    "direction": "rtl",
+    "addressFormat": [
+      "province",
+      "city",
+      "district",
+      "addressLine",
+      "postalCode"
+    ],
+    "labels": {
+      "province": "استان",
+      "city": "شهر",
+      "district": "منطقه",
+      "postalCode": "کد پستی",
+      "addressLine": "نشانی"
+    }
+  },
+  "normalization": {
+    "unicodeForm": "NFC",
+    "normalizePersianArabicDigits": true,
+    "trimWhitespace": true,
+    "collapseWhitespace": true
+  },
+  "requiredAdministrativeAreas": [
+    "province",
+    "city"
+  ],
+  "requiredDetails": [],
+  "geography": {
+    "enforceCatalog": false,
+    "provinceLabel": "استان",
+    "cityLabel": "شهر",
+    "districtLabel": "منطقه",
+    "provinces": [
+      {
+        "id": "ir-01",
+        "name": "آذربایجان شرقی",
+        "cities": [
+          {
+            "id": "ir-01-city-01",
+            "name": "تبریز"
+          }
+        ]
+      },
+      {
+        "id": "ir-02",
+        "name": "آذربایجان غربی",
+        "cities": [
+          {
+            "id": "ir-02-city-01",
+            "name": "ارومیه"
+          }
+        ]
+      },
+      {
+        "id": "ir-03",
+        "name": "اردبیل",
+        "cities": [
+          {
+            "id": "ir-03-city-01",
+            "name": "اردبیل"
+          }
+        ]
+      },
+      {
+        "id": "ir-04",
+        "name": "اصفهان",
+        "cities": [
+          {
+            "id": "ir-04-city-01",
+            "name": "اصفهان"
+          }
+        ]
+      },
+      {
+        "id": "ir-05",
+        "name": "البرز",
+        "cities": [
+          {
+            "id": "ir-05-city-01",
+            "name": "کرج"
+          }
+        ]
+      },
+      {
+        "id": "ir-06",
+        "name": "ایلام",
+        "cities": [
+          {
+            "id": "ir-06-city-01",
+            "name": "ایلام"
+          }
+        ]
+      },
+      {
+        "id": "ir-07",
+        "name": "بوشهر",
+        "cities": [
+          {
+            "id": "ir-07-city-01",
+            "name": "بوشهر"
+          }
+        ]
+      },
+      {
+        "id": "ir-08",
+        "name": "تهران",
+        "cities": [
+          {
+            "id": "ir-08-city-01",
+            "name": "تهران"
+          }
+        ]
+      },
+      {
+        "id": "ir-09",
+        "name": "چهارمحال و بختیاری",
+        "cities": [
+          {
+            "id": "ir-09-city-01",
+            "name": "شهرکرد"
+          }
+        ]
+      },
+      {
+        "id": "ir-10",
+        "name": "خراسان جنوبی",
+        "cities": [
+          {
+            "id": "ir-10-city-01",
+            "name": "بیرجند"
+          }
+        ]
+      },
+      {
+        "id": "ir-11",
+        "name": "خراسان رضوی",
+        "cities": [
+          {
+            "id": "ir-11-city-01",
+            "name": "مشهد"
+          }
+        ]
+      },
+      {
+        "id": "ir-12",
+        "name": "خراسان شمالی",
+        "cities": [
+          {
+            "id": "ir-12-city-01",
+            "name": "بجنورد"
+          }
+        ]
+      },
+      {
+        "id": "ir-13",
+        "name": "خوزستان",
+        "cities": [
+          {
+            "id": "ir-13-city-01",
+            "name": "اهواز"
+          }
+        ]
+      },
+      {
+        "id": "ir-14",
+        "name": "زنجان",
+        "cities": [
+          {
+            "id": "ir-14-city-01",
+            "name": "زنجان"
+          }
+        ]
+      },
+      {
+        "id": "ir-15",
+        "name": "سمنان",
+        "cities": [
+          {
+            "id": "ir-15-city-01",
+            "name": "سمنان"
+          }
+        ]
+      },
+      {
+        "id": "ir-16",
+        "name": "سیستان و بلوچستان",
+        "cities": [
+          {
+            "id": "ir-16-city-01",
+            "name": "زاهدان"
+          }
+        ]
+      },
+      {
+        "id": "ir-17",
+        "name": "فارس",
+        "cities": [
+          {
+            "id": "ir-17-city-01",
+            "name": "شیراز"
+          }
+        ]
+      },
+      {
+        "id": "ir-18",
+        "name": "قزوین",
+        "cities": [
+          {
+            "id": "ir-18-city-01",
+            "name": "قزوین"
+          }
+        ]
+      },
+      {
+        "id": "ir-19",
+        "name": "قم",
+        "cities": [
+          {
+            "id": "ir-19-city-01",
+            "name": "قم"
+          }
+        ]
+      },
+      {
+        "id": "ir-20",
+        "name": "کردستان",
+        "cities": [
+          {
+            "id": "ir-20-city-01",
+            "name": "سنندج"
+          }
+        ]
+      },
+      {
+        "id": "ir-21",
+        "name": "کرمان",
+        "cities": [
+          {
+            "id": "ir-21-city-01",
+            "name": "کرمان"
+          }
+        ]
+      },
+      {
+        "id": "ir-22",
+        "name": "کرمانشاه",
+        "cities": [
+          {
+            "id": "ir-22-city-01",
+            "name": "کرمانشاه"
+          }
+        ]
+      },
+      {
+        "id": "ir-23",
+        "name": "کهگیلویه و بویراحمد",
+        "cities": [
+          {
+            "id": "ir-23-city-01",
+            "name": "یاسوج"
+          }
+        ]
+      },
+      {
+        "id": "ir-24",
+        "name": "گلستان",
+        "cities": [
+          {
+            "id": "ir-24-city-01",
+            "name": "گرگان"
+          }
+        ]
+      },
+      {
+        "id": "ir-25",
+        "name": "گیلان",
+        "cities": [
+          {
+            "id": "ir-25-city-01",
+            "name": "رشت"
+          }
+        ]
+      },
+      {
+        "id": "ir-26",
+        "name": "لرستان",
+        "cities": [
+          {
+            "id": "ir-26-city-01",
+            "name": "خرم‌آباد"
+          }
+        ]
+      },
+      {
+        "id": "ir-27",
+        "name": "مازندران",
+        "cities": [
+          {
+            "id": "ir-27-city-01",
+            "name": "ساری"
+          }
+        ]
+      },
+      {
+        "id": "ir-28",
+        "name": "مرکزی",
+        "cities": [
+          {
+            "id": "ir-28-city-01",
+            "name": "اراک"
+          }
+        ]
+      },
+      {
+        "id": "ir-29",
+        "name": "هرمزگان",
+        "cities": [
+          {
+            "id": "ir-29-city-01",
+            "name": "بندرعباس"
+          }
+        ]
+      },
+      {
+        "id": "ir-30",
+        "name": "همدان",
+        "cities": [
+          {
+            "id": "ir-30-city-01",
+            "name": "همدان"
+          }
+        ]
+      },
+      {
+        "id": "ir-31",
+        "name": "یزد",
+        "cities": [
+          {
+            "id": "ir-31-city-01",
+            "name": "یزد"
+          }
+        ]
+      }
+    ]
+  }
+}

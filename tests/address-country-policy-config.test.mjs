@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { AddressCountryPolicyFileLoader } from '../src/Modules/Address/Infrastructure/Policies/AddressCountryPolicyFileLoader.js';
@@ -159,7 +159,6 @@ test('rejects symlinked country policy files instead of following external confi
   const directory = join(parent, 'policies');
   const outside = join(parent, 'outside.json');
   try {
-    const { mkdirSync } = await import('node:fs');
     mkdirSync(directory);
     writeFileSync(outside, JSON.stringify(iran));
     symlinkSync(outside, join(directory, 'IR.json'));

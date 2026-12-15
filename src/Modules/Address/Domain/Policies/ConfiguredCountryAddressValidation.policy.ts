@@ -1,5 +1,6 @@
 import { InvalidAddressValueException } from '../Exceptions/InvalidAddressValue.exception.js';
 import { CountryCode } from '../ValueObjects/CountryCode.vo.js';
+import type { AddressLocation } from '../ValueObjects/AddressLocation.vo.js';
 import type { AddressValidationPolicy } from './AddressValidationPolicy.js';
 import { normalizeCountryAddressField, validateCountryAddressField, validateCountryAddressFieldRule, type CountryAddressFieldRule } from './CountryAddressFieldPolicy.js';
 
@@ -313,22 +314,43 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
     return normalized;
   }
 
-  validate(input: Parameters<AddressValidationPolicy['validate']>[0]): void {
-    if (input.location.getCountryCode() !== this.countryCode) {
+  validateLocation(location: AddressLocation): void {
+    if (location.getCountryCode() !== this.countryCode) {
       throw new InvalidAddressValueException('countryCode', 'does not match the configured country policy');
     }
-
     const areas: Record<AddressAdministrativeArea, { id?: string; name: string } | undefined> = {
-      province: input.location.getProvince(),
-      city: input.location.getCity(),
-      district: input.location.getDistrict(),
-      region: input.location.getRegion(),
+      province: location.getProvince(),
+      city: location.getCity(),
+      district: location.getDistrict(),
+      region: location.getRegion(),
     };
     for (const field of this.config.requiredAdministrativeAreas ?? []) {
       if (!areas[field]?.name.trim()) {
         throw new InvalidAddressValueException(field, 'is required by the active country policy');
       }
     }
+    const geography = this.config.geography;
+    if (geography?.enforceCatalog) {
+      const province = location.getProvince();
+      const city = location.getCity();
+      if (!province || !city) {
+        throw new InvalidAddressValueException(!province ? 'province' : 'city', 'is required when the country geography catalog is enforced');
+      }
+      const provinceEntry = geography.provinces!.find(item =>
+        province.id ? item.id === province.id : item.name === province.name);
+      if (!provinceEntry) {
+        throw new InvalidAddressValueException('province', 'is not present in the active country geography catalog');
+      }
+      const cityEntry = provinceEntry.cities.find(item =>
+        city.id ? item.id === city.id : item.name === city.name);
+      if (!cityEntry) {
+        throw new InvalidAddressValueException('city', 'does not belong to the selected province in the active geography catalog');
+      }
+    }
+  }
+
+  validate(input: Parameters<AddressValidationPolicy['validate']>[0]): void {
+    this.validateLocation(input.location);
 
     const details: Record<AddressDetailField, string | undefined> = {
       street: input.details.getStreet(),
@@ -383,23 +405,6 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
       }
     }
 
-    const geography = this.config.geography;
-    if (geography?.enforceCatalog) {
-      const province = input.location.getProvince();
-      const city = input.location.getCity();
-      if (!province || !city) {
-        throw new InvalidAddressValueException(!province ? 'province' : 'city', 'is required when the country geography catalog is enforced');
-      }
-      const provinceEntry = geography.provinces!.find(item =>
-        province.id ? item.id === province.id : item.name === province.name);
-      if (!provinceEntry) {
-        throw new InvalidAddressValueException('province', 'is not present in the active country geography catalog');
-      }
-      const cityEntry = provinceEntry.cities.find(item =>
-        city.id ? item.id === city.id : item.name === city.name);
-      if (!cityEntry) {
-        throw new InvalidAddressValueException('city', 'does not belong to the selected province in the active geography catalog');
-      }
-    }
+
   }
 }

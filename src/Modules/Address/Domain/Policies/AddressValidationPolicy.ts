@@ -11,6 +11,7 @@ import { RecipientIdentity } from '../ValueObjects/RecipientIdentity.vo.js';
 export interface AddressValidationPolicy {
   readonly countryCode: string;
   readonly policyVersion: number;
+  normalizePhone(value: string): string;
   validate(input: {
     location: AddressLocation;
     details: AddressDetails;

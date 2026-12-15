@@ -108,7 +108,7 @@ function testCountryPolicies(defaultCountryCode = 'IR') {
 
 function fakeUserService(phone = '+4915112345678') {
   return {
-    async ensureAddressSenderProfile() {
+    async ensureAddressSenderProfile(_userId, requestedFullName) {
       if (!phone) throw Object.assign(new Error('A phone number on the account is required.'), { getStatus: () => 422 });
       const ascii = phone.replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
       const compact = ascii.trim().replace(/[\s().-]/gu, '');
@@ -117,7 +117,7 @@ function fakeUserService(phone = '+4915112345678') {
         : /^(?:\+98|0098|98)9[0-9]{9}$/.test(compact)
           ? '+' + (compact.startsWith('+') ? compact.slice(1) : compact.startsWith('00') ? compact.slice(2) : compact)
           : compact;
-      return { fullName: 'Buyer Snapshot', phone: normalized };
+      return { fullName: requestedFullName ?? 'Buyer Snapshot', phone: normalized };
     },
   };
 }
@@ -723,4 +723,47 @@ test('country policy can independently omit recipient name or phone and inherit 
   assert.equal(inherited.recipient.sameAsBuyer, true);
   assert.equal(inherited.recipient.fullName, inherited.buyer.fullName);
   assert.equal(inherited.recipient.phone, inherited.buyer.phone);
+});
+
+
+test('create stores an address-specific sender name without requiring a User profile update when completion is disabled', async () => {
+  let canonicalAccountName = 'Canonical Account Name';
+  let completionFlag;
+  const snapshotUsers = {
+    async ensureAddressSenderProfile(_userId, requestedFullName, completeAccountProfile) {
+      completionFlag = completeAccountProfile;
+      return {
+        fullName: requestedFullName ?? canonicalAccountName,
+        phone: '+4915112345678',
+      };
+    },
+  };
+  const snapshotService = new AddressAggregateApplicationService(
+    repository,
+    unitOfWork,
+    snapshotUsers,
+    audit,
+    countryPolicies,
+    false,
+  );
+  const created = await snapshotService.create(owners[3], {
+    ...dto('Sender Snapshot'),
+    senderFullName: 'Different Sender Name',
+  }, context(owners[3]));
+  assert.equal(created.buyer.fullName, 'Different Sender Name');
+  assert.equal(completionFlag, false);
+  assert.equal(canonicalAccountName, 'Canonical Account Name');
+});
+
+test('update changes only the address sender snapshot and leaves the User account profile outside Address writes', async () => {
+  const created = await service.create(owners[3], dto('Sender Update'), context(owners[3]));
+  const updated = await service.update(owners[3], created.id, {
+    expectedVersion: created.version,
+    senderFullName: 'Per Address Sender',
+  }, context(owners[3]));
+  assert.equal(updated.buyer.fullName, 'Per Address Sender');
+  assert.equal(updated.recipient.fullName, 'Per Address Sender');
+  assert.equal(updated.version, created.version + 1);
+  const stored = await service.get(owners[3], created.id);
+  assert.equal(stored.buyer.fullName, 'Per Address Sender');
 });

@@ -34,7 +34,7 @@ export class AddressCountryPolicyFileLoader {
     }
 
     const entries = readdirSync(realDirectory, { withFileTypes: true })
-      .filter(entry => entry.isFile() && entry.name.endsWith('.json'))
+      .filter(entry => entry.name.endsWith('.json'))
       .sort((left, right) => left.name.localeCompare(right.name));
     if (entries.length === 0) {
       throw new InvalidAddressValueException('countryPolicyDirectory', 'contains no country JSON policy files');
@@ -43,6 +43,9 @@ export class AddressCountryPolicyFileLoader {
     const policies: ConfiguredCountryAddressValidationPolicy[] = [];
     const seen = new Set<string>();
     for (const entry of entries) {
+      if (!entry.isFile()) {
+        throw new InvalidAddressValueException('countryPolicyFile', entry.name + ' must be a regular file, not a symlink or directory');
+      }
       const filePath = join(realDirectory, entry.name);
       const realFilePath = realpathSync(filePath);
       if (!realFilePath.startsWith(realDirectory + sep)) {

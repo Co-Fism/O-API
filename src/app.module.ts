@@ -35,6 +35,7 @@ import { RequestContextInterceptor } from './Shared/Monitoring/RequestContext.in
 import { DomainEventInboxModule } from './Shared/Events/DomainEventInbox.module.js';
 import { SharedEventInboxModule } from './Shared/EventAudit/SharedEventInbox.module.js';
 import { SharedAuditAwsCompositionModule } from './Shared/Composition/SharedAuditAwsComposition.module.js';
+import { SharedAuditLocalCompositionModule } from './Shared/Composition/SharedAuditLocalComposition.module.js';
 
 /**
  * The load-test bypass is deliberately restricted to non-production environments.
@@ -76,7 +77,9 @@ class EnvironmentAwareThrottlerGuard extends ThrottlerGuard {
         }),
         ...(process.env.AUDIT_AWS_ENABLED?.toLowerCase() === 'true'
             ? [SharedAuditAwsCompositionModule.registerFromEnvironment()]
-            : []),
+            : process.env.NODE_ENV !== 'production' && process.env.SHARED_AUDIT_HMAC_KEY
+                ? [SharedAuditLocalCompositionModule.registerFromEnvironment()]
+                : []),
 
         // database
         MongooseModule.forRootAsync({

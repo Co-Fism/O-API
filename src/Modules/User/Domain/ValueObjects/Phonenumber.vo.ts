@@ -1,7 +1,7 @@
 import { InvalidPhonenumberException, PhonenumberErrorReason } from "../Exceptions/Phonenumber.exception.js";
 
 class Phonenumber{
-    private static readonly REGEX_VALID=/^(\+98|0098|98|0)?9[0-9]{9}$/
+    private static readonly REGEX_VALID=/^(?:(?:\\+98|0098|98|0)?9[0-9]{9}|\\+[1-9][0-9]{7,14})$/
     private constructor(private readonly value:string){}
     static create(value:string){
          const normalized = value

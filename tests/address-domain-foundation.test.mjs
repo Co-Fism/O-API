@@ -86,6 +86,9 @@ test('only Iran is enabled by default; international countries require an explic
         InvalidAddressValueException,
     );
     assert.doesNotThrow(() => registry.register(new InternationalAddressValidationPolicy('DE', 2)));
+    registry.setDefaultCountryCode('DE');
+    assert.equal(registry.getDefaultCountryCode(), 'DE');
+    assert.throws(() => registry.setDefaultCountryCode('CA'), InvalidAddressValueException);
 });
 
 test('non-Iranian postal codes use country-aware generic validation', () => {

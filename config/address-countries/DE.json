@@ -1,0 +1,143 @@
+{
+  "countryCode": "DE",
+  "policyVersion": 1,
+  "enabled": true,
+  "postalCode": {
+    "required": true,
+    "format": "DIGITS",
+    "minLength": 5,
+    "maxLength": 5,
+    "normalizeDigits": false,
+    "uppercase": false
+  },
+  "phone": {
+    "mode": "NATIONAL_OR_E164",
+    "countryCallingCode": "+49",
+    "nationalPrefix": "0",
+    "nationalMinLength": 7,
+    "nationalMaxLength": 13,
+    "stripNationalPrefix": true,
+    "normalizeDigits": false
+  },
+  "presentation": {
+    "language": "de",
+    "locale": "de-DE",
+    "direction": "ltr",
+    "addressFormat": [
+      "recipientFullName",
+      "street",
+      "plaque",
+      "unit",
+      "postalCode",
+      "city",
+      "province",
+      "countryCode"
+    ],
+    "labels": {
+      "province": "Bundesland",
+      "city": "Stadt",
+      "postalCode": "Postleitzahl",
+      "addressLine": "Adresse"
+    }
+  },
+  "normalization": {
+    "unicodeForm": "NFC",
+    "normalizePersianArabicDigits": false,
+    "trimWhitespace": true,
+    "collapseWhitespace": true
+  },
+  "requiredAdministrativeAreas": [
+    "province",
+    "city"
+  ],
+  "requiredDetails": [],
+  "fields": {
+    "senderFullName": {
+      "required": true,
+      "minLength": 3,
+      "maxLength": 100,
+      "regex": "^[\\p{L}\\p{M}][\\p{L}\\p{M} .'-]{1,99}$",
+      "flags": "u"
+    },
+    "senderPhone": {
+      "required": true,
+      "minLength": 10,
+      "maxLength": 16,
+      "regex": "^\\+49[1-9][0-9]{6,12}$"
+    },
+    "recipientFullName": {
+      "required": true,
+      "minLength": 3,
+      "maxLength": 100,
+      "regex": "^[\\p{L}\\p{M}][\\p{L}\\p{M} .'-]{1,99}$",
+      "flags": "u"
+    },
+    "recipientPhone": {
+      "required": true,
+      "minLength": 10,
+      "maxLength": 16,
+      "regex": "^\\+49[1-9][0-9]{6,12}$"
+    },
+    "province": {
+      "required": true,
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "city": {
+      "required": true,
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "district": {
+      "required": false,
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "region": {
+      "required": false,
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "addressLine": {
+      "required": true,
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "street": {
+      "required": false,
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "alley": {
+      "required": false,
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "plaque": {
+      "required": false,
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "unit": {
+      "required": false,
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "buildingName": {
+      "required": false,
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "deliveryInstructions": {
+      "required": false,
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "postalCode": {
+      "required": true,
+      "minLength": 5,
+      "maxLength": 5,
+      "regex": "^[0-9]{5}$"
+    }
+  }
+}

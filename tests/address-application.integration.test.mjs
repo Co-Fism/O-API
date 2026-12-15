@@ -51,6 +51,22 @@ function fakeUser(phone = '+4915112345678') {
   };
 }
 
+function fakeUserService(phone = '+4915112345678') {
+  return {
+    async ensureAddressSenderProfile() {
+      if (!phone) throw Object.assign(new Error('A phone number on the account is required.'), { getStatus: () => 422 });
+      const ascii = phone.replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
+      const compact = ascii.trim().replace(/[\\s().-]/gu, '');
+      const normalized = /^09[0-9]{9}$/.test(compact)
+        ? '+98' + compact.slice(1)
+        : /^(?:\\+98|0098|98)9[0-9]{9}$/.test(compact)
+          ? '+' + (compact.startsWith('+') ? compact.slice(1) : compact.startsWith('00') ? compact.slice(2) : compact)
+          : compact;
+      return { fullName: 'Buyer Snapshot', phone: normalized };
+    },
+  };
+}
+
 before(async () => {
   const uri = process.env.ADDRESS_TEST_MONGO_URI;
   if (!uri) throw new Error('ADDRESS_TEST_MONGO_URI is required; application integration tests never silently skip.');
@@ -87,7 +103,7 @@ before(async () => {
   service = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    { findById: async id => owners.includes(id.toString()) ? fakeUser() : null },
+    fakeUserService(),
     audit,
     countryPolicies,
   );
@@ -196,7 +212,7 @@ test('account without a canonical phone cannot create an address', async () => {
   const noPhoneService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    { findById: async () => fakeUser(null) },
+    fakeUserService(null),
     audit,
   );
   await assert.rejects(
@@ -295,7 +311,7 @@ test('canonical Iranian account phone formats are normalized to E.164 snapshots'
   const iranianUserService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    { findById: async () => fakeUser('۰۹۱۲۳۴۵۶۷۸۹') },
+    fakeUserService('۰۹۱۲۳۴۵۶۷۸۹'),
     audit,
     countryPolicies,
   );
@@ -349,7 +365,7 @@ test('missing Shared EventAudit composition fails closed with HTTP 503 and no wr
   const unavailableAuditService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    { findById: async () => fakeUser() },
+    fakeUserService(),
     { append: async () => { throw new Error('ADDRESS_EVENT_AUDIT_UNAVAILABLE'); } },
     countryPolicies,
   );
@@ -402,7 +418,7 @@ test('countries without an owner-enabled policy are rejected before persistence'
   const restrictedService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    { findById: async () => fakeUser() },
+    fakeUserService(),
     audit,
     countryPolicies,
   );
@@ -429,7 +445,7 @@ test('owner-configured required postal code policy is enforced before persistenc
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    { findById: async () => fakeUser() },
+    fakeUserService(),
     audit,
     countryPolicies,
   );
@@ -467,7 +483,7 @@ test('PCC-composed default country changes are applied to new addresses', async 
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
-    { findById: async () => fakeUser() },
+    fakeUserService(),
     audit,
     countryPolicies,
   );

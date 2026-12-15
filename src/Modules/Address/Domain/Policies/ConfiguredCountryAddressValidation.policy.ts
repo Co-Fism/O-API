@@ -1,6 +1,7 @@
 import { InvalidAddressValueException } from '../Exceptions/InvalidAddressValue.exception.js';
 import { CountryCode } from '../ValueObjects/CountryCode.vo.js';
 import type { AddressValidationPolicy } from './AddressValidationPolicy.js';
+import { normalizeCountryAddressField, validateCountryAddressField, validateCountryAddressFieldRule, type CountryAddressFieldRule } from './CountryAddressFieldPolicy.js';
 
 export type AddressAdministrativeArea = 'province' | 'city' | 'district' | 'region';
 export type AddressDetailField = 'street' | 'alley' | 'plaque' | 'unit' | 'buildingName';
@@ -77,6 +78,8 @@ export interface CountryAddressPolicyConfiguration {
   };
   readonly requiredAdministrativeAreas?: readonly AddressAdministrativeArea[];
   readonly requiredDetails?: readonly AddressDetailField[];
+  /** Per-field required/type/length/regex/normalization rules supplied by country JSON. */
+  readonly fields?: Readonly<Record<string, CountryAddressFieldRule>>;
 }
 
 function asciiDigits(value: string): string {
@@ -140,6 +143,24 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
         areas.some(value => !allowedAreas.includes(value)) || new Set(areas).size !== areas.length ||
         details.some(value => !allowedDetails.includes(value)) || new Set(details).size !== details.length) {
       throw new InvalidAddressValueException('countryPolicy', 'contains unsupported or duplicate required fields');
+    }
+
+    if (config.fields !== undefined) {
+      if (!config.fields || typeof config.fields !== 'object' || Array.isArray(config.fields)) {
+        throw new InvalidAddressValueException('fields', 'must be an object keyed by supported address field names');
+      }
+      const allowedFields = new Set([
+        'senderFullName', 'senderPhone', 'recipientFullName', 'recipientPhone',
+        'postalCode', 'label', 'addressLine', 'street', 'alley', 'plaque',
+        'unit', 'buildingName', 'deliveryInstructions', 'province', 'city',
+        'district', 'region',
+      ]);
+      for (const [field, rule] of Object.entries(config.fields)) {
+        if (!allowedFields.has(field)) {
+          throw new InvalidAddressValueException('fields.' + field, 'is not a supported address field');
+        }
+        validateCountryAddressFieldRule(field, rule);
+      }
     }
 
     if (config.presentation) {
@@ -222,6 +243,7 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
       }) } : {}),
       requiredAdministrativeAreas: Object.freeze(areas),
       requiredDetails: Object.freeze(details),
+      ...(config.fields ? { fields: Object.freeze(Object.fromEntries(Object.entries(config.fields).map(([field, rule]) => [field, Object.freeze({ ...rule, ...(rule.normalize ? { normalize: Object.freeze({ ...rule.normalize }) } : {}) })]))) } : {}),
     });
   }
 
@@ -249,6 +271,12 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
     }
     if (/^\+[1-9][0-9]{7,14}$/.test(normalized)) return normalized;
     throw new InvalidAddressValueException('phone', 'does not match the active country phone policy');
+  }
+
+  normalizeField(field: string, value: string): string {
+    const rule = this.config.fields?.[field];
+    if (rule) return normalizeCountryAddressField(value, rule);
+    return this.normalizeText(value);
   }
 
   normalizeText(value: string): string {
@@ -296,6 +324,31 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
     for (const field of this.config.requiredDetails ?? []) {
       if (!details[field]?.trim()) {
         throw new InvalidAddressValueException(field, 'is required by the active country policy');
+      }
+    }
+
+    if (this.config.fields) {
+      const fieldValues: Readonly<Record<string, string | undefined>> = {
+        senderFullName: input.buyer.getFullName(),
+        senderPhone: input.buyer.getPhone(),
+        recipientFullName: input.recipient.getFullName(),
+        recipientPhone: input.recipient.getPhone(),
+        addressLine: input.details.getAddressLine(),
+        street: input.details.getStreet(),
+        alley: input.details.getAlley(),
+        plaque: input.details.getPlaque(),
+        unit: input.details.getUnit(),
+        buildingName: input.details.getBuildingName(),
+        province: input.location.getProvince().name,
+        city: input.location.getCity().name,
+        district: input.location.getDistrict()?.name,
+        region: input.location.getRegion()?.name,
+      };
+      for (const [field, rule] of Object.entries(this.config.fields)) {
+        const value = field === 'postalCode'
+          ? input.postalCode?.getValue()
+          : fieldValues[field];
+        validateCountryAddressField(field, value, rule);
       }
     }
 

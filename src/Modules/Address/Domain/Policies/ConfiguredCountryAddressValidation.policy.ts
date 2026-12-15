@@ -156,6 +156,16 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
         'unit', 'buildingName', 'deliveryInstructions', 'province', 'city',
         'district', 'region',
       ]);
+      const senderNameRule = config.fields.senderFullName;
+      const senderPhoneRule = config.fields.senderPhone;
+      if (!senderNameRule || !senderNameRule.required || senderNameRule.type !== 'NAME' ||
+          !senderPhoneRule || !senderPhoneRule.required || senderPhoneRule.type !== 'PHONE') {
+        throw new InvalidAddressValueException('fields', 'senderFullName and senderPhone must both be required NAME/PHONE fields');
+      }
+      if (config.fields.postalCode &&
+          (config.fields.postalCode.type !== 'POSTAL_CODE' || config.fields.postalCode.required !== postal.required)) {
+        throw new InvalidAddressValueException('fields.postalCode', 'must be POSTAL_CODE and match postalCode.required');
+      }
       for (const [field, rule] of Object.entries(config.fields)) {
         if (!allowedFields.has(field)) {
           throw new InvalidAddressValueException('fields.' + field, 'is not a supported address field');
@@ -346,6 +356,7 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
         plaque: input.details.getPlaque(),
         unit: input.details.getUnit(),
         buildingName: input.details.getBuildingName(),
+        deliveryInstructions: input.details.getDeliveryInstructions(),
         province: input.location.getProvince()?.name,
         city: input.location.getCity()?.name,
         district: input.location.getDistrict()?.name,

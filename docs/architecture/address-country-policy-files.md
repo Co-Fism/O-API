@@ -21,6 +21,8 @@ No API route accepts or mutates country policy configuration. Adding a valid ena
 
 Each policy file has a monotonically versioned policy identifier, an `enabled` flag, postal-code requirements/format/length/normalization, phone normalization mode, language/locale/direction and address rendering order, Unicode/digit/whitespace normalization, and a `fields` map. Each `fields.<name>` rule defines `required`, `type`, optional `minLength`/`maxLength`, a country-specific `pattern` and `flags`, and field normalization options. This is the source of truth for whether sender name, sender phone, recipient name/phone, address line, postal code, province, city, and other address components are mandatory or optional.
 
+When a field has an explicit `fields.<name>` rule, it overrides the legacy `requiredAdministrativeAreas` and `requiredDetails` lists. Postal-code field rules must stay consistent with the legacy `postalCode.required/minLength/maxLength` tuple. The current Address aggregate keeps `label` and `addressLine` as structural required fields, and sender full name/phone are always required. If `geography.enforceCatalog=true`, both province and city must be required and present. Recipient full name and phone can be independently optional; when omitted and the active policy permits omission, Address copies the missing value from the authenticated buyer identity.
+
 Phone modes are constrained data values, not executable expressions:
 
 - `E164`: accepts international E.164 numbers only.

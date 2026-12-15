@@ -36,7 +36,7 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
     if (!postal || typeof postal.required !== 'boolean' ||
         !['ALPHANUMERIC', 'DIGITS'].includes(postal.format) ||
         !Number.isSafeInteger(postal.minLength) || !Number.isSafeInteger(postal.maxLength) ||
-        postal.minLength < 1 || postal.maxLength > 15 || postal.minLength > postal.maxLength) {
+        postal.minLength < 1 || postal.maxLength > 32 || postal.minLength > postal.maxLength) {
       throw new InvalidAddressValueException('postalCodePolicy', 'contains invalid format or length bounds');
     }
     const allowedAreas: readonly string[] = ['province', 'city', 'district', 'region'];

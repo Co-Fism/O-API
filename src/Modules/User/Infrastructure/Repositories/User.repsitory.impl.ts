@@ -28,7 +28,7 @@ class UserRepositoryImpl implements IUserRepository {
         return count > 0;
     }
     async existsByPhone(phone: Phonenumber): Promise<boolean> {
-        const count = await this.userModel.countDocuments({ phoneNumber: phone.getValue() });
+        const count = await this.userModel.countDocuments({ phoneNumber: { $in: phone.getLookupValues() } });
         return count > 0;
     }
     async save(user: UserTemp): Promise<void> {
@@ -68,7 +68,7 @@ class UserRepositoryImpl implements IUserRepository {
         return UserInfrastructureMapper.toDomain(doc);
     }
     async findByPhone(phone: Phonenumber): Promise<UserTemp | null> {
-        const doc = await this.userModel.findOne({ phoneNumber: phone.getValue() });
+        const doc = await this.userModel.findOne({ phoneNumber: { $in: phone.getLookupValues() } });
         if (!doc) return null;
         return UserInfrastructureMapper.toDomain(doc);
     }

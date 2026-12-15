@@ -597,7 +597,7 @@ class UserService {
             user.changeUsername(dto.username);
         }
         if (dto.fullname) {
-            user.changeFullName(dto.fullname);
+            throw new BadRequestException('Use PATCH /users/me/full-name to change the canonical name; this operation rotates all account sessions.');
         }
 
         await this.userRepository.save(user);

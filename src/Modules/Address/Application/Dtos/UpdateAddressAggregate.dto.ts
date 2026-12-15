@@ -25,7 +25,8 @@ export class UpdateAddressAggregateDto {
   location?: AddressLocationDto;
 
   @ApiPropertyOptional({ type: AddressDetailsDto })
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsDefined()
   @ValidateNested()
   @Type(() => AddressDetailsDto)
   details?: AddressDetailsDto;
@@ -37,7 +38,8 @@ export class UpdateAddressAggregateDto {
   postalCode?: string | null;
 
   @ApiPropertyOptional({ type: AddressRecipientDto })
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsDefined()
   @ValidateNested()
   @Type(() => AddressRecipientDto)
   recipient?: AddressRecipientDto;

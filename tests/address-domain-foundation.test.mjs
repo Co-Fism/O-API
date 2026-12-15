@@ -49,10 +49,11 @@ test('buyer and recipient remain distinct, with an explicit same-as-buyer operat
     assert.equal(sameBuyer.isBuyer(), true);
 });
 
-test('Iranian postal digits normalize in the value object and the Iran policy enforces exactly ten digits', () => {
-    const validPostalCode = CountryPostalCode.create('IR', '۱۲۳۴۵۶۷۸۹۰');
+test('Iranian postal digits normalize in the country policy and enforce ten digits when supplied', () => {
+    const policy = loadCountryPolicies().resolve('IR');
+    const validPostalCode = CountryPostalCode.create('IR', policy.normalizePostalCode?.('۱۲۳۴۵۶۷۸۹۰'));
     assert.equal(validPostalCode.getValue(), '1234567890');
-    assert.equal(CountryPostalCode.create('IR', '١٢٣٤٥٦٧٨٩٠').getValue(), '1234567890');
+    assert.equal(policy.normalizePostalCode?.('١٢٣٤٥٦٧٨٩٠'), '1234567890');
 
     const location = AddressLocation.create({
         countryCode: 'IR',
@@ -62,7 +63,6 @@ test('Iranian postal digits normalize in the value object and the Iran policy en
     const details = AddressDetails.create({ addressLine: 'خیابان نمونه' });
     const buyer = BuyerIdentity.create({ fullName: 'Buyer Name', phone: '+989123456789' });
     const recipient = RecipientIdentity.sameAsBuyer(buyer);
-    const policy = loadCountryPolicies().resolve('IR');
 
     assert.equal(policy.policyVersion, 3);
     assert.equal(policy.normalizePhone('۰۹۱۲۳۴۵۶۷۸۹'), '+989123456789');
@@ -107,10 +107,19 @@ test('Iran remains the default while enabled country policies load from versione
     assert.throws(() => registry.resolve('IR'), InvalidAddressValueException);
 });
 
-test('non-Iranian postal codes use country-aware generic validation', () => {
+test('postal value object stays country-neutral while the active JSON policy validates country syntax', () => {
     assert.equal(CountryPostalCode.create('DE', '10115').getValue(), '10115');
     assert.equal(CountryPostalCode.create('CA', 'K1A 0B1').getValue(), 'K1A 0B1');
-    assert.throws(() => CountryPostalCode.create('DE', '!!!'), InvalidAddressValueException);
+
+    const policy = loadCountryPolicies().resolve('DE');
+    const location = AddressLocation.create({ countryCode: 'DE', city: { name: 'Hamburg' } });
+    const details = AddressDetails.create({ addressLine: 'Example Road 1' });
+    const buyer = BuyerIdentity.create({ fullName: 'Buyer Person', phone: '+4915112345678' });
+    const recipient = RecipientIdentity.sameAsBuyer(buyer);
+    assert.throws(() => policy.validate({
+        location, details, buyer, recipient, label: 'Home',
+        postalCode: CountryPostalCode.create('DE', '!!!'),
+    }), InvalidAddressValueException);
 });
 
 test('location keeps stable geographic identifiers separate from labels', () => {

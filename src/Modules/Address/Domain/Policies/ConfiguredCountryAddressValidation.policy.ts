@@ -157,6 +157,13 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
     if (config.fields !== undefined && (!config.fields || typeof config.fields !== 'object' || Array.isArray(config.fields))) {
       throw new InvalidAddressValueException('fields', 'must be an object keyed by supported address fields');
     }
+    if (config.fields) {
+      for (const requiredField of ['senderFullName', 'senderPhone', 'province', 'city', 'addressLine'] as const) {
+        if (config.fields[requiredField]?.required !== true) {
+          throw new InvalidAddressValueException('fields.' + requiredField, 'must be required by the Address identity and delivery contract');
+        }
+      }
+    }
     for (const [rawField, rawRule] of Object.entries(config.fields ?? {})) {
       const field = rawField as AddressPolicyField;
       if (!allowedPolicyFields.includes(field) || !rawRule || typeof rawRule !== 'object' ||

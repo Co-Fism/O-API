@@ -67,7 +67,7 @@ export function normalizeCountryAddressField(value: string, rule: CountryAddress
       .replace(/[٠-٩]/gu, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
   }
   if (rule.normalize?.trim !== false) normalized = normalized.trim();
-  if (rule.normalize?.collapseWhitespace !== false) normalized = normalized.replace(/\\s+/gu, ' ');
+  if (rule.normalize?.collapseWhitespace !== false) normalized = normalized.replace(/\s+/gu, ' ');
   if (rule.normalize?.uppercase) normalized = normalized.toUpperCase();
   return normalized;
 }

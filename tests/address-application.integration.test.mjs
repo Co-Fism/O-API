@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { CreateAddressAggregateDto } from '../src/Modules/Address/Application/Dtos/CreateAddressAggregate.dto.ts';
+import { UpdateAddressAggregateDto } from '../src/Modules/Address/Application/Dtos/UpdateAddressAggregate.dto.ts';
 import { AddressAggregateApplicationService } from '../src/Modules/Address/Application/Services/AddressAggregateApplication.service.ts';
 import { AddressAggregatePersistenceSchema, AddressAggregatePersistenceSchemaFactory } from '../src/Modules/Address/Infrastructure/Schemas/AddressAggregatePersistence.schema.ts';
 import { AddressAggregateMongoRepository } from '../src/Modules/Address/Infrastructure/Repositories/AddressAggregateRepository.mongo.ts';
@@ -309,4 +310,20 @@ test('default address query returns the current default and hides absence', asyn
   assert.equal(found.isDefault, true);
   const emptyOwner = new mongoose.Types.ObjectId().toHexString();
   await assert.rejects(service.getDefault(emptyOwner), error => error.getStatus?.() === 404);
+});
+
+
+test('class-transformed partial update leaves omitted postal code untouched', async () => {
+  const created = await service.create(owners[0], {
+    ...dto('Partial DTO'),
+    postalCode: '20095',
+  }, context(owners[0]));
+  const updateDto = plainToInstance(UpdateAddressAggregateDto, {
+    expectedVersion: 1,
+    label: 'Partial DTO Updated',
+  });
+  const updated = await service.update(owners[0], created.id, updateDto, context(owners[0]));
+  assert.equal(updated.label, 'Partial DTO Updated');
+  assert.equal(updated.postalCode, '20095');
+  assert.equal(updated.version, 2);
 });

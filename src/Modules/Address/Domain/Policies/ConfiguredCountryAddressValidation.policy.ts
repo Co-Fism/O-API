@@ -73,7 +73,8 @@ export interface CountryAddressPolicyConfiguration {
     readonly provinceLabel?: string;
     readonly cityLabel?: string;
     readonly districtLabel?: string;
-    readonly provinces: readonly CountryGeographicProvince[];
+    readonly provinces?: readonly CountryGeographicProvince[];
+    readonly datasetFile?: string;
     readonly source?: CountryGeographicSource;
   };
   readonly requiredAdministrativeAreas?: readonly AddressAdministrativeArea[];
@@ -236,7 +237,7 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
       ...(config.normalization ? { normalization: Object.freeze({ ...config.normalization }) } : {}),
       ...(config.geography ? { geography: Object.freeze({
         ...config.geography,
-        provinces: Object.freeze(config.geography.provinces.map(province => Object.freeze({
+        provinces: Object.freeze(config.geography.provinces!.map(province => Object.freeze({
           ...province,
           cities: Object.freeze(province.cities.map(city => Object.freeze({ ...city }))),
         }))),

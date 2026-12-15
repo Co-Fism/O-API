@@ -18,9 +18,7 @@ export class CountryPostalCode {
     static create(countryCode: CountryCode | string, value: string): CountryPostalCode {
         const country = typeof countryCode === 'string' ? CountryCode.create(countryCode) : countryCode;
         const normalized = toAsciiDigits(value?.trim() ?? '').replace(/\s+/gu, ' ');
-        const valid = country.getValue() === 'IR'
-            ? /^\d{10}$/.test(normalized)
-            : /^[A-Z0-9][A-Z0-9 -]{0,14}$/i.test(normalized);
+        const valid = /^[A-Z0-9][A-Z0-9 -]{0,14}$/i.test(normalized);
 
         if (!valid) {
             throw new InvalidAddressValueException(

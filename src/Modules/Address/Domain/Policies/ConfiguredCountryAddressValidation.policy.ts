@@ -98,7 +98,7 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
     if (postalCode !== undefined) {
       const rule = this.config.postalCode;
       if (postalCode.length < rule.minLength || postalCode.length > rule.maxLength ||
-          (rule.format === 'DIGITS' && !/^\\d+$/.test(postalCode)) ||
+          (rule.format === 'DIGITS' && !/^\d+$/.test(postalCode)) ||
           (rule.format === 'ALPHANUMERIC' && !/^[A-Z0-9][A-Z0-9 -]*$/i.test(postalCode))) {
         throw new InvalidAddressValueException('postalCode', 'does not match the active country policy');
       }

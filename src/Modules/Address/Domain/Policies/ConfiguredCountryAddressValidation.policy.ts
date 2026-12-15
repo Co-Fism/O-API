@@ -179,7 +179,7 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
         const flags = rawRule.flags ?? 'u';
         if (typeof rawRule.regex !== 'string' || rawRule.regex.length === 0 || rawRule.regex.length > 256 ||
             typeof flags !== 'string' || !/^(?:i?u?|u?i?)$/.test(flags) || new Set(flags).size !== flags.length ||
-            /\\[1-9]|\(\?[=!<]|\([^)]*(?:[+*]|\{\d)[^)]*\)(?:[+*]|\{)/u.test(rawRule.regex)) {
+            /\\(?:[1-9]|[kg]<)|\(\?[=!<]|\([^)]*(?:[+*]|\{\d|\|)[^)]*\)(?:[+*]|\{)/u.test(rawRule.regex)) {
           throw new InvalidAddressValueException('fields.' + rawField + '.regex', 'is invalid or exceeds the safe regular-expression subset');
         }
         try {

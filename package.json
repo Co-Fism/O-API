@@ -46,7 +46,7 @@
     "test:shared-event-consumer-inventory": "node --test tests/shared-event-consumer-inventory.test.mjs",
     "test:address-domain": "tsx --test tests/address-domain-foundation.test.mjs tests/address-aggregate-event-audit.test.mjs",
     "test:address-persistence": "tsx --test tests/address-persistence.integration.test.mjs",
-    "test:address-application": "tsx --test tests/address-application.integration.test.mjs"
+    "test:address-application": "tsx --test tests/address-application.integration.test.mjs tests/address-controller.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-kms": "^3.1185.0",

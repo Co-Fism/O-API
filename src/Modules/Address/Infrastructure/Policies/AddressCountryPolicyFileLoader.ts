@@ -75,6 +75,8 @@ export class AddressCountryPolicyFileLoader {
       if (config.enabled === false) continue;
 
       let resolvedConfig = config;
+      let geographyDigest: string | null = null;
+      let geographyDatasetVersion: number | null = null;
       const datasetFile = config.geography?.datasetFile;
       if (datasetFile !== undefined) {
         if (typeof datasetFile !== 'string' || datasetFile !== config.countryCode + '.json' ||
@@ -98,7 +100,9 @@ export class AddressCountryPolicyFileLoader {
         }
         let dataset: unknown;
         try {
-          dataset = JSON.parse(readFileSync(realDatasetPath, 'utf8')) as unknown;
+          const datasetContent = readFileSync(realDatasetPath);
+          geographyDigest = createHash('sha256').update(datasetContent).digest('hex');
+          dataset = JSON.parse(datasetContent.toString('utf8')) as unknown;
         } catch {
           throw new InvalidAddressValueException('geography.datasetFile', 'contains invalid JSON');
         }
@@ -111,6 +115,7 @@ export class AddressCountryPolicyFileLoader {
             !Array.isArray(source.provinces)) {
           throw new InvalidAddressValueException('geography.datasetFile', 'countryCode, datasetVersion, or provinces are invalid');
         }
+        geographyDatasetVersion = source.datasetVersion as number;
         resolvedConfig = {
           ...config,
           geography: {
@@ -129,6 +134,9 @@ export class AddressCountryPolicyFileLoader {
         policyVersion: policy.policyVersion,
         configSha256: digest,
         file: entry.name,
+        geographyDatasetFile: datasetFile ?? null,
+        geographyDatasetVersion,
+        geographySha256: geographyDigest,
       });
     }
 

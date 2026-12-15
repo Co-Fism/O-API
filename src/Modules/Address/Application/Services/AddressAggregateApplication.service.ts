@@ -176,7 +176,7 @@ export class AddressAggregateApplicationService {
           ? detailsCandidate
           : undefined;
         let postalCodeUpdate: CountryPostalCode | null | undefined;
-        if (Object.prototype.hasOwnProperty.call(dto, 'postalCode')) {
+        if (dto.postalCode !== undefined) {
           if (dto.postalCode === null) {
             if (aggregate.getPostalCode() !== undefined) postalCodeUpdate = null;
           } else {

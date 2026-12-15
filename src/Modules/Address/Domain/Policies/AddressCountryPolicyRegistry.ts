@@ -53,7 +53,7 @@ export class AddressCountryPolicyRegistry {
   register(policy: AddressValidationPolicy): void {
     if (!policy || typeof policy.countryCode !== 'string' ||
         !Number.isSafeInteger(policy.policyVersion) || policy.policyVersion < 1 ||
-        typeof policy.validate !== 'function' || policy.countryCode === '*') {
+        typeof policy.validate !== 'function' || typeof policy.normalizePhone !== 'function' || policy.countryCode === '*') {
       throw new InvalidAddressValueException('countryPolicy', 'contains invalid policy metadata');
     }
     const countryCode = CountryCode.create(policy.countryCode).getValue();

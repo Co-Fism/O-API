@@ -9,6 +9,7 @@ import { CountryPostalCode } from '../src/Modules/Address/Domain/ValueObjects/Co
 import { AddressEventAuditAdapter, registerAddressDomainEvents } from '../src/Modules/Address/Infrastructure/EventAudit/AddressEventAudit.adapter.ts';
 import { DomainEventSchemaRegistry } from '../src/Shared/EventAudit/Registry/DomainEventSchemaRegistry.ts';
 import { TransactionalEventAuditAppender } from '../src/Shared/EventAudit/Operations/TransactionalEventAuditAppender.ts';
+import { TransactionalEventAuditAppender } from '../src/Shared/EventAudit/Operations/TransactionalEventAuditAppender.ts';
 
 function createAggregate() {
   const buyer = BuyerIdentity.create({ fullName: 'Buyer Private Name', phone: '+989123456789' });
@@ -97,14 +98,20 @@ test('Address EventAudit adapter appends strict PII-free envelopes and committed
     legalHold: false,
   });
 
-  const captured = [];
-  const appender = {
-    async append(event: unknown, audit: unknown, session: unknown) {
-      captured.push({ event, audit, session });
-      const envelope = event;
-      return { eventId: envelope.eventId, auditId: 'audit-1', streamId: 'address-stream' };
+  const outboxCalls = [];
+  const auditCalls = [];
+  const outbox = {
+    async append(event, retention, session) {
+      outboxCalls.push({ event, retention, session });
     },
   };
+  const auditStore = {
+    async append(record, streamId, session) {
+      auditCalls.push({ record, streamId, session });
+      return { auditId: record.auditId, streamId, sequence: 1, record, previousHash: '0'.repeat(64), recordHash: '1'.repeat(64), keyId: 'test-key', signature: 'test-signature', appendedAt: new Date() };
+    },
+  };
+  const appender = new TransactionalEventAuditAppender(registry, outbox, auditStore);
   const adapter = new AddressEventAuditAdapter(appender);
   const session = { inTransaction: () => true };
   const results = await adapter.append(address.getAddressEvents(), {

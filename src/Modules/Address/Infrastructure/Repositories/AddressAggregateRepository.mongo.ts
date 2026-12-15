@@ -53,19 +53,19 @@ export class AddressAggregateMongoRepository implements AddressAggregateReposito
     if (!Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > 101) {
       throw new TypeError('ADDRESS_PAGE_LIMIT_INVALID');
     }
-    let cursorFilter = {};
-    if (query.before) {
-      if (!(query.before.createdAt instanceof Date) || !Number.isFinite(query.before.createdAt.getTime()) ||
-          typeof query.before.aggregateId !== 'string' || !query.before.aggregateId) {
-        throw new TypeError('ADDRESS_PAGE_CURSOR_INVALID');
-      }
-      cursorFilter = {
-        $or: [
-          { createdAt: { $lt: query.before.createdAt } },
-          { createdAt: query.before.createdAt, aggregateId: { $lt: query.before.aggregateId } },
-        ],
-      };
+    if (query.before &&
+        (!(query.before.createdAt instanceof Date) || !Number.isFinite(query.before.createdAt.getTime()) ||
+          typeof query.before.aggregateId !== 'string' || !query.before.aggregateId)) {
+      throw new TypeError('ADDRESS_PAGE_CURSOR_INVALID');
     }
+    const cursorFilter = query.before
+      ? {
+          $or: [
+            { createdAt: { $lt: query.before.createdAt } },
+            { createdAt: query.before.createdAt, aggregateId: { $lt: query.before.aggregateId } },
+          ],
+        }
+      : {};
     const records = await this.model.find({
       ownerUserId,
       deletedAt: null,

@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { ClientSession } from 'mongoose';
 import { AddressAggregate } from '../src/Modules/Address/Domain/Aggregates/Address.aggregate.ts';
 import { AddressLocation } from '../src/Modules/Address/Domain/ValueObjects/AddressLocation.vo.ts';
 import { AddressDetails } from '../src/Modules/Address/Domain/ValueObjects/AddressDetails.vo.ts';
@@ -105,8 +104,8 @@ test('Address EventAudit adapter appends strict PII-free envelopes and committed
       return { eventId: envelope.eventId, auditId: 'audit-1', streamId: 'address-stream' };
     },
   };
-  const adapter = new AddressEventAuditAdapter(appender as never);
-  const session = { inTransaction: () => true } as unknown as ClientSession;
+  const adapter = new AddressEventAuditAdapter(appender);
+  const session = { inTransaction: () => true };
   const results = await adapter.append(address.getAddressEvents(), {
     operationId: '123e4567-e89b-42d3-a456-426614174000',
     correlationId: 'request-123',
@@ -135,12 +134,12 @@ test('Address EventAudit adapter appends strict PII-free envelopes and committed
 });
 
 test('Address EventAudit adapter fails closed outside an active transaction', async () => {
-  const adapter = new AddressEventAuditAdapter({ append: async () => { throw new Error('must not append'); } } as never);
+  const adapter = new AddressEventAuditAdapter({ append: async () => { throw new Error('must not append'); } });
   await assert.rejects(
     adapter.append([], {
       operationId: '123e4567-e89b-42d3-a456-426614174000',
       correlationId: 'request-123',
-    }, { inTransaction: () => false } as unknown as ClientSession),
+    }, { inTransaction: () => false }),
     /ADDRESS_EVENT_AUDIT_REQUIRES_ACTIVE_TRANSACTION/,
   );
 });

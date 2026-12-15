@@ -440,3 +440,17 @@ test('owner-configured required postal code policy is enforced before persistenc
   );
   assert.equal(await model.countDocuments({ ownerUserId: owners[3] }).exec(), before);
 });
+
+
+test('omitted country code resolves from the active default policy (Iran by default)', async () => {
+  const iranLocation = {
+    province: { id: 'ir-23', name: 'تهران' },
+    city: { id: 'ir-23-01', name: 'تهران' },
+  };
+  const iranDto = {
+    ...dto('Default Iran'),
+    location: iranLocation,
+  };
+  const result = await service.create(owners[3], iranDto, context(owners[3]));
+  assert.equal(result.location.countryCode, 'IR');
+});

@@ -309,7 +309,7 @@ export class AddressAggregateApplicationService {
           : normalized;
       return `+${digits}`;
     }
-    if (/^\\+[1-9][0-9]{7,14}$/.test(normalized)) return normalized;
+    if (/^\+[1-9][0-9]{7,14}$/.test(normalized)) return normalized;
     throw new UnprocessableEntityException('The account phone cannot be normalized to E.164.');
   }
 

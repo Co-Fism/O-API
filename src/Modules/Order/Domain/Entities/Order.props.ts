@@ -9,8 +9,8 @@ export interface OrderIdentitySnapshot {
 
 /** Persisted on Order at checkout; it must never be resolved from Address again. */
 export interface ShippingAddressSnapshot {
-    readonly province: string;
-    readonly city: string;
+    readonly province: string | null;
+    readonly city: string | null;
     readonly street: string | null;
     readonly postalCode: string | null;
     readonly receiverName: string;

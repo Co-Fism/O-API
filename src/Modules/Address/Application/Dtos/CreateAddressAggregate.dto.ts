@@ -23,10 +23,10 @@ export class CreateAddressAggregateDto {
   @Type(() => AddressDetailsDto)
   details!: AddressDetailsDto;
 
-  @ApiPropertyOptional({ example: '20095', maxLength: 32 })
+  @ApiPropertyOptional({ example: '20095', maxLength: 128 })
   @ValidateIf((_object, value) => value !== undefined)
   @IsString()
-  @Length(1, 32)
+  @Length(1, 128)
   postalCode?: string;
 
   @ApiPropertyOptional({ description: 'Required only when the authenticated User account still has the OTP placeholder name.' })

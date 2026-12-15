@@ -57,6 +57,10 @@ export class AddressEventAuditAdapter implements AddressEventAuditPort {
     }
     const results: { eventId: string; auditId: string; streamId: string }[] = [];
     for (const event of events) {
+      if (!event || event.payload.aggregateId !== event.aggregateId ||
+          event.payload.aggregateVersion !== event.aggregateVersion) {
+        throw new TypeError('ADDRESS_DOMAIN_EVENT_IDENTITY_MISMATCH');
+      }
       const envelope = createDomainEventEnvelope({
         module: 'Address',
         eventName: event.eventName,

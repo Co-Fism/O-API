@@ -1,0 +1,42 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import { IsBoolean, IsDefined, IsOptional, IsString, Length, ValidateNested } from 'class-validator';
+import { AddressLocationDto } from './AddressLocation.dto.js';
+import { AddressDetailsDto } from './AddressDetails.dto.js';
+import { AddressRecipientDto } from './AddressRecipient.dto.js';
+
+export class CreateAddressAggregateDto {
+  @ApiProperty({ example: 'Home', maxLength: 80 })
+  @IsString()
+  @Length(1, 80)
+  label!: string;
+
+  @ApiProperty({ type: AddressLocationDto })
+  @IsDefined()
+  @ValidateNested()
+  @Type(() => AddressLocationDto)
+  location!: AddressLocationDto;
+
+  @ApiProperty({ type: AddressDetailsDto })
+  @IsDefined()
+  @ValidateNested()
+  @Type(() => AddressDetailsDto)
+  details!: AddressDetailsDto;
+
+  @ApiPropertyOptional({ example: '20095' })
+  @IsOptional()
+  @IsString()
+  @Length(1, 15)
+  postalCode?: string;
+
+  @ApiProperty({ type: AddressRecipientDto })
+  @IsDefined()
+  @ValidateNested()
+  @Type(() => AddressRecipientDto)
+  recipient!: AddressRecipientDto;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  isDefault?: boolean;
+}

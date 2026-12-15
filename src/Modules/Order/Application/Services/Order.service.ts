@@ -18,8 +18,7 @@ import { PaymentSucceededEvent } from '../../../Payment/Domain/Events/PaymentSuc
 import { ProductReduceStock } from '../../../Product/Domain/Enums/ProductReduceStock.enum.js';
 import { OrderStatusChangedEvent } from '../../Domain/Events/OrderStatusChanged.event.js';
 import { OrderPaidEvent } from '../../Domain/Events/OrderPaid.event.js';
-import type { AddressAggregateRepositoryPort } from '../../../Address/Application/Ports/AddressAggregateRepository.port.js';
-import type { AddressUnitOfWorkPort } from '../../../Address/Application/Ports/AddressUnitOfWork.port.js';
+import { AddressAggregateApplicationService } from '../../../Address/Application/Services/AddressAggregateApplication.service.js';
 import { CheckoutDto } from '../Dtos/Checkout.dto.js';
 import { IWalletRepository } from '../../../Wallet/Domain/Repositories/Wallet.repository.interface.js';
 import { StructuredLogService } from '../../../../Shared/Monitoring/StructuredLog.service.js';
@@ -35,10 +34,8 @@ class OrderService {
         private readonly cartRepository: ICartRepository,
         @Inject('IUserRepository')
         private readonly userRepository: IUserRepository,
-        @Inject('AddressAggregateRepositoryPort')
-        private readonly addressRepository: AddressAggregateRepositoryPort,
-        @Inject('AddressUnitOfWorkPort')
-        private readonly addressUnitOfWork: AddressUnitOfWorkPort,
+        @Inject(AddressAggregateApplicationService)
+        private readonly addressService: AddressAggregateApplicationService,
         @Inject('IWalletRepository')
         private readonly walletRepository: IWalletRepository,
         private readonly paymentService: PaymentService,
@@ -54,42 +51,38 @@ class OrderService {
             throw new ForbiddenException('Only registered customers and authorized purchasing roles can place orders.');
         }
 
-        const address = await this.addressUnitOfWork.execute(session =>
-            this.addressRepository.findById(dto.addressId, userId, session),
-        );
-        if (!address || address.isDeleted()) {
-            throw new NotFoundException('Address not found.');
-        }
-
-        const location = address.getLocation();
-        const details = address.getDetails();
-        const buyer = address.getBuyer();
-        const recipient = address.getRecipient();
-        const postalCode = address.getPostalCode() ?? null;
+        // Address owns the lookup transaction and owner-isolation policy.
+        // Order depends only on the Address application contract, never its repository.
+        const address = await this.addressService.get(userId, dto.addressId);
+        const location = address.location;
+        const details = address.details;
+        const buyer = address.buyer;
+        const recipient = address.recipient;
+        const postalCode = address.postalCode;
         const shippingAddress = Object.freeze({
             countryCode: location.getCountryCode(),
-            province: location.getProvince().name,
-            city: location.getCity().name,
-            district: location.getDistrict()?.name ?? null,
-            region: location.getRegion()?.name ?? null,
-            addressLine: details.getAddressLine(),
-            street: details.getStreet() ?? null,
-            alley: details.getAlley() ?? null,
-            plaque: details.getPlaque() ?? null,
-            unit: details.getUnit() ?? null,
-            buildingName: details.getBuildingName() ?? null,
-            deliveryInstructions: details.getDeliveryInstructions() ?? null,
+            province: location.province.name,
+            city: location.city.name,
+            district: location.district?.name ?? null,
+            region: location.region?.name ?? null,
+            addressLine: details.addressLine,
+            street: details.street ?? null,
+            alley: details.alley ?? null,
+            plaque: details.plaque ?? null,
+            unit: details.unit ?? null,
+            buildingName: details.buildingName ?? null,
+            deliveryInstructions: details.deliveryInstructions ?? null,
             postalCode,
-            buyer: Object.freeze({ fullName: buyer.getFullName(), phone: buyer.getPhone() }),
+            buyer: Object.freeze({ fullName: buyer.fullName, phone: buyer.phone }),
             recipient: Object.freeze({
-                fullName: recipient.getFullName(),
-                phone: recipient.getPhone(),
-                sameAsBuyer: recipient.isBuyer(),
+                fullName: recipient.fullName,
+                phone: recipient.phone,
+                sameAsBuyer: recipient.sameAsBuyer,
             }),
             // Retain legacy display fields for existing Order consumers while
             // persisting the full country-neutral snapshot alongside them.
-            receiverName: recipient.getFullName(),
-            receiverPhone: recipient.getPhone(),
+            receiverName: recipient.fullName,
+            receiverPhone: recipient.phone,
         });
 
         const cart = await this.cartRepository.findByUserId(userId);
@@ -123,7 +116,7 @@ class OrderService {
             userId,
             items: orderItems,
             totalPrice: orderItems.reduce((sum, item) => sum + item.getTotalPrice(), 0),
-            addressId: address.getId(),
+            addressId: address.id,
             shippingAddress,
         });
         await this.orderRepository.save(order);

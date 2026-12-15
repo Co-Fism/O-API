@@ -325,8 +325,21 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
 
   normalizePostalCode(value: string): string {
     const fieldRule = this.config.fields?.postalCode;
-    if (fieldRule) return normalizeCountryAddressField(value, fieldRule);
     const normalization = this.config.normalization;
+    if (fieldRule) {
+      // Field-level settings override the country-wide defaults; omitted settings inherit them.
+      return normalizeCountryAddressField(value, {
+        ...fieldRule,
+        normalize: {
+          unicodeForm: fieldRule.normalize?.unicodeForm ?? normalization?.unicodeForm ?? 'NFC',
+          trim: fieldRule.normalize?.trim ?? normalization?.trimWhitespace ?? true,
+          collapseWhitespace: fieldRule.normalize?.collapseWhitespace ?? normalization?.collapseWhitespace ?? true,
+          normalizeDigits: fieldRule.normalize?.normalizeDigits ??
+            this.config.postalCode.normalizeDigits ?? normalization?.normalizePersianArabicDigits ?? false,
+          uppercase: fieldRule.normalize?.uppercase ?? (this.config.postalCode.uppercase !== false),
+        },
+      });
+    }
     let normalized = this.config.postalCode.normalizeDigits === false || normalization?.normalizePersianArabicDigits === false ? value : asciiDigits(value);
     normalized = normalized.normalize(normalization?.unicodeForm ?? 'NFC');
     if (normalization?.trimWhitespace !== false) normalized = normalized.trim();

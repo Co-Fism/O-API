@@ -98,7 +98,7 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
       throw new InvalidAddressValueException('postalCodePolicy', 'contains invalid format or length bounds');
     }
 
-    const phone = config.phone ?? { mode: countryCode === 'IR' ? 'IR_MOBILE_OR_E164' as const : 'E164' as const };
+    const phone = config.phone ?? { mode: 'E164' as const };
     if (!['E164', 'IR_MOBILE_OR_E164'].includes(phone.mode)) {
       throw new InvalidAddressValueException('phonePolicy', 'contains an unsupported phone mode');
     }

@@ -9,6 +9,7 @@ import { RegisterCustomerDto } from '../Dtos/RegisterCustomer.dto.js';
 import { CheckLoginIdentifierDto } from '../Dtos/CheckLoginIdentifier.dto.js';
 import { PromoteUserDto } from '../Dtos/PromoteUser.dto.js';
 import { UpdateUserDto } from '../Dtos/UpdateUser.dto.js';
+import { UpdateUserFullNameDto } from '../Dtos/UpdateUserFullName.dto.js';
 import { ChangeEmailDto } from '../Dtos/ChangeEmail.dto.js';
 import { ChangePasswordDto } from '../Dtos/ChangePassword.dto.js';
 import { SetInitialPasswordDto } from '../Dtos/SetInitialPassword.dto.js';
@@ -126,6 +127,21 @@ class UserController {
         @Body() dto: UpdateUserDto
     ) {
         return this.userService.updateProfile(userId, dto);
+    }
+
+    // Canonical account name used by Address as the required sender identity.
+    @Throttle({ short: { limit: 5, ttl: 60000 } })
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles(UserRole.ADMIN, UserRole.SELLER, UserRole.CUSTOMER, UserRole.USER)
+    @ApiTags('User - Profile')
+    @ApiBearerAuth()
+    @ApiOperation({ summary: 'Set the canonical account full name', description: 'Updates the authenticated account full name used by Address sender snapshots. All prior sessions are revoked and a replacement accessToken is returned.' })
+    @Patch('me/full-name')
+    async updateFullName(
+        @GetUser('sub') userId: string,
+        @Body() dto: UpdateUserFullNameDto,
+    ) {
+        return this.userService.updateFullNameAndRotateToken(userId, dto);
     }
 
     // Verify ownership of a new email before it is attached to any account.

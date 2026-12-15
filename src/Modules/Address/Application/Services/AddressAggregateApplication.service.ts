@@ -331,7 +331,7 @@ export class AddressAggregateApplicationService {
     }
     const policy = this.countryPolicies.resolve(countryCode);
     const defaultPhonePolicy = this.countryPolicies.resolve(this.countryPolicies.getDefaultCountryCode());
-    const accountPhoneInput = /^\\+[1-9][0-9]{7,14}$/.test(accountPhone)
+    const accountPhoneInput = /^\+[1-9][0-9]{7,14}$/.test(accountPhone)
       ? accountPhone
       : defaultPhonePolicy.normalizePhone(accountPhone);
     const fullName = policy.normalizeText?.(user.getFullname().getValue()) ?? user.getFullname().getValue();

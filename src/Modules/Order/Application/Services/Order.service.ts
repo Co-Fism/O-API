@@ -60,7 +60,7 @@ class OrderService {
         const recipient = address.recipient;
         const postalCode = address.postalCode;
         const shippingAddress = Object.freeze({
-            countryCode: location.getCountryCode(),
+            countryCode: location.countryCode,
             province: location.province.name,
             city: location.city.name,
             district: location.district?.name ?? null,

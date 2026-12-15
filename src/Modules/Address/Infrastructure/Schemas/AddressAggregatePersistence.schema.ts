@@ -24,8 +24,8 @@ export class AddressAggregatePersistenceSchema {
   @Prop({ type: Object, required: true })
   details!: Record<string, unknown>;
 
-  @Prop({ type: String, required: false })
-  postalCode?: string;
+  @Prop({ type: String, required: false, default: null })
+  postalCode?: string | null;
 
   @Prop({ type: Object, required: true })
   buyer!: Record<string, unknown>;
@@ -58,7 +58,7 @@ AddressAggregatePersistenceSchemaFactory.index(
 );
 
 AddressAggregatePersistenceSchemaFactory.index(
-  { ownerUserId: 1, createdAt: -1, aggregateId: 1 },
+  { ownerUserId: 1, createdAt: -1, aggregateId: -1 },
   { name: 'address_aggregate_owner_listing' },
 );
 

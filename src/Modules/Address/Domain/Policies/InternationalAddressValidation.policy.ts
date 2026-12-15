@@ -1,15 +1,24 @@
+import { InvalidAddressValueException } from '../Exceptions/InvalidAddressValue.exception.js';
+import { CountryCode } from '../ValueObjects/CountryCode.vo.js';
 import type { AddressValidationPolicy } from './AddressValidationPolicy.js';
 
 /**
- * Conservative international baseline. A country-specific policy can replace this
- * baseline when the owner enables/configures that country through PCC.
+ * Conservative international policy for one explicitly enabled country.
+ * Country-specific policy configuration is supplied by the outer PCC adapter.
  */
 export class InternationalAddressValidationPolicy implements AddressValidationPolicy {
-  readonly countryCode = '*';
-  readonly policyVersion = 1;
+  readonly countryCode: string;
 
-  validate(): void {
-    // Country-neutral structural validation is performed by Address value objects.
-    // Country-specific requirements must be supplied by an explicit policy.
+  constructor(countryCode: string, readonly policyVersion = 1) {
+    this.countryCode = CountryCode.create(countryCode).getValue();
+    if (!Number.isSafeInteger(policyVersion) || policyVersion < 1) {
+      throw new InvalidAddressValueException('policyVersion', 'must be a positive integer');
+    }
+  }
+
+  validate(input: Parameters<AddressValidationPolicy['validate']>[0]): void {
+    if (input.location.getCountryCode() !== this.countryCode) {
+      throw new InvalidAddressValueException('countryCode', 'does not match the configured country policy');
+    }
   }
 }

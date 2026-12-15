@@ -49,3 +49,18 @@ This stage adds the complete core aggregate and the transactional EventAudit ada
 
 The Address domain tests run through CI:
 `pnpm run test:address-domain`.
+
+
+## Stage B — transactional persistence foundation
+
+Stage B starts the application-integration cutover without replacing the legacy HTTP flow yet.
+
+- The new aggregate is persisted in the separate `address_aggregates` collection. The legacy `addresses` collection, its ObjectId identifiers, and its documents are not migrated, rewritten, or deleted.
+- `AddressAggregateRepositoryPort` and `AddressUnitOfWorkPort` are application-facing boundaries. MongoDB implementations are infrastructure adapters.
+- Repository writes require an active transaction and use optimistic aggregate-version matching. Pending domain events remain on the aggregate until the application transaction has committed successfully.
+- The collection enforces unique aggregate identity and at most one non-deleted default address per owner. A default switch must unmark the prior default and mark the new one inside the same transaction.
+- Buyer and recipient snapshots are independently persisted and reconstructed. The recipient-is-buyer flag is restored through `RecipientIdentity.sameAsBuyer`, not by trusting two potentially divergent copies.
+- The Mongo unit of work uses snapshot reads, primary routing, and majority write concern. Its callback may be retried by the MongoDB driver and therefore must contain only transactional reads and writes.
+- Integration tests run against a dedicated database whose name explicitly contains `test`; they cover round-trip mapping, transaction rollback, optimistic concurrency, default uniqueness/switching, soft deletion, and preservation of pending events.
+
+This is the persistence foundation only. The legacy controller/service still uses the legacy entity and currently retains its previous customer-role check. Do not claim that the public Address API has been cut over, that legacy records are visible through the new aggregate repository, or that legacy endpoint writes are covered by the new EventAudit adapter. The next integration increment must add transactional application commands, connect the adapter to the real shared EventAudit composition, and only then plan a compatibility-safe API cutover. No destructive migration is part of Stage B.

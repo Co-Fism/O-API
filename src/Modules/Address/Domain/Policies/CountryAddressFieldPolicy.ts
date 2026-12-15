@@ -46,7 +46,7 @@ export function validateCountryAddressFieldRule(field: string, rule: CountryAddr
       (rule.flags !== undefined && new Set(rule.flags).size !== rule.flags.length)) {
     throw new InvalidAddressValueException('fields.' + field + '.flags', 'only unique i and u flags are supported');
   }
-  if (['PHONE', 'POSTAL_CODE', 'ALPHANUMERIC'].includes(rule.type) && rule.pattern === undefined) {
+  if (['NAME', 'PHONE', 'POSTAL_CODE', 'ALPHANUMERIC'].includes(rule.type) && rule.pattern === undefined) {
     throw new InvalidAddressValueException('fields.' + field + '.pattern', 'is required for this field type');
   }
   if (rule.pattern !== undefined) {

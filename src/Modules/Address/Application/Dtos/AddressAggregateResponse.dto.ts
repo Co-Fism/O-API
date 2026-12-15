@@ -7,8 +7,8 @@ export interface AddressGeographicAreaResponse {
 
 export interface AddressLocationResponse {
   countryCode: string;
-  province: AddressGeographicAreaResponse;
-  city: AddressGeographicAreaResponse;
+  province?: AddressGeographicAreaResponse;
+  city?: AddressGeographicAreaResponse;
   district?: AddressGeographicAreaResponse;
   region?: AddressGeographicAreaResponse;
 }

@@ -16,6 +16,7 @@ import { LoginWithEmailPassword } from '../Dtos/LoginUserWithEmailPassword.dto.j
 import { LoginWithPhonePasswordDto } from '../Dtos/LoginUserWithPhonenumberPassword.dto.js';
 import { LoginWithUsernamePasswordDto } from '../Dtos/LoginUserWithUsernamePassword.dto.js';
 import { UpdateUserDto } from '../Dtos/UpdateUser.dto.js';
+import { UpdateUserFullNameDto } from '../Dtos/UpdateUserFullName.dto.js';
 import { ChangeEmailDto } from '../Dtos/ChangeEmail.dto.js';
 import { ChangePasswordDto } from '../Dtos/ChangePassword.dto.js';
 import { SetInitialPasswordDto } from '../Dtos/SetInitialPassword.dto.js';
@@ -248,7 +249,7 @@ class UserService {
     async checkLoginIdentifier(dto: CheckLoginIdentifierDto): Promise<{ role: string, requiresPassword: boolean }> {
         let user = null;
 
-        if (/^(\+98|0098|98|0)?9[0-9]{9}$/.test(dto.identifier)) {
+        if (/^(?:\+[1-9][0-9]{7,14}|(?:\+98|0098|98|0)?9[0-9]{9})$/.test(dto.identifier)) {
             user = await this.userRepository.findByPhone(Phonenumber.create(dto.identifier));
         }
         else if (dto.identifier.includes('@')) {
@@ -548,6 +549,41 @@ class UserService {
             throw new UserNotFoundException(userId);
         }
         return UserResponseMapper.toResponse(user);
+    }
+
+    // Address sender identity is always sourced from the canonical User aggregate.
+    // A changed full name revokes all old sessions and returns a replacement access token.
+    async updateFullNameAndRotateToken(
+        userId: string,
+        dto: UpdateUserFullNameDto,
+    ): Promise<{ message: string; accessToken: string; user: UserResponseDto }> {
+        const user = await this.userRepository.findById(UserId.createFromPlain(userId));
+        if (!user) throw new UserNotFoundException(userId);
+
+        const normalizedRequestedName = dto.fullName.normalize('NFC').trim().replace(/\\s+/gu, ' ');
+        if (user.getFullname().getValue() === normalizedRequestedName) {
+            throw new BadRequestException('The supplied full name is already set on this account.');
+        }
+
+        user.changeFullName(dto.fullName);
+        await this.revokeUserSessions(userId, 'Account full name changed', userId);
+        await this.userRepository.save(user);
+        this.publishEvents(user);
+
+        const accessToken = await this.jwtService.signAsync({
+            sub: user.getId().toString(),
+            role: user.getRole().getValue(),
+            adminLevel: user.getAdminLevel(),
+            jti: randomUUID(),
+            ver: await this.tokenRevocation.getCurrentVersion(userId),
+        });
+        this.securityLogger.tokensCreated({ type: 'access', reason: 'account_full_name_changed' });
+
+        return {
+            message: 'Full name updated. Previous sessions were revoked; use the replacement access token.',
+            accessToken,
+            user: UserResponseMapper.toResponse(user),
+        };
     }
 
     // profile

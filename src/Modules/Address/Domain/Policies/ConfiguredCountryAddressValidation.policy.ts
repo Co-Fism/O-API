@@ -346,8 +346,8 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
         plaque: input.details.getPlaque(),
         unit: input.details.getUnit(),
         buildingName: input.details.getBuildingName(),
-        province: input.location.getProvince().name,
-        city: input.location.getCity().name,
+        province: input.location.getProvince()?.name,
+        city: input.location.getCity()?.name,
         district: input.location.getDistrict()?.name,
         region: input.location.getRegion()?.name,
       };
@@ -375,12 +375,15 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
     const geography = this.config.geography;
     if (geography?.enforceCatalog) {
       const province = input.location.getProvince();
-      const provinceEntry = geography.provinces.find(item =>
+      const city = input.location.getCity();
+      if (!province || !city) {
+        throw new InvalidAddressValueException(!province ? 'province' : 'city', 'is required when the country geography catalog is enforced');
+      }
+      const provinceEntry = geography.provinces!.find(item =>
         province.id ? item.id === province.id : item.name === province.name);
       if (!provinceEntry) {
         throw new InvalidAddressValueException('province', 'is not present in the active country geography catalog');
       }
-      const city = input.location.getCity();
       const cityEntry = provinceEntry.cities.find(item =>
         city.id ? item.id === city.id : item.name === city.name);
       if (!cityEntry) {

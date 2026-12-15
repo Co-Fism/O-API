@@ -76,6 +76,7 @@ export interface CountryAddressPolicyConfiguration {
     readonly districtLabel?: string;
     readonly provinces?: readonly CountryGeographicProvince[];
     readonly datasetFile?: string;
+    readonly datasetVersion?: number;
     readonly source?: CountryGeographicSource;
   };
   readonly requiredAdministrativeAreas?: readonly AddressAdministrativeArea[];
@@ -196,7 +197,8 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
     }
 
     if (config.geography) {
-      if (typeof config.geography.enforceCatalog !== 'boolean' || !Array.isArray(config.geography.provinces)) {
+      if (typeof config.geography.enforceCatalog !== 'boolean' || !Array.isArray(config.geography.provinces) ||
+          (config.geography.datasetVersion !== undefined && (!Number.isSafeInteger(config.geography.datasetVersion) || config.geography.datasetVersion < 1))) {
         throw new InvalidAddressValueException('geography', 'must include enforceCatalog and a provinces array');
       }
       const provinceIds = new Set<string>();

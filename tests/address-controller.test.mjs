@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import 'reflect-metadata';
-import { METHOD_METADATA, PATH_METADATA, RequestMethod } from '@nestjs/common/constants';
+import { RequestMethod } from '@nestjs/common';
+import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { AddressAggregateController } from '../src/Modules/Address/Application/Controllers/AddressAggregate.controller.ts';
 
 function route(method, expectedMethod, expectedPath) {

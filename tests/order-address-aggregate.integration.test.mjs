@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { NotFoundException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { OrderService } from '../src/Modules/Order/Application/Services/Order.service.ts';
@@ -40,6 +41,44 @@ function makeAddress(owner = userId) {
   });
 }
 
+function toAddressResponse(address) {
+  const location = address.getLocation();
+  const details = address.getDetails();
+  const recipient = address.getRecipient();
+  return {
+    id: address.getId(),
+    ownerUserId: address.getOwnerUserId(),
+    label: address.getLabel(),
+    location: {
+      countryCode: location.getCountryCode(),
+      province: location.getProvince(),
+      city: location.getCity(),
+      ...(location.getDistrict() ? { district: location.getDistrict() } : {}),
+      ...(location.getRegion() ? { region: location.getRegion() } : {}),
+    },
+    details: {
+      addressLine: details.getAddressLine(),
+      ...(details.getStreet() ? { street: details.getStreet() } : {}),
+      ...(details.getAlley() ? { alley: details.getAlley() } : {}),
+      ...(details.getPlaque() ? { plaque: details.getPlaque() } : {}),
+      ...(details.getUnit() ? { unit: details.getUnit() } : {}),
+      ...(details.getBuildingName() ? { buildingName: details.getBuildingName() } : {}),
+      ...(details.getDeliveryInstructions() ? { deliveryInstructions: details.getDeliveryInstructions() } : {}),
+    },
+    postalCode: address.getPostalCode() ?? null,
+    buyer: { fullName: address.getBuyer().getFullName(), phone: address.getBuyer().getPhone() },
+    recipient: {
+      fullName: recipient.getFullName(),
+      phone: recipient.getPhone(),
+      sameAsBuyer: recipient.isBuyer(),
+    },
+    isDefault: address.getIsDefault(),
+    version: address.getVersion(),
+    createdAt: address.getCreatedAt().toISOString(),
+    updatedAt: address.getUpdatedAt().toISOString(),
+  };
+}
+
 function createService(address, overrides = {}) {
   const calls = { addressLookup: null, savedOrder: null, cartSaved: false };
   const cartItem = { productId, getQuantity: () => 2 };
@@ -61,14 +100,13 @@ function createService(address, overrides = {}) {
     userRepository: {
       findById: async () => ({ getRole: () => ({ canPurchase: () => true }) }),
     },
-    addressRepository: {
-      findById: async (...args) => {
+    addressService: {
+      get: async (...args) => {
         calls.addressLookup = args;
-        if (args[1] !== userId) return null;
-        return address;
+        if (args[0] !== userId || address.isDeleted()) throw new NotFoundException('Address not found.');
+        return toAddressResponse(address);
       },
     },
-    addressUnitOfWork: { execute: async work => work({ inTransaction: () => true }) },
     walletRepository: {},
     paymentService: {},
     eventEmitter: { emit: () => {} },
@@ -80,8 +118,7 @@ function createService(address, overrides = {}) {
     dependencies.productRepository,
     dependencies.cartRepository,
     dependencies.userRepository,
-    dependencies.addressRepository,
-    dependencies.addressUnitOfWork,
+    dependencies.addressService,
     dependencies.walletRepository,
     dependencies.paymentService,
     dependencies.eventEmitter,
@@ -98,7 +135,7 @@ test('checkout reads the owned Address aggregate and persists a complete immutab
     shippingAddress: 'untrusted client-supplied value must be ignored',
   });
 
-  assert.deepEqual(calls.addressLookup.slice(0, 2), [address.getId(), userId]);
+  assert.deepEqual(calls.addressLookup, [userId, address.getId()]);
   assert.equal(order.getAddressId(), address.getId());
   assert.deepEqual(order.getShippingAddress(), {
     countryCode: 'DE',
@@ -136,7 +173,7 @@ test('checkout does not expose an address owned by another user', async () => {
     service.checkout(userId, { addressId: address.getId() }),
     error => error.getStatus?.() === 404,
   );
-  assert.equal(calls.addressLookup[1], userId);
+  assert.deepEqual(calls.addressLookup, [userId, address.getId()]);
   assert.equal(cart.cleared, false);
 });
 

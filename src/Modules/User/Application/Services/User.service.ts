@@ -52,7 +52,7 @@ function hashPurposeOtp(purpose: string, requestId: string, userId: string, targ
 }
 
 @Injectable()
-class UserService {
+export class UserService {
     constructor(
         @Inject("IUserRepository")
         private readonly userRepository: IUserRepository,
@@ -551,6 +551,53 @@ class UserService {
     }
 
     // profile
+    /**
+     * Address onboarding obtains sender identity only from the authenticated account.
+     * A placeholder OTP profile must be completed here so session revocation and token
+     * re-issuance remain owned by User/Auth rather than Address.
+     */
+    async ensureAddressSenderProfile(
+        userId: string,
+        requestedFullName?: string,
+    ): Promise<{ fullName: string; phone: string; accessToken?: string }> {
+        const user = await this.userRepository.findById(UserId.createFromPlain(userId));
+        if (!user) throw new UserNotFoundException(userId);
+        if (!user.canLogin()) throw new ForbiddenException('Inactive accounts cannot register delivery addresses.');
+
+        const phone = user.getPhonenumber()?.getValue();
+        if (!phone) throw new BadRequestException('A phone number on the account is required to register a delivery address.');
+
+        const currentFullName = user.getFullname().getValue();
+        let accessToken: string | undefined;
+        if (currentFullName.trim().toLocaleLowerCase() === 'new user') {
+            if (!requestedFullName?.trim()) {
+                throw new BadRequestException('senderFullName is required to complete the account profile before creating an address.');
+            }
+            user.changeFullName(requestedFullName.trim());
+            // Revoke first: if persistence fails, old sessions remain invalid (fail closed).
+            await this.revokeUserSessions(userId, 'Address sender profile completed', userId);
+            await this.userRepository.save(user);
+            this.publishEvents(user);
+            const userIdValue = user.getId().toString();
+            accessToken = await this.jwtService.signAsync({
+                sub: userIdValue,
+                role: user.getRole().getValue(),
+                adminLevel: user.getAdminLevel(),
+                jti: randomUUID(),
+                ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
+            });
+            this.securityLogger.tokensCreated({ type: 'access', reason: 'address_sender_profile_completed' });
+        } else if (requestedFullName?.trim() && requestedFullName.trim() !== currentFullName) {
+            throw new ConflictException('The sender full name is managed by the User module and cannot be overridden while creating an address.');
+        }
+
+        return {
+            fullName: user.getFullname().getValue(),
+            phone,
+            ...(accessToken ? { accessToken } : {}),
+        };
+    }
+
     async updateProfile(userId: string, dto: UpdateUserDto): Promise<UserResponseDto> {
         const user = await this.userRepository.findById(UserId.createFromPlain(userId));
         if (!user) {

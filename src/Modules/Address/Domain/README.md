@@ -135,10 +135,10 @@ No destructive migration is included. The new collection is `address_aggregates`
 
 ## Stage C — Iran-first country policy foundation
 
-- New address DTOs default the country code to `IR` when omitted. Clients may explicitly select another country only when that country has an enabled policy.
+- When `countryCode` is omitted, the application resolves it from the policy registry; the default is `IR`. The default can be changed only to a country with an enabled policy. Clients may explicitly select another country only when that country has an enabled policy.
 - Iran is the only country enabled by the default registry. Iranian postal codes remain optional, but when supplied they must contain exactly 10 digits after Persian/Arabic digit normalization.
 - The generic `CountryPostalCode` value object no longer embeds Iran-only rules. It performs country-neutral normalization/syntax checks; the resolved country policy owns semantic validation.
-- International policies are explicit and versioned. An owner-approved PCC operation may register a country-specific policy (for example, a configured international baseline or a stricter country adapter). Replacing an active policy requires a strictly higher version.
+- International policies are explicit and versioned. PCC can supply serializable country policy settings for postal-code required/optional state, digits/alphanumeric format, length bounds, required administrative areas, and required address details. Replacing an active policy requires a strictly higher version; the default country can be changed only after that country is enabled.
 - Unsupported/unconfigured country codes fail closed before persistence. There is no silent fallback to a permissive generic country policy.
 - The Address module exports its policy registry as a composition contract. PCC must own authentication, authorization, approval, durable policy configuration, and audit of owner changes; it may call the registry only after those checks. Address does not import PCC and does not trust a client-supplied policy.
 - This increment establishes the domain/application policy boundary and Iran default. Durable PCC policy administration and its approval/audit workflow remain an outer integration increment; an in-memory registry update alone must not be presented as a persisted owner configuration.

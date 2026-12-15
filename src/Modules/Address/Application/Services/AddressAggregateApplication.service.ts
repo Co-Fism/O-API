@@ -17,8 +17,7 @@ import { BuyerIdentity } from '../../Domain/ValueObjects/BuyerIdentity.vo.js';
 import { RecipientIdentity } from '../../Domain/ValueObjects/RecipientIdentity.vo.js';
 import { CountryPostalCode } from '../../Domain/ValueObjects/CountryPostalCode.vo.js';
 import { AddressCountryPolicyRegistry } from '../../Domain/Policies/AddressCountryPolicyRegistry.js';
-import { UserId } from '../../../User/Domain/ValueObjects/UserId.vo.js';
-import type { IUserRepository } from '../../../User/Domain/Repositories/User.repository.interface.js';
+import { UserService } from '../../../User/Application/Services/User.service.js';
 import type { AddressAggregateRepositoryPort } from '../Ports/AddressAggregateRepository.port.js';
 import type { AddressUnitOfWorkPort } from '../Ports/AddressUnitOfWork.port.js';
 import type { AddressEventAuditPort, AddressAuditContext } from '../Ports/AddressEventAudit.port.js';
@@ -39,8 +38,8 @@ export class AddressAggregateApplicationService {
     private readonly repository: AddressAggregateRepositoryPort,
     @Inject('AddressUnitOfWorkPort')
     private readonly unitOfWork: AddressUnitOfWorkPort,
-    @Inject('IUserRepository')
-    private readonly users: IUserRepository,
+    @Inject(UserService)
+    private readonly users: UserService,
     @Inject('AddressEventAuditPort')
     private readonly eventAudit: AddressEventAuditPort,
     @Optional()
@@ -55,8 +54,13 @@ export class AddressAggregateApplicationService {
   ): Promise<AddressAggregateResponseDto> {
     const changed: AddressAggregate[] = [];
     try {
-      const buyer = await this.resolveBuyer(ownerUserId);
       const location = this.buildLocation(dto.location);
+      const senderProfile = await this.users.ensureAddressSenderProfile(ownerUserId, dto.senderFullName);
+      const senderPolicy = this.countryPolicies.resolve(location.getCountryCode());
+      const buyer = BuyerIdentity.create({
+        fullName: senderPolicy.normalizeField?.('senderFullName', senderProfile.fullName) ?? senderPolicy.normalizeText?.(senderProfile.fullName) ?? senderProfile.fullName,
+        phone: senderPolicy.normalizePhone(senderProfile.phone),
+      });
       const recipient = this.buildRecipient(dto.recipient, buyer, location.getCountryCode());
       const details = this.buildDetails(dto.details, location.getCountryCode());
       const postalCode = dto.postalCode === undefined
@@ -93,7 +97,7 @@ export class AddressAggregateApplicationService {
         return this.toResponse(aggregate);
       });
       this.clearCommittedEvents(changed);
-      return result;
+      return senderProfile.accessToken ? { ...result, accessToken: senderProfile.accessToken } : result;
     } catch (error) {
       this.translateError(error);
     }
@@ -149,7 +153,7 @@ export class AddressAggregateApplicationService {
   ): Promise<AddressAggregateResponseDto> {
     const changed: AddressAggregate[] = [];
     try {
-      const buyer = await this.resolveBuyer(ownerUserId);
+      const buyer = await this.resolveBuyer(ownerUserId, aggregate.getLocation().getCountryCode());
       const result = await this.unitOfWork.execute(async session => {
         changed.length = 0;
         const aggregate = await this.requireActive(ownerUserId, addressId, session);

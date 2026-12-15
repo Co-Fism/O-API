@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import 'reflect-metadata';
+import { METHOD_METADATA, PATH_METADATA, RequestMethod } from '@nestjs/common/constants';
+import { AddressAggregateController } from '../src/Modules/Address/Application/Controllers/AddressAggregate.controller.ts';
+
+function route(method, expectedMethod, expectedPath) {
+  assert.equal(Reflect.getMetadata(METHOD_METADATA, AddressAggregateController.prototype[method]), expectedMethod);
+  assert.equal(Reflect.getMetadata(PATH_METADATA, AddressAggregateController.prototype[method]), expectedPath);
+}
+
+test('aggregate controller exposes every versioned address route', () => {
+  assert.equal(Reflect.getMetadata(PATH_METADATA, AddressAggregateController), 'addresses/v2');
+  route('create', RequestMethod.POST, '/');
+  route('list', RequestMethod.GET, '/');
+  route('get', RequestMethod.GET, ':id');
+  route('update', RequestMethod.PATCH, ':id');
+  route('setDefault', RequestMethod.POST, ':id/default');
+  route('delete', RequestMethod.DELETE, ':id');
+});
+
+test('controller binds trusted actor and request correlation, exposes ETags, and delegates commands', async () => {
+  const calls = [];
+  const result = { id: 'address-id', version: 7 };
+  const service = {
+    async create(...args) { calls.push(['create', ...args]); return result; },
+    async list(...args) { calls.push(['list', ...args]); return { items: [], nextCursor: null }; },
+    async get(...args) { calls.push(['get', ...args]); return result; },
+    async update(...args) { calls.push(['update', ...args]); return result; },
+    async setDefault(...args) { calls.push(['setDefault', ...args]); return result; },
+    async delete(...args) { calls.push(['delete', ...args]); return { id: 'address-id', deleted: true, promotedDefaultId: null }; },
+  };
+  const controller = new AddressAggregateController(service);
+  const response = { headers: {}, setHeader(name, value) { this.headers[name] = value; } };
+  const request = { id: 'request-id', traceId: 'trusted-trace-id' };
+  const body = { label: 'Home' };
+
+  await controller.create('owner-1', body, request, response);
+  assert.equal(response.headers.ETag, '"7"');
+  assert.equal(calls[0][0], 'create');
+  assert.equal(calls[0][1], 'owner-1');
+  assert.equal(calls[0][2], body);
+  assert.equal(calls[0][3].correlationId, 'trusted-trace-id');
+  assert.equal(calls[0][3].actorId, 'owner-1');
+  assert.match(calls[0][3].operationId, /^[0-9a-f-]{36}$/);
+
+  await controller.list('owner-1', '50', 'opaque-cursor');
+  assert.deepEqual(calls[1], ['list', 'owner-1', { limit: 50, cursor: 'opaque-cursor' }]);
+
+  await controller.get('owner-1', 'address-id', response);
+  assert.equal(response.headers.ETag, '"7"');
+
+  await controller.update('owner-1', 'address-id', { expectedVersion: 6 }, request, response);
+  assert.equal(calls[3][0], 'update');
+
+  await controller.setDefault('owner-1', 'address-id', { expectedVersion: 6 }, request, response);
+  assert.deepEqual(calls[4].slice(0, 3), ['setDefault', 'owner-1', 'address-id']);
+  assert.equal(calls[4][3], 6);
+
+  await controller.delete('owner-1', 'address-id', '6', request);
+  assert.deepEqual(calls[5].slice(0, 3), ['delete', 'owner-1', 'address-id']);
+  assert.equal(calls[5][3], 6);
+});
+
+test('controller rejects malformed pagination and delete versions with HTTP 400', async () => {
+  const controller = new AddressAggregateController({});
+  await assert.rejects(controller.list('owner-1', '0'), error => error.getStatus?.() === 400);
+  await assert.rejects(controller.list('owner-1', '1e2'), error => error.getStatus?.() === 400);
+  await assert.rejects(controller.delete('owner-1', 'address-id', '0', {}), error => error.getStatus?.() === 400);
+  await assert.rejects(controller.delete('owner-1', 'address-id', 'invalid', {}), error => error.getStatus?.() === 400);
+});

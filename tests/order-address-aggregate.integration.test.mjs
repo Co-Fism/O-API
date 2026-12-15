@@ -103,7 +103,7 @@ function createService(address, overrides = {}) {
     addressService: {
       get: async (...args) => {
         calls.addressLookup = args;
-        if (args[0] !== userId || address.isDeleted()) throw new NotFoundException('Address not found.');
+        if (address.getOwnerUserId() !== args[0] || address.isDeleted()) throw new NotFoundException('Address not found.');
         return toAddressResponse(address);
       },
     },

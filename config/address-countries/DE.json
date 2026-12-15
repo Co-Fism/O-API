@@ -1,0 +1,236 @@
+{
+  "countryCode": "DE",
+  "policyVersion": 1,
+  "enabled": true,
+  "postalCode": {
+    "required": true,
+    "format": "DIGITS",
+    "minLength": 5,
+    "maxLength": 5,
+    "normalizeDigits": false,
+    "uppercase": false
+  },
+  "phone": {
+    "mode": "NATIONAL_OR_E164",
+    "countryCallingCode": "+49",
+    "nationalPrefix": "0",
+    "nationalMinLength": 7,
+    "nationalMaxLength": 13,
+    "stripNationalPrefix": true,
+    "normalizeDigits": false
+  },
+  "presentation": {
+    "language": "de",
+    "locale": "de-DE",
+    "direction": "ltr",
+    "addressFormat": [
+      "recipientFullName",
+      "street",
+      "plaque",
+      "postalCode",
+      "city",
+      "province",
+      "country"
+    ],
+    "labels": {
+      "province": "Bundesland",
+      "city": "Stadt",
+      "postalCode": "Postleitzahl",
+      "addressLine": "Adresse"
+    }
+  },
+  "normalization": {
+    "unicodeForm": "NFC",
+    "normalizePersianArabicDigits": false,
+    "trimWhitespace": true,
+    "collapseWhitespace": true
+  },
+  "requiredAdministrativeAreas": [
+    "city"
+  ],
+  "requiredDetails": [],
+  "fields": {
+    "senderFullName": {
+      "required": true,
+      "type": "NAME",
+      "minLength": 3,
+      "maxLength": 100,
+      "pattern": "^[\\p{L}\\p{M}][\\p{L}\\p{M}\\s.'’\\-]{1,99}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true,
+        "unicodeForm": "NFC"
+      }
+    },
+    "senderPhone": {
+      "required": true,
+      "type": "PHONE",
+      "minLength": 9,
+      "maxLength": 16,
+      "pattern": "^\\+[1-9][0-9]{7,14}$",
+      "flags": "u"
+    },
+    "recipientFullName": {
+      "required": true,
+      "type": "NAME",
+      "minLength": 3,
+      "maxLength": 100,
+      "pattern": "^[\\p{L}\\p{M}][\\p{L}\\p{M}\\s.'’\\-]{1,99}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true,
+        "unicodeForm": "NFC"
+      }
+    },
+    "recipientPhone": {
+      "required": true,
+      "type": "PHONE",
+      "minLength": 9,
+      "maxLength": 16,
+      "pattern": "^\\+[1-9][0-9]{7,14}$",
+      "flags": "u"
+    },
+    "postalCode": {
+      "required": true,
+      "type": "POSTAL_CODE",
+      "minLength": 5,
+      "maxLength": 5,
+      "pattern": "^[0-9]{5}$",
+      "flags": "u"
+    },
+    "label": {
+      "required": true,
+      "type": "STRING",
+      "minLength": 1,
+      "maxLength": 80,
+      "pattern": "^.{1,80}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true
+      }
+    },
+    "addressLine": {
+      "required": true,
+      "type": "STRING",
+      "minLength": 1,
+      "maxLength": 500,
+      "pattern": "^.{1,500}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true
+      }
+    },
+    "street": {
+      "required": false,
+      "type": "STRING",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^.{1,200}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true
+      }
+    },
+    "alley": {
+      "required": false,
+      "type": "STRING",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^.{1,200}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true
+      }
+    },
+    "plaque": {
+      "required": false,
+      "type": "STRING",
+      "minLength": 1,
+      "maxLength": 32,
+      "pattern": "^[\\p{L}\\p{N}\\-\\/ ]{1,32}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true
+      }
+    },
+    "unit": {
+      "required": false,
+      "type": "STRING",
+      "minLength": 1,
+      "maxLength": 32,
+      "pattern": "^[\\p{L}\\p{N}\\-\\/ ]{1,32}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true
+      }
+    },
+    "buildingName": {
+      "required": false,
+      "type": "STRING",
+      "minLength": 1,
+      "maxLength": 120,
+      "pattern": "^.{1,120}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true
+      }
+    },
+    "province": {
+      "required": false,
+      "type": "STRING",
+      "minLength": 2,
+      "maxLength": 100,
+      "pattern": "^.{2,100}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true
+      }
+    },
+    "city": {
+      "required": true,
+      "type": "STRING",
+      "minLength": 2,
+      "maxLength": 100,
+      "pattern": "^.{2,100}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true
+      }
+    },
+    "district": {
+      "required": false,
+      "type": "STRING",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^.{1,100}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true
+      }
+    },
+    "region": {
+      "required": false,
+      "type": "STRING",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^.{1,100}$",
+      "flags": "u",
+      "normalize": {
+        "trim": true,
+        "collapseWhitespace": true
+      }
+    }
+  }
+}

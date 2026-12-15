@@ -61,8 +61,8 @@ class OrderService {
         const postalCode = address.postalCode;
         const shippingAddress = Object.freeze({
             countryCode: location.countryCode,
-            province: location.province.name,
-            city: location.city.name,
+            province: location.province?.name ?? null,
+            city: location.city?.name ?? null,
             district: location.district?.name ?? null,
             region: location.region?.name ?? null,
             addressLine: details.addressLine,

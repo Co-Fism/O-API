@@ -25,6 +25,7 @@ let repository;
 let unitOfWork;
 let service;
 let audit;
+let countryPolicies;
 
 function dto(label, options = {}) {
   return {
@@ -77,7 +78,7 @@ before(async () => {
       return events.map(event => ({ eventId: event.eventId, auditId: randomUUID(), streamId: 'address-test-stream' }));
     },
   };
-  const countryPolicies = new AddressCountryPolicyRegistry();
+  countryPolicies = new AddressCountryPolicyRegistry();
   countryPolicies.registerConfiguration({
     countryCode: 'DE',
     policyVersion: 1,
@@ -296,6 +297,7 @@ test('canonical Iranian account phone formats are normalized to E.164 snapshots'
     unitOfWork,
     { findById: async () => fakeUser('09123456789') },
     audit,
+    countryPolicies,
   );
   const created = await iranianUserService.create(owners[2], dto('Iran Phone'), context(owners[2]));
   assert.equal(created.buyer.phone, '+989123456789');
@@ -349,6 +351,7 @@ test('missing Shared EventAudit composition fails closed with HTTP 503 and no wr
     unitOfWork,
     { findById: async () => fakeUser() },
     { append: async () => { throw new Error('ADDRESS_EVENT_AUDIT_UNAVAILABLE'); } },
+    countryPolicies,
   );
   await assert.rejects(
     unavailableAuditService.create(owners[2], dto('Audit Required'), context(owners[2])),

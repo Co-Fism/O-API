@@ -4,6 +4,7 @@ import { AddressController } from './Application/Controllers/Address.controller.
 import { AddressAggregateController } from './Application/Controllers/AddressAggregate.controller.js';
 import { AddressService } from './Application/Services/Address.service.js';
 import { AddressAggregateApplicationService } from './Application/Services/AddressAggregateApplication.service.js';
+import { AddressCountryPolicyRegistry } from './Domain/Policies/AddressCountryPolicyRegistry.js';
 import { AddressSchema, AddressSchemaFactory } from './Infrastructure/Schemas/Address.schema.js';
 import { AddressRepositoryImpl } from './Infrastructure/Repositories/Address.repository.impl.js';
 import { AuthSharedModule } from '../../Shared/AuthShared.module.js';
@@ -29,6 +30,7 @@ import { TransactionalEventAuditAppender } from '../../Shared/EventAudit/Operati
   providers: [
     AddressService,
     AddressAggregateApplicationService,
+    AddressCountryPolicyRegistry,
     { provide: 'IAddressRepository', useClass: AddressRepositoryImpl },
     { provide: 'AddressAggregateRepositoryPort', useClass: AddressAggregateMongoRepository },
     { provide: 'AddressUnitOfWorkPort', useClass: MongoAddressUnitOfWork },
@@ -60,6 +62,6 @@ import { TransactionalEventAuditAppender } from '../../Shared/EventAudit/Operati
       ],
     },
   ],
-  exports: [AddressAggregateApplicationService],
+  exports: [AddressAggregateApplicationService, AddressCountryPolicyRegistry],
 })
 export class AddressModule {}

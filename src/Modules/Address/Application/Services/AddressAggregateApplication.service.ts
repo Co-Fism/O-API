@@ -142,13 +142,17 @@ export class AddressAggregateApplicationService {
         const nextBuyer = currentBuyer.getFullName() === buyer.getFullName() &&
           currentBuyer.getPhone() === buyer.getPhone() ? currentBuyer : buyer;
         let nextRecipient = aggregate.getRecipient();
-        if (dto.recipient) {
-          nextRecipient = this.buildRecipient(dto.recipient, nextBuyer);
-          if (!dto.recipient.sameAsBuyer &&
-              nextRecipient.getFullName() === aggregate.getRecipient().getFullName() &&
-              nextRecipient.getPhone() === aggregate.getRecipient().getPhone()) {
-            nextRecipient = aggregate.getRecipient();
-          }
+        if (dto.recipient?.sameAsBuyer) {
+          nextRecipient = aggregate.getRecipient().isBuyer() && nextBuyer === currentBuyer
+            ? aggregate.getRecipient()
+            : RecipientIdentity.sameAsBuyer(nextBuyer);
+        } else if (dto.recipient) {
+          const candidate = this.buildRecipient(dto.recipient, nextBuyer);
+          nextRecipient = !aggregate.getRecipient().isBuyer() &&
+            candidate.getFullName() === aggregate.getRecipient().getFullName() &&
+            candidate.getPhone() === aggregate.getRecipient().getPhone()
+              ? aggregate.getRecipient()
+              : candidate;
         } else if (nextRecipient.isBuyer()) {
           nextRecipient = nextBuyer === currentBuyer
             ? nextRecipient

@@ -56,7 +56,7 @@
       "required": true,
       "minLength": 3,
       "maxLength": 100,
-      "regex": "^[\\p{L}\\p{M}][\\p{L}\\p{M} .'-]{1,99}$",
+      "regex": "^[\\p{L}\\p{M}][\\p{L}\\p{M} .’'\\-\\u200C]{1,99}$",
       "flags": "u"
     },
     "senderPhone": {
@@ -69,7 +69,7 @@
       "required": true,
       "minLength": 3,
       "maxLength": 100,
-      "regex": "^[\\p{L}\\p{M}][\\p{L}\\p{M} .'-]{1,99}$",
+      "regex": "^[\\p{L}\\p{M}][\\p{L}\\p{M} .’'\\-\\u200C]{1,99}$",
       "flags": "u"
     },
     "recipientPhone": {

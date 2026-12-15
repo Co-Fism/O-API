@@ -165,8 +165,9 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
         throw new InvalidAddressValueException('fields', 'senderFullName and senderPhone must both be required NAME/PHONE fields');
       }
       if (config.fields.postalCode &&
-          (config.fields.postalCode.type !== 'POSTAL_CODE' || config.fields.postalCode.required !== postal.required)) {
-        throw new InvalidAddressValueException('fields.postalCode', 'must be POSTAL_CODE and match postalCode.required');
+          (config.fields.postalCode.type !== 'POSTAL_CODE' || config.fields.postalCode.required !== postal.required ||
+           config.fields.postalCode.minLength !== postal.minLength || config.fields.postalCode.maxLength !== postal.maxLength)) {
+        throw new InvalidAddressValueException('fields.postalCode', 'must be POSTAL_CODE and match postalCode required/minLength/maxLength');
       }
       for (const [field, rule] of Object.entries(config.fields)) {
         if (!allowedFields.has(field)) {

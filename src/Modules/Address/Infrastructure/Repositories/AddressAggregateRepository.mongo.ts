@@ -48,7 +48,7 @@ export class AddressAggregateMongoRepository implements AddressAggregateReposito
     this.assertActiveTransaction(session);
     const records = await this.model.find({
       ownerUserId,
-      deletedAt: { $exists: false },
+      deletedAt: null,
     }).session(session).sort({ createdAt: -1, aggregateId: 1 }).exec();
     return records.map(record => AddressAggregatePersistenceMapper.toDomain(record));
   }
@@ -58,7 +58,7 @@ export class AddressAggregateMongoRepository implements AddressAggregateReposito
     const record = await this.model.findOne({
       ownerUserId,
       isDefault: true,
-      deletedAt: { $exists: false },
+      deletedAt: null,
     }).session(session).exec();
     return record ? AddressAggregatePersistenceMapper.toDomain(record) : null;
   }

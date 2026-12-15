@@ -422,9 +422,10 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
       const recipientPhoneUsesBuyerIdentity = typeof recipient?.getPhone === 'function' &&
         typeof buyer?.getPhone === 'function' && recipient.getPhone() === buyer.getPhone();
       for (const [field, value] of Object.entries(policyFieldValues)) {
-        if (recipientIsBuyer ||
-            (field === 'recipientFullName' && recipientNameUsesBuyerIdentity) ||
-            (field === 'recipientPhone' && recipientPhoneUsesBuyerIdentity)) continue;
+        if ((field === 'recipientFullName' || field === 'recipientPhone') &&
+            (recipientIsBuyer ||
+             (field === 'recipientFullName' && recipientNameUsesBuyerIdentity) ||
+             (field === 'recipientPhone' && recipientPhoneUsesBuyerIdentity))) continue;
         this.validateConfiguredField(field as AddressPolicyField, value);
       }
     }

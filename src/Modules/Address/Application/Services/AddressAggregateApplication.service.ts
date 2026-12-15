@@ -330,10 +330,14 @@ export class AddressAggregateApplicationService {
       throw new UnprocessableEntityException('A valid account phone is required to save a delivery address.');
     }
     const policy = this.countryPolicies.resolve(countryCode);
+    const defaultPhonePolicy = this.countryPolicies.resolve(this.countryPolicies.getDefaultCountryCode());
+    const accountPhoneInput = /^\\+[1-9][0-9]{7,14}$/.test(accountPhone)
+      ? accountPhone
+      : defaultPhonePolicy.normalizePhone(accountPhone);
     const fullName = policy.normalizeText?.(user.getFullname().getValue()) ?? user.getFullname().getValue();
     return BuyerIdentity.create({
       fullName,
-      phone: policy.normalizePhone(accountPhone),
+      phone: policy.normalizePhone(accountPhoneInput),
     });
   }
 

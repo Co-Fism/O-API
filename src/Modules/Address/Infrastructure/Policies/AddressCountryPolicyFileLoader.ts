@@ -49,8 +49,14 @@ export class AddressCountryPolicyFileLoader {
         throw new InvalidAddressValueException('countryPolicyFile', 'must remain inside the configured policy directory');
       }
       let parsed: unknown;
+      let fileContent: Buffer;
       try {
-        parsed = JSON.parse(readFileSync(realFilePath, 'utf8')) as unknown;
+        const fileStat = statSync(realFilePath);
+        if (!fileStat.isFile() || fileStat.size > 10 * 1024 * 1024) {
+          throw new Error('invalid-policy-file-size');
+        }
+        fileContent = readFileSync(realFilePath);
+        parsed = JSON.parse(fileContent.toString('utf8')) as unknown;
       } catch {
         throw new InvalidAddressValueException('countryPolicyFile', entry.name + ' contains invalid JSON');
       }
@@ -70,7 +76,7 @@ export class AddressCountryPolicyFileLoader {
 
       const policy = new ConfiguredCountryAddressValidationPolicy(config);
       policies.push(policy);
-      const digest = createHash('sha256').update(readFileSync(realFilePath)).digest('hex');
+      const digest = createHash('sha256').update(fileContent!).digest('hex');
       this.logger.log({
         event: 'address.country-policy.loaded',
         countryCode: policy.countryCode,

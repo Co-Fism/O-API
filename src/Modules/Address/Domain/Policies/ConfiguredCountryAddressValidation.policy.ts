@@ -16,6 +16,18 @@ export interface CountryGeographicProvince {
   readonly cities: readonly CountryGeographicCity[];
 }
 
+export interface CountryGeographicSource {
+  readonly repository: string;
+  readonly commit: string;
+  readonly file: string;
+  readonly sourceUrl: string;
+  readonly license: string;
+  readonly copyright: string;
+  readonly provinceCount: number;
+  readonly cityCount: number;
+  readonly upstreamLastCommitAt?: string;
+}
+
 /**
  * Serializable country policy. This is deliberately data-only: no executable
  * expressions, callbacks, dynamic imports, or client-provided overrides.
@@ -33,10 +45,13 @@ export interface CountryAddressPolicyConfiguration {
     readonly uppercase?: boolean;
   };
   readonly phone?: {
-    readonly mode: 'E164' | 'IR_MOBILE_OR_E164';
+    readonly mode: 'E164' | 'NATIONAL_OR_E164' | 'IR_MOBILE_OR_E164';
     readonly countryCallingCode?: string;
     readonly nationalPrefix?: string;
     readonly nationalLength?: number;
+    readonly nationalMinLength?: number;
+    readonly nationalMaxLength?: number;
+    readonly stripNationalPrefix?: boolean;
     readonly normalizeDigits?: boolean;
   };
   readonly presentation?: {
@@ -58,6 +73,7 @@ export interface CountryAddressPolicyConfiguration {
     readonly cityLabel?: string;
     readonly districtLabel?: string;
     readonly provinces: readonly CountryGeographicProvince[];
+    readonly source?: CountryGeographicSource;
   };
   readonly requiredAdministrativeAreas?: readonly AddressAdministrativeArea[];
   readonly requiredDetails?: readonly AddressDetailField[];
@@ -99,14 +115,20 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
     }
 
     const phone = config.phone ?? { mode: 'E164' as const };
-    if (!['E164', 'IR_MOBILE_OR_E164'].includes(phone.mode)) {
-      throw new InvalidAddressValueException('phonePolicy', 'contains an unsupported phone mode');
+    if (!['E164', 'NATIONAL_OR_E164', 'IR_MOBILE_OR_E164'].includes(phone.mode) ||
+        (phone.normalizeDigits !== undefined && typeof phone.normalizeDigits !== 'boolean') ||
+        (phone.stripNationalPrefix !== undefined && typeof phone.stripNationalPrefix !== 'boolean')) {
+      throw new InvalidAddressValueException('phonePolicy', 'contains an unsupported phone mode or option');
     }
-    if (phone.mode === 'IR_MOBILE_OR_E164' &&
+    const nationalMinLength = phone.nationalMinLength ?? phone.nationalLength;
+    const nationalMaxLength = phone.nationalMaxLength ?? phone.nationalLength;
+    if (phone.mode !== 'E164' &&
         (typeof phone.countryCallingCode !== 'string' || !/^\+[1-9][0-9]{0,2}$/.test(phone.countryCallingCode) ||
-         typeof phone.nationalPrefix !== 'string' || !/^\d$/.test(phone.nationalPrefix) ||
-         !Number.isSafeInteger(phone.nationalLength) || phone.nationalLength! < 8 || phone.nationalLength! > 15)) {
-      throw new InvalidAddressValueException('phonePolicy', 'Iranian national phone configuration is incomplete');
+         !Number.isSafeInteger(nationalMinLength) || !Number.isSafeInteger(nationalMaxLength) ||
+         nationalMinLength! < 4 || nationalMaxLength! > 15 || nationalMinLength! > nationalMaxLength! ||
+         (phone.nationalPrefix !== undefined && !/^\d{1,4}$/.test(phone.nationalPrefix)) ||
+         (phone.mode === 'IR_MOBILE_OR_E164' && !phone.nationalPrefix))) {
+      throw new InvalidAddressValueException('phonePolicy', 'national phone configuration is incomplete or invalid');
     }
 
     const allowedAreas: readonly string[] = ['province', 'city', 'district', 'region'];
@@ -145,6 +167,8 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
         throw new InvalidAddressValueException('geography', 'must include enforceCatalog and a provinces array');
       }
       const provinceIds = new Set<string>();
+      const allCityIds = new Set<string>();
+      let cityCount = 0;
       for (const province of config.geography.provinces) {
         if (!province || typeof province.id !== 'string' || !province.id.trim() ||
             typeof province.name !== 'string' || !province.name.trim() ||
@@ -152,14 +176,27 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
           throw new InvalidAddressValueException('geography.provinces', 'contains an invalid or duplicate province');
         }
         provinceIds.add(province.id);
-        const cityIds = new Set<string>();
         for (const city of province.cities) {
           if (!city || typeof city.id !== 'string' || !city.id.trim() ||
-              typeof city.name !== 'string' || !city.name.trim() || cityIds.has(city.id)) {
+              typeof city.name !== 'string' || !city.name.trim() || allCityIds.has(city.id)) {
             throw new InvalidAddressValueException('geography.cities', 'contains an invalid or duplicate city');
           }
-          cityIds.add(city.id);
+          allCityIds.add(city.id);
+          cityCount += 1;
         }
+      }
+      const source = config.geography.source;
+      if (source && (
+        typeof source.repository !== 'string' || !source.repository.trim() ||
+        typeof source.file !== 'string' || !source.file.trim() ||
+        typeof source.sourceUrl !== 'string' || !source.sourceUrl.startsWith('https://') ||
+        typeof source.license !== 'string' || !source.license.trim() ||
+        typeof source.copyright !== 'string' || !source.copyright.trim() ||
+        !/^[0-9a-f]{40}$/i.test(source.commit) ||
+        !Number.isSafeInteger(source.provinceCount) || source.provinceCount !== provinceIds.size ||
+        !Number.isSafeInteger(source.cityCount) || source.cityCount !== cityCount
+      )) {
+        throw new InvalidAddressValueException('geography.source', 'source metadata does not match the loaded geography catalog');
       }
     }
 
@@ -193,14 +230,22 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
   }
 
   normalizePhone(value: string): string {
-    const phonePolicy = this.config.phone ?? { mode: this.countryCode === 'IR' ? 'IR_MOBILE_OR_E164' as const : 'E164' as const };
+    const phonePolicy = this.config.phone ?? { mode: 'E164' as const };
     const source = phonePolicy.normalizeDigits === false ? value : asciiDigits(value);
     const normalized = source.trim().replace(/[\s().-]/gu, '');
-    if (phonePolicy.mode === 'IR_MOBILE_OR_E164' &&
-        phonePolicy.nationalPrefix && phonePolicy.countryCallingCode && phonePolicy.nationalLength &&
-        normalized.length === phonePolicy.nationalLength &&
-        normalized.startsWith(phonePolicy.nationalPrefix) && /^\d+$/.test(normalized)) {
-      return phonePolicy.countryCallingCode + normalized.slice(phonePolicy.nationalPrefix.length);
+    if (phonePolicy.mode !== 'E164') {
+      const minLength = phonePolicy.nationalMinLength ?? phonePolicy.nationalLength;
+      const maxLength = phonePolicy.nationalMaxLength ?? phonePolicy.nationalLength;
+      if (phonePolicy.countryCallingCode && minLength && maxLength &&
+          /^\d+$/.test(normalized) && normalized.length >= minLength && normalized.length <= maxLength) {
+        let nationalNumber = normalized;
+        if (phonePolicy.stripNationalPrefix !== false && phonePolicy.nationalPrefix &&
+            nationalNumber.startsWith(phonePolicy.nationalPrefix)) {
+          nationalNumber = nationalNumber.slice(phonePolicy.nationalPrefix.length);
+        }
+        const e164 = phonePolicy.countryCallingCode + nationalNumber;
+        if (/^\+[1-9][0-9]{7,14}$/.test(e164)) return e164;
+      }
     }
     if (/^\+[1-9][0-9]{7,14}$/.test(normalized)) return normalized;
     throw new InvalidAddressValueException('phone', 'does not match the active country phone policy');

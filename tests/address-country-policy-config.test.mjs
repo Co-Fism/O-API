@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { AddressCountryPolicyFileLoader } from '../src/Modules/Address/Infrastructure/Policies/AddressCountryPolicyFileLoader.js';
 import { ConfiguredCountryAddressValidationPolicy } from '../src/Modules/Address/Domain/Policies/ConfiguredCountryAddressValidation.policy.js';
 
@@ -77,3 +77,54 @@ test('registry emits metadata-only lifecycle events for policy registration and 
   assert.deepEqual(observed.map(event => event.type), ['POLICY_REGISTERED', 'DEFAULT_COUNTRY_CHANGED']);
   assert.ok(observed.every(event => !JSON.stringify(event).includes('0912')));
 }));
+
+test('bundled Iran JSON contains the versioned province/city catalog and source attribution', () => {
+  const registry = AddressCountryPolicyFileLoader.loadFromDirectory(resolve(process.cwd(), 'config', 'address-countries'), 'IR');
+  const configuration = registry.getConfiguration('IR');
+  assert.equal(configuration?.geography?.provinces.length, 31);
+  assert.equal(configuration?.geography?.provinces.reduce((count, province) => count + province.cities.length, 0), 1455);
+  assert.equal(configuration?.geography?.enforceCatalog, true);
+  assert.equal(configuration?.geography?.source?.license, 'MIT');
+  assert.equal(configuration?.geography?.source?.cityCount, 1455);
+});
+
+test('national phone normalization is country-configurable and not hard-coded to Iran', () => {
+  const policy = new ConfiguredCountryAddressValidationPolicy({
+    countryCode: 'DE', policyVersion: 1,
+    postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+    phone: {
+      mode: 'NATIONAL_OR_E164', countryCallingCode: '+49', nationalPrefix: '0',
+      nationalMinLength: 10, nationalMaxLength: 12, stripNationalPrefix: true,
+    },
+  });
+  assert.equal(policy.normalizePhone('0151 12345678'), '+4915112345678');
+  assert.equal(policy.normalizePhone('+4915112345678'), '+4915112345678');
+});
+
+test('Iran policy validates a source-backed province/city pair and normalizes its national phone', () => {
+  const registry = AddressCountryPolicyFileLoader.loadFromDirectory(resolve(process.cwd(), 'config', 'address-countries'), 'IR');
+  const configuration = registry.getConfiguration('IR');
+  const tehran = configuration.geography.provinces.find(province => province.name === 'تهران');
+  const tehranCity = tehran.cities.find(city => city.name === 'تهران');
+  assert.ok(tehran);
+  assert.ok(tehranCity);
+  const policy = registry.resolve('IR');
+  assert.equal(policy.normalizePhone('۰۹۱۲۳۴۵۶۷۸۹'), '+989123456789');
+  const location = {
+    getCountryCode: () => 'IR',
+    getProvince: () => ({ id: tehran.id, name: tehran.name }),
+    getCity: () => ({ id: tehranCity.id, name: tehranCity.name }),
+    getDistrict: () => undefined,
+    getRegion: () => undefined,
+  };
+  const details = {
+    getStreet: () => undefined, getAlley: () => undefined, getPlaque: () => undefined,
+    getUnit: () => undefined, getBuildingName: () => undefined,
+  };
+  assert.doesNotThrow(() => policy.validate({ location, details, buyer: {}, recipient: {} }));
+  const mismatchedLocation = {
+    ...location,
+    getProvince: () => ({ id: 'ir-province-wrong', name: tehran.name }),
+  };
+  assert.throws(() => policy.validate({ location: mismatchedLocation, details, buyer: {}, recipient: {} }));
+});

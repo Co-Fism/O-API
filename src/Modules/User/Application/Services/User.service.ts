@@ -590,6 +590,12 @@ export class UserService {
         const normalizedRequestedName = requestedFullName === undefined
             ? undefined
             : requestedFullName.normalize('NFC').trim().replace(/\s+/gu, ' ');
+        if (requestedFullName !== undefined &&
+            (!normalizedRequestedName || normalizedRequestedName.length > 100 ||
+             normalizedRequestedName.toLocaleLowerCase() === 'new user' ||
+             /[\\u0000-\\u001F\\u007F]/u.test(normalizedRequestedName))) {
+            throw new BadRequestException('senderFullName must be a real name containing 1-100 printable characters.');
+        }
         if (isPlaceholderName && !normalizedRequestedName) {
             throw new BadRequestException('A real senderFullName is required before creating or updating this address.');
         }

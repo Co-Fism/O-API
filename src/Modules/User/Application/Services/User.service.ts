@@ -575,6 +575,7 @@ export class UserService {
     async ensureAddressSenderProfile(
         userId: string,
         requestedFullName?: string,
+        completeAccountProfile = true,
     ): Promise<{ fullName: string; phone: string; accessToken?: string }> {
         const user = await this.userRepository.findById(UserId.createFromPlain(userId));
         if (!user) throw new UserNotFoundException(userId);
@@ -585,12 +586,18 @@ export class UserService {
         const normalizedPhone = this.normalizeAddressAccountPhone(phone);
 
         const currentFullName = user.getFullname().getValue();
+        const isPlaceholderName = currentFullName.trim().toLocaleLowerCase() === 'new user';
+        const normalizedRequestedName = requestedFullName === undefined
+            ? undefined
+            : requestedFullName.normalize('NFC').trim().replace(/\\s+/gu, ' ');
+        if (isPlaceholderName && !normalizedRequestedName) {
+            throw new BadRequestException('A real senderFullName is required before creating or updating this address.');
+        }
+
         let accessToken: string | undefined;
-        if (currentFullName.trim().toLocaleLowerCase() === 'new user') {
-            if (!requestedFullName?.trim() || requestedFullName.trim().toLocaleLowerCase() === 'new user') {
-                throw new BadRequestException('A real senderFullName is required to complete the account profile before creating an address.');
-            }
-            user.changeFullName(requestedFullName.trim());
+        let resolvedSenderName = normalizedRequestedName ?? currentFullName;
+        if (isPlaceholderName && completeAccountProfile) {
+            user.changeFullName(normalizedRequestedName!);
             // Revoke first: if persistence fails, old sessions remain invalid (fail closed).
             await this.revokeUserSessions(userId, 'Address sender profile completed', userId);
             await this.userRepository.save(user);
@@ -604,12 +611,13 @@ export class UserService {
                 ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
             });
             this.securityLogger.tokensCreated({ type: 'access', reason: 'address_sender_profile_completed' });
-        } else if (requestedFullName?.trim() && requestedFullName.trim() !== currentFullName) {
-            throw new ConflictException('The sender full name is managed by the User module and cannot be overridden while creating an address.');
+            resolvedSenderName = user.getFullname().getValue();
         }
 
+        // A sender name is an address snapshot. Supplying it never changes an
+        // already-completed account profile; only placeholder completion is gated.
         return {
-            fullName: user.getFullname().getValue(),
+            fullName: resolvedSenderName,
             phone: normalizedPhone,
             ...(accessToken ? { accessToken } : {}),
         };

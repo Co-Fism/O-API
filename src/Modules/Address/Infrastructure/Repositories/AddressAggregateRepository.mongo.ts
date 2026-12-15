@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { ClientSession, Model } from 'mongoose';
+import type { ClientSession, FilterQuery, Model } from 'mongoose';
 import { InjectModel } from '@nestjs/mongoose';
 import type { AddressAggregate } from '../../Domain/Aggregates/Address.aggregate.js';
 import type { AddressAggregateRepositoryPort } from '../../Application/Ports/AddressAggregateRepository.port.js';
@@ -53,7 +53,7 @@ export class AddressAggregateMongoRepository implements AddressAggregateReposito
     if (!Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > 101) {
       throw new TypeError('ADDRESS_PAGE_LIMIT_INVALID');
     }
-    const filter: Record<string, unknown> = { ownerUserId, deletedAt: null };
+    const filter: FilterQuery<AddressAggregatePersistenceSchema> = { ownerUserId, deletedAt: null };
     if (query.before) {
       if (!(query.before.createdAt instanceof Date) || !Number.isFinite(query.before.createdAt.getTime()) ||
           typeof query.before.aggregateId !== 'string' || !query.before.aggregateId) {

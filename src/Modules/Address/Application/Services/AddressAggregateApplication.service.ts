@@ -367,8 +367,8 @@ export class AddressAggregateApplicationService {
     const normalize = (field: string, value: string): string => policy.normalizeField?.(field, value) ?? policy.normalizeText?.(value) ?? value;
     return AddressLocation.create({
       countryCode,
-      province: { ...dto.province, name: normalize('province', dto.province.name) },
-      city: { ...dto.city, name: normalize('city', dto.city.name) },
+      ...(dto.province ? { province: { ...dto.province, name: normalize('province', dto.province.name) } } : {}),
+      ...(dto.city ? { city: { ...dto.city, name: normalize('city', dto.city.name) } } : {}),
       ...(dto.district ? { district: { ...dto.district, name: normalize('district', dto.district.name) } } : {}),
       ...(dto.region ? { region: { ...dto.region, name: normalize('region', dto.region.name) } } : {}),
     });
@@ -439,8 +439,8 @@ export class AddressAggregateApplicationService {
       label: aggregate.getLabel(),
       location: {
         countryCode: location.getCountryCode(),
-        province: location.getProvince(),
-        city: location.getCity(),
+        ...(location.getProvince() ? { province: location.getProvince()! } : {}),
+        ...(location.getCity() ? { city: location.getCity()! } : {}),
         ...(district !== undefined ? { district } : {}),
         ...(region !== undefined ? { region } : {}),
       },

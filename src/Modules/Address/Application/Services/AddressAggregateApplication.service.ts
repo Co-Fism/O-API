@@ -239,6 +239,9 @@ export class AddressAggregateApplicationService {
           currentBuyer.getPhone() === buyer.getPhone() ? currentBuyer : buyer;
         let nextRecipient = aggregate.getRecipient();
         if (dto.recipient?.sameAsBuyer) {
+          if (dto.recipient.fullName !== undefined || dto.recipient.phone !== undefined) {
+            throw new BadRequestException('Recipient identity fields must be omitted when sameAsBuyer is true.');
+          }
           nextRecipient = aggregate.getRecipient().isBuyer() && nextBuyer === currentBuyer
             ? aggregate.getRecipient()
             : RecipientIdentity.sameAsBuyer(nextBuyer);
@@ -288,10 +291,15 @@ export class AddressAggregateApplicationService {
             policyLocation.getCountryCode() === aggregate.getLocation().getCountryCode()) {
           policyPostalCode = CountryPostalCode.create(policyLocation.getCountryCode(), aggregate.getPostalCode()!);
         }
-        this.validateCountryPolicy(policyLocation, policyDetails, policyPostalCode, nextBuyer, nextRecipient, aggregate.getLabel());
+        const updatePolicy = this.countryPolicies.resolve(policyLocation.getCountryCode());
+        const normalizedLabel = dto.label === undefined
+          ? aggregate.getLabel()
+          : updatePolicy.normalizeField?.('label', dto.label) ?? updatePolicy.normalizeText?.(dto.label) ?? dto.label;
+        if (dto.label !== undefined) updatePolicy.validateField?.('label', normalizedLabel);
+        this.validateCountryPolicy(policyLocation, policyDetails, policyPostalCode, nextBuyer, nextRecipient, normalizedLabel);
 
         aggregate.update({
-          ...(dto.label !== undefined ? { label: dto.label } : {}),
+          ...(dto.label !== undefined ? { label: normalizedLabel } : {}),
           ...(location ? { location } : {}),
           ...(details ? { details } : {}),
           ...(postalCodeUpdate !== undefined ? { postalCode: postalCodeUpdate } : {}),

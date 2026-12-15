@@ -554,3 +554,63 @@ test('Iranian recipient national mobile numbers normalize Persian digits to E.16
   assert.equal(result.location.countryCode, 'IR');
   assert.equal(result.recipient.phone, '+989123456789');
 });
+
+
+test('update rejects explicit recipient identity fields when sameAsBuyer is true without mutating the aggregate', async () => {
+  const created = await service.create(owners[2], dto('Identity Guard'), context(owners[2]));
+  const attempts = [
+    { sameAsBuyer: true, fullName: 'Injected Name' },
+    { sameAsBuyer: true, phone: '+4915112222222' },
+  ];
+  for (const recipient of attempts) {
+    await assert.rejects(
+      service.update(owners[2], created.id, {
+        expectedVersion: created.version,
+        recipient,
+      }, context(owners[2])),
+      error => error.getStatus?.() === 400,
+    );
+    const unchanged = await service.get(owners[2], created.id);
+    assert.deepEqual(unchanged.recipient, created.recipient);
+    assert.equal(unchanged.version, created.version);
+  }
+});
+
+test('update normalizes labels with the active country policy and rejects invalid labels before persistence', async () => {
+  const created = await service.create(owners[2], dto('Initial Label'), context(owners[2]));
+  const normalized = await service.update(owners[2], created.id, {
+    expectedVersion: created.version,
+    label: '  Work   Address  ',
+  }, context(owners[2]));
+  assert.equal(normalized.label, 'Work Address');
+  assert.equal(normalized.version, created.version + 1);
+
+  await assert.rejects(
+    service.update(owners[2], created.id, {
+      expectedVersion: normalized.version,
+      label: 'x'.repeat(81),
+    }, context(owners[2])),
+  );
+  const unchanged = await service.get(owners[2], created.id);
+  assert.equal(unchanged.label, 'Work Address');
+  assert.equal(unchanged.version, normalized.version);
+});
+
+test('request-controlled recipient validation completes before User profile access', async () => {
+  let profileLookups = 0;
+  const guardedService = new AddressAggregateApplicationService(
+    repository,
+    unitOfWork,
+    { async ensureAddressSenderProfile() { profileLookups += 1; return { fullName: 'Buyer Snapshot', phone: '+4915112345678' }; } },
+    audit,
+    countryPolicies,
+  );
+  await assert.rejects(
+    guardedService.create(owners[3], {
+      ...dto('Invalid recipient'),
+      recipient: { sameAsBuyer: true, fullName: 'Must Not Be Accepted' },
+    }, context(owners[3])),
+    error => error.getStatus?.() === 400,
+  );
+  assert.equal(profileLookups, 0, 'invalid request data must not trigger User profile reads or mutations');
+});

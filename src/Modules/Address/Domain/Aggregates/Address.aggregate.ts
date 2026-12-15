@@ -72,8 +72,8 @@ export class AddressAggregate extends AggregateRoot {
     this.validateOwner(props.ownerUserId);
     const label = this.normalizeLabel(props.label);
     this.assertValueObjects(props);
-    this.assertValidDate(now, 'createdAt');
-    this.assertPostalCountry(props.location, props.postalCode);
+    AddressAggregate.assertValidDate(now, 'createdAt');
+    AddressAggregate.assertPostalCountry(props.location, props.postalCode);
     if (props.isDefault !== undefined && typeof props.isDefault !== 'boolean') {
       throw new InvalidAddressValueException('isDefault', 'must be a boolean');
     }
@@ -99,7 +99,7 @@ export class AddressAggregate extends AggregateRoot {
       throw new InvalidAddressValueException('snapshot', 'contains invalid aggregate metadata');
     }
     this.assertValueObjects(snapshot);
-    this.assertPostalCountry(snapshot.location, snapshot.postalCode);
+    AddressAggregate.assertPostalCountry(snapshot.location, snapshot.postalCode);
     return new AddressAggregate(
       snapshot.id, snapshot.ownerUserId, normalizedLabel, snapshot.location, snapshot.details,
       snapshot.postalCode, snapshot.buyer, snapshot.recipient, snapshot.isDefault,
@@ -110,7 +110,7 @@ export class AddressAggregate extends AggregateRoot {
 
   update(props: UpdateAddressAggregateProps, now = new Date()): void {
     this.assertActive();
-    this.assertValidDate(now, 'updatedAt');
+    AddressAggregate.assertValidDate(now, 'updatedAt');
     const nextLocation = props.location ?? this.location;
     const nextPostalCode = Object.prototype.hasOwnProperty.call(props, 'postalCode')
       ? props.postalCode ?? undefined
@@ -130,7 +130,7 @@ export class AddressAggregate extends AggregateRoot {
     if (nextPostalCode !== undefined && !(nextPostalCode instanceof CountryPostalCode)) {
       throw new InvalidAddressValueException('postalCode', 'must be a CountryPostalCode value object');
     }
-    this.assertPostalCountry(nextLocation, nextPostalCode);
+    AddressAggregate.assertPostalCountry(nextLocation, nextPostalCode);
 
     const nextLabel = props.label === undefined ? this.label : AddressAggregate.normalizeLabel(props.label);
     const changed: string[] = [];
@@ -154,7 +154,7 @@ export class AddressAggregate extends AggregateRoot {
 
   markAsDefault(now = new Date()): void {
     this.assertActive();
-    this.assertValidDate(now, 'updatedAt');
+    AddressAggregate.assertValidDate(now, 'updatedAt');
     if (this.isDefault) return;
     this.isDefault = true;
     this.touch(now);
@@ -163,7 +163,7 @@ export class AddressAggregate extends AggregateRoot {
 
   unmarkAsDefault(now = new Date()): void {
     this.assertActive();
-    this.assertValidDate(now, 'updatedAt');
+    AddressAggregate.assertValidDate(now, 'updatedAt');
     if (!this.isDefault) return;
     this.isDefault = false;
     this.touch(now);
@@ -172,7 +172,7 @@ export class AddressAggregate extends AggregateRoot {
 
   delete(now = new Date()): void {
     this.assertActive();
-    this.assertValidDate(now, 'deletedAt');
+    AddressAggregate.assertValidDate(now, 'deletedAt');
     this.deletedAt = new Date(now);
     this.touch(now);
     this.raise('Address.Deleted', now);

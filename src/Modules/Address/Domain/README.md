@@ -39,8 +39,8 @@ Country-neutral concepts are represented by value objects:
 - `BuyerIdentity` and `RecipientIdentity`: independent contact snapshots.
 - `AddressValidationPolicy`: versioned country/market-specific validation extension contract.
 - `AddressCountryPolicyRegistry`: explicit policy activation and monotonically increasing policy versions. Iran is enabled by default; other countries are rejected until an explicit policy is registered.
-- `IranAddressValidationPolicy`: preserves Persian/Arabic digit normalization and enforces exactly 10 ASCII digits when an Iranian postal code is supplied.
-- `InternationalAddressValidationPolicy`: conservative structural baseline for one explicitly enabled country; a country may replace it with a stricter policy.
+- `IranAddressValidationPolicy`: normalizes Iranian national mobile numbers (including Persian/Arabic digits) to E.164 and enforces exactly 10 ASCII digits when an Iranian postal code is supplied.
+- `InternationalAddressValidationPolicy`: requires E.164 contact phones and provides a conservative structural baseline for one explicitly enabled country; a country may replace it with a stricter policy.
 
 Country-specific rules and geography catalogs must be added as adapters/policies. Do not embed Iran-only assumptions in shared value objects, and do not claim the generic postal-code syntax is a complete validator for every country.
 

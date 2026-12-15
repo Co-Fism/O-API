@@ -20,6 +20,8 @@ const owners = [
 const context = owner => ({ operationId: randomUUID(), correlationId: randomUUID(), actorId: owner });
 let connection;
 let model;
+let repository;
+let unitOfWork;
 let service;
 let audit;
 
@@ -56,9 +58,9 @@ before(async () => {
   }
   connection = await mongoose.createConnection(uri).asPromise();
   model = connection.model(AddressAggregatePersistenceSchema.name, AddressAggregatePersistenceSchemaFactory);
-  const repository = new AddressAggregateMongoRepository(model);
+  repository = new AddressAggregateMongoRepository(model);
   await repository.onModuleInit();
-  const unitOfWork = new MongoAddressUnitOfWork(connection);
+  unitOfWork = new MongoAddressUnitOfWork(connection);
   audit = {
     calls: [],
     failNext: false,
@@ -183,8 +185,8 @@ test('audit append failure aborts the aggregate write and leaves no partial addr
 
 test('account without a canonical phone cannot create an address', async () => {
   const noPhoneService = new AddressAggregateApplicationService(
-    { findById: async () => null },
-    new MongoAddressUnitOfWork(connection),
+    repository,
+    unitOfWork,
     { findById: async () => fakeUser(null) },
     audit,
   );
@@ -282,8 +284,8 @@ test('create DTO rejects incomplete recipient identity and untrusted owner field
 
 test('canonical Iranian account phone formats are normalized to E.164 snapshots', async () => {
   const iranianUserService = new AddressAggregateApplicationService(
-    { findById: async () => null },
-    new MongoAddressUnitOfWork(connection),
+    repository,
+    unitOfWork,
     { findById: async () => fakeUser('09123456789') },
     audit,
   );
@@ -335,8 +337,8 @@ test('class-transformed partial update leaves omitted postal code untouched', as
 test('missing Shared EventAudit composition fails closed with HTTP 503 and no write', async () => {
   const beforeCount = await model.countDocuments({ ownerUserId: owners[2] }).exec();
   const unavailableAuditService = new AddressAggregateApplicationService(
-    { findById: async () => null },
-    new MongoAddressUnitOfWork(connection),
+    repository,
+    unitOfWork,
     { findById: async () => fakeUser() },
     { append: async () => { throw new Error('ADDRESS_EVENT_AUDIT_UNAVAILABLE'); } },
   );

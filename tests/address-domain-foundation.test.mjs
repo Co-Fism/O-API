@@ -82,6 +82,9 @@ test('only Iran is enabled by default; international countries require an explic
 
     registry.register(new InternationalAddressValidationPolicy('DE', 1));
     assert.equal(registry.resolve('DE').policyVersion, 1);
+    assert.deepEqual(registry.getConfiguration('DE')?.postalCode, {
+        required: true, format: 'DIGITS', minLength: 5, maxLength: 5,
+    });
     assert.deepEqual(registry.listRegisteredCountryCodes(), ['DE', 'IR']);
     assert.throws(
         () => registry.register(new InternationalAddressValidationPolicy('DE', 1)),

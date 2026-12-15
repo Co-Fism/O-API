@@ -35,7 +35,11 @@ export class AddressAggregateResponseDto {
   @ApiProperty() location!: AddressLocationResponse;
   @ApiProperty() details!: AddressDetailsResponse;
   @ApiPropertyOptional({ nullable: true }) postalCode!: string | null;
-  @ApiProperty() buyer!: AddressIdentityResponse;
+  /** Address-scoped sender snapshot. The legacy buyer.fullName mirrors this value for compatibility. */
+  @ApiProperty({ description: 'Sender name snapshot for this address; independent from the canonical User account full name.' })
+  senderFullName!: string;
+  @ApiProperty({ description: 'Legacy buyer identity shape. buyer.fullName mirrors senderFullName for compatibility.' })
+  buyer!: AddressIdentityResponse;
   @ApiProperty() recipient!: AddressIdentityResponse & { sameAsBuyer: boolean };
   @ApiProperty() isDefault!: boolean;
   @ApiProperty() version!: number;

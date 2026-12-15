@@ -1,31 +1,32 @@
 import { InvalidFullnameException, FullnameErrorReason } from "../Exceptions/Fullname.exception.js";
+
 class Fullname {
     private static readonly MIN_LENGTH = 3;
-    private static readonly MAX_LENGTH = 30;
-    private static readonly VALID_REGEX = /^[a-zA-Z\u0600-\u06FF\u200C\s]+$/;
-    
+    private static readonly MAX_LENGTH = 100;
+    private static readonly VALID_REGEX = /^[\\p{L}\\p{M}]+(?:[ .’'\\-][\\p{L}\\p{M}]+)*$/u;
+
     private constructor(private readonly value: string) { }
+
     static create(value: string): Fullname {
-        if (value.length < this.MIN_LENGTH) {
-            throw InvalidFullnameException.ex(FullnameErrorReason.TOO_SHORT)
+        if (typeof value !== 'string') {
+            throw InvalidFullnameException.ex(FullnameErrorReason.INVALID_CHARS);
         }
-        if (value.length > this.MAX_LENGTH) {
-            throw InvalidFullnameException.ex(FullnameErrorReason.TOO_LONG)
+        const normalized = value.normalize('NFC').trim().replace(/\\s+/gu, ' ');
+        if (normalized.length < this.MIN_LENGTH) {
+            throw InvalidFullnameException.ex(FullnameErrorReason.TOO_SHORT);
         }
-        if (!this.VALID_REGEX.test(value)) {
-            throw InvalidFullnameException.ex(FullnameErrorReason.INVALID_CHARS)
+        if (normalized.length > this.MAX_LENGTH) {
+            throw InvalidFullnameException.ex(FullnameErrorReason.TOO_LONG);
         }
-        return new Fullname(value)
+        if (!this.VALID_REGEX.test(normalized)) {
+            throw InvalidFullnameException.ex(FullnameErrorReason.INVALID_CHARS);
+        }
+        return new Fullname(normalized);
     }
-    getValue(): string {
-        return this.value;
-    }
-    equals(other: Fullname): boolean {
-        return this.value === other.value;
-    }
-    toString(): string {
-        return this.value;
-    }
-    
+
+    getValue(): string { return this.value; }
+    equals(other: Fullname): boolean { return this.value === other.value; }
+    toString(): string { return this.value; }
 }
-export {Fullname}
+
+export { Fullname };

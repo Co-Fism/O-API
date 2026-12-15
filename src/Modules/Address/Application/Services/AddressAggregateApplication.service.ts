@@ -280,14 +280,29 @@ export class AddressAggregateApplicationService {
   private async resolveBuyer(ownerUserId: string): Promise<BuyerIdentity> {
     const user = await this.users.findById(UserId.createFromPlain(ownerUserId));
     if (!user) throw new NotFoundException('Account not found.');
-    const phone = user.getPhonenumber()?.getValue();
-    if (!phone) {
+    const accountPhone = user.getPhonenumber()?.getValue();
+    if (!accountPhone) {
       throw new UnprocessableEntityException('A valid account phone is required to save a delivery address.');
     }
     return BuyerIdentity.create({
       fullName: user.getFullname().getValue(),
-      phone,
+      phone: this.normalizeAccountPhone(accountPhone),
     });
+  }
+
+  private normalizeAccountPhone(value: string): string {
+    const normalized = value.trim().replace(/[\\s\\-()]/gu, '');
+    if (/^09[0-9]{9}$/.test(normalized)) return `+98${normalized.slice(1)}`;
+    if (/^(?:\\+98|0098|98)9[0-9]{9}$/.test(normalized)) {
+      const digits = normalized.startsWith('+')
+        ? normalized.slice(1)
+        : normalized.startsWith('00')
+          ? normalized.slice(2)
+          : normalized;
+      return `+${digits}`;
+    }
+    if (/^\\+[1-9][0-9]{7,14}$/.test(normalized)) return normalized;
+    throw new UnprocessableEntityException('The account phone cannot be normalized to E.164.');
   }
 
   private buildRecipient(

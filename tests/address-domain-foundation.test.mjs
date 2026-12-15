@@ -169,7 +169,7 @@ test('owner-configured international policies enforce configured postal and geog
 
 
 test('country-neutral postal value object supports policy-configured lengths up to 32 characters', () => {
-    const value = 'A1B2-C3D4-E5F6-G7H8-I9J0-K1L2-M3N4';
+    const value = 'ABCDE-12345-FGHIJ-67890-KLMNO-12';
     assert.equal(value.length, 32);
     assert.equal(CountryPostalCode.create('CA', value).getValue(), value);
 });

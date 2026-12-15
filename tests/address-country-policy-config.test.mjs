@@ -141,8 +141,9 @@ test('Iran policy validates a source-backed province/city pair and normalizes it
     getRegion: () => undefined,
   };
   const details = {
+    getAddressLine: () => 'Example Road 1',
     getStreet: () => undefined, getAlley: () => undefined, getPlaque: () => undefined,
-    getUnit: () => undefined, getBuildingName: () => undefined,
+    getUnit: () => undefined, getBuildingName: () => undefined, getDeliveryInstructions: () => undefined,
   };
   assert.doesNotThrow(() => policy.validate({ location, details, buyer: { getFullName: () => 'Buyer Person', getPhone: () => '+989123456789' }, recipient: { getFullName: () => 'Buyer Person', getPhone: () => '+989123456789' }, label: 'Home' }));
   const mismatchedLocation = {

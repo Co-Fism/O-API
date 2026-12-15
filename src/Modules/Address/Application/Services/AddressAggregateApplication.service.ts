@@ -134,9 +134,11 @@ export class AddressAggregateApplicationService {
             : response && typeof response === 'object'
               ? response as Record<string, unknown>
               : { message: 'Address creation failed after account profile completion.' };
+          const existingCode = typeof payload.code === 'string' ? payload.code : undefined;
           throw new HttpException({
             ...payload,
-            code: 'ADDRESS_PROFILE_COMPLETED_RETRY_REQUIRED',
+            ...(existingCode ? {} : { code: 'ADDRESS_PROFILE_COMPLETED_RETRY_REQUIRED' }),
+            retryCode: 'ADDRESS_PROFILE_COMPLETED_RETRY_REQUIRED',
             profileCompleted: true,
             accessToken: refreshedAccessToken,
           }, translated.getStatus());

@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
@@ -15,6 +16,7 @@ import { AddressDetails } from '../../Domain/ValueObjects/AddressDetails.vo.js';
 import { BuyerIdentity } from '../../Domain/ValueObjects/BuyerIdentity.vo.js';
 import { RecipientIdentity } from '../../Domain/ValueObjects/RecipientIdentity.vo.js';
 import { CountryPostalCode } from '../../Domain/ValueObjects/CountryPostalCode.vo.js';
+import { AddressCountryPolicyRegistry } from '../../Domain/Policies/AddressCountryPolicyRegistry.js';
 import { UserId } from '../../../User/Domain/ValueObjects/UserId.vo.js';
 import type { IUserRepository } from '../../../User/Domain/Repositories/User.repository.interface.js';
 import type { AddressAggregateRepositoryPort } from '../Ports/AddressAggregateRepository.port.js';
@@ -41,6 +43,9 @@ export class AddressAggregateApplicationService {
     private readonly users: IUserRepository,
     @Inject('AddressEventAuditPort')
     private readonly eventAudit: AddressEventAuditPort,
+    @Optional()
+    @Inject(AddressCountryPolicyRegistry)
+    private readonly countryPolicies: AddressCountryPolicyRegistry = new AddressCountryPolicyRegistry(),
   ) {}
 
   async create(
@@ -57,6 +62,7 @@ export class AddressAggregateApplicationService {
       const postalCode = dto.postalCode === undefined
         ? undefined
         : CountryPostalCode.create(location.getCountryCode(), dto.postalCode);
+      this.validateCountryPolicy(location, details, postalCode, buyer, recipient);
       const aggregate = AddressAggregateRoot.create({
         ownerUserId,
         label: dto.label,
@@ -191,6 +197,16 @@ export class AddressAggregateApplicationService {
           }
         }
 
+        const policyLocation = location ?? aggregate.getLocation();
+        const policyDetails = details ?? aggregate.getDetails();
+        let policyPostalCode: CountryPostalCode | undefined;
+        if (postalCodeUpdate instanceof CountryPostalCode) {
+          policyPostalCode = postalCodeUpdate;
+        } else if (postalCodeUpdate === undefined && !location && aggregate.getPostalCode() !== undefined) {
+          policyPostalCode = CountryPostalCode.create(policyLocation.getCountryCode(), aggregate.getPostalCode()!);
+        }
+        this.validateCountryPolicy(policyLocation, policyDetails, policyPostalCode, nextBuyer, nextRecipient);
+
         aggregate.update({
           ...(dto.label !== undefined ? { label: dto.label } : {}),
           ...(location ? { location } : {}),
@@ -283,6 +299,23 @@ export class AddressAggregateApplicationService {
     } catch (error) {
       this.translateError(error);
     }
+  }
+
+  private validateCountryPolicy(
+    location: AddressLocation,
+    details: AddressDetails,
+    postalCode: CountryPostalCode | undefined,
+    buyer: BuyerIdentity,
+    recipient: RecipientIdentity,
+  ): void {
+    const policy = this.countryPolicies.resolve(location.getCountryCode());
+    policy.validate({
+      location,
+      details,
+      ...(postalCode ? { postalCode } : {}),
+      buyer,
+      recipient,
+    });
   }
 
   private async resolveBuyer(ownerUserId: string): Promise<BuyerIdentity> {

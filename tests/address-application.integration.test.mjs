@@ -8,7 +8,7 @@ import { AddressAggregateMongoRepository } from '../src/Modules/Address/Infrastr
 import { MongoAddressUnitOfWork } from '../src/Modules/Address/Infrastructure/Transactions/MongoAddressUnitOfWork.ts';
 
 const owners = [new mongoose.Types.ObjectId().toHexString(), new mongoose.Types.ObjectId().toHexString()];
-const context = owner => ({ operationId: randomUUID(), correlationId: crypto.randomUUID(), actorId: owner });
+const context = owner => ({ operationId: randomUUID(), correlationId: randomUUID(), actorId: owner });
 let connection;
 let model;
 let service;
@@ -62,7 +62,7 @@ before(async () => {
         throw new Error('ADDRESS_TEST_AUDIT_APPEND_FAILED');
       }
       this.calls.push(...events);
-      return events.map(event => ({ eventId: event.eventId, auditId: crypto.randomUUID(), streamId: 'address-test-stream' }));
+      return events.map(event => ({ eventId: event.eventId, auditId: randomUUID(), streamId: 'address-test-stream' }));
     },
   };
   service = new AddressAggregateApplicationService(
@@ -133,6 +133,7 @@ test('cursor pagination returns stable pages without duplicates', async () => {
 
 test('setting default switches old and new addresses in one transaction', async () => {
   const first = await service.create(owners[1], dto('Primary', { isDefault: true }), context(owners[1]));
+  await new Promise(resolve => setTimeout(resolve, 5));
   const second = await service.create(owners[1], dto('Secondary'), context(owners[1]));
   const switched = await service.setDefault(owners[1], second.id, second.version, context(owners[1]));
   assert.equal(switched.isDefault, true);
@@ -146,7 +147,7 @@ test('setting default switches old and new addresses in one transaction', async 
 
 test('deleting the default promotes the newest remaining address atomically', async () => {
   const first = await service.create(owners[0], dto('First', { isDefault: true }), context(owners[0]));
-  const second = await new Promise(resolve => setTimeout(resolve, 5));
+  await new Promise(resolve => setTimeout(resolve, 5));
   const second = await service.create(owners[0], dto('Second'), context(owners[0]));
   const deleted = await service.delete(owners[0], first.id, first.version, context(owners[0]));
   assert.equal(deleted.deleted, true);

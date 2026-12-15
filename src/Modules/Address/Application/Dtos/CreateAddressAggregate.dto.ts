@@ -29,7 +29,7 @@ export class CreateAddressAggregateDto {
   @Length(1, 128)
   postalCode?: string;
 
-  @ApiPropertyOptional({ description: 'Required only when the authenticated User account still has the OTP placeholder name.' })
+  @ApiPropertyOptional({ description: 'Optional address-scoped sender name. For accounts with a real name this overrides only this address snapshot; for placeholder accounts it completes the User profile only when ADDRESS_SENDER_PROFILE_COMPLETION_ENABLED=true.' })
   @ValidateIf((_object, value) => value !== undefined)
   @IsString()
   @Length(3, 100)

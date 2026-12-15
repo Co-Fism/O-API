@@ -353,6 +353,7 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
       region: input.location.getRegion(),
     };
     for (const field of this.config.requiredAdministrativeAreas ?? []) {
+      if (this.config.fields?.[field]) continue;
       if (!areas[field]?.name.trim()) {
         throw new InvalidAddressValueException(field, 'is required by the active country policy');
       }
@@ -366,6 +367,7 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
       buildingName: input.details.getBuildingName(),
     };
     for (const field of this.config.requiredDetails ?? []) {
+      if (this.config.fields?.[field]) continue;
       if (!details[field]?.trim()) {
         throw new InvalidAddressValueException(field, 'is required by the active country policy');
       }
@@ -394,7 +396,7 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
       if (input.recipient.isBuyer() && (field === 'recipientFullName' || field === 'recipientPhone')) continue;
       this.validateConfiguredField(field as AddressPolicyField, value);
     }
-    if (this.config.postalCode.required && postalCode === undefined) {
+    if (!this.config.fields?.postalCode && this.config.postalCode.required && postalCode === undefined) {
       throw new InvalidAddressValueException('postalCode', 'is required by the active country policy');
     }
     if (postalCode !== undefined) {

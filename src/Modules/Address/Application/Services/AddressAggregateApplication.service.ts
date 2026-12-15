@@ -48,26 +48,26 @@ export class AddressAggregateApplicationService {
     dto: CreateAddressAggregateDto,
     context: AddressAuditContext,
   ): Promise<AddressAggregateResponseDto> {
-    const buyer = await this.resolveBuyer(ownerUserId);
-    const recipient = this.buildRecipient(dto.recipient, buyer);
-    const location = this.buildLocation(dto.location);
-    const details = this.buildDetails(dto.details);
-    const postalCode = dto.postalCode === undefined
-      ? undefined
-      : CountryPostalCode.create(location.getCountryCode(), dto.postalCode);
-    const aggregate = AddressAggregateRoot.create({
-      ownerUserId,
-      label: dto.label,
-      location,
-      details,
-      ...(postalCode ? { postalCode } : {}),
-      buyer,
-      recipient,
-      isDefault: dto.isDefault ?? false,
-    });
     const changed: AddressAggregate[] = [];
-
     try {
+      const buyer = await this.resolveBuyer(ownerUserId);
+      const recipient = this.buildRecipient(dto.recipient, buyer);
+      const location = this.buildLocation(dto.location);
+      const details = this.buildDetails(dto.details);
+      const postalCode = dto.postalCode === undefined
+        ? undefined
+        : CountryPostalCode.create(location.getCountryCode(), dto.postalCode);
+      const aggregate = AddressAggregateRoot.create({
+        ownerUserId,
+        label: dto.label,
+        location,
+        details,
+        ...(postalCode ? { postalCode } : {}),
+        buyer,
+        recipient,
+        isDefault: dto.isDefault ?? false,
+      });
+
       const result = await this.unitOfWork.execute(async session => {
         changed.length = 0;
         if (aggregate.getIsDefault()) {
@@ -130,9 +130,9 @@ export class AddressAggregateApplicationService {
     dto: UpdateAddressAggregateDto,
     context: AddressAuditContext,
   ): Promise<AddressAggregateResponseDto> {
-    const buyer = await this.resolveBuyer(ownerUserId);
     const changed: AddressAggregate[] = [];
     try {
+      const buyer = await this.resolveBuyer(ownerUserId);
       const result = await this.unitOfWork.execute(async session => {
         changed.length = 0;
         const aggregate = await this.requireActive(ownerUserId, addressId, session);

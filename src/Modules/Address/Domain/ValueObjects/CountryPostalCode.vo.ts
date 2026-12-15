@@ -6,9 +6,8 @@ const toAsciiDigits = (value: string): string => value
     .replace(/[٠-٩]/gu, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
 
 /**
- * Country-aware postal code.
- * Iran has a known strict 10-digit rule. Other countries receive only conservative
- * syntax/length validation here; exact rules belong to a country policy adapter.
+ * Country-associated postal code syntax only.
+ * Country-specific requirements (including Iran's 10-digit rule) belong to policies.
  */
 export class CountryPostalCode {
     private constructor(
@@ -26,9 +25,7 @@ export class CountryPostalCode {
         if (!valid) {
             throw new InvalidAddressValueException(
                 'postalCode',
-                country.getValue() === 'IR'
-                    ? 'Iranian postal codes must contain exactly 10 digits'
-                    : 'postal code must contain 1-15 letters, digits, spaces, or hyphens',
+                'postal code must contain 1-15 letters, digits, spaces, or hyphens',
             );
         }
         return new CountryPostalCode(normalized.toUpperCase(), country);

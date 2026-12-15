@@ -14,7 +14,7 @@ export class AddressDetailsDto {
   street?: string;
 
   @ApiPropertyOptional({ maxLength: 500 })
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsString()
   @Length(0, 500)
   alley?: string;

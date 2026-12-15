@@ -55,7 +55,7 @@
       "type": "NAME",
       "minLength": 3,
       "maxLength": 100,
-      "pattern": "^[\\p{L}\\p{M}][\\p{L}\\p{M}\\s.'’\\-]{1,99}$",
+      "pattern": "^[\\p{L}\\p{M}][\\p{L}\\p{M}\\u200C\\s.'’\\-]{1,99}$",
       "flags": "u",
       "normalize": {
         "trim": true,
@@ -76,7 +76,7 @@
       "type": "NAME",
       "minLength": 3,
       "maxLength": 100,
-      "pattern": "^[\\p{L}\\p{M}][\\p{L}\\p{M}\\s.'’\\-]{1,99}$",
+      "pattern": "^[\\p{L}\\p{M}][\\p{L}\\p{M}\\u200C\\s.'’\\-]{1,99}$",
       "flags": "u",
       "normalize": {
         "trim": true,

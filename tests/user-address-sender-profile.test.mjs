@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { UserService } from '../src/Modules/User/Application/Services/User.service.ts';
+import { loadAddressSenderProfileCompletionEnabled } from '../src/Modules/Address/Infrastructure/Configuration/AddressSenderProfileCompletion.config.ts';
 
 function createHarness(initialFullName) {
   let fullName = initialFullName;
@@ -96,4 +97,17 @@ test('placeholder account cannot produce an address sender identity without an e
   assert.equal(h.getFullName(), 'New User');
   assert.equal(h.saveCalls, 0);
   assert.equal(h.revokeCalls, 0);
+});
+
+
+test('sender profile completion feature flag defaults on, accepts explicit booleans, and rejects ambiguous values', () => {
+  assert.equal(loadAddressSenderProfileCompletionEnabled(undefined), true);
+  assert.equal(loadAddressSenderProfileCompletionEnabled(''), true);
+  assert.equal(loadAddressSenderProfileCompletionEnabled(' true '), true);
+  assert.equal(loadAddressSenderProfileCompletionEnabled('1'), true);
+  assert.equal(loadAddressSenderProfileCompletionEnabled('yes'), true);
+  assert.equal(loadAddressSenderProfileCompletionEnabled('false'), false);
+  assert.equal(loadAddressSenderProfileCompletionEnabled('0'), false);
+  assert.equal(loadAddressSenderProfileCompletionEnabled('no'), false);
+  assert.throws(() => loadAddressSenderProfileCompletionEnabled('sometimes'), /must be a boolean/);
 });

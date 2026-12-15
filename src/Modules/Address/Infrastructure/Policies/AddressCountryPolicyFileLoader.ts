@@ -123,6 +123,7 @@ export class AddressCountryPolicyFileLoader {
           ...config,
           geography: {
             ...config.geography!,
+            datasetVersion: source.datasetVersion as number,
             provinces: source.provinces as NonNullable<CountryAddressPolicyConfiguration['geography']>['provinces'],
           },
         };

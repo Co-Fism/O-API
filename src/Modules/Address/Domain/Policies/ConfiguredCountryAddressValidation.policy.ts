@@ -160,9 +160,15 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
       ]);
       const senderNameRule = config.fields.senderFullName;
       const senderPhoneRule = config.fields.senderPhone;
+      const labelRule = config.fields.label;
+      const addressLineRule = config.fields.addressLine;
       if (!senderNameRule || !senderNameRule.required || senderNameRule.type !== 'NAME' ||
           !senderPhoneRule || !senderPhoneRule.required || senderPhoneRule.type !== 'PHONE') {
         throw new InvalidAddressValueException('fields', 'senderFullName and senderPhone must both be required NAME/PHONE fields');
+      }
+      if (!labelRule || !labelRule.required || labelRule.type !== 'STRING' ||
+          !addressLineRule || !addressLineRule.required || addressLineRule.type !== 'STRING') {
+        throw new InvalidAddressValueException('fields', 'label and addressLine must be required STRING fields');
       }
       if (config.fields.postalCode &&
           (config.fields.postalCode.type !== 'POSTAL_CODE' || config.fields.postalCode.required !== postal.required ||
@@ -195,6 +201,11 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
       typeof config.normalization.collapseWhitespace !== 'boolean'
     )) {
       throw new InvalidAddressValueException('normalization', 'contains unsupported normalization settings');
+    }
+
+    if (config.geography?.enforceCatalog &&
+        (config.fields?.province?.required !== true || config.fields?.city?.required !== true)) {
+      throw new InvalidAddressValueException('fields.province/city', 'must be required when geography.enforceCatalog is enabled');
     }
 
     if (config.geography) {
@@ -335,6 +346,7 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
       region: location.getRegion(),
     };
     for (const field of this.config.requiredAdministrativeAreas ?? []) {
+      if (this.config.fields?.[field]) continue;
       if (!areas[field]?.name.trim()) {
         throw new InvalidAddressValueException(field, 'is required by the active country policy');
       }
@@ -370,6 +382,7 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
       buildingName: input.details.getBuildingName(),
     };
     for (const field of this.config.requiredDetails ?? []) {
+      if (this.config.fields?.[field]) continue;
       if (!details[field]?.trim()) {
         throw new InvalidAddressValueException(field, 'is required by the active country policy');
       }
@@ -403,7 +416,7 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
     }
 
     const postalCode = input.postalCode?.getValue();
-    if (this.config.postalCode.required && postalCode === undefined) {
+    if (!this.config.fields?.postalCode && this.config.postalCode.required && postalCode === undefined) {
       throw new InvalidAddressValueException('postalCode', 'is required by the active country policy');
     }
     if (postalCode !== undefined && !this.config.fields?.postalCode) {

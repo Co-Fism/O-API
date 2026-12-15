@@ -6,10 +6,10 @@ export class AddressRecipientDto {
   @IsBoolean()
   sameAsBuyer!: boolean;
 
-  @ApiPropertyOptional({ maxLength: 120 })
+  @ApiPropertyOptional({ maxLength: 160 })
   @ValidateIf(value => value.sameAsBuyer === false)
   @IsString()
-  @Length(1, 120)
+  @Length(1, 160)
   fullName?: string;
 
   @ApiPropertyOptional({ description: 'E.164 recipient phone when recipient differs from buyer.' })

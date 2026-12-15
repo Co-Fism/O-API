@@ -26,7 +26,7 @@ import type { AddressAggregateResponseDto, AddressAggregatePageResponseDto } fro
 import {
   AddressAggregateConcurrencyError,
   AddressDefaultConflictError,
-} from '../../Infrastructure/Repositories/AddressAggregateRepository.mongo.js';
+} from '../Errors/AddressPersistence.errors.js';
 
 type Cursor = { createdAt: string; aggregateId: string };
 

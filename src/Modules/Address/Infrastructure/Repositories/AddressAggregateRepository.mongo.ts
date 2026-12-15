@@ -5,7 +5,6 @@ import type { AddressAggregate } from '../../Domain/Aggregates/Address.aggregate
 import type { AddressAggregateRepositoryPort } from '../../Application/Ports/AddressAggregateRepository.port.js';
 import {
   AddressAggregatePersistenceSchema,
-  type AddressAggregatePersistenceDocument,
 } from '../Schemas/AddressAggregatePersistence.schema.js';
 import { AddressAggregatePersistenceMapper } from '../Mappers/AddressAggregatePersistence.mapper.js';
 

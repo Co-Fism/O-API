@@ -642,3 +642,25 @@ test('owner cannot delete another account address even with a valid aggregate ve
   assert.equal(stillOwned.version, created.version);
   assert.equal(stillOwned.isDefault, false);
 });
+
+
+test('country changes cannot retain a postal code validated under the previous country policy', async () => {
+  const created = await service.create(owners[3], {
+    ...dto('Country Switch'),
+    postalCode: '20095',
+  }, context(owners[3]));
+  await assert.rejects(
+    service.update(owners[3], created.id, {
+      expectedVersion: created.version,
+      location: {
+        countryCode: 'IR',
+        province: { id: 'ir-province', name: 'تهران' },
+        city: { id: 'ir-city', name: 'تهران' },
+      },
+    }, context(owners[3])),
+  );
+  const unchanged = await service.get(owners[3], created.id);
+  assert.equal(unchanged.location.countryCode, 'DE');
+  assert.equal(unchanged.postalCode, '20095');
+  assert.equal(unchanged.version, created.version);
+});

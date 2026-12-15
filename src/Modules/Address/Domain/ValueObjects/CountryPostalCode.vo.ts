@@ -18,12 +18,12 @@ export class CountryPostalCode {
     static create(countryCode: CountryCode | string, value: string): CountryPostalCode {
         const country = typeof countryCode === 'string' ? CountryCode.create(countryCode) : countryCode;
         const normalized = toAsciiDigits(value?.trim() ?? '').replace(/\s+/gu, ' ');
-        const valid = /^[A-Z0-9][A-Z0-9 -]{0,14}$/i.test(normalized);
+        const valid = /^[A-Z0-9][A-Z0-9 -]{0,31}$/i.test(normalized);
 
         if (!valid) {
             throw new InvalidAddressValueException(
                 'postalCode',
-                'postal code must contain 1-15 letters, digits, spaces, or hyphens',
+                'postal code must contain 1-32 letters, digits, spaces, or hyphens',
             );
         }
         return new CountryPostalCode(normalized.toUpperCase(), country);

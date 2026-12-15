@@ -307,5 +307,6 @@ test('default address query returns the current default and hides absence', asyn
   const found = await service.getDefault(owners[1]);
   assert.equal(found.id, created.id);
   assert.equal(found.isDefault, true);
-  await assert.rejects(service.getDefault(owners[2]), error => error.getStatus?.() === 404);
+  const emptyOwner = new mongoose.Types.ObjectId().toHexString();
+  await assert.rejects(service.getDefault(emptyOwner), error => error.getStatus?.() === 404);
 });

@@ -1,5 +1,4 @@
 import { DynamicModule, Global, Injectable, Module, OnModuleInit } from '@nestjs/common';
-import { getConnectionToken } from '@nestjs/mongoose';
 import { SharedAuditModule } from '../EventAudit/SharedAudit.module.js';
 import { StaticAuditKeyring } from '../EventAudit/Persistence/AuditKeyProvider.js';
 import { MongoAppendOnlyAuditStore } from '../EventAudit/Persistence/MongoAppendOnlyAuditStore.js';

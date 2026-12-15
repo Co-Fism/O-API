@@ -374,27 +374,28 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
     }
 
     const postalCode = input.postalCode?.getValue();
-    const policyFieldValues: Partial<Record<AddressPolicyField, string | undefined>> = {
-      senderFullName: input.buyer.getFullName(),
-      senderPhone: input.buyer.getPhone(),
-      recipientFullName: input.recipient.getFullName(),
-      recipientPhone: input.recipient.getPhone(),
-      province: input.location.getProvince().name,
-      city: input.location.getCity().name,
-      district: input.location.getDistrict()?.name,
-      region: input.location.getRegion()?.name,
-      addressLine: input.details.getAddressLine(),
-      street: input.details.getStreet(),
-      alley: input.details.getAlley(),
-      plaque: input.details.getPlaque(),
-      unit: input.details.getUnit(),
-      buildingName: input.details.getBuildingName(),
-      deliveryInstructions: input.details.getDeliveryInstructions(),
-      postalCode,
-    };
-    for (const [field, value] of Object.entries(policyFieldValues)) {
-      if (input.recipient.isBuyer() && (field === 'recipientFullName' || field === 'recipientPhone')) continue;
-      this.validateConfiguredField(field as AddressPolicyField, value);
+    if (this.config.fields) {
+      const policyFieldValues: Partial<Record<AddressPolicyField, string | undefined>> = {};
+      if (this.config.fields.senderFullName) policyFieldValues.senderFullName = input.buyer.getFullName();
+      if (this.config.fields.senderPhone) policyFieldValues.senderPhone = input.buyer.getPhone();
+      if (this.config.fields.recipientFullName) policyFieldValues.recipientFullName = input.recipient.getFullName();
+      if (this.config.fields.recipientPhone) policyFieldValues.recipientPhone = input.recipient.getPhone();
+      if (this.config.fields.province) policyFieldValues.province = input.location.getProvince().name;
+      if (this.config.fields.city) policyFieldValues.city = input.location.getCity().name;
+      if (this.config.fields.district) policyFieldValues.district = input.location.getDistrict()?.name;
+      if (this.config.fields.region) policyFieldValues.region = input.location.getRegion()?.name;
+      if (this.config.fields.addressLine) policyFieldValues.addressLine = input.details.getAddressLine();
+      if (this.config.fields.street) policyFieldValues.street = input.details.getStreet();
+      if (this.config.fields.alley) policyFieldValues.alley = input.details.getAlley();
+      if (this.config.fields.plaque) policyFieldValues.plaque = input.details.getPlaque();
+      if (this.config.fields.unit) policyFieldValues.unit = input.details.getUnit();
+      if (this.config.fields.buildingName) policyFieldValues.buildingName = input.details.getBuildingName();
+      if (this.config.fields.deliveryInstructions) policyFieldValues.deliveryInstructions = input.details.getDeliveryInstructions();
+      if (this.config.fields.postalCode) policyFieldValues.postalCode = postalCode;
+      for (const [field, value] of Object.entries(policyFieldValues)) {
+        if (input.recipient.isBuyer() && (field === 'recipientFullName' || field === 'recipientPhone')) continue;
+        this.validateConfiguredField(field as AddressPolicyField, value);
+      }
     }
     if (!this.config.fields?.postalCode && this.config.postalCode.required && postalCode === undefined) {
       throw new InvalidAddressValueException('postalCode', 'is required by the active country policy');

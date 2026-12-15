@@ -74,9 +74,9 @@
     },
     "recipientPhone": {
       "required": true,
-      "minLength": 9,
+      "minLength": 10,
       "maxLength": 16,
-      "regex": "^\\+[1-9][0-9]{7,14}$"
+      "regex": "^\\+49[1-9][0-9]{6,12}$"
     },
     "province": {
       "required": true,

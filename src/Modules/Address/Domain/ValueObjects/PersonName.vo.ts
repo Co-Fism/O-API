@@ -5,8 +5,12 @@ export class PersonName {
     private constructor(private readonly value: string) {}
 
     static create(value: string): PersonName {
-        const normalized = value?.normalize('NFC').trim().replace(/\s+/gu, ' ');
-        if (!normalized || normalized.length > 160 || /[\u0000-\u001F\u007F]/u.test(normalized)) {
+        if (typeof value !== 'string' || /[\u0000-\u001F\u007F]/u.test(value)) {
+            throw new InvalidAddressValueException('personName', 'must contain printable characters only');
+        }
+
+        const normalized = value.normalize('NFC').trim().replace(/\s+/gu, ' ');
+        if (!normalized || normalized.length > 160) {
             throw new InvalidAddressValueException('personName', 'must contain 1-160 printable characters');
         }
         return new PersonName(normalized);

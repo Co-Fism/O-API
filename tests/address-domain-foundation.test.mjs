@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CountryCode } from '../src/Modules/Address/Domain/ValueObjects/CountryCode.vo.ts';
 import { IranAddressValidationPolicy } from '../src/Modules/Address/Domain/Policies/IranAddressValidation.policy.ts';
-import { InternationalAddressValidationPolicy } from '../src/Modules/Address/Domain/Policies/InternationalAddressValidation.policy.ts';
 import { AddressCountryPolicyRegistry } from '../src/Modules/Address/Domain/Policies/AddressCountryPolicyRegistry.ts';
 import { PersonName } from '../src/Modules/Address/Domain/ValueObjects/PersonName.vo.ts';
 import { ContactPhone } from '../src/Modules/Address/Domain/ValueObjects/ContactPhone.vo.ts';
@@ -80,17 +79,26 @@ test('only Iran is enabled by default; international countries require an explic
     assert.deepEqual(registry.listRegisteredCountryCodes(), ['IR']);
     assert.throws(() => registry.resolve('DE'), InvalidAddressValueException);
 
-    registry.register(new InternationalAddressValidationPolicy('DE', 1));
+    registry.registerConfiguration({
+        countryCode: 'DE', policyVersion: 1,
+        postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+    });
     assert.equal(registry.resolve('DE').policyVersion, 1);
     assert.deepEqual(registry.getConfiguration('DE')?.postalCode, {
         required: true, format: 'DIGITS', minLength: 5, maxLength: 5,
     });
     assert.deepEqual(registry.listRegisteredCountryCodes(), ['DE', 'IR']);
     assert.throws(
-        () => registry.register(new InternationalAddressValidationPolicy('DE', 1)),
+        () => registry.registerConfiguration({
+            countryCode: 'DE', policyVersion: 1,
+            postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+        }),
         InvalidAddressValueException,
     );
-    assert.doesNotThrow(() => registry.register(new InternationalAddressValidationPolicy('DE', 2)));
+    assert.doesNotThrow(() => registry.registerConfiguration({
+        countryCode: 'DE', policyVersion: 2,
+        postalCode: { required: true, format: 'DIGITS', minLength: 5, maxLength: 5 },
+    }));
     registry.setDefaultCountryCode('DE');
     assert.equal(registry.getDefaultCountryCode(), 'DE');
     assert.throws(() => registry.setDefaultCountryCode('CA'), InvalidAddressValueException);

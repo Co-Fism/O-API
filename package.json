@@ -47,6 +47,7 @@
     "test:address-domain": "tsx --test tests/address-domain-foundation.test.mjs tests/address-aggregate-event-audit.test.mjs",
     "test:address-persistence": "tsx --test tests/address-persistence.integration.test.mjs",
     "test:address-application": "tsx --test tests/address-application.integration.test.mjs tests/address-controller.test.mjs",
+    "test:user-address-sender-profile": "tsx --test tests/user-address-sender-profile.test.mjs",
     "test:order-address-integration": "tsx --test tests/order-address-aggregate.integration.test.mjs",
     "test:address-country-policy-config": "tsx --test tests/address-country-policy-config.test.mjs"
   },

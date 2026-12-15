@@ -274,6 +274,11 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
     throw new InvalidAddressValueException('phone', 'does not match the active country phone policy');
   }
 
+  validateField(field: string, value: string | undefined): void {
+    const rule = this.config.fields?.[field];
+    if (rule) validateCountryAddressField(field, value, rule);
+  }
+
   normalizeField(field: string, value: string): string {
     const rule = this.config.fields?.[field];
     if (rule) return normalizeCountryAddressField(value, rule);

@@ -385,24 +385,40 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
     const postalCode = input.postalCode?.getValue();
     if (this.config.fields) {
       const policyFieldValues: Partial<Record<AddressPolicyField, string | undefined>> = {};
-      if (this.config.fields.senderFullName) policyFieldValues.senderFullName = input.buyer.getFullName();
-      if (this.config.fields.senderPhone) policyFieldValues.senderPhone = input.buyer.getPhone();
-      if (this.config.fields.recipientFullName) policyFieldValues.recipientFullName = input.recipient.getFullName();
-      if (this.config.fields.recipientPhone) policyFieldValues.recipientPhone = input.recipient.getPhone();
+      const buyer = input.buyer as BuyerIdentity | undefined;
+      const recipient = input.recipient as RecipientIdentity | undefined;
+      const details = input.details as AddressDetails & {
+        getAddressLine?: () => string;
+      };
+      if (this.config.fields.senderFullName && typeof buyer?.getFullName === 'function') {
+        policyFieldValues.senderFullName = buyer.getFullName();
+      }
+      if (this.config.fields.senderPhone && typeof buyer?.getPhone === 'function') {
+        policyFieldValues.senderPhone = buyer.getPhone();
+      }
+      if (this.config.fields.recipientFullName && typeof recipient?.getFullName === 'function') {
+        policyFieldValues.recipientFullName = recipient.getFullName();
+      }
+      if (this.config.fields.recipientPhone && typeof recipient?.getPhone === 'function') {
+        policyFieldValues.recipientPhone = recipient.getPhone();
+      }
       if (this.config.fields.province) policyFieldValues.province = input.location.getProvince().name;
       if (this.config.fields.city) policyFieldValues.city = input.location.getCity().name;
       if (this.config.fields.district) policyFieldValues.district = input.location.getDistrict()?.name;
       if (this.config.fields.region) policyFieldValues.region = input.location.getRegion()?.name;
-      if (this.config.fields.addressLine) policyFieldValues.addressLine = input.details.getAddressLine();
-      if (this.config.fields.street) policyFieldValues.street = input.details.getStreet();
-      if (this.config.fields.alley) policyFieldValues.alley = input.details.getAlley();
-      if (this.config.fields.plaque) policyFieldValues.plaque = input.details.getPlaque();
-      if (this.config.fields.unit) policyFieldValues.unit = input.details.getUnit();
-      if (this.config.fields.buildingName) policyFieldValues.buildingName = input.details.getBuildingName();
-      if (this.config.fields.deliveryInstructions) policyFieldValues.deliveryInstructions = input.details.getDeliveryInstructions();
+      if (this.config.fields.addressLine && typeof details.getAddressLine === 'function') {
+        policyFieldValues.addressLine = details.getAddressLine();
+      }
+      if (this.config.fields.street) policyFieldValues.street = details.getStreet();
+      if (this.config.fields.alley) policyFieldValues.alley = details.getAlley();
+      if (this.config.fields.plaque) policyFieldValues.plaque = details.getPlaque();
+      if (this.config.fields.unit) policyFieldValues.unit = details.getUnit();
+      if (this.config.fields.buildingName) policyFieldValues.buildingName = details.getBuildingName();
+      if (this.config.fields.deliveryInstructions) policyFieldValues.deliveryInstructions = details.getDeliveryInstructions();
       if (this.config.fields.postalCode) policyFieldValues.postalCode = postalCode;
+      const recipientIsBuyer = typeof recipient?.isBuyer === 'function' && recipient.isBuyer();
       for (const [field, value] of Object.entries(policyFieldValues)) {
-        if (input.recipient.isBuyer() && (field === 'recipientFullName' || field === 'recipientPhone')) continue;
+        if (recipientIsBuyer && (field === 'recipientFullName' || field === 'recipientPhone')) continue;
         this.validateConfiguredField(field as AddressPolicyField, value);
       }
     }

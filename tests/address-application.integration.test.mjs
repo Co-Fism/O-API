@@ -15,6 +15,7 @@ const owners = [
   new mongoose.Types.ObjectId().toHexString(),
   new mongoose.Types.ObjectId().toHexString(),
   new mongoose.Types.ObjectId().toHexString(),
+  new mongoose.Types.ObjectId().toHexString(),
 ];
 const context = owner => ({ operationId: randomUUID(), correlationId: randomUUID(), actorId: owner });
 let connection;
@@ -163,6 +164,10 @@ test('deleting the default promotes the newest remaining address atomically', as
   const promoted = await service.get(owners[0], second.id);
   assert.equal(promoted.isDefault, true);
   await assert.rejects(service.get(owners[0], first.id), error => error.getStatus?.() === 404);
+  await assert.rejects(
+    service.delete(owners[0], first.id, first.version, context(owners[0])),
+    error => error.getStatus?.() === 404,
+  );
 });
 
 test('audit append failure aborts the aggregate write and leaves no partial address', async () => {
@@ -308,8 +313,7 @@ test('default address query returns the current default and hides absence', asyn
   const found = await service.getDefault(owners[1]);
   assert.equal(found.id, created.id);
   assert.equal(found.isDefault, true);
-  const emptyOwner = new mongoose.Types.ObjectId().toHexString();
-  await assert.rejects(service.getDefault(emptyOwner), error => error.getStatus?.() === 404);
+  await assert.rejects(service.getDefault(owners[3]), error => error.getStatus?.() === 404);
 });
 
 
@@ -341,4 +345,26 @@ test('missing Shared EventAudit composition fails closed with HTTP 503 and no wr
     error => error.getStatus?.() === 503,
   );
   assert.equal(await model.countDocuments({ ownerUserId: owners[2] }).exec(), beforeCount);
+});
+
+
+test('deleting the last default leaves the account without an active default or active addresses', async () => {
+  const created = await service.create(owners[3], dto('Only Address', { isDefault: true }), context(owners[3]));
+  const deleted = await service.delete(owners[3], created.id, created.version, context(owners[3]));
+  assert.equal(deleted.promotedDefaultId, null);
+  await assert.rejects(service.getDefault(owners[3]), error => error.getStatus?.() === 404);
+  const page = await service.list(owners[3]);
+  assert.deepEqual(page.items, []);
+  assert.equal(page.nextCursor, null);
+});
+
+test('invalid pagination cursors are rejected rather than silently restarting the list', async () => {
+  await assert.rejects(
+    service.list(owners[1], { limit: 10, cursor: 'not-a-valid-cursor' }),
+    error => error.getStatus?.() === 400,
+  );
+  await assert.rejects(
+    service.list(owners[1], { limit: 101 }),
+    error => error.getStatus?.() === 400,
+  );
 });

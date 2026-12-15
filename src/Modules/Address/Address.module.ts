@@ -17,6 +17,7 @@ import { AddressEventAuditAdapter, registerAddressDomainEvents } from './Infrast
 import type { AddressEventAuditPort } from './Application/Ports/AddressEventAudit.port.js';
 import { DomainEventSchemaRegistry } from '../../Shared/EventAudit/Registry/DomainEventSchemaRegistry.js';
 import { TransactionalEventAuditAppender } from '../../Shared/EventAudit/Operations/TransactionalEventAuditAppender.js';
+import { loadAddressSenderProfileCompletionEnabled } from './Infrastructure/Configuration/AddressSenderProfileCompletion.config.js';
 
 @Module({
   imports: [
@@ -33,13 +34,7 @@ import { TransactionalEventAuditAppender } from '../../Shared/EventAudit/Operati
     AddressAggregateApplicationService,
     {
       provide: 'AddressSenderProfileCompletionEnabled',
-      useFactory: (): boolean => {
-        const configured = process.env.ADDRESS_SENDER_PROFILE_COMPLETION_ENABLED?.trim().toLowerCase();
-        if (configured === undefined || configured === '') return true;
-        if (['true', '1', 'yes'].includes(configured)) return true;
-        if (['false', '0', 'no'].includes(configured)) return false;
-        throw new Error('ADDRESS_SENDER_PROFILE_COMPLETION_ENABLED must be a boolean (true/false, 1/0, yes/no).');
-      },
+      useFactory: loadAddressSenderProfileCompletionEnabled,
     },
     { provide: AddressCountryPolicyRegistry, useFactory: () => AddressCountryPolicyFileLoader.loadFromEnvironment() },
     { provide: 'IAddressRepository', useClass: AddressRepositoryImpl },

@@ -25,7 +25,7 @@ export function registerAddressDomainEvents(
   retentionPolicy: EventRetentionPolicy,
 ): void {
   const definitions = [
-    ['Address.Created', metadataPayload],
+    ['Address.Created', defaultPayload],
     ['Address.Updated', updatedPayload],
     ['Address.DefaultChanged', defaultPayload],
     ['Address.Deleted', metadataPayload],

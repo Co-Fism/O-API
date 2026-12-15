@@ -21,5 +21,6 @@ export interface AddressValidationPolicy {
     postalCode?: CountryPostalCode;
     buyer: BuyerIdentity;
     recipient: RecipientIdentity;
+    label?: string;
   }): void;
 }

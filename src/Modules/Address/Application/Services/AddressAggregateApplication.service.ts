@@ -332,38 +332,13 @@ export class AddressAggregateApplicationService {
     });
   }
 
-  private async resolveBuyer(ownerUserId: string): Promise<BuyerIdentity> {
-    const user = await this.users.findById(UserId.createFromPlain(ownerUserId));
-    if (!user) throw new NotFoundException('Account not found.');
-    const accountPhone = user.getPhonenumber()?.getValue();
-    if (!accountPhone) {
-      throw new UnprocessableEntityException('A valid account phone is required to save a delivery address.');
-    }
+  private async resolveBuyer(ownerUserId: string, countryCode: string): Promise<BuyerIdentity> {
+    const profile = await this.users.ensureAddressSenderProfile(ownerUserId);
+    const policy = this.countryPolicies.resolve(countryCode);
     return BuyerIdentity.create({
-      fullName: user.getFullname().getValue(),
-      phone: this.normalizeAccountPhone(accountPhone),
+      fullName: policy.normalizeField?.('senderFullName', profile.fullName) ?? policy.normalizeText?.(profile.fullName) ?? profile.fullName,
+      phone: policy.normalizePhone(profile.phone),
     });
-  }
-
-  private toAsciiDigits(value: string): string {
-    return value
-      .replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
-      .replace(/[٠-٩]/gu, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
-  }
-
-  private normalizeAccountPhone(value: string): string {
-    const normalized = this.toAsciiDigits(value).trim().replace(/[\s()-]/gu, '');
-    if (/^09[0-9]{9}$/.test(normalized)) return `+98${normalized.slice(1)}`;
-    if (/^(?:\+98|0098|98)9[0-9]{9}$/.test(normalized)) {
-      const digits = normalized.startsWith('+')
-        ? normalized.slice(1)
-        : normalized.startsWith('00')
-          ? normalized.slice(2)
-          : normalized;
-      return `+${digits}`;
-    }
-    if (/^\+[1-9][0-9]{7,14}$/.test(normalized)) return normalized;
-    throw new UnprocessableEntityException('The account phone cannot be normalized to E.164.');
   }
 
   private buildRecipient(

@@ -565,6 +565,7 @@ export class AddressAggregateApplicationService {
         ...(deliveryInstructions !== undefined ? { deliveryInstructions } : {}),
       },
       postalCode: aggregate.getPostalCode() ?? null,
+      senderFullName: buyer.getFullName(),
       buyer: { fullName: buyer.getFullName(), phone: buyer.getPhone() },
       recipient: {
         fullName: recipient.getFullName(),

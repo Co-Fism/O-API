@@ -56,8 +56,8 @@ export class AddressAggregateApplicationService {
     const changed: AddressAggregate[] = [];
     try {
       const buyer = await this.resolveBuyer(ownerUserId);
-      const recipient = this.buildRecipient(dto.recipient, buyer);
       const location = this.buildLocation(dto.location);
+      const recipient = this.buildRecipient(dto.recipient, buyer, location.getCountryCode());
       const details = this.buildDetails(dto.details);
       const postalCode = dto.postalCode === undefined
         ? undefined
@@ -155,13 +155,16 @@ export class AddressAggregateApplicationService {
         const currentBuyer = aggregate.getBuyer();
         const nextBuyer = currentBuyer.getFullName() === buyer.getFullName() &&
           currentBuyer.getPhone() === buyer.getPhone() ? currentBuyer : buyer;
+        const requestedCountryCode = dto.location
+          ? this.buildLocation(dto.location).getCountryCode()
+          : aggregate.getLocation().getCountryCode();
         let nextRecipient = aggregate.getRecipient();
         if (dto.recipient?.sameAsBuyer) {
           nextRecipient = aggregate.getRecipient().isBuyer() && nextBuyer === currentBuyer
             ? aggregate.getRecipient()
             : RecipientIdentity.sameAsBuyer(nextBuyer);
         } else if (dto.recipient) {
-          const candidate = this.buildRecipient(dto.recipient, nextBuyer);
+          const candidate = this.buildRecipient(dto.recipient, nextBuyer, requestedCountryCode);
           nextRecipient = !aggregate.getRecipient().isBuyer() &&
             candidate.getFullName() === aggregate.getRecipient().getFullName() &&
             candidate.getPhone() === aggregate.getRecipient().getPhone()
@@ -350,12 +353,33 @@ export class AddressAggregateApplicationService {
   private buildRecipient(
     dto: CreateAddressAggregateDto['recipient'],
     buyer: BuyerIdentity,
+    countryCode: string,
   ): RecipientIdentity {
     if (dto.sameAsBuyer) return RecipientIdentity.sameAsBuyer(buyer);
     if (!dto.fullName || !dto.phone) {
       throw new BadRequestException('Recipient fullName and phone are required when sameAsBuyer is false.');
     }
-    return RecipientIdentity.create({ fullName: dto.fullName, phone: dto.phone });
+    return RecipientIdentity.create({
+      fullName: dto.fullName,
+      phone: this.normalizeRecipientPhone(dto.phone, countryCode),
+    });
+  }
+
+  private normalizeRecipientPhone(value: string, countryCode: string): string {
+    const normalized = this.toAsciiDigits(value).trim().replace(/[\\s()-]/gu, '');
+    if (countryCode === 'IR') {
+      if (/^09[0-9]{9}$/.test(normalized)) return `+98${normalized.slice(1)}`;
+      if (/^(?:\\+98|0098|98)9[0-9]{9}$/.test(normalized)) {
+        const digits = normalized.startsWith('+')
+          ? normalized.slice(1)
+          : normalized.startsWith('00')
+            ? normalized.slice(2)
+            : normalized;
+        return `+${digits}`;
+      }
+    }
+    if (/^\\+[1-9][0-9]{7,14}$/.test(normalized)) return normalized;
+    throw new BadRequestException('Recipient phone must be a valid E.164 number or a valid Iranian mobile number for IR addresses.');
   }
 
   private buildLocation(dto: CreateAddressAggregateDto['location']): AddressLocation {

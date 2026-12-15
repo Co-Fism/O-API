@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { AddressCountryPolicyFileLoader } from '../src/Modules/Address/Infrastructure/Policies/AddressCountryPolicyFileLoader.js';
 import { ConfiguredCountryAddressValidationPolicy } from '../src/Modules/Address/Domain/Policies/ConfiguredCountryAddressValidation.policy.js';
+import { validateCountryAddressField } from '../src/Modules/Address/Domain/Policies/CountryAddressFieldPolicy.js';
 
 function fieldRules({
   postalRequired = false, postalMin = 1, postalMax = 32,
@@ -204,3 +205,13 @@ test('policy directory loading is all-or-nothing when one country file is invali
   }));
   assert.throws(() => AddressCountryPolicyFileLoader.loadFromDirectory(directory, 'IR'));
 }));
+
+
+test('field validation handles null and non-string values before reading string properties', () => {
+  const required = { required: true, type: 'STRING', minLength: 1, maxLength: 80 };
+  const optional = { required: false, type: 'STRING', minLength: 1, maxLength: 80 };
+  assert.throws(() => validateCountryAddressField('label', null, required), /required/);
+  assert.doesNotThrow(() => validateCountryAddressField('deliveryInstructions', null, optional));
+  assert.throws(() => validateCountryAddressField('label', 42, required), /must be a string/);
+  assert.throws(() => validateCountryAddressField('label', {}, required), /must be a string/);
+});

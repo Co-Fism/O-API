@@ -46,6 +46,13 @@ export class AddressCountryPolicyRegistry {
     return policy;
   }
 
+  getConfiguration(countryCode: string): CountryAddressPolicyConfiguration | null {
+    const policy = this.resolve(countryCode);
+    return policy instanceof ConfiguredCountryAddressValidationPolicy
+      ? policy.getConfiguration()
+      : null;
+  }
+
   registerConfiguration(config: CountryAddressPolicyConfiguration): void {
     this.register(new ConfiguredCountryAddressValidationPolicy(config));
   }

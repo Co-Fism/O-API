@@ -14,6 +14,7 @@ import { CountryPostalCode } from '../src/Modules/Address/Domain/ValueObjects/Co
 import { AddressLocation } from '../src/Modules/Address/Domain/ValueObjects/AddressLocation.vo.ts';
 import { AddressDetails } from '../src/Modules/Address/Domain/ValueObjects/AddressDetails.vo.ts';
 import { InvalidAddressValueException } from '../src/Modules/Address/Domain/Exceptions/InvalidAddressValue.exception.ts';
+import { Phonenumber } from '../src/Modules/User/Domain/ValueObjects/Phonenumber.vo.ts';
 
 test('country codes are normalized and strictly alpha-2', () => {
     assert.equal(CountryCode.create('ir').getValue(), 'IR');
@@ -182,4 +183,28 @@ test('country-neutral postal value object supports policy-configured lengths up 
     const value = 'ABCDE-12345-FGHIJ-67890-KLMNO-12';
     assert.equal(value.length, 32);
     assert.equal(CountryPostalCode.create('CA', value).getValue(), value);
+});
+
+
+test('User phone identity canonicalizes Iranian national forms and preserves legacy lookup aliases', () => {
+    const variants = ['09123456789', '+989123456789', '00989123456789', '989123456789', '۹۱۲۳۴۵۶۷۸۹', '٠٩١٢٣٤٥٦٧٨٩'];
+    for (const variant of variants) {
+        const phone = Phonenumber.create(variant);
+        assert.equal(phone.getValue(), '+989123456789');
+        assert.deepEqual(phone.getLookupValues(), [
+            '+989123456789',
+            '09123456789',
+            '989123456789',
+            '00989123456789',
+            '9123456789',
+        ]);
+    }
+});
+
+test('User phone identity keeps international E.164 values country-neutral and rejects malformed values', () => {
+    assert.equal(Phonenumber.create('+4915112345678').getValue(), '+4915112345678');
+    assert.deepEqual(Phonenumber.create('+4915112345678').getLookupValues(), ['+4915112345678']);
+    for (const invalid of ['', '12345678', '+0123456789', '+123', '+12345678901234567', '09-ABC']) {
+        assert.throws(() => Phonenumber.create(invalid));
+    }
 });

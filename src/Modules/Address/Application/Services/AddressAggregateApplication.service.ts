@@ -62,7 +62,7 @@ export class AddressAggregateApplicationService {
       const senderProfile = await this.users.ensureAddressSenderProfile(ownerUserId, requestedSenderName);
       const buyer = BuyerIdentity.create({
         fullName: senderPolicy.normalizeField?.('senderFullName', senderProfile.fullName) ?? senderPolicy.normalizeText?.(senderProfile.fullName) ?? senderProfile.fullName,
-        phone: senderPolicy.normalizePhone(senderProfile.phone),
+        phone: senderProfile.phone,
       });
       const label = senderPolicy.normalizeField?.('label', dto.label) ?? senderPolicy.normalizeText?.(dto.label) ?? dto.label;
       const recipient = this.buildRecipient(dto.recipient, buyer, location.getCountryCode());
@@ -340,7 +340,7 @@ export class AddressAggregateApplicationService {
     const policy = this.countryPolicies.resolve(countryCode);
     return BuyerIdentity.create({
       fullName: policy.normalizeField?.('senderFullName', profile.fullName) ?? policy.normalizeText?.(profile.fullName) ?? profile.fullName,
-      phone: policy.normalizePhone(profile.phone),
+      phone: profile.phone,
     });
   }
 

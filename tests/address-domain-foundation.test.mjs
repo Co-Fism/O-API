@@ -15,6 +15,7 @@ import { InvalidAddressValueException } from '../src/Modules/Address/Domain/Exce
 test('country codes are normalized and strictly alpha-2', () => {
     assert.equal(CountryCode.create('ir').getValue(), 'IR');
     assert.throws(() => CountryCode.create('Iran'), InvalidAddressValueException);
+    assert.throws(() => CountryCode.create(123), InvalidAddressValueException);
 });
 
 test('person names normalize Unicode and whitespace without accepting controls', () => {

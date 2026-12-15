@@ -6072,5 +6072,94 @@
       "cityCount": 1455,
       "upstreamLastCommitAt": "2025-01-17T21:13:29Z"
     }
+  },
+  "fields": {
+    "senderFullName": {
+      "required": true,
+      "minLength": 3,
+      "maxLength": 100,
+      "regex": "^[\\p{L}\\p{M}][\\p{L}\\p{M} .'-]{1,99}$",
+      "flags": "u"
+    },
+    "senderPhone": {
+      "required": true,
+      "minLength": 13,
+      "maxLength": 13,
+      "regex": "^\\+989[0-9]{9}$"
+    },
+    "recipientFullName": {
+      "required": true,
+      "minLength": 3,
+      "maxLength": 100,
+      "regex": "^[\\p{L}\\p{M}][\\p{L}\\p{M} .'-]{1,99}$",
+      "flags": "u"
+    },
+    "recipientPhone": {
+      "required": true,
+      "minLength": 13,
+      "maxLength": 13,
+      "regex": "^\\+989[0-9]{9}$"
+    },
+    "province": {
+      "required": true,
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "city": {
+      "required": true,
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "district": {
+      "required": false,
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "region": {
+      "required": false,
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "addressLine": {
+      "required": true,
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "street": {
+      "required": false,
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "alley": {
+      "required": false,
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "plaque": {
+      "required": false,
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "unit": {
+      "required": false,
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "buildingName": {
+      "required": false,
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "deliveryInstructions": {
+      "required": false,
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "postalCode": {
+      "required": false,
+      "minLength": 10,
+      "maxLength": 10,
+      "regex": "^[0-9]{10}$"
+    }
   }
 }

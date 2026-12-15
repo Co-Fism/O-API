@@ -1,0 +1,86 @@
+import { z } from 'zod';
+import type { ClientSession } from 'mongoose';
+import { createAuditRecord, createDomainEventEnvelope, DomainEventSchemaRegistry, TransactionalEventAuditAppender } from '../../../../Shared/EventAudit/index.js';
+import type { EventRetentionPolicy } from '../../../../Shared/EventAudit/Contracts/EventRetentionPolicy.js';
+import type { AddressDomainEvent } from '../../Domain/Events/AddressDomainEvent.js';
+import type { AddressAuditContext, AddressEventAuditPort } from '../../Application/Ports/AddressEventAudit.port.js';
+
+const metadataPayload = z.object({
+  aggregateId: z.string().uuid(),
+  aggregateVersion: z.number().int().positive(),
+}).passthrough();
+
+const updatedPayload = metadataPayload.extend({
+  changedFields: z.array(z.enum(['label', 'location', 'details', 'postalCode', 'buyer', 'recipient'])).min(1).max(6),
+});
+
+const defaultPayload = metadataPayload.extend({ isDefault: z.boolean() });
+
+/** Register the versioned, PII-free Address event contracts at the composition boundary. */
+export function registerAddressDomainEvents(
+  registry: DomainEventSchemaRegistry,
+  retentionPolicy: EventRetentionPolicy,
+): void {
+  const definitions = [
+    ['Address.Created', metadataPayload],
+    ['Address.Updated', updatedPayload],
+    ['Address.DefaultChanged', defaultPayload],
+    ['Address.Deleted', metadataPayload],
+  ] as const;
+  for (const [eventName, schema] of definitions) {
+    if (!registry.has(eventName, 1)) registry.register(eventName, 1, schema, { retentionPolicy });
+  }
+}
+
+/**
+ * Adapter to the shared transactional EventAudit engine. It intentionally sends
+ * only aggregate metadata; buyer/recipient names, phone numbers, postal codes,
+ * and address text never enter audit details or event payloads.
+ */
+export class AddressEventAuditAdapter implements AddressEventAuditPort {
+  constructor(private readonly appender: TransactionalEventAuditAppender) {}
+
+  async append(
+    events: readonly AddressDomainEvent[],
+    context: AddressAuditContext,
+    session: ClientSession,
+  ): Promise<readonly { eventId: string; auditId: string; streamId: string }[]> {
+    if (!session || !session.inTransaction()) {
+      throw new Error('ADDRESS_EVENT_AUDIT_REQUIRES_ACTIVE_TRANSACTION');
+    }
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(context.operationId) ||
+        !context.correlationId.trim() || context.correlationId.length > 128) {
+      throw new TypeError('ADDRESS_AUDIT_CONTEXT_INVALID');
+    }
+    const results = [];
+    for (const event of events) {
+      const envelope = createDomainEventEnvelope({
+        module: 'Address',
+        eventName: event.eventName,
+        schemaVersion: 1,
+        eventId: event.eventId,
+        operationId: context.operationId,
+        correlationId: context.correlationId,
+        occurredAt: event.occurredAt,
+        payload: { ...event.payload },
+      });
+      const audit = createAuditRecord({
+        operationId: context.operationId,
+        correlationId: context.correlationId,
+        module: 'Address',
+        action: event.eventName,
+        evidenceType: 'COMMITTED',
+        outcome: 'SUCCEEDED',
+        ...(context.actorId ? { actorId: context.actorId } : {}),
+        occurredAt: event.occurredAt,
+        details: {
+          aggregateId: event.aggregateId,
+          aggregateVersion: event.aggregateVersion,
+          domainEventId: event.eventId,
+        },
+      });
+      results.push(await this.appender.append(envelope, audit, session));
+    }
+    return results;
+  }
+}

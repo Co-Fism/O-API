@@ -596,10 +596,6 @@ class UserService {
         if (dto.username) {
             user.changeUsername(dto.username);
         }
-        if (dto.fullname) {
-            throw new BadRequestException('Use PATCH /users/me/full-name to change the canonical name; this operation rotates all account sessions.');
-        }
-
         await this.userRepository.save(user);
         this.publishEvents(user);
         return UserResponseMapper.toResponse(user);

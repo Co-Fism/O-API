@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { AggregateRoot } from '../../../../Shared/Domain/AggregateRoot.js';
-import { AddressDomainEvent, createAddressDomainEvent } from '../Events/AddressDomainEvent.js';
+import type { AddressDomainEvent } from '../Events/AddressDomainEvent.js';
+import { createAddressDomainEvent } from '../Events/AddressDomainEvent.js';
 import { BuyerIdentity } from '../ValueObjects/BuyerIdentity.vo.js';
 import { RecipientIdentity } from '../ValueObjects/RecipientIdentity.vo.js';
 import { AddressLocation } from '../ValueObjects/AddressLocation.vo.js';
@@ -70,13 +71,18 @@ export class AddressAggregate extends AggregateRoot {
   static create(props: CreateAddressAggregateProps, now = new Date()): AddressAggregate {
     this.validateOwner(props.ownerUserId);
     const label = this.normalizeLabel(props.label);
-    if (!Number.isFinite(now.getTime())) throw new InvalidAddressValueException('createdAt', 'must be a valid date');
+    this.assertValueObjects(props);
+    this.assertValidDate(now, 'createdAt');
+    this.assertPostalCountry(props.location, props.postalCode);
+    if (props.isDefault !== undefined && typeof props.isDefault !== 'boolean') {
+      throw new InvalidAddressValueException('isDefault', 'must be a boolean');
+    }
     const aggregate = new AddressAggregate(
       randomUUID(), props.ownerUserId, label, props.location, props.details,
       props.postalCode, props.buyer, props.recipient, props.isDefault ?? false,
       0, new Date(now), new Date(now),
     );
-    aggregate.raise('Address.Created', now);
+    aggregate.raise('Address.Created', now, { isDefault: aggregate.isDefault });
     return aggregate;
   }
 
@@ -84,11 +90,16 @@ export class AddressAggregate extends AggregateRoot {
   static restore(snapshot: AddressAggregateSnapshot): AddressAggregate {
     this.validateOwner(snapshot.ownerUserId);
     this.normalizeLabel(snapshot.label);
-    if (!snapshot.id.trim() || !Number.isSafeInteger(snapshot.version) || snapshot.version < 1 ||
+    if (typeof snapshot.id !== 'string' || !snapshot.id.trim() ||
+        !Number.isSafeInteger(snapshot.version) || snapshot.version < 1 ||
+        !(snapshot.createdAt instanceof Date) || !(snapshot.updatedAt instanceof Date) ||
         !Number.isFinite(snapshot.createdAt.getTime()) || !Number.isFinite(snapshot.updatedAt.getTime()) ||
-        (snapshot.deletedAt !== undefined && !Number.isFinite(snapshot.deletedAt.getTime()))) {
+        (snapshot.deletedAt !== undefined && (!(snapshot.deletedAt instanceof Date) || !Number.isFinite(snapshot.deletedAt.getTime()))) ||
+        typeof snapshot.isDefault !== 'boolean') {
       throw new InvalidAddressValueException('snapshot', 'contains invalid aggregate metadata');
     }
+    this.assertValueObjects(snapshot);
+    this.assertPostalCountry(snapshot.location, snapshot.postalCode);
     return new AddressAggregate(
       snapshot.id, snapshot.ownerUserId, snapshot.label, snapshot.location, snapshot.details,
       snapshot.postalCode, snapshot.buyer, snapshot.recipient, snapshot.isDefault,
@@ -99,34 +110,51 @@ export class AddressAggregate extends AggregateRoot {
 
   update(props: UpdateAddressAggregateProps, now = new Date()): void {
     this.assertActive();
+    this.assertValidDate(now, 'updatedAt');
+    const nextLocation = props.location ?? this.location;
+    const nextPostalCode = Object.prototype.hasOwnProperty.call(props, 'postalCode')
+      ? props.postalCode ?? undefined
+      : this.postalCode;
+    if (props.location !== undefined && !(props.location instanceof AddressLocation)) {
+      throw new InvalidAddressValueException('location', 'must be an AddressLocation value object');
+    }
+    if (props.details !== undefined && !(props.details instanceof AddressDetails)) {
+      throw new InvalidAddressValueException('details', 'must be an AddressDetails value object');
+    }
+    if (props.buyer !== undefined && !(props.buyer instanceof BuyerIdentity)) {
+      throw new InvalidAddressValueException('buyer', 'must be a BuyerIdentity value object');
+    }
+    if (props.recipient !== undefined && !(props.recipient instanceof RecipientIdentity)) {
+      throw new InvalidAddressValueException('recipient', 'must be a RecipientIdentity value object');
+    }
+    if (nextPostalCode !== undefined && !(nextPostalCode instanceof CountryPostalCode)) {
+      throw new InvalidAddressValueException('postalCode', 'must be a CountryPostalCode value object');
+    }
+    this.assertPostalCountry(nextLocation, nextPostalCode);
+
+    const nextLabel = props.label === undefined ? this.label : AddressAggregate.normalizeLabel(props.label);
     const changed: string[] = [];
-    if (props.label !== undefined) {
-      const next = AddressAggregate.normalizeLabel(props.label);
-      if (next !== this.label) { this.label = next; changed.push('label'); }
-    }
-    if (props.location !== undefined && props.location !== this.location) {
-      this.location = props.location; changed.push('location');
-    }
-    if (props.details !== undefined && props.details !== this.details) {
-      this.details = props.details; changed.push('details');
-    }
-    if (Object.prototype.hasOwnProperty.call(props, 'postalCode')) {
-      const next = props.postalCode ?? undefined;
-      if (next !== this.postalCode) { this.postalCode = next; changed.push('postalCode'); }
-    }
-    if (props.buyer !== undefined && props.buyer !== this.buyer) {
-      this.buyer = props.buyer; changed.push('buyer');
-    }
-    if (props.recipient !== undefined && props.recipient !== this.recipient) {
-      this.recipient = props.recipient; changed.push('recipient');
-    }
+    if (nextLabel !== this.label) changed.push('label');
+    if (nextLocation !== this.location) changed.push('location');
+    if (props.details !== undefined && props.details !== this.details) changed.push('details');
+    if (nextPostalCode !== this.postalCode) changed.push('postalCode');
+    if (props.buyer !== undefined && props.buyer !== this.buyer) changed.push('buyer');
+    if (props.recipient !== undefined && props.recipient !== this.recipient) changed.push('recipient');
     if (changed.length === 0) return;
+
+    this.label = nextLabel;
+    this.location = nextLocation;
+    if (props.details !== undefined) this.details = props.details;
+    this.postalCode = nextPostalCode;
+    if (props.buyer !== undefined) this.buyer = props.buyer;
+    if (props.recipient !== undefined) this.recipient = props.recipient;
     this.touch(now);
     this.raise('Address.Updated', now, { changedFields: changed });
   }
 
   markAsDefault(now = new Date()): void {
     this.assertActive();
+    this.assertValidDate(now, 'updatedAt');
     if (this.isDefault) return;
     this.isDefault = true;
     this.touch(now);
@@ -135,6 +163,7 @@ export class AddressAggregate extends AggregateRoot {
 
   unmarkAsDefault(now = new Date()): void {
     this.assertActive();
+    this.assertValidDate(now, 'updatedAt');
     if (!this.isDefault) return;
     this.isDefault = false;
     this.touch(now);
@@ -143,7 +172,7 @@ export class AddressAggregate extends AggregateRoot {
 
   delete(now = new Date()): void {
     this.assertActive();
-    if (!Number.isFinite(now.getTime())) throw new InvalidAddressValueException('deletedAt', 'must be a valid date');
+    this.assertValidDate(now, 'deletedAt');
     this.deletedAt = new Date(now);
     this.touch(now);
     this.raise('Address.Deleted', now);
@@ -161,12 +190,39 @@ export class AddressAggregate extends AggregateRoot {
   }
 
   private touch(now: Date): void {
-    if (!Number.isFinite(now.getTime())) throw new InvalidAddressValueException('updatedAt', 'must be a valid date');
     this.updatedAt = new Date(now);
   }
 
   private assertActive(): void {
     if (this.deletedAt) throw new InvalidAddressValueException('address', 'is deleted');
+  }
+
+  private static assertValidDate(value: Date, field: string): void {
+    if (!(value instanceof Date) || !Number.isFinite(value.getTime())) {
+      throw new InvalidAddressValueException(field, 'must be a valid date');
+    }
+  }
+
+  private static assertValueObjects(value: {
+    location: AddressLocation;
+    details: AddressDetails;
+    buyer: BuyerIdentity;
+    recipient: RecipientIdentity;
+    postalCode?: CountryPostalCode;
+  }): void {
+    if (!(value.location instanceof AddressLocation) ||
+        !(value.details instanceof AddressDetails) ||
+        !(value.buyer instanceof BuyerIdentity) ||
+        !(value.recipient instanceof RecipientIdentity) ||
+        (value.postalCode !== undefined && !(value.postalCode instanceof CountryPostalCode))) {
+      throw new InvalidAddressValueException('address', 'contains an invalid value object');
+    }
+  }
+
+  private static assertPostalCountry(location: AddressLocation, postalCode?: CountryPostalCode): void {
+    if (postalCode && postalCode.getCountryCode() !== location.getCountryCode()) {
+      throw new InvalidAddressValueException('postalCode', 'country must match the address location');
+    }
   }
 
   private static validateOwner(ownerUserId: string): void {

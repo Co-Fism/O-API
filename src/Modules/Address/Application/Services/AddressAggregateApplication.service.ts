@@ -61,6 +61,7 @@ export class AddressAggregateApplicationService {
         fullName: senderPolicy.normalizeField?.('senderFullName', senderProfile.fullName) ?? senderPolicy.normalizeText?.(senderProfile.fullName) ?? senderProfile.fullName,
         phone: senderPolicy.normalizePhone(senderProfile.phone),
       });
+      const label = senderPolicy.normalizeField?.('label', dto.label) ?? senderPolicy.normalizeText?.(dto.label) ?? dto.label;
       const recipient = this.buildRecipient(dto.recipient, buyer, location.getCountryCode());
       const details = this.buildDetails(dto.details, location.getCountryCode());
       const postalCode = dto.postalCode === undefined
@@ -69,10 +70,10 @@ export class AddressAggregateApplicationService {
             location.getCountryCode(),
             this.countryPolicies.resolve(location.getCountryCode()).normalizePostalCode?.(dto.postalCode) ?? dto.postalCode,
           );
-      this.validateCountryPolicy(location, details, postalCode, buyer, recipient, dto.label);
+      this.validateCountryPolicy(location, details, postalCode, buyer, recipient, label);
       const aggregate = AddressAggregateRoot.create({
         ownerUserId,
-        label: dto.label,
+        label,
         location,
         details,
         ...(postalCode ? { postalCode } : {}),
@@ -216,7 +217,7 @@ export class AddressAggregateApplicationService {
             policyLocation.getCountryCode() === aggregate.getLocation().getCountryCode()) {
           policyPostalCode = CountryPostalCode.create(policyLocation.getCountryCode(), aggregate.getPostalCode()!);
         }
-        this.validateCountryPolicy(policyLocation, policyDetails, policyPostalCode, nextBuyer, nextRecipient);
+        this.validateCountryPolicy(policyLocation, policyDetails, policyPostalCode, nextBuyer, nextRecipient, aggregate.getLabel());
 
         aggregate.update({
           ...(dto.label !== undefined ? { label: dto.label } : {}),

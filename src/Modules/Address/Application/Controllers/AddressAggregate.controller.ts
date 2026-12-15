@@ -65,6 +65,9 @@ export class AddressAggregateController {
     if (limit !== undefined) {
       if (!/^[0-9]{1,3}$/.test(limit)) throw new BadRequestException('limit must be an integer between 1 and 100.');
       parsedLimit = Number(limit);
+      if (parsedLimit < 1 || parsedLimit > 100) {
+        throw new BadRequestException('limit must be an integer between 1 and 100.');
+      }
     }
     return this.addresses.list(ownerUserId, {
       ...(parsedLimit !== undefined ? { limit: parsedLimit } : {}),

@@ -10,14 +10,19 @@ export class MongoAddressUnitOfWork implements AddressUnitOfWorkPort {
   async execute<T>(work: (session: ClientSession) => Promise<T>): Promise<T> {
     const session = await this.connection.startSession();
     try {
-      return await session.withTransaction(
-        () => work(session),
+      let result!: T;
+      await session.withTransaction(
+        async () => {
+          result = await work(session);
+          return result;
+        },
         {
           readPreference: 'primary',
           readConcern: { level: 'snapshot' },
           writeConcern: { w: 'majority' },
         },
       );
+      return result;
     } finally {
       await session.endSession();
     }

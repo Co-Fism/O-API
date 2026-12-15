@@ -417,8 +417,14 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
       if (this.config.fields.deliveryInstructions) policyFieldValues.deliveryInstructions = details.getDeliveryInstructions();
       if (this.config.fields.postalCode) policyFieldValues.postalCode = postalCode;
       const recipientIsBuyer = typeof recipient?.isBuyer === 'function' && recipient.isBuyer();
+      const recipientNameUsesBuyerIdentity = typeof recipient?.getFullName === 'function' &&
+        typeof buyer?.getFullName === 'function' && recipient.getFullName() === buyer.getFullName();
+      const recipientPhoneUsesBuyerIdentity = typeof recipient?.getPhone === 'function' &&
+        typeof buyer?.getPhone === 'function' && recipient.getPhone() === buyer.getPhone();
       for (const [field, value] of Object.entries(policyFieldValues)) {
-        if (recipientIsBuyer && (field === 'recipientFullName' || field === 'recipientPhone')) continue;
+        if (recipientIsBuyer ||
+            (field === 'recipientFullName' && recipientNameUsesBuyerIdentity) ||
+            (field === 'recipientPhone' && recipientPhoneUsesBuyerIdentity)) continue;
         this.validateConfiguredField(field as AddressPolicyField, value);
       }
     }

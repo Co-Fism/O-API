@@ -1,12 +1,11 @@
 import {
+  BadRequestException,
   Body,
   Controller,
-  DefaultValuePipe,
   Delete,
   Get,
   Inject,
   Param,
-  ParseIntPipe,
   Patch,
   Post,
   Query,
@@ -64,7 +63,7 @@ export class AddressAggregateController {
   ) {
     let parsedLimit: number | undefined;
     if (limit !== undefined) {
-      if (!/^[0-9]{1,3}$/.test(limit)) throw new Error('ADDRESS_PAGE_LIMIT_INVALID');
+      if (!/^[0-9]{1,3}$/.test(limit)) throw new BadRequestException('limit must be an integer between 1 and 100.');
       parsedLimit = Number(limit);
     }
     return this.addresses.list(ownerUserId, {
@@ -124,13 +123,16 @@ export class AddressAggregateController {
   async delete(
     @GetUser('sub') ownerUserId: string,
     @Param('id') id: string,
-    @Query('expectedVersion', ParseIntPipe) expectedVersion: number,
+    @Query('expectedVersion') expectedVersionRaw: string,
     @Req() request: RequestContext,
   ) {
+    if (!/^[1-9][0-9]{0,8}$/.test(expectedVersionRaw)) {
+      throw new BadRequestException('expectedVersion must be a positive integer.');
+    }
     return this.addresses.delete(
       ownerUserId,
       id,
-      expectedVersion,
+      Number(expectedVersionRaw),
       this.context(ownerUserId, request),
     );
   }

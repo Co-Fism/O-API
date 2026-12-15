@@ -593,7 +593,7 @@ export class UserService {
         if (requestedFullName !== undefined &&
             (!normalizedRequestedName || normalizedRequestedName.length > 100 ||
              normalizedRequestedName.toLocaleLowerCase() === 'new user' ||
-             /[\\u0000-\\u001F\\u007F]/u.test(normalizedRequestedName))) {
+             /[\u0000-\u001F\u007F]/u.test(normalizedRequestedName))) {
             throw new BadRequestException('senderFullName must be a real name containing 1-100 printable characters.');
         }
         if (isPlaceholderName && !normalizedRequestedName) {

@@ -169,6 +169,9 @@ export class AddressAggregateApplicationService {
           currentBuyer.getPhone() === buyer.getPhone() ? currentBuyer : buyer;
         let nextRecipient = aggregate.getRecipient();
         if (dto.recipient?.sameAsBuyer) {
+          if (dto.recipient.fullName !== undefined || dto.recipient.phone !== undefined) {
+            throw new BadRequestException('Recipient identity fields must be omitted when sameAsBuyer is true.');
+          }
           nextRecipient = aggregate.getRecipient().isBuyer() && nextBuyer === currentBuyer
             ? aggregate.getRecipient()
             : RecipientIdentity.sameAsBuyer(nextBuyer);

@@ -1,13 +1,14 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
+import { randomUUID } from 'node:crypto';
 import { AddressAggregateApplicationService } from '../src/Modules/Address/Application/Services/AddressAggregateApplication.service.ts';
 import { AddressAggregatePersistenceSchema, AddressAggregatePersistenceSchemaFactory } from '../src/Modules/Address/Infrastructure/Schemas/AddressAggregatePersistence.schema.ts';
 import { AddressAggregateMongoRepository } from '../src/Modules/Address/Infrastructure/Repositories/AddressAggregateRepository.mongo.ts';
 import { MongoAddressUnitOfWork } from '../src/Modules/Address/Infrastructure/Transactions/MongoAddressUnitOfWork.ts';
 
 const owners = [new mongoose.Types.ObjectId().toHexString(), new mongoose.Types.ObjectId().toHexString()];
-const context = owner => ({ operationId: crypto.randomUUID(), correlationId: crypto.randomUUID(), actorId: owner });
+const context = owner => ({ operationId: randomUUID(), correlationId: crypto.randomUUID(), actorId: owner });
 let connection;
 let model;
 let service;
@@ -145,6 +146,7 @@ test('setting default switches old and new addresses in one transaction', async 
 
 test('deleting the default promotes the newest remaining address atomically', async () => {
   const first = await service.create(owners[0], dto('First', { isDefault: true }), context(owners[0]));
+  const second = await new Promise(resolve => setTimeout(resolve, 5));
   const second = await service.create(owners[0], dto('Second'), context(owners[0]));
   const deleted = await service.delete(owners[0], first.id, first.version, context(owners[0]));
   assert.equal(deleted.deleted, true);

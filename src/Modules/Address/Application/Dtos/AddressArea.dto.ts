@@ -8,8 +8,8 @@ export class AddressAreaDto {
   @Length(1, 128)
   id?: string;
 
-  @ApiProperty({ maxLength: 120 })
+  @ApiProperty({ maxLength: 256 })
   @IsString()
-  @Length(1, 120)
+  @Length(1, 256)
   name!: string;
 }

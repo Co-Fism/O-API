@@ -39,11 +39,13 @@ export class AddressAggregateMongoRepository implements AddressAggregateReposito
     ownerUserId: string,
     session: ClientSession,
   ): Promise<AddressAggregate | null> {
+    this.assertActiveTransaction(session);
     const record = await this.model.findOne({ aggregateId, ownerUserId }).session(session).exec();
     return record ? AddressAggregatePersistenceMapper.toDomain(record) : null;
   }
 
   async findActiveByOwner(ownerUserId: string, session: ClientSession): Promise<AddressAggregate[]> {
+    this.assertActiveTransaction(session);
     const records = await this.model.find({
       ownerUserId,
       deletedAt: { $exists: false },
@@ -52,6 +54,7 @@ export class AddressAggregateMongoRepository implements AddressAggregateReposito
   }
 
   async findDefaultByOwner(ownerUserId: string, session: ClientSession): Promise<AddressAggregate | null> {
+    this.assertActiveTransaction(session);
     const record = await this.model.findOne({
       ownerUserId,
       isDefault: true,
@@ -60,10 +63,14 @@ export class AddressAggregateMongoRepository implements AddressAggregateReposito
     return record ? AddressAggregatePersistenceMapper.toDomain(record) : null;
   }
 
-  async save(aggregate: AddressAggregate, session: ClientSession): Promise<void> {
+  private assertActiveTransaction(session: ClientSession): void {
     if (!session || !session.inTransaction()) {
-      throw new Error('ADDRESS_AGGREGATE_SAVE_REQUIRES_ACTIVE_TRANSACTION');
+      throw new Error('ADDRESS_AGGREGATE_REPOSITORY_REQUIRES_ACTIVE_TRANSACTION');
     }
+  }
+
+  async save(aggregate: AddressAggregate, session: ClientSession): Promise<void> {
+    this.assertActiveTransaction(session);
 
     const events = aggregate.getAddressEvents();
     if (events.length === 0) return;

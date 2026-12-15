@@ -14,6 +14,7 @@ export interface AddressValidationPolicy {
   normalizePhone(value: string): string;
   normalizePostalCode?(value: string): string;
   normalizeText?(value: string): string;
+  normalizeField?(field: string, value: string): string;
   validate(input: {
     location: AddressLocation;
     details: AddressDetails;

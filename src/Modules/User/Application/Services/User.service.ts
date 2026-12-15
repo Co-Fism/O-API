@@ -556,7 +556,7 @@ export class UserService {
         const ascii = value
             .replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
             .replace(/[٠-٩]/gu, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
-        const normalized = ascii.trim().replace(/[\\s().-]/gu, '');
+        const normalized = ascii.trim().replace(/[\s().-]/gu, '');
         if (/^09[0-9]{9}$/.test(normalized)) return '+98' + normalized.slice(1);
         if (/^(?:\\+98|0098|98)9[0-9]{9}$/.test(normalized)) {
             const digits = normalized.startsWith('+') ? normalized.slice(1)

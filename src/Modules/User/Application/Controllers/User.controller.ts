@@ -120,7 +120,7 @@ class UserController {
     @Roles(UserRole.ADMIN, UserRole.SELLER, UserRole.CUSTOMER, UserRole.USER)
     @ApiTags('User - Profile')
     @ApiBearerAuth()
-    @ApiOperation({ summary: 'Update current user profile', description: 'Updates editable profile fields for the authenticated account.' })
+    @ApiOperation({ summary: 'Update current user profile', description: 'Updates the authenticated account username. Full-name changes use PATCH /users/me/full-name, which revokes previous sessions and returns a replacement access token.' })
     @Patch('me')
     async updateProfile(
         @GetUser('sub') userId: string,

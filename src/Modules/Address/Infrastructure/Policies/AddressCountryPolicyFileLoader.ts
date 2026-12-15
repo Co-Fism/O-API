@@ -78,7 +78,7 @@ export class AddressCountryPolicyFileLoader {
       const datasetFile = config.geography?.datasetFile;
       if (datasetFile !== undefined) {
         if (typeof datasetFile !== 'string' || datasetFile !== config.countryCode + '.json' ||
-            !/^[A-Z]{2}\\.json$/.test(datasetFile)) {
+            !/^[A-Z]{2}\.json$/.test(datasetFile)) {
           throw new InvalidAddressValueException('geography.datasetFile', 'must be the matching ISO country code JSON filename');
         }
         const geographyDirectory = resolve(

@@ -8,7 +8,6 @@ import { CreateAddressAggregateDto } from '../src/Modules/Address/Application/Dt
 import { UpdateAddressAggregateDto } from '../src/Modules/Address/Application/Dtos/UpdateAddressAggregate.dto.ts';
 import { AddressAggregateApplicationService } from '../src/Modules/Address/Application/Services/AddressAggregateApplication.service.ts';
 import { AddressCountryPolicyRegistry } from '../src/Modules/Address/Domain/Policies/AddressCountryPolicyRegistry.ts';
-import { InternationalAddressValidationPolicy } from '../src/Modules/Address/Domain/Policies/InternationalAddressValidation.policy.ts';
 import { AddressAggregatePersistenceSchema, AddressAggregatePersistenceSchemaFactory } from '../src/Modules/Address/Infrastructure/Schemas/AddressAggregatePersistence.schema.ts';
 import { AddressAggregateMongoRepository } from '../src/Modules/Address/Infrastructure/Repositories/AddressAggregateRepository.mongo.ts';
 import { MongoAddressUnitOfWork } from '../src/Modules/Address/Infrastructure/Transactions/MongoAddressUnitOfWork.ts';
@@ -79,7 +78,11 @@ before(async () => {
     },
   };
   const countryPolicies = new AddressCountryPolicyRegistry();
-  countryPolicies.register(new InternationalAddressValidationPolicy('DE', 1));
+  countryPolicies.registerConfiguration({
+    countryCode: 'DE',
+    policyVersion: 1,
+    postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 15 },
+  });
   service = new AddressAggregateApplicationService(
     repository,
     unitOfWork,

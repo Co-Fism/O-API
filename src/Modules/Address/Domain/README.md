@@ -76,6 +76,7 @@ All routes below require a valid JWT. They operate only on the authenticated acc
 |---|---|---|
 | POST | `/addresses/v2` | Create an address |
 | GET | `/addresses/v2` | Cursor-paginated list of active addresses |
+| GET | `/addresses/v2/default` | Read the current default address |
 | GET | `/addresses/v2/:id` | Read one owned active address |
 | PATCH | `/addresses/v2/:id` | Partially update supported address fields |
 | POST | `/addresses/v2/:id/default` | Set an address as default |

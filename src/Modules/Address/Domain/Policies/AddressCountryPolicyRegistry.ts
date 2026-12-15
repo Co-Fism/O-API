@@ -1,6 +1,8 @@
 import { CountryCode } from '../ValueObjects/CountryCode.vo.js';
 import type { AddressValidationPolicy } from './AddressValidationPolicy.js';
 import { IranAddressValidationPolicy } from './IranAddressValidation.policy.js';
+import { ConfiguredCountryAddressValidationPolicy } from './ConfiguredCountryAddressValidation.policy.js';
+import type { CountryAddressPolicyConfiguration } from './ConfiguredCountryAddressValidation.policy.js';
 import { InvalidAddressValueException } from '../Exceptions/InvalidAddressValue.exception.js';
 
 /**
@@ -26,6 +28,10 @@ export class AddressCountryPolicyRegistry {
       throw new InvalidAddressValueException('countryCode', 'address policy is not enabled for this country');
     }
     return policy;
+  }
+
+  registerConfiguration(config: CountryAddressPolicyConfiguration): void {
+    this.register(new ConfiguredCountryAddressValidationPolicy(config));
   }
 
   register(policy: AddressValidationPolicy): void {

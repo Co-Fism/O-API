@@ -37,6 +37,8 @@ test('Address aggregate raises immutable metadata-only events and versions every
   const created = address.getAddressEvents()[0];
   assert.equal(created.eventName, 'Address.Created');
   assert.equal(created.aggregateVersion, 1);
+  assert.equal(Object.isFrozen(created), true);
+  assert.equal(Object.isFrozen(created.payload), true);
   assert.deepEqual(Object.keys(created.payload).sort(), ['aggregateId', 'aggregateVersion', 'isDefault']);
   assert.equal(JSON.stringify(created).includes('Buyer Private Name'), false);
   assert.equal(JSON.stringify(created).includes('+989123456789'), false);

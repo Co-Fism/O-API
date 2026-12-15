@@ -1,5 +1,8 @@
 import { InvalidAddressValueException } from '../Exceptions/InvalidAddressValue.exception.js';
 import { CountryCode } from '../ValueObjects/CountryCode.vo.js';
+import type { AddressDetails } from '../ValueObjects/AddressDetails.vo.js';
+import type { BuyerIdentity } from '../ValueObjects/BuyerIdentity.vo.js';
+import type { RecipientIdentity } from '../ValueObjects/RecipientIdentity.vo.js';
 import type { AddressValidationPolicy } from './AddressValidationPolicy.js';
 
 export type AddressAdministrativeArea = 'province' | 'city' | 'district' | 'region';
@@ -284,7 +287,7 @@ export class ConfiguredCountryAddressValidationPolicy implements AddressValidati
       }) } : {}),
       requiredAdministrativeAreas: Object.freeze(areas),
       requiredDetails: Object.freeze(details),
-      ...(config.fields ? { fields: Object.freeze(Object.fromEntries(Object.entries(config.fields).map(([key, value]) => [key, Object.freeze({ ...value })])) as CountryAddressPolicyConfiguration['fields']) } : {}),
+      ...(config.fields ? { fields: Object.freeze(Object.fromEntries(Object.entries(config.fields).map(([key, value]) => [key, Object.freeze({ ...value })])) as NonNullable<CountryAddressPolicyConfiguration['fields']>) } : {}),
     });
   }
 

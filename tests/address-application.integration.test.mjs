@@ -2,6 +2,9 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { randomUUID } from 'node:crypto';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { CreateAddressAggregateDto } from '../src/Modules/Address/Application/Dtos/CreateAddressAggregate.dto.ts';
 import { AddressAggregateApplicationService } from '../src/Modules/Address/Application/Services/AddressAggregateApplication.service.ts';
 import { AddressAggregatePersistenceSchema, AddressAggregatePersistenceSchemaFactory } from '../src/Modules/Address/Infrastructure/Schemas/AddressAggregatePersistence.schema.ts';
 import { AddressAggregateMongoRepository } from '../src/Modules/Address/Infrastructure/Repositories/AddressAggregateRepository.mongo.ts';
@@ -256,4 +259,17 @@ test('semantically identical updates are no-ops and explicit null clears postal 
   assert.equal(cleared.postalCode, null);
   const persisted = await model.findOne({ aggregateId: created.id }).exec();
   assert.equal(persisted.postalCode, null);
+});
+
+
+test('create DTO rejects incomplete recipient identity and untrusted owner fields', async () => {
+  const invalid = plainToInstance(CreateAddressAggregateDto, {
+    ...dto('Invalid Recipient'),
+    recipient: { sameAsBuyer: false },
+    ownerUserId: owners[0],
+  });
+  const errors = await validate(invalid, { whitelist: true, forbidNonWhitelisted: true });
+  assert.ok(errors.some(error => error.property === 'ownerUserId'));
+  const recipientError = errors.find(error => error.property === 'recipient');
+  assert.ok(recipientError?.children?.length);
 });

@@ -62,6 +62,8 @@ test('Iranian postal digits normalize in the value object and the Iran policy en
     const policy = new IranAddressValidationPolicy();
 
     assert.equal(policy.policyVersion, 1);
+    assert.equal(policy.normalizePhone('۰۹۱۲۳۴۵۶۷۸۹'), '+989123456789');
+    assert.equal(policy.normalizePhone('+4915112345678'), '+4915112345678');
     assert.doesNotThrow(() => policy.validate({ location, details, postalCode: validPostalCode, buyer, recipient }));
     assert.throws(() => policy.validate({
         location,

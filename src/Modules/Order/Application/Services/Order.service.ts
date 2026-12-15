@@ -53,10 +53,7 @@ class OrderService {
 
         // Address owns the lookup transaction and owner-isolation policy.
         // Order depends only on the Address application contract, never its repository.
-        const addressLookup = typeof this.addressService.getForCheckout === 'function'
-            ? this.addressService.getForCheckout.bind(this.addressService)
-            : this.addressService.get.bind(this.addressService);
-        const address = await addressLookup(userId, dto.addressId);
+        const address = await this.addressService.getForCheckout(userId, dto.addressId);
         const location = address.location;
         const details = address.details;
         const buyer = address.buyer;

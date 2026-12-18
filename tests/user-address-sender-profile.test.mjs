@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { UserService } from '../src/Modules/User/Application/Services/User.service.ts';
 import { TokenRevocationService } from '../src/Shared/Security/TokenRevocation.service.ts';
+import { AuthService } from '../src/Modules/Auth/Application/Services/Auth.service.ts';
+import { OtpChannel } from '../src/Modules/Auth/Domain/Enums/OtpChannel.enum.ts';
 import { loadAddressSenderProfileCompletionEnabled } from '../src/Modules/Address/Infrastructure/Configuration/AddressSenderProfileCompletion.config.ts';
 
 const USER_ID = '507f1f77bcf86cd799439011';
@@ -24,6 +26,7 @@ function createHarness(initialFullName, failures = {}) {
     getId: () => ({ toString: () => USER_ID }),
     getRole: () => ({ getValue: () => 'USER' }),
     getAdminLevel: () => null,
+    getPassword: () => null,
   };
   const service = Object.create(UserService.prototype);
   service.userRepository = {
@@ -67,6 +70,7 @@ function createHarness(initialFullName, failures = {}) {
   };
   return {
     service,
+    user,
     calls,
     securityEvents,
     getFullName: () => fullName,
@@ -204,6 +208,41 @@ test('sender profile completion feature flag defaults on, accepts explicit boole
   assert.equal(loadAddressSenderProfileCompletionEnabled('0'), false);
   assert.equal(loadAddressSenderProfileCompletionEnabled('no'), false);
   assert.throws(() => loadAddressSenderProfileCompletionEnabled('sometimes'), /must be a boolean/);
+});
+
+test('OTP authentication restores access after sender-profile token issuance failure', async () => {
+  const h = createHarness('New User', { sign: new Error('JWT_SIGNING_FAILED_FOR_ADDRESS_COMPLETION') });
+  await assert.rejects(
+    h.service.ensureAddressSenderProfile(USER_ID, 'Recovered Account Name', true),
+    /JWT_SIGNING_FAILED_FOR_ADDRESS_COMPLETION/,
+  );
+  assert.equal(h.getFullName(), 'Recovered Account Name');
+  assert.equal(h.revokeCalls, 1);
+  assert.equal(h.saveCalls, 1);
+
+  const auth = Object.create(AuthService.prototype);
+  auth.normalizeOtpIdentifier = () => ({ channel: OtpChannel.SMS, value: '+4915112345678' });
+  auth.otpRepository = {
+    async consumeByRequest() { return { getChannel: () => OtpChannel.SMS }; },
+  };
+  auth.userRepository = {
+    async findByPhone() { return h.user; },
+  };
+  auth.tokenRevocation = {
+    async getCurrentVersion() { return 7; },
+  };
+  auth.jwtService = {
+    async signAsync(payload) {
+      assert.equal(payload.sub, USER_ID);
+      assert.equal(payload.ver, 7);
+      return 'otp-recovery-access-token';
+    },
+  };
+  auth.securityLogger = { tokensCreated() {}, securityFailure() {} };
+
+  const recovered = await auth.verifyOtp('+4915112345678', '000000', 'phase8-otp-request');
+  assert.equal(recovered.accessToken, 'otp-recovery-access-token');
+  assert.equal(recovered.requiresPassword, false);
 });
 
 test('explicit User full-name update does not persist when session revocation fails', async () => {

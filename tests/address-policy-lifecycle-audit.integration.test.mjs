@@ -167,7 +167,7 @@ test('policy registration and default changes roll back in memory when durable a
 
 test('policy disable rolls back when the append-only audit store fails', async () => {
   const policies = createRegistry();
-  const { publisher } = createPublisher(policies, { failAudit: true });
+  const { publisher, outboxCalls, auditCalls } = createPublisher(policies, { failAudit: true });
   try {
     await assert.rejects(
       policies.disableCountryPolicy('DE', 1),

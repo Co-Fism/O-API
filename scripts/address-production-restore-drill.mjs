@@ -255,11 +255,11 @@ export async function executeAddressProductionRestoreDrill(
   } finally {
     process.umask(previousUmask);
   }
-  if (process.platform !== 'win32') chmodSync(config.archivePath, 0o600);
   const backupCompletedAt = now();
   if (!existsSync(config.archivePath) || statSync(config.archivePath).size <= 0) {
     throw new Error('ADDRESS_RESTORE_DRILL_ARCHIVE_EMPTY');
   }
+  if (process.platform !== 'win32') chmodSync(config.archivePath, 0o600);
   const archiveBytes = statSync(config.archivePath).size;
   const archiveSha256 = await sha256File(config.archivePath);
 

@@ -129,6 +129,13 @@ test('Address EventAudit adapter appends strict PII-free envelopes and committed
   const envelope = registry.parse(outboxCalls[0].event);
   assert.equal(envelope.module, 'Address');
   assert.equal(envelope.eventName, 'Address.Created');
+  assert.equal(envelope.schemaVersion, 2, 'new events must use the canonical AddressId schema version');
+  const historicalUuidEnvelope = {
+    ...envelope,
+    schemaVersion: 1,
+    payload: { ...envelope.payload, aggregateId: '4f8d7a2c-8a12-4f3d-9b72-6c8a9f3e2d10' },
+  };
+  assert.doesNotThrow(() => registry.parse(historicalUuidEnvelope), 'historical UUID event envelopes remain readable under schema version 1');
   assert.equal(JSON.stringify(envelope.payload).includes('Buyer Private Name'), false);
   assert.equal(JSON.stringify(envelope.payload).includes('+989123456789'), false);
 

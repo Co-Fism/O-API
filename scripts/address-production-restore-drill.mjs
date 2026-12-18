@@ -110,6 +110,25 @@ export function readAddressRestoreDrillConfig(env) {
     receiptPath,
     approvalReference,
     mongoshBinary: env.ADDRESS_MONGOSH_BIN || 'mongosh',
+    mongoshDocker: (() => {
+      const values = [
+        env.ADDRESS_MONGOSH_SOURCE_CONTAINER,
+        env.ADDRESS_MONGOSH_TARGET_CONTAINER,
+        env.ADDRESS_MONGOSH_SOURCE_URI,
+        env.ADDRESS_MONGOSH_TARGET_URI,
+      ];
+      if (values.every(value => value === undefined || value === '')) return null;
+      if (values.some(value => typeof value !== 'string' || value.trim() === '')) {
+        throw new Error('ADDRESS_RESTORE_DRILL_DOCKER_MONGOSH_CONFIG_INCOMPLETE');
+      }
+      return Object.freeze({
+        dockerBinary: env.ADDRESS_DOCKER_BINARY || 'docker',
+        sourceContainer: requireText(env.ADDRESS_MONGOSH_SOURCE_CONTAINER, 'ADDRESS_MONGOSH_SOURCE_CONTAINER'),
+        targetContainer: requireText(env.ADDRESS_MONGOSH_TARGET_CONTAINER, 'ADDRESS_MONGOSH_TARGET_CONTAINER'),
+        sourceUri: validateMongoUri(env.ADDRESS_MONGOSH_SOURCE_URI, 'ADDRESS_MONGOSH_SOURCE_URI'),
+        targetUri: validateMongoUri(env.ADDRESS_MONGOSH_TARGET_URI, 'ADDRESS_MONGOSH_TARGET_URI'),
+      });
+    })(),
     mongodumpBinary: env.ADDRESS_MONGODUMP_BIN || 'mongodump',
     mongorestoreBinary: env.ADDRESS_MONGORESTORE_BIN || 'mongorestore',
   });
@@ -157,8 +176,19 @@ function getDatabaseToolsVersion(binary, runCommand) {
   return match[1];
 }
 
-function probeMongo(uri, mongoshBinary, runCommand) {
-  const result = runCommand(mongoshBinary, [uri, '--quiet', '--eval', PROBE_SCRIPT]);
+function probeMongo(uri, mongoshBinary, runCommand, dockerConfig, role) {
+  const probeUri = dockerConfig
+    ? (role === 'source' ? dockerConfig.sourceUri : dockerConfig.targetUri)
+    : uri;
+  const args = [probeUri, '--quiet', '--eval', PROBE_SCRIPT];
+  const result = dockerConfig
+    ? runCommand(dockerConfig.dockerBinary, [
+      'exec',
+      role === 'source' ? dockerConfig.sourceContainer : dockerConfig.targetContainer,
+      mongoshBinary,
+      ...args,
+    ])
+    : runCommand(mongoshBinary, args);
   return parseProbe(result.stdout);
 }
 
@@ -253,8 +283,8 @@ export async function executeAddressProductionRestoreDrill(
   if (existsSync(config.archivePath)) throw new Error('ADDRESS_RESTORE_DRILL_ARCHIVE_ALREADY_EXISTS');
   if (existsSync(config.receiptPath)) throw new Error('ADDRESS_RESTORE_DRILL_RECEIPT_ALREADY_EXISTS');
 
-  const source = probeMongo(config.sourceUri, config.mongoshBinary, runCommand);
-  const targetBefore = probeMongo(config.targetUri, config.mongoshBinary, runCommand);
+  const source = probeMongo(config.sourceUri, config.mongoshBinary, runCommand, config.mongoshDocker, 'source');
+  const targetBefore = probeMongo(config.targetUri, config.mongoshBinary, runCommand, config.mongoshDocker, 'target');
   assertIsolatedReplicaSets(source, targetBefore);
   if (source.serverVersion !== targetBefore.serverVersion) {
     throw new Error('ADDRESS_RESTORE_DRILL_SERVER_VERSION_MISMATCH');

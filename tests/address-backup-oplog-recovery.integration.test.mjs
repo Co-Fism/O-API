@@ -165,6 +165,7 @@ test('three-member replica-set oplog backup restores consistently into an isolat
     const dump = startDocker(
       'mongodump',
       '--verbose',
+      '--numParallelCollections=1',
       '--uri=mongodb://127.0.0.1:27017/?replicaSet=rs0',
       '--oplog',
       `--archive=${archivePath}`,
@@ -180,26 +181,18 @@ test('three-member replica-set oplog backup restores consistently into an isolat
       'state collection must be archived before the large payload collection starts');
     assert.equal(dump.exitCode, null, 'mongodump must still be active when concurrent writes begin');
 
-    let expectedReplayedSequence = 0;
-    const writer = (async () => {
-      let sequence = 0;
-      while (dump.exitCode === null && dump.signalCode === null) {
-        sequence += 1;
-        await stateCollection.updateOne(
-          { _id: 'state' },
-          { $set: { sequence, checksum: checksum(sequence) } },
-        );
-        if (dump.exitCode === null && dump.signalCode === null) {
-          expectedReplayedSequence = sequence;
-        }
-        await delay(2);
-      }
-    })();
-
+    const expectedReplayedSequence = 100;
+    for (let sequence = 1; sequence <= expectedReplayedSequence; sequence += 1) {
+      assert.equal(dump.exitCode, null, 'mongodump must remain active throughout the concurrent write window');
+      await stateCollection.updateOne(
+        { _id: 'state' },
+        { $set: { sequence, checksum: checksum(sequence) } },
+      );
+      await delay(2);
+    }
+    assert.equal(dump.exitCode, null,
+      'large payload collection must still be dumping after all concurrent state mutations complete');
     await dumpExit;
-    await writer;
-    assert.ok(expectedReplayedSequence > 0,
-      'at least one state mutation must complete after its collection was dumped and before mongodump exits');
 
     dockerExec(
       'mongorestore',

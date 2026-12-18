@@ -218,7 +218,7 @@ test('concurrent policy replacements are serialized across the durable audit bou
   const first = policies.registerConfiguration({ ...configuration, policyVersion: 2 });
   await firstEntered;
   const second = policies.registerConfiguration({ ...configuration, policyVersion: 3 });
-  assert.equal(policies.resolve('DE').policyVersion, 2, 'the second mutation must not overtake the first audit append');
+  assert.equal(policies.resolve('DE').policyVersion, 1, 'readers must not observe a policy before its audit append commits');
   releaseFirst();
   await Promise.all([first, second]);
 

@@ -1949,7 +1949,8 @@ test('E2E durable consumer inbox deduplicates eventId atomically with MongoDB si
   }
 });
 
-test('E2E Address create: lost HTTP response after Mongo commit is reconciled by the same Idempotency-Key', { skip: !enabled, timeout: 60000 }, async () => {
+test('E2E Address create: lost HTTP response after Mongo commit is reconciled by the same Idempotency-Key', { timeout: 60000 }, async () => {
+  assert.equal(enabled, true, 'mandatory Address response-loss E2E prerequisites must be configured; do not skip this test');
   await setupPromise;
   const ownerUserId = await createUser('USER', 'AddressResponseLoss', undefined, '+4915112345678');
   const token = signToken(ownerUserId, 'USER');

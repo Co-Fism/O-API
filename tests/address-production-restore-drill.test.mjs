@@ -76,6 +76,13 @@ test('operator drill requires explicit approval, full-deployment URIs and absolu
   const config = readAddressRestoreDrillConfig(env);
   assert.equal(config.approvalReference, 'CHG-2026-1201');
   assert.equal(config.archivePath, env.ADDRESS_BACKUP_ARCHIVE);
+  const multiHostAndSrv = readAddressRestoreDrillConfig({
+    ...env,
+    ADDRESS_BACKUP_SOURCE_URI: 'mongodb://backup:secret@source-a:27017,source-b:27017/?replicaSet=sourceRs&authSource=admin',
+    ADDRESS_BACKUP_TARGET_URI: 'mongodb+srv://recovery.cluster.example/?authSource=admin',
+  });
+  assert.equal(multiHostAndSrv.sourceUri.includes('source-b:27017'), true);
+  assert.equal(multiHostAndSrv.targetUri.startsWith('mongodb+srv://'), true);
 
   assert.throws(
     () => readAddressRestoreDrillConfig({ ...env, ADDRESS_RESTORE_APPROVAL: 'yes' }),

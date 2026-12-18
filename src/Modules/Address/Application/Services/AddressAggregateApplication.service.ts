@@ -173,6 +173,7 @@ export class AddressAggregateApplicationService {
         }
         throw new ServiceUnavailableException({
           code: 'ADDRESS_PROFILE_COMPLETED_RETRY_REQUIRED',
+          retryCode: 'ADDRESS_PROFILE_COMPLETED_RETRY_REQUIRED',
           message: 'The User profile was completed and previous sessions were revoked. Retry address creation with this access token.',
           profileCompleted: true,
           accessToken: refreshedAccessToken,

@@ -137,8 +137,8 @@ before(async () => {
   audit = {
     calls: [],
     failNext: false,
-    async append(events, auditContext, session) {
-      assert.equal(session.inTransaction(), true, 'audit append must share the business transaction');
+    async append(events, auditContext, transaction) {
+      assert.equal(typeof transaction.transactionId, 'string', 'Application receives an opaque transaction context');
       assert.ok(auditContext.operationId);
       assert.ok(auditContext.correlationId);
       if (this.failNext) {
@@ -298,7 +298,7 @@ test('concurrent duplicate default commands serialize and stale retry is rejecte
   assert.equal(outcomes.filter(item => item.status === 'rejected' && item.reason.getStatus?.() === 409).length, 1);
   const defaults = await model.find({ ownerUserId: owners[2], isDefault: true, deletedAt: null }).exec();
   assert.equal(defaults.length, 1);
-  assert.equal(defaults[0].aggregateId, target.id);
+  assert.equal(defaults[0].aggregateId.toHexString(), target.id);
   assert.ok(first.id);
 });
 

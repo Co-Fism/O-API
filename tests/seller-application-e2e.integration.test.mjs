@@ -27,6 +27,8 @@ let baseUrl;
 let userModel;
 let addressModel;
 let droppedAddressResponses = 0;
+let droppedAddressResponseStatus;
+let droppedAddressResponseCode;
 let mongoConnection;
 let applicationModel;
 let sellerApplicationService;
@@ -536,8 +538,15 @@ async function setup() {
     if (request.method === 'POST' &&
         request.path === '/addresses/v2' &&
         request.headers['x-e2e-drop-response'] === '1') {
-      response.end = () => {
+      response.end = chunk => {
         droppedAddressResponses += 1;
+        droppedAddressResponseStatus = response.statusCode;
+        try {
+          const body = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk ?? '');
+          droppedAddressResponseCode = JSON.parse(body)?.code;
+        } catch {
+          droppedAddressResponseCode = undefined;
+        }
         response.socket?.destroy();
         return response;
       };
@@ -1970,6 +1979,7 @@ test('E2E Address create: lost HTTP response after Mongo commit is reconciled by
   }));
 
   assert.equal(droppedAddressResponses, beforeDrops + 1, 'the E2E transport fault must actually drop the response');
+  assert.equal(droppedAddressResponseStatus, 201, `Address create must commit before the response is dropped; code=${droppedAddressResponseCode ?? 'none'}`);
   const committedReceipt = await addressModel.findOne({ ownerUserId, creationRequestId: idempotencyKey }).lean().exec();
   assert.ok(committedReceipt, 'the Address aggregate and idempotency receipt must have committed before the response was dropped');
   assert.equal(await addressModel.countDocuments({ ownerUserId }).exec(), beforeCount + 1);

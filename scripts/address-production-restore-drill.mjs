@@ -78,13 +78,18 @@ export function readAddressRestoreDrillConfig(env) {
   const targetUri = validateMongoUri(env.ADDRESS_BACKUP_TARGET_URI, 'ADDRESS_BACKUP_TARGET_URI');
   if (sourceUri === targetUri) throw new Error('ADDRESS_RESTORE_DRILL_SOURCE_TARGET_MUST_DIFFER');
 
-  const archivePath = resolve(requireText(env.ADDRESS_BACKUP_ARCHIVE, 'ADDRESS_BACKUP_ARCHIVE'));
-  const receiptPath = resolve(requireText(env.ADDRESS_BACKUP_RECEIPT, 'ADDRESS_BACKUP_RECEIPT'));
-  if (!isAbsolute(archivePath) || !isAbsolute(receiptPath) || archivePath === receiptPath) {
-    throw new Error('ADDRESS_RESTORE_DRILL_PATHS_INVALID');
+  const rawArchivePath = requireText(env.ADDRESS_BACKUP_ARCHIVE, 'ADDRESS_BACKUP_ARCHIVE');
+  const rawReceiptPath = requireText(env.ADDRESS_BACKUP_RECEIPT, 'ADDRESS_BACKUP_RECEIPT');
+  if (!isAbsolute(rawArchivePath) || !isAbsolute(rawReceiptPath)) {
+    throw new Error('ADDRESS_RESTORE_DRILL_PATHS_MUST_BE_ABSOLUTE');
   }
+  const archivePath = resolve(rawArchivePath);
+  const receiptPath = resolve(rawReceiptPath);
+  if (archivePath === receiptPath) throw new Error('ADDRESS_RESTORE_DRILL_PATHS_INVALID');
   const approvalReference = requireText(env.ADDRESS_RESTORE_APPROVAL_REFERENCE, 'ADDRESS_RESTORE_APPROVAL_REFERENCE');
-  if (approvalReference.length > 200) throw new Error('ADDRESS_RESTORE_DRILL_APPROVAL_REFERENCE_INVALID');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/#:-]{0,199}$/.test(approvalReference)) {
+    throw new Error('ADDRESS_RESTORE_DRILL_APPROVAL_REFERENCE_INVALID');
+  }
 
   return Object.freeze({
     sourceUri,

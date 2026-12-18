@@ -130,19 +130,19 @@ export class AddressAggregateApplicationService {
       });
       this.validateCountryPolicy(location, details, postalCode, buyer, recipient, label);
 
-      const result = await this.unitOfWork.execute(async session => {
+      const result = await this.unitOfWork.execute(async transaction => {
         changed.length = 0;
         if (aggregate.getIsDefault()) {
-          const previous = await this.repository.findDefaultByOwner(ownerUserId, session);
+          const previous = await this.repository.findDefaultByOwner(ownerUserId, transaction);
           if (previous) {
             previous.unmarkAsDefault();
-            await this.repository.save(previous, session);
+            await this.repository.save(previous, transaction);
             changed.push(previous);
           }
         }
-        await this.repository.save(aggregate, session);
+        await this.repository.save(aggregate, transaction);
         changed.push(aggregate);
-        await this.appendEvents(changed, context, session);
+        await this.appendEvents(changed, context, transaction);
         return this.toResponse(aggregate);
       });
       this.clearCommittedEvents(changed);
@@ -191,8 +191,8 @@ export class AddressAggregateApplicationService {
       throw new BadRequestException('limit must be an integer between 1 and 100.');
     }
     const before = options.cursor ? this.decodeCursor(options.cursor) : undefined;
-    const records = await this.unitOfWork.execute(session =>
-      this.repository.findActiveByOwner(ownerUserId, session, {
+    const records = await this.unitOfWork.execute(transaction =>
+      this.repository.findActiveByOwner(ownerUserId, transaction, {
         limit: limit + 1,
         ...(before ? { before } : {}),
       }),
@@ -209,15 +209,15 @@ export class AddressAggregateApplicationService {
   }
 
   async getDefault(ownerUserId: string): Promise<AddressAggregateResponseDto> {
-    const aggregate = await this.unitOfWork.execute(session =>
-      this.repository.findDefaultByOwner(ownerUserId, session),
+    const aggregate = await this.unitOfWork.execute(transaction =>
+      this.repository.findDefaultByOwner(ownerUserId, transaction),
     );
     if (!aggregate || aggregate.isDeleted()) throw new NotFoundException('Default address not found.');
     return this.toResponse(aggregate);
   }
 
   async get(ownerUserId: string, addressId: string): Promise<AddressAggregateResponseDto> {
-    const aggregate = await this.unitOfWork.execute(session =>
+    const aggregate = await this.unitOfWork.execute(transaction =>
       this.repository.findById(addressId, ownerUserId, context),
     );
     if (!aggregate || aggregate.isDeleted()) throw new NotFoundException('Address not found.');
@@ -232,9 +232,9 @@ export class AddressAggregateApplicationService {
   ): Promise<AddressAggregateResponseDto> {
     const changed: AddressAggregate[] = [];
     try {
-      const result = await this.unitOfWork.execute(async session => {
+      const result = await this.unitOfWork.execute(async transaction => {
         changed.length = 0;
-        const aggregate = await this.requireActive(ownerUserId, addressId, session);
+        const aggregate = await this.requireActive(ownerUserId, addressId, transaction);
         this.assertExpectedVersion(aggregate, dto.expectedVersion);
 
         const requestedCountryCode = dto.location
@@ -322,9 +322,9 @@ export class AddressAggregateApplicationService {
           ...(nextRecipient !== aggregate.getRecipient() ? { recipient: nextRecipient } : {}),
         });
         if (aggregate.getAddressEvents().length) {
-          await this.repository.save(aggregate, session);
+          await this.repository.save(aggregate, transaction);
           changed.push(aggregate);
-          await this.appendEvents(changed, context, session);
+          await this.appendEvents(changed, context, transaction);
         }
         return this.toResponse(aggregate);
       });
@@ -343,22 +343,22 @@ export class AddressAggregateApplicationService {
   ): Promise<AddressAggregateResponseDto> {
     const changed: AddressAggregate[] = [];
     try {
-      const result = await this.unitOfWork.execute(async session => {
+      const result = await this.unitOfWork.execute(async transaction => {
         changed.length = 0;
-        const target = await this.requireActive(ownerUserId, addressId, session);
+        const target = await this.requireActive(ownerUserId, addressId, transaction);
         this.assertExpectedVersion(target, expectedVersion);
         if (target.getIsDefault()) return this.toResponse(target);
 
-        const previous = await this.repository.findDefaultByOwner(ownerUserId, session);
+        const previous = await this.repository.findDefaultByOwner(ownerUserId, transaction);
         if (previous && previous.getId() !== target.getId()) {
           previous.unmarkAsDefault();
-          await this.repository.save(previous, session);
+          await this.repository.save(previous, transaction);
           changed.push(previous);
         }
         target.markAsDefault();
-        await this.repository.save(target, session);
+        await this.repository.save(target, transaction);
         changed.push(target);
-        await this.appendEvents(changed, context, session);
+        await this.appendEvents(changed, context, transaction);
         return this.toResponse(target);
       });
       this.clearCommittedEvents(changed);
@@ -376,24 +376,24 @@ export class AddressAggregateApplicationService {
   ): Promise<{ id: string; deleted: true; promotedDefaultId: string | null }> {
     const changed: AddressAggregate[] = [];
     try {
-      const result = await this.unitOfWork.execute(async session => {
+      const result = await this.unitOfWork.execute(async transaction => {
         changed.length = 0;
-        const aggregate = await this.requireActive(ownerUserId, addressId, session);
+        const aggregate = await this.requireActive(ownerUserId, addressId, transaction);
         this.assertExpectedVersion(aggregate, expectedVersion);
         let promoted: AddressAggregate | undefined;
         if (aggregate.getIsDefault()) {
-          const alternatives = await this.repository.findActiveByOwner(ownerUserId, session, { limit: 101 });
+          const alternatives = await this.repository.findActiveByOwner(ownerUserId, transaction, { limit: 101 });
           promoted = alternatives.find(item => item.getId() !== aggregate.getId());
         }
         aggregate.delete();
-        await this.repository.save(aggregate, session);
+        await this.repository.save(aggregate, transaction);
         changed.push(aggregate);
         if (promoted) {
           promoted.markAsDefault();
-          await this.repository.save(promoted, session);
+          await this.repository.save(promoted, transaction);
           changed.push(promoted);
         }
-        await this.appendEvents(changed, context, session);
+        await this.appendEvents(changed, context, transaction);
         return {
           id: aggregate.getId(),
           deleted: true as const,

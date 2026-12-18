@@ -332,4 +332,27 @@ test('malformed aggregate identities are quarantined instead of coerced', async 
   assert.equal(unchanged.aggregateId, malformed.aggregateId);
   assert.equal(ledger.status, 'QUARANTINED');
   assert.equal(ledger.quarantineReason, 'AGGREGATE_ID_UNSUPPORTED_OR_MALFORMED');
+  const indexes = await database.collection(ADDRESS_AGGREGATE_COLLECTION).listIndexes().toArray();
+  assert.equal(indexes.some(index => index.name === 'uniq_address_aggregate_id'), false);
+});
+
+test('missing aggregate identities are durably quarantined and block all UUID updates', async () => {
+  const malformedA = { _id: new ObjectId(), ownerUserId: 'owner-a', label: 'A' };
+  const malformedB = { _id: new ObjectId(), ownerUserId: 'owner-b', label: 'B' };
+  const transitional = createTransitionalAggregate();
+  await insert(ADDRESS_AGGREGATE_COLLECTION, [malformedA, malformedB, transitional]);
+
+  const report = await applyReviewedPlan();
+  const ledgerCount = await database.collection(ADDRESS_IDENTITY_LEDGER_COLLECTION).countDocuments({
+    status: 'QUARANTINED',
+    quarantineReason: 'AGGREGATE_ID_UNSUPPORTED_OR_MALFORMED',
+  });
+  const unchanged = await database.collection(ADDRESS_AGGREGATE_COLLECTION).findOne({ _id: transitional._id });
+  const indexes = await database.collection(ADDRESS_AGGREGATE_COLLECTION).listIndexes().toArray();
+
+  assert.equal(report.sourceCounts.malformedAggregates, 2);
+  assert.equal(report.quarantined, 2);
+  assert.equal(ledgerCount, 2);
+  assert.equal(unchanged.aggregateId, transitional.aggregateId);
+  assert.equal(indexes.some(index => index.name === 'uniq_address_aggregate_id'), false);
 });

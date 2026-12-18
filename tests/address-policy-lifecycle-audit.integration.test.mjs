@@ -171,10 +171,40 @@ test('policy mutation fails closed when MongoDB cannot create an audit transacti
   try {
     await assert.rejects(
       policies.setDefaultCountryCode('DE'),
-      /simulated-session-unavailable/,
+      /ADDRESS_POLICY_LIFECYCLE_AUDIT_SESSION_START_FAILED/,
     );
     assert.equal(policies.getDefaultCountryCode(), 'IR');
   } finally {
     publisher.onModuleDestroy();
   }
+});
+
+
+test('concurrent policy replacements are serialized across the durable audit boundary', async () => {
+  const policies = createRegistry();
+  const configuration = policies.getConfiguration('DE');
+  assert.ok(configuration);
+  let enteredResolve;
+  let releaseFirst;
+  const firstEntered = new Promise(resolve => { enteredResolve = resolve; });
+  const firstGate = new Promise(resolve => { releaseFirst = resolve; });
+  let observed = 0;
+  policies.onPolicyEvent(async event => {
+    observed++;
+    if (observed === 1) {
+      assert.equal(event.policyVersion, 2);
+      enteredResolve();
+      await firstGate;
+    }
+  });
+
+  const first = policies.registerConfiguration({ ...configuration, policyVersion: 2 });
+  await firstEntered;
+  const second = policies.registerConfiguration({ ...configuration, policyVersion: 3 });
+  assert.equal(policies.resolve('DE').policyVersion, 2, 'the second mutation must not overtake the first audit append');
+  releaseFirst();
+  await Promise.all([first, second]);
+
+  assert.equal(observed, 2);
+  assert.equal(policies.resolve('DE').policyVersion, 3);
 });

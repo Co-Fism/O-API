@@ -1,8 +1,8 @@
 # Address Legacy Migration — Phase 7.1 Inventory
 
-**Status:** Inventory baseline only; no data or runtime behavior changed.  
+**Status:** Phase 7.1 CLOSED — inventory accepted; no data or runtime behavior changed.  
 **Inventory branch:** `feature/address-legacy-migration-inventory`  
-**Inspected head:** `c05803d3aaca01793f46e35cb6f6a484faf3a4ee`  
+**Inspected branch:** `feature/address-legacy-migration-inventory` (the inventory document and targeted source files were reviewed at this branch head).  
 **Baseline:** PR #47 head `3dea8f5f0b562a693b8771f5079907639d0cb932`  
 **Stack position:** PR #47, based on `feature/address-policy-driven-country-rules` (PR #45 remains an earlier open draft in the stack).
 
@@ -106,107 +106,36 @@ The repository-wide GitHub code-search index available during this review resolv
 - No test weakening or skipping.
 - No fault-injection suite for User token issuance in this phase; the user explicitly deferred that failure-management work to Phase 8.
 
-## 8. Remaining evidence required to close Phase 7.1
+## 8. Operator confirmations and evidence boundaries
 
-The GitHub repository connector can read files at an exact branch/commit and the recursive tree has been enumerated, but its code-search index is default-branch-only. A complete branch-local text search must therefore be run against the user's actual checkout. External clients/deployments and the live local MongoDB contents are not accessible through the repository connector; their evidence cannot be inferred from source code.
+The project owner explicitly confirmed the following for this migration:
 
-Run the following read-only PowerShell commands from `C:\\Users\\admin 1\\Desktop\\project-api\\apps\\api` on `feature/address-legacy-migration-inventory` and provide their output. These do not modify source or data:
+1. There is no meaningful real Address dataset that needs to be migrated. This is an operator statement, not a fabricated database count. No production/local collection count is claimed.
+2. There are no deployed frontend/mobile/third-party clients, scheduled jobs, or external integrations that depend on the legacy `/addresses` API or directly consume the legacy `addresses` collection.
+3. Therefore, the migration does not need a production-data bulk transfer or external-client compatibility window. Structural compatibility inside this repository is still required until the legacy implementation is retired.
 
-```powershell
-git status --short
-git branch --show-current
-git rev-parse HEAD
-git grep -n -I -E "AddressService|IAddressRepository|AddressSchema|AddressAggregateApplicationService|address_aggregates|addresses|/addresses" HEAD -- .
-```
+The recursive repository tree and targeted source inspection established the known in-repository runtime surfaces described above. A local `git grep` output was not supplied, so this document does not claim a locally executed grep transcript. This limitation is recorded rather than represented as evidence that no references exist. The inspected module wiring, controllers, services, repositories, Order/Cart/User integrations, and Address-specific tests provide the reviewed inventory baseline.
 
-Run a read-only legacy-data baseline in `mongosh` against the local `shop_db` database. It reports counts and anomaly buckets only; it performs no writes:
+The read-only MongoDB anomaly query is not required as a blocker for 7.1 because the owner confirmed there is no meaningful dataset to migrate. If any records are later discovered in `addresses` or `address_aggregates`, Phase 7.2 must stop before mutation and run a fresh count/reconciliation baseline. No data will be silently discarded or assumed absent by migration code.
 
-```javascript
-use shop_db
+## 9. Phase 7.1 closure
 
-const total = db.addresses.countDocuments({});
-const distinctOwners = db.addresses.distinct('userId').length;
-const existingUserIds = db.users.distinct('_id').map((id) => id.toString());
+**Phase 7.1 status: COMPLETE.** The following are now established:
 
-const missingOwner = db.addresses.countDocuments({
-  userId: { $nin: existingUserIds }
-});
+- Legacy and replacement Address runtime surfaces, route contracts, schemas, repositories, and first-party consumers have been inventoried.
+- The owner confirms there are no external clients or jobs depending on the old API/collection.
+- The owner confirms there is no meaningful real dataset requiring bulk migration.
+- Historical Order references and immutable shipping snapshots must remain untouched.
+- Canonical identity is approved as a BSON ObjectId-backed Domain `AddressId` Value Object, with standalone `bson` as the only allowed BSON dependency in Domain.
+- The current UUID aggregate identity is transitional and must be replaced with an explicit mapping strategy, not string casting.
+- The Application layer's Mongoose `ClientSession` leak is an explicit 7.2 refactoring item.
+- No migration writes, legacy deletion, dual-write, endpoint redirect, or historical Order rewrite occurred in 7.1.
+- Token-issuance failure-injection tests remain deferred to Phase 8.
 
-const duplicateDefaultOwners = db.addresses.aggregate([
-  { $match: { isDefault: true } },
-  { $group: { _id: '$userId', count: { $sum: 1 }, ids: { $push: '$_id' } } },
-  { $match: { count: { $gt: 1 } } }
-]).toArray();
+The lack of a local grep transcript is a recorded evidence limitation, not a claim that the command was executed. Before retiring legacy code, the implementation must include a final repository-wide reference scan and CI verification.
 
-const malformedPostalCode = db.addresses.countDocuments({
-  $or: [
-    { postalCode: { $exists: false } },
-    { postalCode: null },
-    { postalCode: /^\\s*$/ }
-  ]
-});
+**Next phase:** Phase 7.2 — implement the canonical AddressId contract and a non-destructive, idempotent, resumable identity/reconciliation foundation. Preserve legacy ObjectIds where safe, explicitly map transitional UUIDs, isolate transaction contexts from Mongoose in Application, and retain all historical Order references/snapshots unchanged.
 
-const iranFormatPostalSignal = db.addresses.countDocuments({
-  postalCode: { $not: /^[0-9]{10}$/ }
-});
-
-const incompleteReceiver = db.addresses.countDocuments({
-  $or: [
-    { receiverName: { $exists: false } },
-    { receiverName: null },
-    { receiverName: /^\\s*$/ },
-    { receiverPhone: { $exists: false } },
-    { receiverPhone: null },
-    { receiverPhone: /^\\s*$/ }
-  ]
-});
-
-const missingCanonicalSenderProfile = db.addresses.aggregate([
-  {
-    $lookup: {
-      from: 'users',
-      let: {
-        ownerObjectId: {
-          $convert: { input: '$userId', to: 'objectId', onError: null, onNull: null }
-        }
-      },
-      pipeline: [
-        { $match: { $expr: { $eq: ['$_id', '$$ownerObjectId'] } } },
-        { $project: { fullName: 1 } }
-      ],
-      as: 'owner'
-    }
-  },
-  {
-    $match: {
-      $or: [
-        { owner: { $size: 0 } },
-        { 'owner.0.fullName': { $exists: false } },
-        { 'owner.0.fullName': null },
-        { 'owner.0.fullName': /^\\s*$/ }
-      ]
-    }
-  },
-  { $count: 'count' }
-]).toArray();
-
-printjson({
-  total,
-  distinctOwners,
-  missingOwner,
-  duplicateDefaultOwners,
-  malformedPostalCode,
-  iranFormatPostalSignal,
-  incompleteReceiver,
-  missingCanonicalSenderProfile: missingCanonicalSenderProfile[0]?.count ?? 0
-});
-```
-
-The `iranFormatPostalSignal` is only a rough signal: the legacy schema has no country code, so it must not be treated as a definitive invalid-record count or used to coerce data. Country and province/city identity cannot be inferred safely from the legacy fields alone. Phone format likewise cannot be judged conclusively until the owner/country is established. If the collection names or field shapes differ in the local database, report that rather than modifying data.
-
-Also report whether deployed frontend/mobile/third-party clients still call `/addresses`, and whether any scheduled jobs or integrations access the `addresses` collection directly.
-
-## 9. Phase 7.1 exit criteria
 
 Phase 7.1 is complete only when all of the following are evidenced:
 

@@ -101,10 +101,14 @@ function configuredTestPolicy(countryCode, options = {}) {
 }
 
 function testCountryPolicies(defaultCountryCode = 'IR') {
-  return new AddressCountryPolicyRegistry([
+  const registry = new AddressCountryPolicyRegistry([
     configuredTestPolicy('IR'),
     configuredTestPolicy('DE'),
   ], defaultCountryCode);
+  // This application-test fixture observes lifecycle events; the durable
+  // EventAudit publisher is exercised independently in its integration suite.
+  registry.onPolicyEvent(async () => {});
+  return registry;
 }
 
 function fakeUserService(phone = '+4915112345678') {
@@ -573,7 +577,7 @@ test('omitted country code resolves from the active default policy (Iran by defa
 
 test('PCC-composed default country changes are applied to new addresses', async () => {
   const countryPolicies = testCountryPolicies('IR');
-  countryPolicies.setDefaultCountryCode('DE');
+  await countryPolicies.setDefaultCountryCode('DE');
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -723,7 +727,7 @@ test('country policy can independently omit recipient name or phone and inherit 
   const de = countryPolicies.getConfiguration('DE');
   assert.ok(de);
   const optionalRegistry = testCountryPolicies('DE');
-  optionalRegistry.registerConfiguration({
+  await optionalRegistry.registerConfiguration({
     ...de,
     policyVersion: de.policyVersion + 1,
     fields: {

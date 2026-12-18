@@ -18,6 +18,7 @@ This runbook covers Address creation, User sender-profile completion, token/sess
 | Confirmed success (HTTP 201) | Aggregate, receipt and EventAudit append committed | Store returned Address ID; no retry needed |
 | Known rejection (HTTP 4xx) | Request was rejected before commit | Correct the request; use a new key only for a new logical request |
 | `ADDRESS_IDEMPOTENCY_KEY_REUSED` (HTTP 409) | Same owner reused a key with a different payload | Stop; client must not mutate the original request under that key |
+| `ADDRESS_PERSISTENCE_UNAVAILABLE` (HTTP 503) | MongoDB could not establish a session or execute the transaction | Restore MongoDB connectivity, then retry the exact same payload with the same `Idempotency-Key` |
 | `ADDRESS_CREATE_OUTCOME_INDETERMINATE` (HTTP 503) | The server cannot yet prove whether the transaction committed | Retry the exact same payload with the exact same `Idempotency-Key`; never generate a new key |
 | `ADDRESS_PROFILE_COMPLETED_RETRY_REQUIRED` (HTTP 503) | User profile completion/session revocation happened, but Address/EventAudit did not finish | Use the returned replacement access token and retry with the same key |
 | Redis/session dependency failure | Token validity cannot be established | Fail closed; restore Redis, then authenticate through OTP; never lower a token version manually |
@@ -73,7 +74,7 @@ Rollback is deployment/configuration rollback only. Do not reverse-mutate Addres
 
 ## CI load evidence and production SLOs
 
-The mandatory Address HTTP E2E includes a bounded eight-request concurrent create/retry scenario. It records p95/max latency and asserts a generous CI guardrail (p95 under 5 seconds, max under 10 seconds) while proving unique aggregate IDs and stable same-key retries.
+The mandatory Address HTTP E2E includes both an eight-request bounded concurrent create/retry scenario and a 60-second sustained eight-way create/retry soak. Both record p95/max latency and assert a generous CI guardrail (p95 under 5 seconds, max under 10 seconds) while proving unique aggregate IDs, exact durable aggregate counts, and stable same-key retries. The MongoDB fault drill also verifies that list, get, update, set-default, and delete return a sanitized 503 while the database is unavailable, then verifies the committed aggregate remains unchanged after recovery.
 
 These CI guardrails are not production SLOs. Production latency/error-rate targets, longer soak duration, capacity limits, and alert thresholds must be set from measured deployment baselines before Phase 8 can be closed.
 

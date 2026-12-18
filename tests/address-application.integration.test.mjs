@@ -19,7 +19,7 @@ const owners = [
   new mongoose.Types.ObjectId().toHexString(),
   new mongoose.Types.ObjectId().toHexString(),
 ];
-const context = owner => ({ operationId: randomUUID(), correlationId: randomUUID(), actorId: owner });
+const context = owner => ({ operationId: randomUUID(), correlationId: randomUUID(), actorId: owner, idempotencyKey: randomUUID() });
 let connection;
 let model;
 let repository;

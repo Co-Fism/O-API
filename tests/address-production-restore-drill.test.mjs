@@ -121,7 +121,7 @@ test('source and recovery replica sets must be distinct and have no overlapping 
     () => assertIsolatedReplicaSets(source, { ...distinct, hosts: ['source2:27017'] }),
     /ADDRESS_RESTORE_DRILL_SOURCE_TARGET_MEMBERS_OVERLAP/,
   );
-}));
+});
 
 test('restore target must be empty before any archive command can run', () => {
   assert.doesNotThrow(() => assertTargetEmpty(makeProbe({

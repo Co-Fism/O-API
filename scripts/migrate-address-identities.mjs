@@ -589,9 +589,6 @@ export async function runAddressIdentityMigration({
     throw new Error('ADDRESS_IDENTITY_MIGRATION_REQUIRES_REPLICA_SET_OR_SHARDED_CLUSTER');
   }
   const writableLedger = await ensureLedger(database);
-  if (aggregateExists) {
-    await ensureAggregateIdentityIndex(database.collection(ADDRESS_AGGREGATE_COLLECTION));
-  }
 
   for (const record of legacyRecords) {
     const descriptor = sourceDescriptor(LEGACY_ADDRESS_COLLECTION, record);
@@ -626,6 +623,14 @@ export async function runAddressIdentityMigration({
     if (result === 'conflict') report.conflicts += 1;
     else report.quarantined += 1;
     if (result === 'inserted' || result === 'updated') report.writes.ledgerEntries += 1;
+  }
+
+  if (malformedAggregateRecords.length > 0) {
+    return report;
+  }
+
+  if (aggregateExists) {
+    await ensureAggregateIdentityIndex(database.collection(ADDRESS_AGGREGATE_COLLECTION));
   }
 
   for (const record of uuidRecords) {

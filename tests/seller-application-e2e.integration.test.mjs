@@ -2002,6 +2002,83 @@ test('E2E Address create: lost HTTP response after Mongo commit is reconciled by
   assert.equal(await addressModel.countDocuments({ ownerUserId }).exec(), beforeCount + 1);
 });
 
+test('E2E Address bounded concurrent create and retry load preserves idempotency and latency budget', { timeout: 60000 }, async () => {
+  assert.equal(enabled, true, 'mandatory Address load E2E prerequisites must be configured; do not skip this test');
+  await setupPromise;
+  const ownerUserId = await createUser('USER', 'AddressBoundedLoad', undefined, '+4915112345679');
+  const token = signToken(ownerUserId, 'USER');
+  const concurrency = 8;
+  const operations = Array.from({ length: concurrency }, (_, index) => ({
+    idempotencyKey: randomUUID(),
+    payload: {
+      label: `Load Home ${index + 1}`,
+      location: {
+        countryCode: 'DE',
+        province: { name: 'Hamburg' },
+        city: { name: 'Hamburg' },
+      },
+      details: { addressLine: `Load Test Street ${index + 1}` },
+      postalCode: '20095',
+      recipient: { sameAsBuyer: true },
+    },
+  }));
+  const beforeCount = await addressModel.countDocuments({ ownerUserId }).exec();
+  const startedAt = performance.now();
+
+  const firstResults = await Promise.all(operations.map(async operation => {
+    const requestStartedAt = performance.now();
+    const response = await request('/addresses/v2', {
+      method: 'POST',
+      token,
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': operation.idempotencyKey,
+      },
+      body: JSON.stringify(operation.payload),
+    });
+    await expectStatus(response, 201);
+    const body = await response.json();
+    return { id: body.id, durationMs: performance.now() - requestStartedAt };
+  }));
+
+  const sortedDurations = firstResults.map(result => result.durationMs).sort((left, right) => left - right);
+  const p95Ms = sortedDurations[Math.ceil(sortedDurations.length * 0.95) - 1];
+  const maxMs = sortedDurations[sortedDurations.length - 1];
+  const totalElapsedMs = performance.now() - startedAt;
+  assert.ok(p95Ms < 5000, `Address create p95 exceeded 5s under concurrency=${concurrency}: ${p95Ms}ms`);
+  assert.ok(maxMs < 10000, `Address create max exceeded 10s under concurrency=${concurrency}: ${maxMs}ms`);
+  assert.equal(new Set(firstResults.map(result => result.id)).size, concurrency);
+  assert.equal(await addressModel.countDocuments({ ownerUserId }).exec(), beforeCount + concurrency);
+
+  const retries = await Promise.all(operations.map(async (operation, index) => {
+    const response = await request('/addresses/v2', {
+      method: 'POST',
+      token,
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': operation.idempotencyKey,
+      },
+      body: JSON.stringify(operation.payload),
+    });
+    await expectStatus(response, 201);
+    const body = await response.json();
+    assert.equal(body.id, firstResults[index].id);
+    return body.id;
+  }));
+
+  assert.equal(new Set(retries).size, concurrency);
+  assert.equal(await addressModel.countDocuments({ ownerUserId }).exec(), beforeCount + concurrency);
+  console.log('ADDRESS_E2E_BOUNDED_LOAD ' + JSON.stringify({
+    concurrency,
+    createCount: firstResults.length,
+    retryCount: retries.length,
+    p95Ms: Math.round(p95Ms),
+    maxMs: Math.round(maxMs),
+    totalElapsedMs: Math.round(totalElapsedMs),
+    duplicateAggregates: 0,
+  }));
+});
+
 test('E2E teardown closes app, Redis, ClamAV and private test storage', { skip: !enabled, timeout: 30_000 }, async () => {
   await setupPromise.catch(error => {
     console.error('[SELLER_E2E] setup did not complete successfully:', error);

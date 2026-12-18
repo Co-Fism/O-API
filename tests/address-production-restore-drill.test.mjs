@@ -50,10 +50,10 @@ function makeProbe({ setName, hosts, userDatabases = ['shop_db'], manifest = req
   };
 }
 
-function withTempDirectory(run) {
+async function withTempDirectory(run) {
   const directory = mkdtempSync(join(tmpdir(), 'address-restore-drill-'));
   try {
-    return run(directory);
+    return await run(directory);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

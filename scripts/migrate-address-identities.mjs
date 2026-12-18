@@ -179,7 +179,12 @@ async function quarantineSource(ledger, descriptor, now, session) {
   if (existing) {
     if (existing.status === 'QUARANTINED') return 'existing';
     await ledger.updateOne({ _id: existing._id }, {
-      $set: { status: 'QUARANTINED', quarantineReason: descriptor.quarantineReason, updatedAt: now },
+      $set: {
+        status: 'QUARANTINED',
+        quarantineReason: descriptor.quarantineReason,
+        targetAddressId: descriptor.targetAddressId ?? null,
+        updatedAt: now,
+      },
     }, { session });
     return 'updated';
   }
@@ -193,6 +198,7 @@ async function applyUuidSource({ connection, database, ledger, record, descripto
   let ledgerEntryCreated = false;
   try {
     await session.withTransaction(async () => {
+      ledgerEntryCreated = false;
       const sourceFilter = { sourceKind: SOURCE_KINDS.TRANSITIONAL_UUID, sourceId: descriptor.sourceId };
       let mapping = await ledger.findOne(sourceFilter, { session });
 
@@ -230,6 +236,20 @@ async function applyUuidSource({ connection, database, ledger, record, descripto
 
       if (!mapping) {
         const targetAddressId = new ObjectId().toHexString();
+        const targetMappingCollision = await ledger.findOne({ targetAddressId }, { session });
+        if (targetMappingCollision) {
+          await ledger.insertOne({
+            ...descriptor,
+            targetAddressId: null,
+            status: 'QUARANTINED',
+            quarantineReason: 'TARGET_ADDRESS_ID_ALREADY_MAPPED',
+            createdAt: now,
+            updatedAt: now,
+          }, { session });
+          ledgerEntryCreated = true;
+          outcome = 'conflict';
+          return;
+        }
         mapping = {
           sourceKind: SOURCE_KINDS.TRANSITIONAL_UUID,
           sourceId: descriptor.sourceId,
@@ -453,6 +473,25 @@ export async function runAddressIdentityMigration({
 
   for (const record of legacyRecords) {
     const descriptor = sourceDescriptor(LEGACY_ADDRESS_COLLECTION, record);
+    const targetId = descriptor.targetAddressId ? new ObjectId(descriptor.targetAddressId) : null;
+    const aggregateCollision = targetId && aggregateExists
+      ? await database.collection(ADDRESS_AGGREGATE_COLLECTION).findOne({ aggregateId: targetId }, { projection: { _id: 1 } })
+      : null;
+    const ledgerCollision = descriptor.targetAddressId
+      ? await writableLedger.findOne({
+          targetAddressId: descriptor.targetAddressId,
+          $or: [
+            { sourceKind: { $ne: descriptor.sourceKind } },
+            { sourceId: { $ne: descriptor.sourceId } },
+          ],
+        })
+      : null;
+    if (aggregateCollision || ledgerCollision) {
+      descriptor.targetAddressId = null;
+      descriptor.quarantineReason = aggregateCollision
+        ? 'LEGACY_TARGET_ADDRESS_ID_ALREADY_USED_BY_AGGREGATE'
+        : 'LEGACY_TARGET_ADDRESS_ID_ALREADY_MAPPED';
+    }
     const result = await quarantineSource(writableLedger, descriptor, now);
     if (result === 'conflict') report.conflicts += 1;
     else report.quarantined += 1;

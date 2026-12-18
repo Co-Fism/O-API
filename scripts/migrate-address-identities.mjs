@@ -106,6 +106,7 @@ async function ensureAggregateIdentityIndex(collection) {
   if (named) {
     const compatible = JSON.stringify(named.key) === JSON.stringify({ aggregateId: 1 }) &&
       named.unique === true &&
+      named.sparse !== true &&
       !named.partialFilterExpression;
     if (!compatible) throw new Error('ADDRESS_AGGREGATE_IDENTITY_INDEX_INCOMPATIBLE');
     return;

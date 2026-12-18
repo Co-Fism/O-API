@@ -317,7 +317,7 @@ export async function executeAddressProductionRestoreDrill(
   const archiveBytes = statSync(config.archivePath).size;
   const archiveSha256 = await sha256File(config.archivePath);
 
-  const targetBeforeRestore = probeMongo(config.targetUri, config.mongoshBinary, runCommand);
+  const targetBeforeRestore = probeMongo(config.targetUri, config.mongoshBinary, runCommand, config.mongoshDocker, 'target');
   assertIsolatedReplicaSets(source, targetBeforeRestore);
   assertTargetEmpty(targetBeforeRestore);
 
@@ -328,7 +328,7 @@ export async function executeAddressProductionRestoreDrill(
     '--archive', config.archivePath,
     '--gzip',
   ]);
-  const restored = probeMongo(config.targetUri, config.mongoshBinary, runCommand);
+  const restored = probeMongo(config.targetUri, config.mongoshBinary, runCommand, config.mongoshDocker, 'target');
   if (restored.setName !== targetBefore.setName ||
       JSON.stringify([...restored.hosts].sort()) !== JSON.stringify([...targetBefore.hosts].sort())) {
     throw new Error('ADDRESS_RESTORE_DRILL_TARGET_IDENTITY_CHANGED');

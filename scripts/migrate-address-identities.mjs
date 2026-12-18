@@ -626,6 +626,9 @@ export async function runAddressIdentityMigration({
   }
 
   if (malformedAggregateRecords.length > 0) {
+    const priorVerification = await verifyExistingMappings(database, writableLedger, now, { mutate: false });
+    report.verified += priorVerification.verified;
+    report.conflicts += priorVerification.conflicts;
     return report;
   }
 

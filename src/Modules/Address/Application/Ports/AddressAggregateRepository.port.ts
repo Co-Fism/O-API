@@ -1,4 +1,4 @@
-import type { ClientSession } from 'mongoose';
+import type { AddressTransactionContext } from './AddressUnitOfWork.port.js';
 import type { AddressAggregate } from '../../Domain/Aggregates/Address.aggregate.js';
 
 export interface AddressAggregatePageQuery {
@@ -8,7 +8,7 @@ export interface AddressAggregatePageQuery {
 
 /** Persistence boundary for the new Address aggregate; legacy ObjectId storage stays separate. */
 export interface AddressAggregateRepositoryPort {
-  findById(aggregateId: string, ownerUserId: string, session: ClientSession): Promise<AddressAggregate | null>;
+  findById(aggregateId: string, ownerUserId: string, context: AddressTransactionContext): Promise<AddressAggregate | null>;
   findActiveByOwner(ownerUserId: string, session: ClientSession, query?: AddressAggregatePageQuery): Promise<AddressAggregate[]>;
   findDefaultByOwner(ownerUserId: string, session: ClientSession): Promise<AddressAggregate | null>;
   /** Persists only aggregates with pending domain events; never clears those events. */

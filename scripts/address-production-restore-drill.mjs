@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
-import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -133,6 +133,7 @@ function parseProbe(stdout) {
   }
   if (typeof value.setName !== 'string' || !value.setName ||
       !Array.isArray(value.hosts) || value.hosts.length === 0 ||
+      typeof value.primary !== 'string' || !value.hosts.includes(value.primary) ||
       value.isWritablePrimary !== true ||
       !Array.isArray(value.userDatabases) || !Array.isArray(value.manifest)) {
     throw new Error('ADDRESS_RESTORE_DRILL_REPLICA_SET_PROBE_INVALID');
@@ -243,12 +244,18 @@ export async function executeAddressProductionRestoreDrill(
   assertRequiredSourceIndexes(source.manifest);
 
   const backupStartedAt = now();
-  runCommand(config.mongodumpBinary, [
-    '--uri', config.sourceUri,
-    '--oplog',
-    '--archive', config.archivePath,
-    '--gzip',
-  ]);
+  const previousUmask = process.umask(0o077);
+  try {
+    runCommand(config.mongodumpBinary, [
+      '--uri', config.sourceUri,
+      '--oplog',
+      '--archive', config.archivePath,
+      '--gzip',
+    ]);
+  } finally {
+    process.umask(previousUmask);
+  }
+  if (process.platform !== 'win32') chmodSync(config.archivePath, 0o600);
   const backupCompletedAt = now();
   if (!existsSync(config.archivePath) || statSync(config.archivePath).size <= 0) {
     throw new Error('ADDRESS_RESTORE_DRILL_ARCHIVE_EMPTY');

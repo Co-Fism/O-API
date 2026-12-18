@@ -37,9 +37,10 @@ export class AddressAggregateMongoRepository implements AddressAggregateReposito
 
   async findActiveByOwner(
     ownerUserId: string,
-    session: ClientSession,
+    context: AddressTransactionContext,
     query: { limit: number; before?: { createdAt: Date; aggregateId: string } } = { limit: 100 },
   ): Promise<AddressAggregate[]> {
+    const session = resolveMongoAddressTransactionContext(context);
     this.assertActiveTransaction(session);
     if (!Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > 101) {
       throw new TypeError('ADDRESS_PAGE_LIMIT_INVALID');
@@ -66,6 +67,7 @@ export class AddressAggregateMongoRepository implements AddressAggregateReposito
   }
 
   async findDefaultByOwner(ownerUserId: string, context: AddressTransactionContext): Promise<AddressAggregate | null> {
+    const session = resolveMongoAddressTransactionContext(context);
     this.assertActiveTransaction(session);
     const record = await this.model.findOne({
       ownerUserId,
@@ -81,7 +83,8 @@ export class AddressAggregateMongoRepository implements AddressAggregateReposito
     }
   }
 
-  async save(aggregate: AddressAggregate, session: ClientSession): Promise<void> {
+  async save(aggregate: AddressAggregate, context: AddressTransactionContext): Promise<void> {
+    const session = resolveMongoAddressTransactionContext(context);
     this.assertActiveTransaction(session);
 
     const events = aggregate.getAddressEvents();

@@ -7,6 +7,18 @@ export const ADDRESS_IDENTITY_LEDGER_COLLECTION = 'address_identity_migration_le
 export const LEGACY_ADDRESS_COLLECTION = 'addresses';
 export const ADDRESS_AGGREGATE_COLLECTION = 'address_aggregates';
 
+function isObjectId(value) {
+  return value instanceof ObjectId ||
+    Boolean(value && value._bsontype === 'ObjectId' &&
+      typeof value.toHexString === 'function' &&
+      /^[0-9a-f]{24}$/i.test(value.toHexString()));
+}
+
+function objectIdHex(value) {
+  if (!isObjectId(value)) throw new TypeError('ADDRESS_IDENTITY_OBJECT_ID_INVALID');
+  return value.toHexString().toLowerCase();
+}
+
 const UUID_V4_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SOURCE_KINDS = Object.freeze({
   LEGACY_OBJECT_ID: 'LEGACY_OBJECT_ID',
@@ -14,7 +26,7 @@ const SOURCE_KINDS = Object.freeze({
 });
 
 function canonicalize(value) {
-  if (value instanceof ObjectId) return { $oid: value.toHexString() };
+  if (isObjectId(value)) return { $oid: objectIdHex(value) };
   if (value instanceof Date) return { $date: value.toISOString() };
   if (Buffer.isBuffer(value)) return { $binary: value.toString('base64') };
   if (Array.isArray(value)) return value.map(canonicalize);
@@ -34,21 +46,21 @@ export function fingerprintAddressSource(record) {
 
 export function classifyAddressSource(collectionName, record) {
   if (collectionName === LEGACY_ADDRESS_COLLECTION) {
-    if (!(record?._id instanceof ObjectId)) {
+    if (!isObjectId(record?._id)) {
       return { kind: 'QUARANTINED', reason: 'LEGACY_SOURCE_ID_NOT_OBJECT_ID' };
     }
     return {
       kind: SOURCE_KINDS.LEGACY_OBJECT_ID,
-      sourceId: record._id.toHexString(),
-      targetAddressId: record._id.toHexString(),
+      sourceId: objectIdHex(record._id),
+      targetAddressId: objectIdHex(record._id),
       ownerUserId: typeof record.userId === 'string' ? record.userId : null,
       reason: 'LEGACY_ADDRESS_REQUIRES_EXPLICIT_COUNTRY_AND_SENDER_MAPPING',
     };
   }
 
   if (collectionName === ADDRESS_AGGREGATE_COLLECTION) {
-    if (record?.aggregateId instanceof ObjectId) {
-      return { kind: 'ALREADY_CANONICAL', targetAddressId: record.aggregateId.toHexString() };
+    if (isObjectId(record?.aggregateId)) {
+      return { kind: 'ALREADY_CANONICAL', targetAddressId: objectIdHex(record.aggregateId) };
     }
     if (typeof record?.aggregateId === 'string' && UUID_V4_PATTERN.test(record.aggregateId)) {
       return {
@@ -123,8 +135,8 @@ function sourceDescriptor(collectionName, record) {
       sourceKind: collectionName === LEGACY_ADDRESS_COLLECTION
         ? SOURCE_KINDS.LEGACY_OBJECT_ID
         : SOURCE_KINDS.TRANSITIONAL_UUID,
-      sourceId: record?._id instanceof ObjectId
-        ? record._id.toHexString()
+      sourceId: isObjectId(record?._id)
+        ? objectIdHex(record._id)
         : String(record?.aggregateId ?? record?._id ?? 'UNKNOWN'),
       ownerUserId: typeof record?.userId === 'string'
         ? record.userId
@@ -232,7 +244,7 @@ async function applyUuidSource({ connection, database, ledger, record, descripto
         mapping = await ledger.findOne(sourceFilter, { session });
       }
 
-      if (!mapping?.targetAddressId || !ObjectId.isValid(mapping.targetAddressId) ||
+      if (!mapping?.targetAddressId || !/^[0-9a-f]{24}$/i.test(mapping.targetAddressId) ||
           mapping.ownerUserId !== descriptor.ownerUserId) {
         if (mapping) {
           await ledger.updateOne({ _id: mapping._id }, {

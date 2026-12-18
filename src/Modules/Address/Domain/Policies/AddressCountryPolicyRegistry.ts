@@ -19,9 +19,9 @@ export type AddressCountryPolicyEventObserver =
  * In-memory runtime index. Policy source and durable owner authorization are
  * deliberately outside this class; the future PCC adapter can compose here.
  *
- * Runtime mutations await the single lifecycle observer before reporting
- * success. The previous in-memory state is restored when durable observation
- * fails, so callers cannot mistake an unaudited mutation for a successful one.
+ * Runtime mutations await the single lifecycle observer before changing the
+ * visible in-memory state. Readers therefore never observe a change whose
+ * durable lifecycle event has not committed.
  */
 export class AddressCountryPolicyRegistry {
   private readonly policies = new Map<string, AddressValidationPolicy>();

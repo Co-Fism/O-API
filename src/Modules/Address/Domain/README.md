@@ -25,7 +25,7 @@ Address owns saved delivery-location data and recipient details. It does not own
 
 The Application port accepts only an opaque `AddressTransactionContext`. The Mongo EventAudit adapter resolves that context to the active native session inside Infrastructure. The shared appender writes each event to the shared Outbox and its matching COMMITTED Audit fact using the same session as the aggregate repository. If either append fails, the caller must abort the business transaction. The caller must clear aggregate events only after the encompassing transaction commits; it must not clear events after an aborted or failed transaction.
 
-The adapter registers strict version-1 schemas for all Address event names. Its audit details contain only aggregate ID, aggregate version, and domain-event ID. No raw address or contact data is sent to EventAudit.
+The adapter retains strict version-1 schemas for historical UUID-based Outbox envelopes and registers version-2 schemas for new canonical AddressId events. Existing envelopes are never rewritten. Its audit details contain only aggregate ID, aggregate version, and domain-event ID. No raw address or contact data is sent to EventAudit.
 
 The adapter is a composition boundary, not a dependency of the Address domain. The new aggregate-backed `/addresses/v2` command routes call it inside the same MongoDB transaction as aggregate persistence. The legacy `/addresses` routes remain on their legacy entity/repository during the compatibility period and do not claim transactional EventAudit coverage.
 

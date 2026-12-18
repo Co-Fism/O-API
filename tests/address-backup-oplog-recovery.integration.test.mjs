@@ -10,7 +10,11 @@ const sourceUri = process.env.ADDRESS_TEST_MONGO_URI
 const toolsContainer = process.env.ADDRESS_MONGO_TOOLS_CONTAINER ?? 'o-api-ci-mongodb';
 const sourceUrl = new URL(sourceUri);
 const sourceDatabase = sourceUrl.pathname.split('/').filter(Boolean).join('/');
-const fixtureCollection = `address_phase8_oplog_drill_${randomUUID().replaceAll('-', '')}`;
+const fixtureId = randomUUID().replaceAll('-', '');
+const stateCollectionName = `a_address_phase8_state_${fixtureId}`;
+const payloadCollectionName = `z_address_phase8_payload_${fixtureId}`;
+const payloadDocumentCount = 10000;
+const payloadBytes = 'address-phase8-oplog-payload-'.repeat(280);
 const archivePath = `/tmp/address-phase8-oplog-${randomUUID()}.archive`;
 const restoreId = randomUUID().replaceAll('-', '');
 const restorePorts = [27117, 27118, 27119];
@@ -31,6 +35,36 @@ function dockerExec(...args) {
 function startDocker(...args) {
   return spawn('docker', ['exec', toolsContainer, ...args], {
     stdio: ['ignore', 'pipe', 'pipe'],
+  });
+}
+
+function waitForOutput(child, marker) {
+  return new Promise((resolve, reject) => {
+    let output = '';
+    let settled = false;
+    const inspect = chunk => {
+      output += chunk;
+      if (!settled && output.includes(marker)) {
+        settled = true;
+        resolve(output);
+      }
+    };
+    child.stdout?.setEncoding('utf8').on('data', inspect);
+    child.stderr?.setEncoding('utf8').on('data', inspect);
+    child.once('error', error => {
+      if (!settled) {
+        settled = true;
+        reject(error);
+      }
+    });
+    child.once('close', (code, signal) => {
+      if (!settled) {
+        settled = true;
+        reject(new Error(
+          `mongodump exited before reaching "${marker}" (code=${code}, signal=${signal}): ${output}`,
+        ));
+      }
+    });
   });
 }
 
@@ -107,51 +141,65 @@ test('three-member replica-set oplog backup restores consistently into an isolat
   assert.equal(replicaSet.primary, 1, 'source must have exactly one primary');
 
   const sourceConnection = await mongoose.createConnection(sourceUri).asPromise();
-  const collection = sourceConnection.db.collection(fixtureCollection);
+  const stateCollection = sourceConnection.db.collection(stateCollectionName);
+  const payloadCollection = sourceConnection.db.collection(payloadCollectionName);
   let restoreStarted = false;
 
   try {
-    await collection.insertMany([
-      {
-        _id: 'state',
-        sequence: 0,
-        checksum: checksum(0),
-        purpose: 'atomic-oplog-replay-proof',
-      },
-      ...Array.from({ length: 1200 }, (_, index) => ({
-        _id: `payload-${index}`,
-        ordinal: index,
-        payload: 'address-phase8-oplog-fixture-'.repeat(48),
-      })),
-    ]);
-    await collection.createIndex({ ordinal: 1 }, { name: 'address_oplog_drill_ordinal' });
+    await stateCollection.insertOne({
+      _id: 'state',
+      sequence: 0,
+      checksum: checksum(0),
+      purpose: 'atomic-oplog-replay-proof',
+    });
+    await payloadCollection.insertMany(Array.from({ length: payloadDocumentCount }, (_, index) => ({
+      _id: `payload-${index}`,
+      ordinal: index,
+      payload: `${index}:${payloadBytes}`,
+    })));
+    await payloadCollection.createIndex({ ordinal: 1 }, { name: 'address_oplog_drill_ordinal' });
 
     restoreStarted = true;
     await startRestoreReplicaSet();
 
     const dump = startDocker(
       'mongodump',
+      '--verbose',
       '--uri=mongodb://127.0.0.1:27017/?replicaSet=rs0',
       '--oplog',
       `--archive=${archivePath}`,
       '--gzip',
     );
+    const dumpExit = waitForExit(dump);
+    const payloadDumpMarker = `writing ${sourceDatabase}.${payloadCollectionName} to archive`;
+    const stateDumpMarker = `writing ${sourceDatabase}.${stateCollectionName} to archive`;
+    const dumpOutput = await waitForOutput(dump, payloadDumpMarker);
+    const stateDumpPosition = dumpOutput.indexOf(stateDumpMarker);
+    const payloadDumpPosition = dumpOutput.indexOf(payloadDumpMarker);
+    assert.ok(stateDumpPosition >= 0 && stateDumpPosition < payloadDumpPosition,
+      'state collection must be archived before the large payload collection starts');
+    assert.equal(dump.exitCode, null, 'mongodump must still be active when concurrent writes begin');
 
+    let expectedReplayedSequence = 0;
     const writer = (async () => {
-      let writes = 0;
-      for (let sequence = 1; sequence <= 600; sequence += 1) {
-        await collection.updateOne(
+      let sequence = 0;
+      while (dump.exitCode === null && dump.signalCode === null) {
+        sequence += 1;
+        await stateCollection.updateOne(
           { _id: 'state' },
           { $set: { sequence, checksum: checksum(sequence) } },
         );
-        writes += 1;
+        if (dump.exitCode === null && dump.signalCode === null) {
+          expectedReplayedSequence = sequence;
+        }
         await delay(2);
       }
-      return writes;
     })();
 
-    const [, writes] = await Promise.all([waitForExit(dump), writer]);
-    assert.equal(writes, 600, 'concurrent writer must complete its deterministic update sequence');
+    await dumpExit;
+    await writer;
+    assert.ok(expectedReplayedSequence > 0,
+      'at least one state mutation must complete after its collection was dumped and before mongodump exits');
 
     dockerExec(
       'mongorestore',
@@ -163,22 +211,27 @@ test('three-member replica-set oplog backup restores consistently into an isolat
 
     const recoveryConnection = await mongoose.createConnection(restoreUri).asPromise();
     try {
-      const restored = recoveryConnection.db.collection(fixtureCollection);
-      assert.equal(await restored.countDocuments({}), 1201, 'full backup must restore every fixture document');
-      const state = await restored.findOne({ _id: 'state' });
+      const restoredState = recoveryConnection.db.collection(stateCollectionName);
+      const restoredPayload = recoveryConnection.db.collection(payloadCollectionName);
+      assert.equal(await restoredState.countDocuments({}), 1, 'state fixture must restore exactly once');
+      assert.equal(await restoredPayload.countDocuments({}), payloadDocumentCount,
+        'full backup must restore every large payload document');
+      const state = await restoredState.findOne({ _id: 'state' });
       assert.ok(state, 'replayed state document must exist');
-      assert.ok(Number.isInteger(state.sequence) && state.sequence >= 0 && state.sequence <= 600);
-      assert.equal(state.checksum, checksum(state.sequence), 'replayed document must reflect one atomic, valid state');
+      assert.equal(state.sequence, expectedReplayedSequence,
+        'oplog replay must apply every state mutation completed after the state collection dump and before backup completion');
+      assert.ok(state.sequence > 0, 'a snapshot-only restore must fail this replay proof');
+      assert.equal(state.checksum, checksum(state.sequence), 'replayed document must reflect the exact atomic state');
       assert.equal(state.purpose, 'atomic-oplog-replay-proof');
 
-      const indexes = await restored.listIndexes().toArray();
+      const indexes = await restoredPayload.listIndexes().toArray();
       assert.ok(
         indexes.some(index => index.name === 'address_oplog_drill_ordinal'),
         'full restore must preserve secondary indexes',
       );
       assert.equal(
-        await restored.countDocuments({ ordinal: { $gte: 0, $lt: 1200 } }),
-        1200,
+        await restoredPayload.countDocuments({ ordinal: { $gte: 0, $lt: payloadDocumentCount } }),
+        payloadDocumentCount,
         'all bulk fixture records must be present after oplog replay',
       );
     } finally {
@@ -194,7 +247,8 @@ test('three-member replica-set oplog backup restores consistently into an isolat
     assert.equal(recoveryState.primary, 1);
     assert.equal(recoveryState.secondaries, 2, 'restored recovery replica set must retain all healthy members');
   } finally {
-    await collection.drop().catch(() => undefined);
+    await stateCollection.drop().catch(() => undefined);
+    await payloadCollection.drop().catch(() => undefined);
     await sourceConnection.close().catch(() => undefined);
     if (restoreStarted) {
       for (const port of restorePorts) {

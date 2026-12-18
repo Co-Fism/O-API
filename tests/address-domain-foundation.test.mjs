@@ -84,8 +84,10 @@ test('Iranian postal digits normalize in the country policy and enforce ten digi
     }), InvalidAddressValueException);
 });
 
-test('Iran remains the default while enabled country policies load from versioned JSON files', () => {
+test('Iran remains the default while enabled country policies load from versioned JSON files', async () => {
     const registry = loadCountryPolicies();
+    const observed = [];
+    registry.onPolicyEvent(event => observed.push(event.type));
     assert.equal(registry.getDefaultCountryCode(), 'IR');
     assert.deepEqual(registry.listRegisteredCountryCodes(), ['DE', 'IR']);
     assert.equal(registry.resolve('DE').policyVersion, 1);
@@ -93,19 +95,20 @@ test('Iran remains the default while enabled country policies load from versione
 
     const deConfiguration = registry.getConfiguration('DE');
     assert.ok(deConfiguration);
-    registry.registerConfiguration({ ...deConfiguration, policyVersion: 2 });
+    await registry.registerConfiguration({ ...deConfiguration, policyVersion: 2 });
     assert.equal(registry.resolve('DE').policyVersion, 2);
-    assert.throws(
-        () => registry.registerConfiguration({ ...deConfiguration, policyVersion: 2 }),
+    await assert.rejects(
+        registry.registerConfiguration({ ...deConfiguration, policyVersion: 2 }),
         InvalidAddressValueException,
     );
 
-    registry.setDefaultCountryCode('DE');
+    await registry.setDefaultCountryCode('DE');
     assert.equal(registry.getDefaultCountryCode(), 'DE');
-    assert.throws(() => registry.setDefaultCountryCode('CA'), InvalidAddressValueException);
-    assert.throws(() => registry.disableCountryPolicy('DE', 2), InvalidAddressValueException);
-    registry.disableCountryPolicy('IR', 3);
+    await assert.rejects(registry.setDefaultCountryCode('CA'), InvalidAddressValueException);
+    await assert.rejects(registry.disableCountryPolicy('DE', 2), InvalidAddressValueException);
+    await registry.disableCountryPolicy('IR', 3);
     assert.throws(() => registry.resolve('IR'), InvalidAddressValueException);
+    assert.deepEqual(observed, ['POLICY_REGISTERED', 'DEFAULT_COUNTRY_CHANGED', 'POLICY_DISABLED']);
 });
 
 test('postal value object stays country-neutral while the active JSON policy validates country syntax', () => {

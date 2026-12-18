@@ -64,6 +64,81 @@ The mandatory `test:address-backup-oplog-recovery` suite runs against the isolat
 
 This verifies the backup toolchain and oplog replay path under concurrent writes. It is still an isolated CI rehearsal: it does not prove production backup scheduling, encryption, off-site retention, recovery-cluster capacity, RPO/RTO, or production cutover readiness.
 
+### Local Docker simulation (current O-API development environment)
+
+The repository can rehearse the operator restore path without production infrastructure. This is the required practical acceptance path while the wider platform is still under development. It produces **local-simulation evidence only**; do not label it production readiness or a production RPO/RTO measurement.
+
+#### Preconditions
+
+- Start the normal O-API Docker Compose stack and confirm the API, Redis, and source MongoDB replica set are healthy.
+- Confirm the source MongoDB host port and replica-set identity from `docker ps` and `mongosh`. The current developer setup has used host port `27018` for the source MongoDB and MongoDB `9.0.4`; verify these values rather than assuming they have not changed.
+- Install matching MongoDB Database Tools and `mongosh` on the operator host. `mongodump --version` and `mongorestore --version` must match. Set `ADDRESS_MONGOSH_BIN`, `ADDRESS_MONGODUMP_BIN`, and `ADDRESS_MONGORESTORE_BIN` if the executables are not on PATH.
+- Use only a disposable local development database. Never point this procedure at a production or shared database.
+
+#### Create representative synthetic data through Swagger
+
+1. Start the API and open its Swagger UI. Authenticate with a disposable test account.
+2. Create at least one Address through `POST /addresses/v2` with a fresh UUID `Idempotency-Key`. Use synthetic names, phone numbers and address details only.
+3. Read the created address, update it using its current `expectedVersion`, and exercise default-address selection. Keep at least one active address at backup time.
+4. Where the local checkout dependencies are available, create an Order through the normal checkout API using that Address. Then update or soft-delete the saved Address after checkout; the historical Order shipping snapshot must remain unchanged.
+5. Confirm the Address write produced the expected EventAudit/Outbox records. Do not insert or edit application records directly in MongoDB to manufacture evidence.
+
+If checkout cannot run because Product, Cart, Payment or another platform dependency is not implemented/configured, record that exact dependency as a simulation limitation. Do not fabricate an Order or claim the Order-after-restore HTTP check passed; retain the dedicated Order integration suite as code-level evidence until the checkout path is runnable.
+
+#### Start an isolated recovery replica set
+
+The current local setup maps the source MongoDB to host port `27018`; use host port `27017` for the disposable recovery container only after confirming that port is free. The recovery image must match the source server version.
+
+PowerShell:
+
+```powershell
+$sourceVersion = (docker exec shop-mongodb mongosh --quiet --eval 'db.version()').Trim()
+if (-not $sourceVersion) { throw "Could not read source MongoDB version" }
+docker run --detach --name address-restore-local --publish 27017:27017 "mongo:$sourceVersion" mongod --replSet address_restore_rs --bind_ip_all
+for ($i = 0; $i -lt 60; $i++) {
+  docker exec address-restore-local mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok' 2>$null
+  if ($LASTEXITCODE -eq 0) { break }
+  Start-Sleep -Seconds 1
+}
+docker exec address-restore-local mongosh --quiet --eval 'rs.initiate({ _id: "address_restore_rs", members: [{ _id: 0, host: "127.0.0.1:27017" }] })'
+```
+
+Wait until the target reports one writable primary:
+
+```powershell
+docker exec address-restore-local mongosh --quiet --eval 'const h=db.adminCommand({hello:1}); if (!h.isWritablePrimary || h.setName !== "address_restore_rs") quit(2); print(h.setName + " PRIMARY")'
+if ($LASTEXITCODE -ne 0) { throw "Recovery replica set is not ready" }
+```
+
+If the local source container is not named `shop-mongodb`, substitute its actual name. Do not reuse a pre-existing recovery container or a target containing user databases.
+
+#### Run the guarded full backup and restore
+
+The source URI below uses `directConnection=true` to keep the host-side toolchain connected to the locally published MongoDB member even when the replica set advertises a Docker-only hostname. The script independently verifies that the source is a replica-set member, that the target is a different replica set, and that their member identities do not overlap.
+
+```powershell
+$env:ADDRESS_BACKUP_SOURCE_URI = "mongodb://127.0.0.1:27018/?directConnection=true"
+$env:ADDRESS_BACKUP_TARGET_URI = "mongodb://127.0.0.1:27017/?replicaSet=address_restore_rs"
+$env:ADDRESS_BACKUP_ARCHIVE = "$PWD\address-phase8-local.archive.gz"
+$env:ADDRESS_BACKUP_RECEIPT = "$PWD\address-phase8-local-receipt.json"
+$env:ADDRESS_RESTORE_APPROVAL = "I_APPROVE_ISOLATED_RESTORE"
+$env:ADDRESS_RESTORE_APPROVAL_REFERENCE = "LOCAL-SIMULATION-$(Get-Date -Format yyyyMMdd-HHmmss)"
+node scripts/address-production-restore-drill.mjs
+```
+
+If the local source is not published on port `27018`, update the URI to the verified host port. If the script rejects the source or target topology, stop and inspect the reported sanitized reason; do not bypass a guard or weaken the script. Never paste credential-bearing MongoDB URIs into chat, terminal transcripts committed to Git, or evidence files.
+
+#### Verify the restored application
+
+1. Preserve the restore receipt and archive checksum. Confirm its status is `RESTORE_VERIFIED_PENDING_OPERATOR_SIGNOFF`; the receipt intentionally does not claim production cutover approval or measured RPO.
+2. Point a disposable API process at the restored database and its required local dependencies, using the same application build and configuration as the source run. Do not repoint the normal development API or overwrite the source database.
+3. Run the mandatory Address, User/token, EventAudit and Order suites against the restored environment where their test harness supports an externally supplied database URI. Any suite that only targets a fresh isolated test database must be reported as code-level regression evidence, not silently described as having run against the restored dataset.
+4. Through Swagger, verify the restored Address can be listed/read and that a new synthetic Address can be created with a fresh idempotency key and EventAudit append. If an Order was created before backup, verify its shipping snapshot is unchanged even after the source Address was edited or deleted.
+5. Record the source build SHA, MongoDB server and Database Tools versions, source/target replica-set identities, archive checksum, backup/restore durations, Address IDs used for verification (synthetic only), suite commands/results, and any blocked cross-module checks. Do not record names, phone numbers, street details, tokens or MongoDB URIs.
+6. When finished, stop and remove only the explicitly named disposable recovery container and local evidence files after preserving the receipt/archive as required. Never run broad Docker prune commands.
+
+A successful local rehearsal closes the **local simulated restore** gate only. It does not populate production SLOs, alert thresholds, production RPO/RTO, archive retention approval, or production cutover sign-off.
+
 ### Production backup and restore controls
 
 1. Verify the target is the intended replica set and the backup destination is access-controlled and encrypted at rest.

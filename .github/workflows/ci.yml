@@ -25,6 +25,7 @@ on:
       - feature/address-legacy-migration-inventory
       - feature/address-canonical-id-migration
       - feature/address-canonical-id-migration-v2
+      - feature/address-migration-reconciliation-v3
   pull_request:
     branches:
       # Keep stacked Address migration PR bases covered by the same full CI.
@@ -157,6 +158,12 @@ jobs:
           ADDRESS_TEST_MONGO_URI: mongodb://127.0.0.1:27017/address_stage_b_test?replicaSet=rs0
         run: pnpm run test:address-persistence
 
+      - name: Test Address identity migration dry-run, ledger recovery and historical isolation
+        timeout-minutes: 4
+        env:
+          ADDRESS_MIGRATION_TEST_MONGO_URI: mongodb://127.0.0.1:27017/address_identity_migration_ci_test?replicaSet=rs0
+        run: pnpm run test:address-migration
+
       - name: Test Address aggregate application API commands and fault scenarios
         timeout-minutes: 5
         env:
@@ -250,6 +257,9 @@ jobs:
           github.ref == 'refs/heads/feature/address-canonical-id-migration-v2' ||
           github.base_ref == 'feature/address-canonical-id-migration-v2' ||
           github.head_ref == 'feature/address-canonical-id-migration-v2' ||
+          github.ref == 'refs/heads/feature/address-migration-reconciliation-v3' ||
+          github.base_ref == 'feature/address-migration-reconciliation-v3' ||
+          github.head_ref == 'feature/address-migration-reconciliation-v3' ||
           github.base_ref == 'feature/address-policy-driven-country-rules' ||
           github.head_ref == 'feature/address-policy-driven-country-rules'
         shell: bash
@@ -380,6 +390,9 @@ jobs:
           github.ref == 'refs/heads/feature/address-canonical-id-migration-v2' ||
           github.base_ref == 'feature/address-canonical-id-migration-v2' ||
           github.head_ref == 'feature/address-canonical-id-migration-v2' ||
+          github.ref == 'refs/heads/feature/address-migration-reconciliation-v3' ||
+          github.base_ref == 'feature/address-migration-reconciliation-v3' ||
+          github.head_ref == 'feature/address-migration-reconciliation-v3' ||
           github.base_ref == 'feature/address-policy-driven-country-rules' ||
           github.head_ref == 'feature/address-policy-driven-country-rules'
         timeout-minutes: 4
@@ -399,6 +412,9 @@ jobs:
           github.ref == 'refs/heads/feature/address-canonical-id-migration-v2' ||
           github.base_ref == 'feature/address-canonical-id-migration-v2' ||
           github.head_ref == 'feature/address-canonical-id-migration-v2' ||
+          github.ref == 'refs/heads/feature/address-migration-reconciliation-v3' ||
+          github.base_ref == 'feature/address-migration-reconciliation-v3' ||
+          github.head_ref == 'feature/address-migration-reconciliation-v3' ||
           github.base_ref == 'feature/address-policy-driven-country-rules' ||
           github.head_ref == 'feature/address-policy-driven-country-rules'
         timeout-minutes: 12
@@ -418,6 +434,9 @@ jobs:
           github.ref == 'refs/heads/feature/address-canonical-id-migration-v2' ||
           github.base_ref == 'feature/address-canonical-id-migration-v2' ||
           github.head_ref == 'feature/address-canonical-id-migration-v2' ||
+          github.ref == 'refs/heads/feature/address-migration-reconciliation-v3' ||
+          github.base_ref == 'feature/address-migration-reconciliation-v3' ||
+          github.head_ref == 'feature/address-migration-reconciliation-v3' ||
           github.base_ref == 'feature/address-policy-driven-country-rules' ||
           github.head_ref == 'feature/address-policy-driven-country-rules'
         timeout-minutes: 12

@@ -61,12 +61,16 @@ function requireText(value, name) {
 
 function validateMongoUri(value, name) {
   const uri = requireText(value, name);
-  const match = /^(mongodb(?:\+srv)?:\/\/)([^/?#]+)\/?(?:\?[^#]*)?$/i.exec(uri);
+  const match = /^(mongodb(?:\+srv)?:\/\/)([^/?#]+)(\/[^?#]*)?(?:\?[^#]*)?$/i.exec(uri);
   if (!match) {
     throw new Error('ADDRESS_RESTORE_DRILL_MONGO_URI_INVALID:' + name);
   }
   const protocol = match[1].toLowerCase();
   const authority = match[2];
+  const databasePath = match[3] || '';
+  if (databasePath !== '' && databasePath !== '/') {
+    throw new Error('ADDRESS_RESTORE_DRILL_FULL_DEPLOYMENT_URI_REQUIRED:' + name);
+  }
   const hostList = authority.slice(authority.lastIndexOf('@') + 1).split(',');
   const hostPattern = /^(?:\[[0-9a-f:.%]+\](?::[0-9]{1,5})?|[a-z0-9.-]+(?::[0-9]{1,5})?)$/i;
   if (hostList.length === 0 || hostList.some(host => !hostPattern.test(host))) {

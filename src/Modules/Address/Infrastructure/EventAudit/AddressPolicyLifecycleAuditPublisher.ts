@@ -51,9 +51,15 @@ export class AddressPolicyLifecycleAuditPublisher implements OnModuleInit, OnMod
     @InjectConnection() private readonly connection: Connection,
     @Optional() @Inject(TransactionalEventAuditAppender)
     private readonly appender?: TransactionalEventAuditAppender,
+    @Optional() @Inject(DomainEventSchemaRegistry)
+    private readonly eventSchemas?: DomainEventSchemaRegistry,
   ) {}
 
   onModuleInit(): void {
+    if (this.appender && !this.eventSchemas) {
+      throw new Error('ADDRESS_POLICY_LIFECYCLE_EVENT_SCHEMA_REGISTRY_UNAVAILABLE');
+    }
+    if (this.eventSchemas) registerAddressPolicyLifecycleEvent(this.eventSchemas);
     this.unsubscribe = this.policies.onPolicyEvent(event => this.append(event));
   }
 

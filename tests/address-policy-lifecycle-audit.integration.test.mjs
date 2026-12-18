@@ -4,7 +4,6 @@ import { resolve } from 'node:path';
 import { AddressCountryPolicyFileLoader } from '../src/Modules/Address/Infrastructure/Policies/AddressCountryPolicyFileLoader.ts';
 import {
   AddressPolicyLifecycleAuditPublisher,
-  registerAddressPolicyLifecycleEvent,
 } from '../src/Modules/Address/Infrastructure/EventAudit/AddressPolicyLifecycleAuditPublisher.ts';
 import { DomainEventSchemaRegistry } from '../src/Shared/EventAudit/Registry/DomainEventSchemaRegistry.ts';
 import { TransactionalEventAuditAppender } from '../src/Shared/EventAudit/Operations/TransactionalEventAuditAppender.ts';
@@ -48,7 +47,6 @@ function createRegistry() {
 
 function createPublisher(registry, { failOutbox = false, failAudit = false, failSession = false } = {}) {
   const eventRegistry = new DomainEventSchemaRegistry();
-  registerAddressPolicyLifecycleEvent(eventRegistry);
   const outboxCalls = [];
   const auditCalls = [];
   const outbox = {
@@ -78,7 +76,7 @@ function createPublisher(registry, { failOutbox = false, failAudit = false, fail
   };
   const appender = new TransactionalEventAuditAppender(eventRegistry, outbox, auditStore);
   const connection = createTransactionalConnection({ failSession });
-  const publisher = new AddressPolicyLifecycleAuditPublisher(registry, connection, appender);
+  const publisher = new AddressPolicyLifecycleAuditPublisher(registry, connection, appender, eventRegistry);
   publisher.onModuleInit();
   return { publisher, connection, outboxCalls, auditCalls };
 }

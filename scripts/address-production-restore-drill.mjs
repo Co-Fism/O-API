@@ -157,14 +157,15 @@ export function assertTargetEmpty(target) {
   }
 }
 
-function findCollection(manifest, collectionName) {
-  return manifest.find(item => item.collection === collectionName);
+function findCollections(manifest, collectionName) {
+  return manifest.filter(item => item.collection === collectionName);
 }
 
 export function assertRequiredSourceIndexes(sourceManifest) {
   for (const [collectionName, requiredIndexes] of Object.entries(REQUIRED_INDEXES)) {
-    const collection = findCollection(sourceManifest, collectionName);
-    if (!collection || requiredIndexes.some(index => !collection.indexes.includes(index))) {
+    const collections = findCollections(sourceManifest, collectionName);
+    if (collections.length === 0 || collections.some(collection =>
+      requiredIndexes.some(index => !collection.indexes.includes(index)))) {
       throw new Error(`ADDRESS_RESTORE_DRILL_SOURCE_INDEX_MISSING:${collectionName}`);
     }
   }
@@ -173,20 +174,29 @@ export function assertRequiredSourceIndexes(sourceManifest) {
 export function verifyRestoredManifest(sourceManifest, restoredManifest) {
   const checks = [];
   for (const [collectionName, requiredIndexes] of Object.entries(REQUIRED_INDEXES)) {
-    const source = findCollection(sourceManifest, collectionName);
-    const restored = findCollection(restoredManifest, collectionName);
-    if (!source || !restored) throw new Error(`ADDRESS_RESTORE_DRILL_REQUIRED_COLLECTION_MISSING:${collectionName}`);
-    if (requiredIndexes.some(index => !restored.indexes.includes(index))) {
-      throw new Error(`ADDRESS_RESTORE_DRILL_RESTORED_INDEX_MISSING:${collectionName}`);
+    const sourceCollections = findCollections(sourceManifest, collectionName);
+    const restoredCollections = findCollections(restoredManifest, collectionName);
+    if (sourceCollections.length === 0 || sourceCollections.length !== restoredCollections.length) {
+      throw new Error(`ADDRESS_RESTORE_DRILL_REQUIRED_COLLECTION_MISSING:${collectionName}`);
     }
-    const sourceIndexes = [...source.indexes].sort();
-    const restoredIndexes = [...restored.indexes].sort();
-    if (JSON.stringify(sourceIndexes) !== JSON.stringify(restoredIndexes)) {
-      throw new Error(`ADDRESS_RESTORE_DRILL_INDEX_MANIFEST_MISMATCH:${collectionName}`);
+    let estimatedDocumentCount = 0;
+    for (const source of sourceCollections) {
+      const restored = restoredCollections.find(item => item.database === source.database);
+      if (!restored) throw new Error(`ADDRESS_RESTORE_DRILL_REQUIRED_COLLECTION_MISSING:${collectionName}`);
+      if (requiredIndexes.some(index => !restored.indexes.includes(index))) {
+        throw new Error(`ADDRESS_RESTORE_DRILL_RESTORED_INDEX_MISSING:${collectionName}`);
+      }
+      const sourceIndexes = [...source.indexes].sort();
+      const restoredIndexes = [...restored.indexes].sort();
+      if (JSON.stringify(sourceIndexes) !== JSON.stringify(restoredIndexes)) {
+        throw new Error(`ADDRESS_RESTORE_DRILL_INDEX_MANIFEST_MISMATCH:${collectionName}`);
+      }
+      estimatedDocumentCount += Number(restored.estimatedDocumentCount || 0);
     }
     checks.push({
       collection: collectionName,
-      estimatedDocumentCount: restored.estimatedDocumentCount,
+      instances: sourceCollections.length,
+      estimatedDocumentCount,
       verifiedIndexes: requiredIndexes,
       sourceAndRestoreIndexSetsMatch: true,
     });

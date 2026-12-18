@@ -176,6 +176,13 @@ jobs:
           ADDRESS_TEST_MONGO_URI: mongodb://127.0.0.1:27017/address_stage_b_test?replicaSet=rs0
         run: pnpm run test:address-application
 
+      - name: Test Address MongoDB backup and isolated restore drill
+        timeout-minutes: 3
+        env:
+          ADDRESS_TEST_MONGO_URI: mongodb://127.0.0.1:27017/address_stage_b_test?replicaSet=rs0
+          ADDRESS_MONGO_TOOLS_CONTAINER: o-api-ci-mongodb
+        run: pnpm run test:address-backup-restore
+
       - name: Test User address sender profile completion and snapshot isolation
         timeout-minutes: 3
         run: pnpm run test:user-address-sender-profile

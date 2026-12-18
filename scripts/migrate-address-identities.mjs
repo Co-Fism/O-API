@@ -376,6 +376,10 @@ async function applyUuidSource({ connection, database, ledger, record, descripto
         $unset: { quarantineReason: '' },
       }, { session });
       outcome = 'verified';
+    }, {
+      readPreference: 'primary',
+      readConcern: { level: 'snapshot' },
+      writeConcern: { w: 'majority' },
     });
   } finally {
     await session.endSession();

@@ -9,8 +9,16 @@ import {
   AddressAggregatePersistenceSchema,
 } from '../Schemas/AddressAggregatePersistence.schema.js';
 import { AddressAggregatePersistenceMapper } from '../Mappers/AddressAggregatePersistence.mapper.js';
-import { AddressAggregateConcurrencyError, AddressDefaultConflictError } from '../../Application/Errors/AddressPersistence.errors.js';
-export { AddressAggregateConcurrencyError, AddressDefaultConflictError } from '../../Application/Errors/AddressPersistence.errors.js';
+import {
+  AddressAggregateConcurrencyError,
+  AddressDefaultConflictError,
+  AddressCreationRequestConflictError,
+} from '../../Application/Errors/AddressPersistence.errors.js';
+export {
+  AddressAggregateConcurrencyError,
+  AddressDefaultConflictError,
+  AddressCreationRequestConflictError,
+} from '../../Application/Errors/AddressPersistence.errors.js';
 
 @Injectable()
 export class AddressAggregateMongoRepository implements AddressAggregateRepositoryPort {
@@ -42,6 +50,28 @@ export class AddressAggregateMongoRepository implements AddressAggregateReposito
     this.assertActiveTransaction(session);
     const record = await this.model.findOne({ aggregateId, ownerUserId }).session(session).exec();
     return record ? AddressAggregatePersistenceMapper.toDomain(record) : null;
+  }
+
+  async findByCreationRequestId(
+    ownerUserId: string,
+    idempotencyKey: string,
+    context: AddressTransactionContext,
+  ) {
+    const session = resolveMongoAddressTransactionContext(context);
+    this.assertActiveTransaction(session);
+    const record = await this.model.findOne({
+      ownerUserId,
+      creationRequestId: idempotencyKey,
+    }).session(session).exec();
+    if (!record) return null;
+    if (typeof record.creationRequestFingerprint !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(record.creationRequestFingerprint)) {
+      throw new TypeError('ADDRESS_CREATE_REQUEST_RECEIPT_CORRUPT');
+    }
+    return {
+      aggregate: AddressAggregatePersistenceMapper.toDomain(record),
+      requestFingerprint: record.creationRequestFingerprint,
+    };
   }
 
   async findActiveByOwner(
@@ -92,7 +122,11 @@ export class AddressAggregateMongoRepository implements AddressAggregateReposito
     }
   }
 
-  async save(aggregate: AddressAggregate, context: AddressTransactionContext): Promise<void> {
+  async save(
+    aggregate: AddressAggregate,
+    context: AddressTransactionContext,
+    creationRequest?: { readonly idempotencyKey: string; readonly requestFingerprint: string },
+  ): Promise<void> {
     const session = resolveMongoAddressTransactionContext(context);
     this.assertActiveTransaction(session);
 
@@ -108,7 +142,13 @@ export class AddressAggregateMongoRepository implements AddressAggregateReposito
       throw new TypeError('ADDRESS_AGGREGATE_PENDING_EVENT_SEQUENCE_INVALID');
     }
 
-    const persistence = AddressAggregatePersistenceMapper.toPersistence(aggregate);
+    if (creationRequest && (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(creationRequest.idempotencyKey) ||
+      !/^[a-f0-9]{64}$/.test(creationRequest.requestFingerprint)
+    )) {
+      throw new TypeError('ADDRESS_CREATE_REQUEST_METADATA_INVALID');
+    }
+    const persistence = AddressAggregatePersistenceMapper.toPersistence(aggregate, creationRequest);
     try {
       if (expectedVersion === 0) {
         await this.model.create([persistence], { session });
@@ -137,6 +177,9 @@ export class AddressAggregateMongoRepository implements AddressAggregateReposito
         const keyPattern = typeof error === 'object' && error !== null && 'keyPattern' in error
           ? (error as { keyPattern?: Record<string, unknown> }).keyPattern
           : undefined;
+        if (keyPattern?.creationRequestId) {
+          throw new AddressCreationRequestConflictError(aggregate.getOwnerUserId(), creationRequest?.idempotencyKey ?? '');
+        }
         if (keyPattern?.ownerUserId) {
           throw new AddressDefaultConflictError(aggregate.getOwnerUserId());
         }

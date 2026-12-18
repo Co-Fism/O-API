@@ -25,6 +25,8 @@ const privateKey = randomBytes(32).toString('hex');
 let app;
 let baseUrl;
 let userModel;
+let addressModel;
+let droppedAddressResponses = 0;
 let mongoConnection;
 let applicationModel;
 let sellerApplicationService;
@@ -384,7 +386,7 @@ async function startClamAvStub() {
   return clamavServer.address().port;
 }
 
-async function createUser(role, label, adminLevel) {
+async function createUser(role, label, adminLevel, phoneNumber) {
   const id = new mongoose.Types.ObjectId();
   const user = await userModel.create({
     _id: id,
@@ -392,6 +394,7 @@ async function createUser(role, label, adminLevel) {
     email: id.toString() + '@example.test',
     role,
     status: 'ACTIVE',
+    ...(phoneNumber ? { phoneNumber } : {}),
     ...(role === 'ADMIN' ? { adminLevel: adminLevel ?? 'OWNER' } : {}),
     ...(role === 'SELLER' ? { sellerLevel: 'NEW' } : {}),
     createdAt: new Date(),
@@ -481,13 +484,14 @@ async function setup() {
   process.env.CLAMAV_HOST = '127.0.0.1';
   process.env.CLAMAV_PORT = String(clamavPort);
 
-  const [{ AppModule }, { RedisModule }, { UserModule }, { ProductModule }, { ReviewModule }, { UserSchema }, { SellerApplicationSchema }, { SellerApplicationService }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }, { DomainEventInboxModule }, { MongoDomainEventInboxService }] = await Promise.all([
+  const [{ AppModule }, { RedisModule }, { UserModule }, { ProductModule }, { ReviewModule }, { UserSchema }, { AddressAggregatePersistenceSchema }, { SellerApplicationSchema }, { SellerApplicationService }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }, { DomainEventInboxModule }, { MongoDomainEventInboxService }] = await Promise.all([
     import('../dist/app.module.js'),
     import('../dist/Shared/Redis/Redis.module.js'),
     import('../dist/Modules/User/User.module.js'),
     import('../dist/Modules/Product/Product.module.js'),
     import('../dist/Modules/Reviews/Review.module.js'),
     import('../dist/Modules/User/Infrastructure/Schemas/User.schema.js'),
+    import('../dist/Modules/Address/Infrastructure/Schemas/AddressAggregatePersistence.schema.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplication.schema.js'),
     import('../dist/Modules/User/SellerApplication/Application/Services/SellerApplication.service.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplicationLifecycleAudit.schema.js'),
@@ -526,6 +530,20 @@ async function setup() {
     forbidNonWhitelisted: true,
     transform: true,
   }));
+  // Fault-injection only: drop one Address create HTTP response after the
+  // controller has returned, which means its Mongo transaction has committed.
+  app.use((request, response, next) => {
+    if (request.method === 'POST' &&
+        request.path === '/addresses/v2' &&
+        request.headers['x-e2e-drop-response'] === '1') {
+      response.end = () => {
+        droppedAddressResponses += 1;
+        response.socket?.destroy();
+        return response;
+      };
+    }
+    next();
+  });
   app.useStaticAssets(path.join(process.cwd(), 'public'), { prefix: '/' });
   try {
     await app.init();
@@ -565,6 +583,7 @@ async function setup() {
   baseUrl = 'http://127.0.0.1:' + address.port;
 
   userModel = app.get(getModelToken(UserSchema.name));
+  addressModel = app.get(getModelToken(AddressAggregatePersistenceSchema.name));
   applicationModel = app.get(getModelToken(SellerApplicationSchema.name));
   sellerApplicationService = app.get(SellerApplicationService, { strict: false });
   auditModel = app.get(getModelToken(SellerApplicationLifecycleAuditSchema.name));
@@ -634,6 +653,9 @@ async function cleanup() {
         ],
       }));
     }
+  }
+  if (addressModel && fixtureIds.length) {
+    await attempt('Address aggregate fixture deletion', () => addressModel.deleteMany({ ownerUserId: { $in: fixtureIds } }));
   }
   if (userModel && fixtureIds.length) {
     await attempt('user fixture deletion', () => userModel.deleteMany({ _id: { $in: fixtureIds } }));
@@ -1915,6 +1937,57 @@ test('E2E durable consumer inbox deduplicates eventId atomically with MongoDB si
       eventId: { $in: eventIds },
     });
   }
+});
+
+test('E2E Address create: lost HTTP response after Mongo commit is reconciled by the same Idempotency-Key', { skip: !enabled, timeout: 60000 }, async () => {
+  await setupPromise;
+  const ownerUserId = await createUser('USER', 'AddressResponseLoss', undefined, '+4915112345678');
+  const token = signToken(ownerUserId, 'USER');
+  const idempotencyKey = randomUUID();
+  const payload = {
+    label: 'E2E Home',
+    location: {
+      countryCode: 'DE',
+      province: { name: 'Hamburg' },
+      city: { name: 'Hamburg' },
+    },
+    details: { addressLine: 'Example Street 10' },
+    postalCode: '20095',
+    recipient: { sameAsBuyer: true },
+  };
+  const beforeCount = await addressModel.countDocuments({ ownerUserId }).exec();
+  const beforeDrops = droppedAddressResponses;
+
+  await assert.rejects(request('/addresses/v2', {
+    method: 'POST',
+    token,
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': idempotencyKey,
+      'X-E2E-Drop-Response': '1',
+    },
+    body: JSON.stringify(payload),
+  }));
+
+  assert.equal(droppedAddressResponses, beforeDrops + 1, 'the E2E transport fault must actually drop the response');
+  const committedReceipt = await addressModel.findOne({ ownerUserId, creationRequestId: idempotencyKey }).lean().exec();
+  assert.ok(committedReceipt, 'the Address aggregate and idempotency receipt must have committed before the response was dropped');
+  assert.equal(await addressModel.countDocuments({ ownerUserId }).exec(), beforeCount + 1);
+
+  const retry = await request('/addresses/v2', {
+    method: 'POST',
+    token,
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': idempotencyKey,
+    },
+    body: JSON.stringify(payload),
+  });
+  await expectStatus(retry, 201);
+  const retryBody = await retry.json();
+  assert.equal(retryBody.id, String(committedReceipt.aggregateId));
+  assert.equal(retryBody.accessToken, undefined, 'the durable receipt must never cache an access token');
+  assert.equal(await addressModel.countDocuments({ ownerUserId }).exec(), beforeCount + 1);
 });
 
 test('E2E teardown closes app, Redis, ClamAV and private test storage', { skip: !enabled, timeout: 30_000 }, async () => {

@@ -23,6 +23,10 @@ function isNativeSession(value: unknown): value is ClientSession {
     'inTransaction' in value && typeof value.inTransaction === 'function';
 }
 
+export function revokeMongoAddressTransactionContext(context: AddressTransactionContext): void {
+  sessions.delete(context);
+}
+
 export function resolveMongoAddressTransactionContext(context: AddressTransactionContext): ClientSession {
   // Native sessions remain accepted only inside this Infrastructure adapter boundary;
   // Application ports expose only AddressTransactionContext.

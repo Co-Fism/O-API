@@ -98,6 +98,7 @@ jobs:
         run: |
           docker run -d --name o-api-ci-mongodb \
             -p 27017:27017 -p 27018:27018 -p 27019:27019 \
+            -p 27117:27117 -p 27118:27118 -p 27119:27119 \
             mongo:7 bash -lc '
               set -e
               mkdir -p /data/db/rs0 /data/db/rs1 /data/db/rs2
@@ -175,6 +176,17 @@ jobs:
         env:
           ADDRESS_TEST_MONGO_URI: mongodb://127.0.0.1:27017/address_stage_b_test?replicaSet=rs0
         run: pnpm run test:address-application
+
+      - name: Test Address MongoDB backup and isolated restore drill
+        timeout-minutes: 3
+        env:
+          ADDRESS_TEST_MONGO_URI: mongodb://127.0.0.1:27017/address_stage_b_test?replicaSet=rs0
+          ADDRESS_MONGO_TOOLS_CONTAINER: o-api-ci-mongodb
+        run: pnpm run test:address-backup-restore
+
+      - name: Test guarded production replica-set restore drill
+        timeout-minutes: 2
+        run: pnpm run test:address-production-restore-drill
 
       - name: Test User address sender profile completion and snapshot isolation
         timeout-minutes: 3
@@ -346,6 +358,13 @@ jobs:
           }
           console.log('All mandatory suites, test files, package scripts and isolated service settings are verified.');
           NODE
+
+      - name: Test full replica-set oplog backup and isolated recovery
+        timeout-minutes: 8
+        env:
+          ADDRESS_TEST_MONGO_URI: mongodb://127.0.0.1:27017/address_stage_b_test?replicaSet=rs0
+          ADDRESS_MONGO_TOOLS_CONTAINER: o-api-ci-mongodb
+        run: pnpm run test:address-backup-oplog-recovery
 
       - name: Validate Docker Compose configuration
         timeout-minutes: 3

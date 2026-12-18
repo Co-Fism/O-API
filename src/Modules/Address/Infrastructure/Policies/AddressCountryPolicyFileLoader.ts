@@ -157,7 +157,6 @@ export class AddressCountryPolicyFileLoader {
       enabledCountryCodes: registry.listRegisteredCountryCodes(),
       policyCount: policies.length,
     });
-    registry.onPolicyEvent(event => this.logger.log({ event: 'address.country-policy.registry-event', ...event }));
     return registry;
   }
 }

@@ -5,6 +5,7 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { createServer as createTcpServer, createConnection as createTcpConnection } from 'node:net';
 import { mkdtemp, readdir, rm, stat, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { performance } from 'node:perf_hooks';
 import path from 'node:path';
 import mongoose from 'mongoose';
 import Redis from 'ioredis';
@@ -1109,7 +1110,18 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
     const documentsAfterOutage = await applicationModel.findById(applicationId).select('documentRefs').lean();
     const filesAfterOutage = await readdir(privateRoot);
     assert.deepEqual(documentsAfterOutage?.documentRefs ?? [], documentsBeforeOutage?.documentRefs ?? [], 'a rejected admission must not reach document persistence');
-    assert.deepEqual(filesAfterOutage.sort(), filesBeforeOutage.sort(), 'a rejected admission must not create private-storage files');
+
+    // The rejection must not create a blob, and every blob still referenced by
+    // the unchanged application must remain present. Unreferenced stale files
+    // may be removed by the independent cleanup worker during this assertion.
+    const referencedBlobsBeforeOutage = (documentsBeforeOutage?.documentRefs ?? [])
+      .map(document => document.storageKey ? document.storageKey + '.enc' : null)
+      .filter(Boolean);
+    for (const blobName of referencedBlobsBeforeOutage) {
+      assert.ok(filesAfterOutage.includes(blobName), 'rejected admission must not delete a referenced private-storage blob: ' + blobName);
+    }
+    const newlyCreatedBlobs = filesAfterOutage.filter(name => !filesBeforeOutage.includes(name));
+    assert.deepEqual(newlyCreatedBlobs, [], 'a rejected admission must not create private-storage files');
   } finally {
     capacityLimiter.redis = originalCapacityRedis;
     setRedisProxyAvailable(true);
@@ -2000,6 +2012,377 @@ test('E2E Address create: lost HTTP response after Mongo commit is reconciled by
   assert.equal(retryBody.id, String(committedReceipt.aggregateId));
   assert.equal(retryBody.accessToken, undefined, 'the durable receipt must never cache an access token');
   assert.equal(await addressModel.countDocuments({ ownerUserId }).exec(), beforeCount + 1);
+});
+
+test('E2E Address bounded concurrent create and retry load preserves idempotency and latency budget', { timeout: 60000 }, async () => {
+  assert.equal(enabled, true, 'mandatory Address load E2E prerequisites must be configured; do not skip this test');
+  await setupPromise;
+  const ownerUserId = await createUser('USER', 'AddressBoundedLoad', undefined, '+4915112345679');
+  const token = signToken(ownerUserId, 'USER');
+  const concurrency = 8;
+  const operations = Array.from({ length: concurrency }, (_, index) => ({
+    idempotencyKey: randomUUID(),
+    payload: {
+      label: `Load Home ${index + 1}`,
+      location: {
+        countryCode: 'DE',
+        province: { name: 'Hamburg' },
+        city: { name: 'Hamburg' },
+      },
+      details: { addressLine: `Load Test Street ${index + 1}` },
+      postalCode: '20095',
+      recipient: { sameAsBuyer: true },
+    },
+  }));
+  const beforeCount = await addressModel.countDocuments({ ownerUserId }).exec();
+  const startedAt = performance.now();
+
+  const firstResults = await Promise.all(operations.map(async operation => {
+    const requestStartedAt = performance.now();
+    const response = await request('/addresses/v2', {
+      method: 'POST',
+      token,
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': operation.idempotencyKey,
+      },
+      body: JSON.stringify(operation.payload),
+    });
+    await expectStatus(response, 201);
+    const body = await response.json();
+    return { id: body.id, durationMs: performance.now() - requestStartedAt };
+  }));
+
+  const sortedDurations = firstResults.map(result => result.durationMs).sort((left, right) => left - right);
+  const p95Ms = sortedDurations[Math.ceil(sortedDurations.length * 0.95) - 1];
+  const maxMs = sortedDurations[sortedDurations.length - 1];
+  const totalElapsedMs = performance.now() - startedAt;
+  assert.ok(p95Ms < 5000, `Address create p95 exceeded 5s under concurrency=${concurrency}: ${p95Ms}ms`);
+  assert.ok(maxMs < 10000, `Address create max exceeded 10s under concurrency=${concurrency}: ${maxMs}ms`);
+  assert.equal(new Set(firstResults.map(result => result.id)).size, concurrency);
+  assert.equal(await addressModel.countDocuments({ ownerUserId }).exec(), beforeCount + concurrency);
+
+  const retries = await Promise.all(operations.map(async (operation, index) => {
+    const response = await request('/addresses/v2', {
+      method: 'POST',
+      token,
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': operation.idempotencyKey,
+      },
+      body: JSON.stringify(operation.payload),
+    });
+    await expectStatus(response, 201);
+    const body = await response.json();
+    assert.equal(body.id, firstResults[index].id);
+    return body.id;
+  }));
+
+  assert.equal(new Set(retries).size, concurrency);
+  assert.equal(await addressModel.countDocuments({ ownerUserId }).exec(), beforeCount + concurrency);
+  console.log('ADDRESS_E2E_BOUNDED_LOAD ' + JSON.stringify({
+    concurrency,
+    createCount: firstResults.length,
+    retryCount: retries.length,
+    p95Ms: Math.round(p95Ms),
+    maxMs: Math.round(maxMs),
+    totalElapsedMs: Math.round(totalElapsedMs),
+    duplicateAggregates: 0,
+  }));
+});
+
+test('E2E Address MongoDB outage returns a recoverable outcome and same-key retry converges exactly once', { timeout: 120000 }, async () => {
+  assert.equal(enabled, true, 'mandatory Address MongoDB chaos prerequisites must be configured; do not skip this test');
+  await setupPromise;
+  const ownerUserId = await createUser('USER', 'AddressMongoChaos', undefined, '+4915112345680');
+  const token = signToken(ownerUserId, 'USER');
+  const idempotencyKey = randomUUID();
+  const payload = {
+    label: 'Mongo Recovery Home',
+    location: {
+      countryCode: 'DE',
+      province: { name: 'Hamburg' },
+      city: { name: 'Hamburg' },
+    },
+    details: { addressLine: 'Mongo Recovery Street 8' },
+    postalCode: '20095',
+    recipient: { sameAsBuyer: true },
+  };
+  const beforeCount = await addressModel.countDocuments({ ownerUserId }).exec();
+
+  setMongoProxyAvailable(false);
+  try {
+    const unavailable = await request('/addresses/v2', {
+      method: 'POST',
+      token,
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: JSON.stringify(payload),
+    });
+    await expectStatus(unavailable, 503);
+    const failure = await unavailable.json();
+    assert.ok(
+      ['ADDRESS_CREATE_OUTCOME_INDETERMINATE', 'ADDRESS_PERSISTENCE_UNAVAILABLE', 'SERVICE_UNAVAILABLE'].includes(failure.code),
+      'MongoDB outage must return a sanitized retryable service-unavailable outcome',
+    );
+  } finally {
+    setMongoProxyAvailable(true);
+  }
+
+  await waitForMongoRecovery(30000);
+  const receiptAfterOutage = await addressModel.findOne({
+    ownerUserId,
+    creationRequestId: idempotencyKey,
+  }).lean().exec();
+
+  const recovered = await request('/addresses/v2', {
+    method: 'POST',
+    token,
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': idempotencyKey,
+    },
+    body: JSON.stringify(payload),
+  });
+  await expectStatus(recovered, 201);
+  const recoveredBody = await recovered.json();
+  assert.ok(recoveredBody.id, 'same-key retry must return a durable Address identity');
+
+  const durableReceipt = await addressModel.findOne({
+    ownerUserId,
+    creationRequestId: idempotencyKey,
+  }).lean().exec();
+  assert.ok(durableReceipt, 'successful recovery must leave the durable idempotency receipt');
+  assert.equal(String(durableReceipt.aggregateId), recoveredBody.id);
+  if (receiptAfterOutage) {
+    assert.equal(String(receiptAfterOutage.aggregateId), recoveredBody.id,
+      'a commit that preceded the dependency failure must be returned, not duplicated');
+  }
+  assert.equal(
+    await addressModel.countDocuments({ ownerUserId }).exec(),
+    beforeCount + 1,
+    'outage plus recovery must converge to exactly one aggregate',
+  );
+
+  const secondRetry = await request('/addresses/v2', {
+    method: 'POST',
+    token,
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': idempotencyKey,
+    },
+    body: JSON.stringify(payload),
+  });
+  await expectStatus(secondRetry, 201);
+  assert.equal((await secondRetry.json()).id, recoveredBody.id);
+  assert.equal(await addressModel.countDocuments({ ownerUserId }).exec(), beforeCount + 1);
+
+  // Every aggregate route must fail closed while MongoDB is unreachable.
+  // Run them concurrently so the fault window is shared and bounded.
+  setMongoProxyAvailable(false);
+  let unavailableResponses;
+  try {
+    unavailableResponses = await Promise.all([
+      request('/addresses/v2', { token }),
+      request('/addresses/v2/' + recoveredBody.id, { token }),
+      request('/addresses/v2/' + recoveredBody.id, {
+        method: 'PATCH', token,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expectedVersion: 1, label: 'Must Not Persist During Mongo Outage' }),
+      }),
+      request('/addresses/v2/' + recoveredBody.id + '/default', {
+        method: 'POST', token,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expectedVersion: 1 }),
+      }),
+      request('/addresses/v2/' + recoveredBody.id + '?expectedVersion=1', {
+        method: 'DELETE', token,
+      }),
+    ]);
+    for (const response of unavailableResponses) {
+      await expectStatus(response, 503);
+      const failure = await response.json();
+      assert.equal(failure.code, 'ADDRESS_PERSISTENCE_UNAVAILABLE');
+      assert.equal(failure.retryCode, 'ADDRESS_CREATE_RETRY_SAME_KEY');
+      assert.match(failure.message, /temporarily unavailable/i);
+    }
+  } finally {
+    setMongoProxyAvailable(true);
+  }
+
+  await waitForMongoRecovery(30000);
+  const afterReadAndMutationOutage = await addressModel.findOne({
+    aggregateId: recoveredBody.id,
+    ownerUserId,
+  }).lean().exec();
+  assert.ok(afterReadAndMutationOutage, 'Mongo outage must not remove the committed Address');
+  assert.equal(String(afterReadAndMutationOutage.aggregateId), recoveredBody.id);
+  assert.equal(afterReadAndMutationOutage.version, 1, 'failed update/default/delete requests must not mutate the aggregate');
+  assert.equal(afterReadAndMutationOutage.label, 'Mongo Recovery Home');
+  assert.equal(afterReadAndMutationOutage.deletedAt ?? null, null, 'failed delete must not mark the aggregate deleted');
+  assert.equal(await addressModel.countDocuments({ ownerUserId }).exec(), beforeCount + 1);
+});
+
+test('E2E Address idempotency isolates owners and rejects same-owner payload mutation', { timeout: 60000 }, async () => {
+  assert.equal(enabled, true, 'mandatory Address idempotency isolation prerequisites must be configured; do not skip this test');
+  await setupPromise;
+  const firstOwnerId = await createUser('USER', 'AddressIdempotencyOwnerA', undefined, '+4915112345681');
+  const secondOwnerId = await createUser('USER', 'AddressIdempotencyOwnerB', undefined, '+4915112345682');
+  const firstToken = signToken(firstOwnerId, 'USER');
+  const secondToken = signToken(secondOwnerId, 'USER');
+  const sharedKey = randomUUID();
+  const makePayload = label => ({
+    label,
+    location: {
+      countryCode: 'DE',
+      province: { name: 'Hamburg' },
+      city: { name: 'Hamburg' },
+    },
+    details: { addressLine: 'Idempotency Isolation Street 1' },
+    postalCode: '20095',
+    recipient: { sameAsBuyer: true },
+  });
+
+  const firstCreate = await request('/addresses/v2', {
+    method: 'POST', token: firstToken,
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': sharedKey },
+    body: JSON.stringify(makePayload('Owner A Home')),
+  });
+  await expectStatus(firstCreate, 201);
+  const firstId = (await firstCreate.json()).id;
+
+  const secondCreate = await request('/addresses/v2', {
+    method: 'POST', token: secondToken,
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': sharedKey },
+    body: JSON.stringify(makePayload('Owner B Home')),
+  });
+  await expectStatus(secondCreate, 201);
+  const secondId = (await secondCreate.json()).id;
+  assert.notEqual(firstId, secondId, 'identical keys owned by different users must not collide');
+
+  const beforeMutationCount = await addressModel.countDocuments({ ownerUserId: firstOwnerId }).exec();
+  const mutatedPayload = makePayload('Owner A Mutated Home');
+  const conflict = await request('/addresses/v2', {
+    method: 'POST', token: firstToken,
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': sharedKey },
+    body: JSON.stringify(mutatedPayload),
+  });
+  await expectStatus(conflict, 409);
+  const conflictBody = await conflict.json();
+  assert.equal(conflictBody.code, 'ADDRESS_IDEMPOTENCY_KEY_REUSED');
+  assert.equal(await addressModel.countDocuments({ ownerUserId: firstOwnerId }).exec(), beforeMutationCount);
+  const originalRetry = await request('/addresses/v2', {
+    method: 'POST', token: firstToken,
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': sharedKey },
+    body: JSON.stringify(makePayload('Owner A Home')),
+  });
+  await expectStatus(originalRetry, 201);
+  assert.equal((await originalRetry.json()).id, firstId);
+});
+
+test('E2E Address sustained concurrent soak preserves receipts and bounded latency', { timeout: 180000 }, async () => {
+  assert.equal(enabled, true, 'mandatory Address soak prerequisites must be configured; do not skip this test');
+  await setupPromise;
+  const ownerUserId = await createUser('USER', 'AddressSoak', undefined, '+4915112345683');
+  const token = signToken(ownerUserId, 'USER');
+  const soakDurationMs = 60_000;
+  const concurrency = 8;
+  const beforeCount = await addressModel.countDocuments({ ownerUserId }).exec();
+  const durations = [];
+  const aggregateIds = new Set();
+  const startedAt = performance.now();
+  let round = 0;
+  let totalCreates = 0;
+
+  while (performance.now() - startedAt < soakDurationMs) {
+    const batch = Array.from({ length: concurrency }, (_, index) => {
+      const sequence = totalCreates + index + 1;
+      return {
+        idempotencyKey: randomUUID(),
+        payload: {
+          label: 'Soak Home ' + sequence,
+          location: {
+            countryCode: 'DE',
+            province: { name: 'Hamburg' },
+            city: { name: 'Hamburg' },
+          },
+          details: { addressLine: 'Soak Test Street ' + sequence },
+          postalCode: '20095',
+          recipient: { sameAsBuyer: true },
+        },
+      };
+    });
+
+    const results = await Promise.all(batch.map(async operation => {
+      const requestStartedAt = performance.now();
+      const response = await request('/addresses/v2', {
+        method: 'POST',
+        token,
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': operation.idempotencyKey,
+        },
+        body: JSON.stringify(operation.payload),
+      });
+      await expectStatus(response, 201);
+      const body = await response.json();
+      durations.push(performance.now() - requestStartedAt);
+      assert.ok(body.id, 'every accepted create must return an aggregate identity');
+      return body.id;
+    }));
+
+    assert.equal(new Set(results).size, concurrency, 'each soak batch must create unique aggregate identities');
+    for (const id of results) {
+      assert.equal(aggregateIds.has(id), false, 'distinct create requests must never converge on one aggregate');
+      aggregateIds.add(id);
+    }
+
+    const retries = await Promise.all(batch.map(async operation => {
+      const response = await request('/addresses/v2', {
+        method: 'POST',
+        token,
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': operation.idempotencyKey,
+        },
+        body: JSON.stringify(operation.payload),
+      });
+      await expectStatus(response, 201);
+      return (await response.json()).id;
+    }));
+    assert.deepEqual(retries, results, 'same-key retries must converge to the original aggregate identities');
+
+    totalCreates += concurrency;
+    round += 1;
+    if (round % 5 === 0) {
+      assert.equal(
+        await addressModel.countDocuments({ ownerUserId }).exec(),
+        beforeCount + totalCreates,
+        'durable aggregate count must match every completed soak batch',
+      );
+    }
+  }
+
+  const totalElapsedMs = performance.now() - startedAt;
+  assert.ok(totalElapsedMs >= soakDurationMs, 'the sustained soak must run for the full configured duration');
+  const finalCount = await addressModel.countDocuments({ ownerUserId }).exec();
+  assert.equal(finalCount, beforeCount + totalCreates, 'every successful logical create must have exactly one durable aggregate');
+  assert.equal(aggregateIds.size, totalCreates, 'all logical creates must retain distinct aggregate identities');
+
+  const sorted = durations.sort((left, right) => left - right);
+  const p95Ms = sorted[Math.ceil(sorted.length * 0.95) - 1];
+  const maxMs = sorted[sorted.length - 1];
+  assert.ok(p95Ms < 5000, 'Address soak p95 exceeded 5s: ' + p95Ms + 'ms');
+  assert.ok(maxMs < 10000, 'Address soak max exceeded 10s: ' + maxMs + 'ms');
+  console.log('ADDRESS_E2E_SOAK ' + JSON.stringify({
+    durationMs: Math.round(totalElapsedMs),
+    rounds: round, concurrency, creates: totalCreates, retries: totalCreates,
+    p95Ms: Math.round(p95Ms), maxMs: Math.round(maxMs),
+    durableAggregates: finalCount - beforeCount,
+    duplicateAggregates: 0,
+  }));
 });
 
 test('E2E teardown closes app, Redis, ClamAV and private test storage', { skip: !enabled, timeout: 30_000 }, async () => {

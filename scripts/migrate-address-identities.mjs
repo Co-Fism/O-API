@@ -19,6 +19,11 @@ function objectIdHex(value) {
   return value.toHexString().toLowerCase();
 }
 
+function isValidOwnerUserId(value) {
+  return typeof value === 'string' && value.trim().length > 0 &&
+    value.length <= 128 && !/[\\u0000-\\u001F\\u007F]/u.test(value);
+}
+
 const UUID_V4_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SOURCE_KINDS = Object.freeze({
   LEGACY_OBJECT_ID: 'LEGACY_OBJECT_ID',
@@ -202,7 +207,7 @@ async function applyUuidSource({ connection, database, ledger, record, descripto
       const sourceFilter = { sourceKind: SOURCE_KINDS.TRANSITIONAL_UUID, sourceId: descriptor.sourceId };
       let mapping = await ledger.findOne(sourceFilter, { session });
 
-      if (!descriptor.ownerUserId) {
+      if (!isValidOwnerUserId(descriptor.ownerUserId)) {
         if (mapping) {
           await ledger.updateOne({ _id: mapping._id }, {
             $set: { status: 'QUARANTINED', quarantineReason: 'OWNER_ID_MISSING', updatedAt: now },
@@ -267,7 +272,7 @@ async function applyUuidSource({ connection, database, ledger, record, descripto
         mapping = await ledger.findOne(sourceFilter, { session });
       }
 
-      if (!mapping?.targetAddressId || !/^[0-9a-f]{24}$/i.test(mapping.targetAddressId) ||
+      if (!mapping?.targetAddressId || !/^[0-9a-f]{24}$/.test(mapping.targetAddressId) ||
           mapping.ownerUserId !== descriptor.ownerUserId) {
         if (mapping) {
           await ledger.updateOne({ _id: mapping._id }, {
@@ -350,6 +355,15 @@ async function verifyExistingMappings(database, ledger, now, { mutate = true } =
   let verified = 0;
   let conflicts = 0;
   for (const mapping of mappings) {
+    if (typeof mapping.targetAddressId !== 'string' || !/^[0-9a-f]{24}$/.test(mapping.targetAddressId)) {
+      if (mutate) {
+        await ledger.updateOne({ _id: mapping._id }, {
+          $set: { status: 'QUARANTINED', quarantineReason: 'MAPPING_TARGET_ID_INVALID', updatedAt: now },
+        });
+      }
+      conflicts += 1;
+      continue;
+    }
     const target = await database.collection(ADDRESS_AGGREGATE_COLLECTION).findOne({
       aggregateId: new ObjectId(mapping.targetAddressId),
       ownerUserId: mapping.ownerUserId,
@@ -391,6 +405,9 @@ export async function runAddressIdentityMigration({
     throw new TypeError('ADDRESS_IDENTITY_MIGRATION_TRANSACTION_CONNECTION_REQUIRED');
   }
   if (!Number.isSafeInteger(limit) || limit < 0) throw new TypeError('ADDRESS_IDENTITY_MIGRATION_LIMIT_INVALID');
+  if (mode === 'apply' && limit > 0) {
+    throw new TypeError('ADDRESS_IDENTITY_MIGRATION_APPLY_DOES_NOT_SUPPORT_PARTIAL_LIMITS');
+  }
 
   const legacyExists = await collectionExists(database, LEGACY_ADDRESS_COLLECTION);
   const aggregateExists = await collectionExists(database, ADDRESS_AGGREGATE_COLLECTION);
@@ -454,7 +471,8 @@ export async function runAddressIdentityMigration({
         ? await ledger.findOne({ sourceKind: descriptor.sourceKind, sourceId: descriptor.sourceId })
         : null;
       if (existing && existing.sourceFingerprint !== descriptor.sourceFingerprint) report.conflicts += 1;
-      else if (existing?.status === 'VERIFIED') report.verified += 1;
+      else if (existing?.status === 'QUARANTINED') report.quarantined += 1;
+      else if (existing && ['APPLIED', 'VERIFIED'].includes(existing.status)) report.conflicts += 1;
       else report.planned += 1;
     }
     if (ledger) {
@@ -503,7 +521,7 @@ export async function runAddressIdentityMigration({
     const result = await quarantineSource(writableLedger, descriptor, now);
     if (result === 'conflict') report.conflicts += 1;
     else report.quarantined += 1;
-    if (result === 'quarantined') report.writes.ledgerEntries += 1;
+    if (result === 'inserted' || result === 'updated') report.writes.ledgerEntries += 1;
   }
 
   for (const record of uuidRecords) {

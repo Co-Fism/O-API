@@ -31,7 +31,7 @@ Each record contains:
 - `status`: `PLANNED`, `APPLIED`, `VERIFIED`, or `QUARANTINED`.
 - `migrationVersion`, timestamps, and a machine-readable quarantine reason where needed.
 
-Indexes enforce unique `(sourceKind, sourceId)`, unique non-null `targetAddressId`, and status/update-time lookup. An incompatible pre-existing index is a hard failure; the runner never drops or replaces indexes.
+Indexes enforce unique `(sourceKind, sourceId)`, unique non-null `targetAddressId`, and status/update-time lookup. Apply also verifies or creates the Address aggregate's existing `uniq_address_aggregate_id` unique index before touching aggregate records. An incompatible pre-existing index is a hard failure; the runner never drops or replaces indexes.
 
 ## 3. Transitional UUID aggregate records
 

@@ -399,6 +399,7 @@ export async function runAddressIdentityMigration({
   connection,
   mode = 'dry-run',
   limit = 0,
+  expectedPlanFingerprint,
   now = new Date(),
 }) {
   assertMigrationMode(mode);
@@ -437,6 +438,55 @@ export async function runAddressIdentityMigration({
   const aggregateRecords = aggregateExists
     ? await database.collection(ADDRESS_AGGREGATE_COLLECTION).find({}).limit(limit || 0).toArray()
     : [];
+
+  const sourcePlanEntries = [
+    ...legacyRecords.map(record => ({
+      sourceCollection: LEGACY_ADDRESS_COLLECTION,
+      sourceId: isObjectId(record?._id) ? objectIdHex(record._id) : String(record?._id ?? 'UNKNOWN'),
+      sourceFingerprint: fingerprintAddressSource(record),
+    })),
+    ...aggregateRecords.map(record => ({
+      sourceCollection: ADDRESS_AGGREGATE_COLLECTION,
+      sourceId: isObjectId(record?.aggregateId)
+        ? objectIdHex(record.aggregateId)
+        : String(record?.aggregateId ?? record?._id ?? 'UNKNOWN'),
+      sourceFingerprint: fingerprintAddressSource(record),
+    })),
+  ].sort((left, right) =>
+    left.sourceCollection.localeCompare(right.sourceCollection) ||
+    left.sourceId.localeCompare(right.sourceId),
+  );
+  const ledgerPlanEntries = ledger
+    ? await ledger.find({}, {
+        projection: {
+          sourceKind: 1,
+          sourceId: 1,
+          targetAddressId: 1,
+          ownerUserId: 1,
+          sourceFingerprint: 1,
+          status: 1,
+          quarantineReason: 1,
+        },
+      }).toArray()
+    : [];
+  ledgerPlanEntries.sort((left, right) =>
+    String(left.sourceKind).localeCompare(String(right.sourceKind)) ||
+    String(left.sourceId).localeCompare(String(right.sourceId)),
+  );
+  const planFingerprint = createHash('sha256')
+    .update(JSON.stringify(canonicalize({ sourcePlanEntries, ledgerPlanEntries })))
+    .digest('hex');
+  report.planFingerprint = planFingerprint;
+
+  if (mode === 'apply') {
+    if (typeof expectedPlanFingerprint !== 'string' ||
+        !/^[0-9a-f]{64}$/.test(expectedPlanFingerprint)) {
+      throw new TypeError('ADDRESS_IDENTITY_MIGRATION_EXPECTED_PLAN_FINGERPRINT_REQUIRED');
+    }
+    if (expectedPlanFingerprint !== planFingerprint) {
+      throw new Error('ADDRESS_IDENTITY_MIGRATION_PLAN_FINGERPRINT_MISMATCH');
+    }
+  }
 
   report.sourceCounts.legacyAddresses = legacyRecords.length;
   const uuidRecords = [];
@@ -553,16 +603,29 @@ function parseArguments(argv) {
   const mode = args.has('--apply') ? 'apply' : 'dry-run';
   const limitArg = argv.find(value => value.startsWith('--limit='));
   const limit = limitArg ? Number(limitArg.slice('--limit='.length)) : 0;
+  const fingerprintArg = argv.find(value => value.startsWith('--expected-plan-sha256='));
+  const expectedPlanFingerprint = fingerprintArg
+    ? fingerprintArg.slice('--expected-plan-sha256='.length)
+    : undefined;
   if (!Number.isSafeInteger(limit) || limit < 0) throw new TypeError('--limit must be a non-negative integer.');
-  const unknown = argv.filter(value => !['--dry-run', '--apply'].includes(value) && !value.startsWith('--limit='));
+  if (mode === 'apply' && !expectedPlanFingerprint) {
+    throw new TypeError('--apply requires --expected-plan-sha256 from a reviewed dry-run.');
+  }
+  if (mode === 'dry-run' && expectedPlanFingerprint) {
+    throw new TypeError('--expected-plan-sha256 is only valid with --apply.');
+  }
+  const unknown = argv.filter(value =>
+    !['--dry-run', '--apply'].includes(value) &&
+    !value.startsWith('--limit=') &&
+    !value.startsWith('--expected-plan-sha256='));
   if (unknown.length) throw new TypeError('Unknown migration arguments: ' + unknown.join(', '));
-  return { mode, limit };
+  return { mode, limit, expectedPlanFingerprint };
 }
 
 async function main() {
   const uri = process.env.MONGO_URI;
   if (!uri) throw new Error('MONGO_URI must be configured before Address identity migration.');
-  const { mode, limit } = parseArguments(process.argv.slice(2));
+  const { mode, limit, expectedPlanFingerprint } = parseArguments(process.argv.slice(2));
   const mongoose = await import('mongoose');
   try {
     await mongoose.default.connect(uri);
@@ -571,6 +634,7 @@ async function main() {
       connection: mongoose.default.connection,
       mode,
       limit,
+      expectedPlanFingerprint,
     });
     console.log(JSON.stringify(report, null, 2));
     if (report.conflicts > 0 || report.sourceCounts.malformedAggregates > 0) {

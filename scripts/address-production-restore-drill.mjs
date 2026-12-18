@@ -10,6 +10,7 @@ const SYSTEM_DATABASES = new Set(['admin', 'config', 'local']);
 const REQUIRED_INDEXES = Object.freeze({
   address_aggregates: ['uniq_address_aggregate_id', 'uniq_address_create_request_per_owner'],
   shared_domain_event_outbox: ['uniq_shared_outbox_event_id'],
+  shared_domain_event_delivery_attempts: ['uniq_shared_delivery_attempt_id', 'uniq_shared_delivery_event_attempt_number'],
   shared_audit_records: ['uniq_shared_audit_id', 'uniq_shared_audit_stream_sequence'],
   shared_audit_stream_heads: ['uniq_shared_audit_stream_head'],
 });

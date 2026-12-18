@@ -17,7 +17,9 @@ const REQUIRED_INDEXES = Object.freeze({
 
 const PROBE_SCRIPT = String.raw`
 const hello = db.adminCommand({ hello: 1 });
-if (!hello.ok || !hello.setName || !Array.isArray(hello.hosts) || hello.hosts.length === 0) {
+const build = db.adminCommand({ buildInfo: 1 });
+if (!hello.ok || !hello.setName || !Array.isArray(hello.hosts) || hello.hosts.length === 0 ||
+    !build.ok || typeof build.version !== 'string') {
   throw new Error('ADDRESS_RESTORE_DRILL_REPLICA_SET_REQUIRED');
 }
 const listed = db.adminCommand({ listDatabases: 1, nameOnly: true });
@@ -41,6 +43,7 @@ for (const databaseName of userDatabases) {
 }
 print('ADDRESS_RESTORE_PROBE:' + JSON.stringify({
   setName: hello.setName,
+  serverVersion: build.version,
   hosts: hello.hosts,
   primary: hello.primary || null,
   isWritablePrimary: hello.isWritablePrimary === true,
@@ -133,6 +136,7 @@ function parseProbe(stdout) {
     throw new Error('ADDRESS_RESTORE_DRILL_PROBE_JSON_INVALID');
   }
   if (typeof value.setName !== 'string' || !value.setName ||
+      typeof value.serverVersion !== 'string' || !value.serverVersion ||
       !Array.isArray(value.hosts) || value.hosts.length === 0 ||
       typeof value.primary !== 'string' || !value.hosts.includes(value.primary) ||
       value.isWritablePrimary !== true ||
@@ -241,6 +245,9 @@ export async function executeAddressProductionRestoreDrill(
   const source = probeMongo(config.sourceUri, config.mongoshBinary, runCommand);
   const targetBefore = probeMongo(config.targetUri, config.mongoshBinary, runCommand);
   assertIsolatedReplicaSets(source, targetBefore);
+  if (source.serverVersion !== targetBefore.serverVersion) {
+    throw new Error('ADDRESS_RESTORE_DRILL_SERVER_VERSION_MISMATCH');
+  }
   assertTargetEmpty(targetBefore);
   assertRequiredSourceIndexes(source.manifest);
 
@@ -288,6 +295,7 @@ export async function executeAddressProductionRestoreDrill(
     approvalReference: config.approvalReference,
     sourceReplicaSetName: source.setName,
     targetReplicaSetName: restored.setName,
+    mongoServerVersion: source.serverVersion,
     sourceUntouched: true,
     targetWasEmptyBeforeRestore: true,
     fullReplicaSetOplogBackup: true,

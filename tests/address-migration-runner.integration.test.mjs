@@ -255,7 +255,7 @@ test('target identity collision is quarantined without overwriting either aggreg
     updatedAt: now,
   }]);
 
-  const report = await runAddressIdentityMigration({ database, connection, mode: 'apply' });
+  const report = await applyReviewedPlan();
   const source = await database.collection(ADDRESS_AGGREGATE_COLLECTION).findOne({ _id: transitional._id });
   const ledger = await database.collection(ADDRESS_IDENTITY_LEDGER_COLLECTION).findOne({
     sourceKind: 'TRANSITIONAL_UUID',

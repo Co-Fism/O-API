@@ -52,7 +52,8 @@
     "test:order-address-integration": "tsx --test tests/order-address-aggregate.integration.test.mjs",
     "test:address-country-policy-config": "tsx --test tests/address-country-policy-config.test.mjs",
     "test:address-migration": "node --test tests/address-migration-runner.integration.test.mjs",
-    "test:token-revocation-redis": "tsx --test tests/token-revocation-redis.integration.test.mjs"
+    "test:token-revocation-redis": "tsx --test tests/token-revocation-redis.integration.test.mjs",
+    "test:address-backup-restore": "node --test tests/address-backup-restore.integration.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-kms": "^3.1185.0",

@@ -37,9 +37,9 @@ const iran = {
   fields: fieldRules({ postalRequired: false, postalMin: 10, postalMax: 10, postalPattern: '^[0-9]{10}$', provinceRequired: true, cityRequired: true }),
 };
 
-function withDirectory(run) {
+async function withDirectory(run) {
   const directory = mkdtempSync(join(tmpdir(), 'address-country-policy-'));
-  try { run(directory); } finally { rmSync(directory, { recursive: true, force: true }); }
+  try { return await run(directory); } finally { rmSync(directory, { recursive: true, force: true }); }
 }
 
 test('loads versioned country JSON files and applies the configured default country', () => withDirectory(directory => {

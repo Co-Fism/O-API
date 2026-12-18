@@ -21,6 +21,7 @@ on:
       - feature/address-user-identity-hardening
       - feature/address-legacy-migration-inventory
       - feature/address-canonical-id-migration
+      - feature/address-canonical-id-migration-v2
   pull_request:
     branches:
       - main

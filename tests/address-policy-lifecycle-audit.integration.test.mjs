@@ -244,3 +244,13 @@ test('policy mutation fails closed when the shared EventAudit appender is not co
     publisher.onModuleDestroy();
   }
 });
+
+
+test('registry refuses runtime policy mutation without exactly one lifecycle observer', async () => {
+  const policies = createRegistry();
+  await assert.rejects(
+    policies.setDefaultCountryCode('DE'),
+    /ADDRESS_POLICY_LIFECYCLE_OBSERVER_UNAVAILABLE/,
+  );
+  assert.equal(policies.getDefaultCountryCode(), 'IR');
+});

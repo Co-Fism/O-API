@@ -955,3 +955,48 @@ test('a committed Address transaction with a lost response is reconciled by retr
   assert.equal(audit.calls.length, auditBefore + 1);
   assert.equal(userCalls, 1);
 });
+
+
+test('Address create request receipt index is unique per owner and partial for legacy aggregates', async () => {
+  const indexes = await model.collection.indexes();
+  const receiptIndex = indexes.find(index => index.name === 'uniq_address_create_request_per_owner');
+  assert.ok(receiptIndex);
+  assert.equal(receiptIndex.unique, true);
+  assert.deepEqual(receiptIndex.key, { ownerUserId: 1, creationRequestId: 1 });
+  assert.deepEqual(receiptIndex.partialFilterExpression, { creationRequestId: { $type: 'string' } });
+});
+
+test('concurrent Address creates with the same owner and key converge on one committed aggregate', async () => {
+  const owner = owners[3];
+  const beforeCount = await model.countDocuments({ ownerUserId: owner }).exec();
+  let userCalls = 0;
+  let releaseBoth;
+  const bothAtUserBoundary = new Promise(resolve => { releaseBoth = resolve; });
+  const baseUser = fakeUserService();
+  const userPort = {
+    async ensureAddressSenderProfile(...args) {
+      userCalls += 1;
+      if (userCalls === 2) releaseBoth();
+      await bothAtUserBoundary;
+      return baseUser.ensureAddressSenderProfile(...args);
+    },
+  };
+  const idempotentService = new AddressAggregateApplicationService(
+    repository,
+    unitOfWork,
+    userPort,
+    audit,
+    countryPolicies,
+  );
+  const idempotencyKey = randomUUID();
+  const payload = dto('Concurrent Idempotent Home');
+
+  const [left, right] = await Promise.all([
+    idempotentService.create(owner, payload, { ...context(owner), idempotencyKey }),
+    idempotentService.create(owner, payload, { ...context(owner), idempotencyKey }),
+  ]);
+
+  assert.equal(left.id, right.id);
+  assert.equal(await model.countDocuments({ ownerUserId: owner }).exec(), beforeCount + 1);
+  assert.equal(userCalls, 2);
+});

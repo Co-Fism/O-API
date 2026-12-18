@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import type { Connection } from 'mongoose';
+import { z } from 'zod';
 import { createAuditRecord } from '../../../../Shared/EventAudit/Contracts/AuditRecord.js';
 import { createDomainEventEnvelope } from '../../../../Shared/EventAudit/Contracts/DomainEventEnvelope.js';
 import { DomainEventSchemaRegistry } from '../../../../Shared/EventAudit/Registry/DomainEventSchemaRegistry.js';
@@ -11,11 +12,11 @@ import type { AddressCountryPolicyRegistryEvent } from '../../Domain/Policies/Ad
 
 const POLICY_EVENT_NAME = 'Address.CountryPolicyLifecycleChanged';
 
-const policyLifecyclePayloadSchema = (await import('zod')).z.object({
-  changeType: (await import('zod')).z.enum(['POLICY_REGISTERED', 'DEFAULT_COUNTRY_CHANGED', 'POLICY_DISABLED']),
-  countryCode: (await import('zod')).z.string().regex(/^[A-Z]{2}$/),
-  policyVersion: (await import('zod')).z.number().int().positive(),
-  defaultCountryCode: (await import('zod')).z.string().regex(/^[A-Z]{2}$/),
+const policyLifecyclePayloadSchema = z.object({
+  changeType: z.enum(['POLICY_REGISTERED', 'DEFAULT_COUNTRY_CHANGED', 'POLICY_DISABLED']),
+  countryCode: z.string().regex(/^[A-Z]{2}$/),
+  policyVersion: z.number().int().positive(),
+  defaultCountryCode: z.string().regex(/^[A-Z]{2}$/),
 }).strict();
 
 export function registerAddressPolicyLifecycleEvent(

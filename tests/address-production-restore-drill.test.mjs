@@ -174,6 +174,8 @@ test('full replica-set backup and isolated oplog restore produce a sanitized, pe
   let clock = Date.parse('2026-12-18T18:00:00.000Z');
   const runCommand = (binary, args) => {
     calls.push({ binary, args });
+    if (binary === 'mongodump' && args[0] === '--version') return { stdout: 'mongodump version: 100.12.0', stderr: '' };
+    if (binary === 'mongorestore' && args[0] === '--version') return { stdout: 'mongorestore version: 100.12.0', stderr: '' };
     if (binary === 'mongosh') {
       const uri = args[0];
       const probe = uri === env.ADDRESS_BACKUP_SOURCE_URI
@@ -198,8 +200,8 @@ test('full replica-set backup and isolated oplog restore produce a sanitized, pe
     runCommand,
     now: () => new Date(clock += 1000),
   });
-  const dump = calls.find(call => call.binary === 'mongodump');
-  const restore = calls.find(call => call.binary === 'mongorestore');
+  const dump = calls.find(call => call.binary === 'mongodump' && call.args.includes('--oplog'));
+  const restore = calls.find(call => call.binary === 'mongorestore' && call.args.includes('--oplogReplay'));
   assert.ok(dump.args.includes('--oplog'));
   assert.ok(restore.args.includes('--oplogReplay'));
   assert.ok(!dump.args.includes('--drop'));
@@ -214,6 +216,7 @@ test('full replica-set backup and isolated oplog restore produce a sanitized, pe
   assert.equal(receipt.sourceReplicaSetName, 'sourceRs');
   assert.equal(receipt.targetReplicaSetName, 'recoveryRs');
   assert.equal(receipt.mongoServerVersion, '7.0.26');
+  assert.equal(receipt.mongoDatabaseToolsVersion, '100.12.0');
   assert.equal(receipt.targetWasEmptyBeforeRestore, true);
   assert.equal(receipt.sourceUntouched, true);
   assert.equal(receipt.destructiveDropOptionUsed, false);
@@ -235,6 +238,8 @@ test('restore command failure never writes a successful receipt or approves cuto
     manifest: [],
   });
   const runCommand = (binary, args) => {
+    if (binary === 'mongodump' && args[0] === '--version') return { stdout: 'mongodump version: 100.12.0', stderr: '' };
+    if (binary === 'mongorestore' && args[0] === '--version') return { stdout: 'mongorestore version: 100.12.0', stderr: '' };
     if (binary === 'mongosh') {
       return { stdout: `ADDRESS_RESTORE_PROBE:${JSON.stringify(args[0] === env.ADDRESS_BACKUP_SOURCE_URI ? source : emptyTarget)}\n`, stderr: '' };
     }
@@ -268,4 +273,32 @@ test('operator drill refuses a recovery cluster on a different MongoDB server ve
     /ADDRESS_RESTORE_DRILL_SERVER_VERSION_MISMATCH/,
   );
   assert.equal(calls.some(call => call.binary === 'mongodump'), false);
+}));
+
+
+test('operator drill refuses mismatched MongoDB Database Tools before creating an archive', async () => withTempDirectory(async directory => {
+  const env = makeEnv(directory);
+  const source = makeProbe({ setName: 'sourceRs', hosts: ['source-rs:27017'] });
+  const target = makeProbe({
+    setName: 'recoveryRs',
+    hosts: ['recovery-rs:27117'],
+    userDatabases: [],
+    manifest: [],
+  });
+  const calls = [];
+  const runCommand = (binary, args) => {
+    calls.push({ binary, args });
+    if (binary === 'mongosh') {
+      return { stdout: `ADDRESS_RESTORE_PROBE:${JSON.stringify(args[0] === env.ADDRESS_BACKUP_SOURCE_URI ? source : target)}\n`, stderr: '' };
+    }
+    if (binary === 'mongodump' && args[0] === '--version') return { stdout: 'mongodump version: 100.12.0', stderr: '' };
+    if (binary === 'mongorestore' && args[0] === '--version') return { stdout: 'mongorestore version: 100.13.0', stderr: '' };
+    throw new Error('archive command must not run for a mismatched toolchain');
+  };
+  await assert.rejects(
+    executeAddressProductionRestoreDrill(env, { runCommand }),
+    /ADDRESS_RESTORE_DRILL_DATABASE_TOOLS_VERSION_MISMATCH/,
+  );
+  assert.equal(calls.some(call => call.binary === 'mongodump' && call.args.includes('--oplog')), false);
+  assert.equal(existsSync(env.ADDRESS_BACKUP_ARCHIVE), false);
 }));

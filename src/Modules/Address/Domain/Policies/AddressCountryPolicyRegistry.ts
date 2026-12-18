@@ -56,6 +56,9 @@ export class AddressCountryPolicyRegistry {
   }
 
   private async publish(event: Omit<AddressCountryPolicyRegistryEvent, 'occurredAt' | 'defaultCountryCode'>): Promise<void> {
+    if (this.listeners.size !== 1) {
+      throw new Error('ADDRESS_POLICY_LIFECYCLE_OBSERVER_UNAVAILABLE');
+    }
     const immutable: AddressCountryPolicyRegistryEvent = Object.freeze({
       ...event,
       defaultCountryCode: this.defaultCountryCode,

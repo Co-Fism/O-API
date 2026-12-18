@@ -217,8 +217,9 @@ export class AddressAggregateApplicationService {
   }
 
   async get(ownerUserId: string, addressId: string): Promise<AddressAggregateResponseDto> {
+    const canonicalAddressId = this.parseAddressId(addressId);
     const aggregate = await this.unitOfWork.execute(transaction =>
-      this.repository.findById(addressId, ownerUserId, context),
+      this.repository.findById(canonicalAddressId, ownerUserId, transaction),
     );
     if (!aggregate || aggregate.isDeleted()) throw new NotFoundException('Address not found.');
     return this.toResponse(aggregate);

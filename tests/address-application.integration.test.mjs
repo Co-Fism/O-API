@@ -1,6 +1,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
+import { ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -827,4 +828,130 @@ test('new Address API rejects transitional UUID identifiers before persistence l
     service.get(owners[0], randomUUID()),
     error => error.getStatus?.() === 400,
   );
+});
+
+
+test('repeating Address create with the same key and payload returns the same aggregate without duplicate effects', async () => {
+  const owner = owners[0];
+  const beforeCount = await model.countDocuments({ ownerUserId: owner }).exec();
+  const auditBefore = audit.calls.length;
+  let userCalls = 0;
+  const baseUser = fakeUserService();
+  const userPort = {
+    async ensureAddressSenderProfile(...args) {
+      userCalls += 1;
+      return baseUser.ensureAddressSenderProfile(...args);
+    },
+  };
+  const idempotentService = new AddressAggregateApplicationService(
+    repository,
+    unitOfWork,
+    userPort,
+    audit,
+    countryPolicies,
+  );
+  const idempotencyKey = randomUUID();
+  const payload = dto('Idempotent Home');
+
+  const first = await idempotentService.create(owner, payload, {
+    ...context(owner),
+    idempotencyKey,
+  });
+  const retry = await idempotentService.create(owner, payload, {
+    ...context(owner),
+    idempotencyKey,
+  });
+
+  assert.equal(retry.id, first.id);
+  assert.equal(await model.countDocuments({ ownerUserId: owner }).exec(), beforeCount + 1);
+  assert.equal(audit.calls.length, auditBefore + 1);
+  assert.equal(userCalls, 1);
+});
+
+test('reusing an Address create key with a different payload is rejected before User or Address mutation', async () => {
+  const owner = owners[1];
+  const beforeCount = await model.countDocuments({ ownerUserId: owner }).exec();
+  let userCalls = 0;
+  const baseUser = fakeUserService();
+  const userPort = {
+    async ensureAddressSenderProfile(...args) {
+      userCalls += 1;
+      return baseUser.ensureAddressSenderProfile(...args);
+    },
+  };
+  const idempotentService = new AddressAggregateApplicationService(
+    repository,
+    unitOfWork,
+    userPort,
+    audit,
+    countryPolicies,
+  );
+  const idempotencyKey = randomUUID();
+
+  await idempotentService.create(owner, dto('Original Payload'), {
+    ...context(owner),
+    idempotencyKey,
+  });
+  await assert.rejects(
+    idempotentService.create(owner, dto('Different Payload'), {
+      ...context(owner),
+      idempotencyKey,
+    }),
+    error => {
+      assert.equal(error.getStatus?.(), 409);
+      assert.equal(error.getResponse?.().code, 'ADDRESS_IDEMPOTENCY_KEY_REUSED');
+      return true;
+    },
+  );
+
+  assert.equal(await model.countDocuments({ ownerUserId: owner }).exec(), beforeCount + 1);
+  assert.equal(userCalls, 1);
+});
+
+test('a committed Address transaction with a lost response is reconciled by retrying the same key', async () => {
+  const owner = owners[2];
+  const beforeCount = await model.countDocuments({ ownerUserId: owner }).exec();
+  const auditBefore = audit.calls.length;
+  let userCalls = 0;
+  let transactionCalls = 0;
+  const baseUser = fakeUserService();
+  const userPort = {
+    async ensureAddressSenderProfile(...args) {
+      userCalls += 1;
+      return baseUser.ensureAddressSenderProfile(...args);
+    },
+  };
+  const commitThenLoseReply = {
+    async execute(work) {
+      transactionCalls += 1;
+      const result = await unitOfWork.execute(work);
+      if (transactionCalls === 2) {
+        throw new ServiceUnavailableException({
+          code: 'ADDRESS_TEST_COMMIT_REPLY_LOST',
+          message: 'Test-only lost response after transaction commit.',
+        });
+      }
+      return result;
+    },
+  };
+  const idempotentService = new AddressAggregateApplicationService(
+    repository,
+    commitThenLoseReply,
+    userPort,
+    audit,
+    countryPolicies,
+  );
+  const idempotencyKey = randomUUID();
+  const payload = dto('Commit Reply Lost');
+
+  await assert.rejects(
+    idempotentService.create(owner, payload, { ...context(owner), idempotencyKey }),
+    error => error.getStatus?.() === 503,
+  );
+
+  const reconciled = await idempotentService.create(owner, payload, { ...context(owner), idempotencyKey });
+  assert.match(reconciled.id, /^[0-9a-f]{24}$/i);
+  assert.equal(await model.countDocuments({ ownerUserId: owner }).exec(), beforeCount + 1);
+  assert.equal(audit.calls.length, auditBefore + 1);
+  assert.equal(userCalls, 1);
 });

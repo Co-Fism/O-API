@@ -23,6 +23,7 @@
 - Equality is value-based.
 - Domain imports `ObjectId` from `bson` only. It must not import Mongoose or MongoDB driver APIs.
 - The aggregate stores an AddressId internally. Persistence, DTO, cursor, event and Order contracts serialize it as a 24-hex string.
+- Address domain event schema v1 remains registered for historical UUID-based Outbox envelopes; new events use schema v2 with canonical 24-hex AddressId. Never reinterpret old event IDs or mutate historical envelopes.
 - Mongo schema uses BSON ObjectId for `aggregateId`; mapper is the only layer converting between AddressId and BSON persistence values.
 
 ## 3. Transitional UUID reconciliation

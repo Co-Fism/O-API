@@ -196,3 +196,7 @@ test('checkout DTO accepts canonical AddressIds and rejects transitional UUID id
   const errors = await validate(invalid);
   assert.ok(errors.some(error => error.property === 'addressId'));
 });
+
+test('new Address aggregates expose canonical AddressId values', () => {
+  assert.match(makeAddress().getId(), /^[0-9a-f]{24}$/);
+});

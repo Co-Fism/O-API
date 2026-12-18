@@ -69,19 +69,20 @@ $env:MONGO_URI = "mongodb://127.0.0.1:27018/shop_db?replicaSet=rs0"
 pnpm run migrate:address-identities -- --dry-run
 ```
 
-Explicit apply (only after the dry-run report is reviewed and approved):
-
-```powershell
-pnpm run migrate:address-identities -- --apply
-```
-
-Optional bounded inspection:
+Optional bounded inspection (read-only only; a limited plan cannot be applied):
 
 ```powershell
 pnpm run migrate:address-identities -- --dry-run --limit=100
 ```
 
-The runner exits non-zero on execution errors and returns a distinct conflict exit code when reconciliation conflicts or malformed aggregate identities are found. Review the ledger and source/target counts before any subsequent rollout.
+After reviewing the complete, unbounded dry-run report, copy its 64-character `planFingerprint` and pass it to apply:
+
+```powershell
+$planFingerprint = "<64-character planFingerprint from the reviewed dry-run>"
+pnpm run migrate:address-identities -- --apply "--expected-plan-sha256=$planFingerprint"
+```
+
+Apply refuses to run without this reviewed fingerprint and does not support partial limits. The runner exits non-zero on execution errors and returns a distinct conflict exit code when reconciliation conflicts or malformed aggregate identities are found. Review the ledger and source/target counts before any subsequent rollout.
 
 ## 7. Verification and explicit non-goals
 

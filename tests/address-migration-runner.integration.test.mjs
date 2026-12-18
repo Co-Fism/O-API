@@ -129,6 +129,31 @@ test('dry-run is strictly read-only and reports legacy quarantine plus UUID iden
   assert.deepEqual(await database.collection(LEGACY_ADDRESS_COLLECTION).findOne({ _id: legacy._id }), legacy);
 });
 
+test('apply rejects a stale reviewed plan before creating the ledger or mutating source records', async () => {
+  const transitional = createTransitionalAggregate();
+  await insert(ADDRESS_AGGREGATE_COLLECTION, [transitional]);
+  const preview = await runAddressIdentityMigration({ database, mode: 'dry-run' });
+
+  await database.collection(ADDRESS_AGGREGATE_COLLECTION).updateOne(
+    { _id: transitional._id },
+    { $set: { label: 'Changed after dry-run' } },
+  );
+
+  await assert.rejects(
+    runAddressIdentityMigration({
+      database,
+      connection,
+      mode: 'apply',
+      expectedPlanFingerprint: preview.planFingerprint,
+    }),
+    /ADDRESS_IDENTITY_MIGRATION_PLAN_FINGERPRINT_MISMATCH/,
+  );
+  assert.equal(await database.listCollections({ name: ADDRESS_IDENTITY_LEDGER_COLLECTION }).hasNext(), false);
+  const unchangedIdentity = await database.collection(ADDRESS_AGGREGATE_COLLECTION).findOne({ _id: transitional._id });
+  assert.equal(unchangedIdentity.aggregateId, transitional.aggregateId);
+  assert.equal(unchangedIdentity.label, 'Changed after dry-run');
+});
+
 test('apply records a durable UUID mapping, changes only the live aggregate identity, and preserves historical Orders', async () => {
   const transitional = createTransitionalAggregate();
   const historicalOrder = {

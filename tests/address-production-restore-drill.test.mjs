@@ -249,3 +249,23 @@ test('restore command failure never writes a successful receipt or approves cuto
   await assert.rejects(executeAddressProductionRestoreDrill(env, { runCommand }), /simulated-restore-failure/);
   assert.equal(existsSync(env.ADDRESS_BACKUP_RECEIPT), false);
 }));
+
+
+test('operator drill refuses a recovery cluster on a different MongoDB server version', async () => withTempDirectory(async directory => {
+  const env = makeEnv(directory);
+  const source = makeProbe({ setName: 'sourceRs', hosts: ['source-rs:27017'] });
+  const target = {
+    ...makeProbe({ setName: 'recoveryRs', hosts: ['recovery-rs:27117'], userDatabases: [], manifest: [] }),
+    serverVersion: '8.0.0',
+  };
+  const calls = [];
+  const runCommand = (binary, args) => {
+    calls.push({ binary, args });
+    return { stdout: `ADDRESS_RESTORE_PROBE:${JSON.stringify(args[0] === env.ADDRESS_BACKUP_SOURCE_URI ? source : target)}\n`, stderr: '' };
+  };
+  await assert.rejects(
+    executeAddressProductionRestoreDrill(env, { runCommand }),
+    /ADDRESS_RESTORE_DRILL_SERVER_VERSION_MISMATCH/,
+  );
+  assert.equal(calls.some(call => call.binary === 'mongodump'), false);
+}));

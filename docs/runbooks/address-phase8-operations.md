@@ -74,6 +74,32 @@ This verifies the backup toolchain and oplog replay path under concurrent writes
 6. Run the Address domain, persistence, application, User/token, and Order integration suites against the restored environment.
 7. Obtain explicit recovery approval before any production cutover. Never restore over the live database as an exploratory step.
 
+### Guarded operator drill
+
+For a production-like rehearsal, use `scripts/address-production-restore-drill.mjs` from a trusted operator host with a matching `mongosh`, `mongodump`, and `mongorestore` toolchain. The script is deliberately opt-in and will refuse to run unless all of the following hold:
+
+- `ADDRESS_RESTORE_APPROVAL=I_APPROVE_ISOLATED_RESTORE` and a change/approval reference are supplied.
+- Both MongoDB URIs are full-deployment URIs with no database path; the source and recovery replica sets have different set names and disjoint members.
+- Both clusters have a writable primary, and the recovery cluster has no user databases or collections.
+- Archive and receipt paths are absolute and do not already exist.
+- The source contains the Address aggregate, shared Outbox and append-only Audit collections with their required unique indexes.
+
+PowerShell example (use operator-managed secrets; never paste credentials into chat or incident tickets):
+
+```powershell
+$env:ADDRESS_BACKUP_SOURCE_URI = "mongodb://<backup-user>:<secret>@<source-members>/?replicaSet=<source-rs>&authSource=admin"
+$env:ADDRESS_BACKUP_TARGET_URI = "mongodb://<restore-user>:<secret>@<isolated-members>/?replicaSet=<recovery-rs>&authSource=admin"
+$env:ADDRESS_BACKUP_ARCHIVE = "D:\\secure-backups\\address-phase8\\full.archive.gz"
+$env:ADDRESS_BACKUP_RECEIPT = "D:\\secure-backups\\address-phase8\\restore-receipt.json"
+$env:ADDRESS_RESTORE_APPROVAL = "I_APPROVE_ISOLATED_RESTORE"
+$env:ADDRESS_RESTORE_APPROVAL_REFERENCE = "CHG-12345"
+node scripts/address-production-restore-drill.mjs
+```
+
+The script performs a full `mongodump --oplog`, restores with `mongorestore --oplogReplay`, never uses `--drop`, verifies recovery-cluster isolation and the required Address/EventAudit index sets, computes the archive SHA-256, and writes a permission-restricted receipt without MongoDB URIs or document data. It does not write to the source cluster, delete the archive, clean up the recovery cluster, or approve production cutover.
+
+A successful receipt is intentionally marked `RESTORE_VERIFIED_PENDING_OPERATOR_SIGNOFF`. It records backup and restore-verification durations, but explicitly leaves RPO unmeasured and production cutover unapproved. The operator must still run the application suites against the restored cluster, verify historical Order snapshots, record the actual recovery point, and obtain owner sign-off. If a command fails after creating the archive or starting restore, preserve the evidence, investigate, and use a fresh isolated target and new paths for a subsequent drill.
+
 ## Rollback
 
 Rollback is deployment/configuration rollback only. Do not reverse-mutate Address aggregates, User full names, token versions, EventAudit records, or historical Order snapshots to simulate rollback.

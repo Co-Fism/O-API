@@ -146,6 +146,13 @@ function parseProbe(stdout) {
   return value;
 }
 
+function getDatabaseToolsVersion(binary, runCommand) {
+  const result = runCommand(binary, ['--version']);
+  const match = /\\bversion:\\s*([0-9]+(?:\\.[0-9A-Za-z+-]+)*)/i.exec(result.stdout);
+  if (!match) throw new Error('ADDRESS_RESTORE_DRILL_DATABASE_TOOLS_VERSION_UNREADABLE');
+  return match[1];
+}
+
 function probeMongo(uri, mongoshBinary, runCommand) {
   const result = runCommand(mongoshBinary, [uri, '--quiet', '--eval', PROBE_SCRIPT]);
   return parseProbe(result.stdout);
@@ -250,6 +257,11 @@ export async function executeAddressProductionRestoreDrill(
   }
   assertTargetEmpty(targetBefore);
   assertRequiredSourceIndexes(source.manifest);
+  const mongodumpVersion = getDatabaseToolsVersion(config.mongodumpBinary, runCommand);
+  const mongorestoreVersion = getDatabaseToolsVersion(config.mongorestoreBinary, runCommand);
+  if (mongodumpVersion !== mongorestoreVersion) {
+    throw new Error('ADDRESS_RESTORE_DRILL_DATABASE_TOOLS_VERSION_MISMATCH');
+  }
 
   const backupStartedAt = now();
   const previousUmask = process.umask(0o077);
@@ -296,6 +308,7 @@ export async function executeAddressProductionRestoreDrill(
     sourceReplicaSetName: source.setName,
     targetReplicaSetName: restored.setName,
     mongoServerVersion: source.serverVersion,
+    mongoDatabaseToolsVersion: mongodumpVersion,
     sourceUntouched: true,
     targetWasEmptyBeforeRestore: true,
     fullReplicaSetOplogBackup: true,

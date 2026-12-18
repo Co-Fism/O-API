@@ -1110,7 +1110,18 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
     const documentsAfterOutage = await applicationModel.findById(applicationId).select('documentRefs').lean();
     const filesAfterOutage = await readdir(privateRoot);
     assert.deepEqual(documentsAfterOutage?.documentRefs ?? [], documentsBeforeOutage?.documentRefs ?? [], 'a rejected admission must not reach document persistence');
-    assert.deepEqual(filesAfterOutage.sort(), filesBeforeOutage.sort(), 'a rejected admission must not create private-storage files');
+
+    // The rejection must not create a blob, and every blob still referenced by
+    // the unchanged application must remain present. Unreferenced stale files
+    // may be removed by the independent cleanup worker during this assertion.
+    const referencedBlobsBeforeOutage = (documentsBeforeOutage?.documentRefs ?? [])
+      .map(document => document.storageKey ? document.storageKey + '.enc' : null)
+      .filter(Boolean);
+    for (const blobName of referencedBlobsBeforeOutage) {
+      assert.ok(filesAfterOutage.includes(blobName), 'rejected admission must not delete a referenced private-storage blob: ' + blobName);
+    }
+    const newlyCreatedBlobs = filesAfterOutage.filter(name => !filesBeforeOutage.includes(name));
+    assert.deepEqual(newlyCreatedBlobs, [], 'a rejected admission must not create private-storage files');
   } finally {
     capacityLimiter.redis = originalCapacityRedis;
     setRedisProxyAvailable(true);

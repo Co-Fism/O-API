@@ -26,6 +26,7 @@ on:
       - feature/address-canonical-id-migration
       - feature/address-canonical-id-migration-v2
       - feature/address-migration-reconciliation-v3
+      - feature/address-controlled-cutover-v4
   pull_request:
     branches:
       # Keep stacked Address migration PR bases covered by the same full CI.
@@ -38,6 +39,8 @@ on:
       - feature/address-user-identity-hardening
       - feature/address-legacy-migration-inventory
       - feature/address-canonical-id-migration-v2
+      - feature/address-migration-reconciliation-v3
+      - feature/address-controlled-cutover-v4
   workflow_dispatch:
 
 jobs:
@@ -260,6 +263,9 @@ jobs:
           github.ref == 'refs/heads/feature/address-migration-reconciliation-v3' ||
           github.base_ref == 'feature/address-migration-reconciliation-v3' ||
           github.head_ref == 'feature/address-migration-reconciliation-v3' ||
+          github.ref == 'refs/heads/feature/address-controlled-cutover-v4' ||
+          github.base_ref == 'feature/address-controlled-cutover-v4' ||
+          github.head_ref == 'feature/address-controlled-cutover-v4' ||
           github.base_ref == 'feature/address-policy-driven-country-rules' ||
           github.head_ref == 'feature/address-policy-driven-country-rules'
         shell: bash
@@ -393,6 +399,9 @@ jobs:
           github.ref == 'refs/heads/feature/address-migration-reconciliation-v3' ||
           github.base_ref == 'feature/address-migration-reconciliation-v3' ||
           github.head_ref == 'feature/address-migration-reconciliation-v3' ||
+          github.ref == 'refs/heads/feature/address-controlled-cutover-v4' ||
+          github.base_ref == 'feature/address-controlled-cutover-v4' ||
+          github.head_ref == 'feature/address-controlled-cutover-v4' ||
           github.base_ref == 'feature/address-policy-driven-country-rules' ||
           github.head_ref == 'feature/address-policy-driven-country-rules'
         timeout-minutes: 4
@@ -415,6 +424,9 @@ jobs:
           github.ref == 'refs/heads/feature/address-migration-reconciliation-v3' ||
           github.base_ref == 'feature/address-migration-reconciliation-v3' ||
           github.head_ref == 'feature/address-migration-reconciliation-v3' ||
+          github.ref == 'refs/heads/feature/address-controlled-cutover-v4' ||
+          github.base_ref == 'feature/address-controlled-cutover-v4' ||
+          github.head_ref == 'feature/address-controlled-cutover-v4' ||
           github.base_ref == 'feature/address-policy-driven-country-rules' ||
           github.head_ref == 'feature/address-policy-driven-country-rules'
         timeout-minutes: 12
@@ -437,6 +449,9 @@ jobs:
           github.ref == 'refs/heads/feature/address-migration-reconciliation-v3' ||
           github.base_ref == 'feature/address-migration-reconciliation-v3' ||
           github.head_ref == 'feature/address-migration-reconciliation-v3' ||
+          github.ref == 'refs/heads/feature/address-controlled-cutover-v4' ||
+          github.base_ref == 'feature/address-controlled-cutover-v4' ||
+          github.head_ref == 'feature/address-controlled-cutover-v4' ||
           github.base_ref == 'feature/address-policy-driven-country-rules' ||
           github.head_ref == 'feature/address-policy-driven-country-rules'
         timeout-minutes: 12

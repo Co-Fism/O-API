@@ -769,3 +769,10 @@ test('update changes only the address sender snapshot and leaves the User accoun
   const stored = await service.get(owners[3], created.id);
   assert.equal(stored.buyer.fullName, 'Per Address Sender');
 });
+
+test('new Address API rejects transitional UUID identifiers before persistence lookup', async () => {
+  await assert.rejects(
+    service.get(owners[0], randomUUID()),
+    error => error.getStatus?.() === 400,
+  );
+});

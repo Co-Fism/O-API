@@ -17,6 +17,8 @@ on:
       - Monitoring/HardeningPhaseOne
       - feature/shared-event-audit-infrastructure
       - Bots/MI-Intelligence
+      - feature/address-domain-foundation
+      - feature/address-user-identity-hardening
   pull_request:
     branches:
       - main
@@ -24,6 +26,7 @@ on:
       - Module/AdvancedUserModule
       - Module/EnterpriseProductSystem
       - feature/shared-event-audit-infrastructure
+      - feature/address-policy-driven-country-rules
   workflow_dispatch:
 
 jobs:
@@ -130,6 +133,38 @@ jobs:
         timeout-minutes: 8
         run: pnpm run build
 
+      - name: Test Address domain foundation
+        timeout-minutes: 2
+        run: pnpm exec tsx --test tests/address-domain-foundation.test.mjs
+
+      - name: Test Address aggregate lifecycle and EventAudit bridge
+        timeout-minutes: 3
+        run: pnpm run test:address-domain
+
+      - name: Test Address aggregate Mongo persistence and transactional concurrency
+        timeout-minutes: 4
+        env:
+          ADDRESS_TEST_MONGO_URI: mongodb://127.0.0.1:27017/address_stage_b_test?replicaSet=rs0
+        run: pnpm run test:address-persistence
+
+      - name: Test Address aggregate application API commands and fault scenarios
+        timeout-minutes: 5
+        env:
+          ADDRESS_TEST_MONGO_URI: mongodb://127.0.0.1:27017/address_stage_b_test?replicaSet=rs0
+        run: pnpm run test:address-application
+
+      - name: Test User address sender profile completion and snapshot isolation
+        timeout-minutes: 3
+        run: pnpm run test:user-address-sender-profile
+
+      - name: Test Address country JSON policy loading, validation and lifecycle events
+        timeout-minutes: 3
+        run: pnpm run test:address-country-policy-config
+
+      - name: Test Order checkout against Address aggregate snapshots
+        timeout-minutes: 3
+        run: pnpm run test:order-address-integration
+
       - name: Test Shared Event and Audit contracts
         timeout-minutes: 3
         run: pnpm run test:shared-event-audit
@@ -192,7 +227,7 @@ jobs:
         run: pnpm exec tsx --test tests/shared-event-audit-mongo-failover.integration.test.mjs
 
       - name: Verify required Enterprise Product and Seller Application suites
-        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem'
+        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem' || github.ref == 'refs/heads/feature/address-user-identity-hardening' || github.base_ref == 'feature/address-policy-driven-country-rules' || github.head_ref == 'feature/address-user-identity-hardening'
         shell: bash
         run: |
           node --input-type=module <<'NODE'
@@ -308,16 +343,16 @@ jobs:
         run: pnpm run test:api-load
 
       - name: Test Enterprise Product domain
-        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem'
+        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem' || github.ref == 'refs/heads/feature/address-user-identity-hardening' || github.base_ref == 'feature/address-policy-driven-country-rules' || github.head_ref == 'feature/address-user-identity-hardening'
         timeout-minutes: 4
         run: pnpm run test:enterprise-product
 
       - name: Test Seller Application domain, security, OTP and recovery
-        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem'
+        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem' || github.ref == 'refs/heads/feature/address-user-identity-hardening' || github.base_ref == 'feature/address-policy-driven-country-rules' || github.head_ref == 'feature/address-user-identity-hardening'
         timeout-minutes: 12
         run: pnpm run test:seller-application
 
       - name: Test Seller Application live HTTP E2E and dependency connectivity
-        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem'
+        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem' || github.ref == 'refs/heads/feature/address-user-identity-hardening' || github.base_ref == 'feature/address-policy-driven-country-rules' || github.head_ref == 'feature/address-user-identity-hardening'
         timeout-minutes: 12
         run: pnpm run test:seller-application-e2e

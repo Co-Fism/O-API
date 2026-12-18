@@ -9,6 +9,7 @@ import { RegisterCustomerDto } from '../Dtos/RegisterCustomer.dto.js';
 import { CheckLoginIdentifierDto } from '../Dtos/CheckLoginIdentifier.dto.js';
 import { PromoteUserDto } from '../Dtos/PromoteUser.dto.js';
 import { UpdateUserDto } from '../Dtos/UpdateUser.dto.js';
+import { UpdateUserFullNameDto } from '../Dtos/UpdateUserFullName.dto.js';
 import { ChangeEmailDto } from '../Dtos/ChangeEmail.dto.js';
 import { ChangePasswordDto } from '../Dtos/ChangePassword.dto.js';
 import { SetInitialPasswordDto } from '../Dtos/SetInitialPassword.dto.js';
@@ -119,13 +120,27 @@ class UserController {
     @Roles(UserRole.ADMIN, UserRole.SELLER, UserRole.CUSTOMER, UserRole.USER)
     @ApiTags('User - Profile')
     @ApiBearerAuth()
-    @ApiOperation({ summary: 'Update current user profile', description: 'Updates editable profile fields for the authenticated account.' })
+    @ApiOperation({ summary: 'Update current user profile', description: 'Updates the authenticated account username. Full-name changes use PATCH /users/me/full-name, which revokes previous sessions and returns a replacement access token.' })
     @Patch('me')
     async updateProfile(
         @GetUser('sub') userId: string,
         @Body() dto: UpdateUserDto
     ) {
         return this.userService.updateProfile(userId, dto);
+    }
+
+    @Throttle({ short: { limit: 5, ttl: 60000 } })
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles(UserRole.ADMIN, UserRole.SELLER, UserRole.CUSTOMER, UserRole.USER)
+    @ApiTags('User - Profile')
+    @ApiBearerAuth()
+    @ApiOperation({ summary: 'Change canonical account full name', description: 'Updates the sender identity used by Address. All prior sessions and login challenges are revoked; a replacement accessToken is returned.' })
+    @Patch('me/full-name')
+    async updateFullName(
+        @GetUser('sub') userId: string,
+        @Body() dto: UpdateUserFullNameDto,
+    ) {
+        return this.userService.updateFullNameAndRotateToken(userId, dto.fullName);
     }
 
     // Verify ownership of a new email before it is attached to any account.

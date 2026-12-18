@@ -2,12 +2,13 @@ import { ApiProperty } from '@nestjs/swagger';
 import { IsNotEmpty, IsOptional, IsString, IsUUID, Matches } from 'class-validator';
 
 class LoginWithPhonePasswordDto {
-    @ApiProperty({ description: 'Login with Phone number', example: '09123456789' }) 
+    @ApiProperty({ description: 'Login with phone number in Iranian national or international E.164 format', example: '+989123456789' })
     @IsString()
     @IsNotEmpty()
-    @Matches(/^(\+98|0098|98|0)?9[0-9]{9}$/, { message: "Invalid Phone Number" })
+    @Matches(/^(?:\+[1-9][0-9]{7,14}|(?:\+98|0098|98|0)?9[0-9]{9})$/, { message: 'Invalid supported Iranian or E.164 phone number' })
     phoneNumber!: string;
-    @ApiProperty({ description: 'Password', example: 'MyP@ssw0rd' }) 
+
+    @ApiProperty({ description: 'Password', example: 'MyP@ssw0rd' })
     @IsString()
     @IsNotEmpty()
     password!: string;
@@ -17,4 +18,5 @@ class LoginWithPhonePasswordDto {
     @IsUUID()
     challengeId?: string;
 }
-export{LoginWithPhonePasswordDto}
+
+export { LoginWithPhonePasswordDto };

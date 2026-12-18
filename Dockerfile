@@ -32,6 +32,7 @@ RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
     pnpm install --prod --frozen-lockfile --config.strict-peer-dependencies=false --config.dangerously-allow-all-builds=true
 
 COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/config ./config
 COPY --from=builder /app/scripts/seed-development-users.mjs ./scripts/seed-development-users.mjs
 COPY --from=builder /app/scripts/run-shared-event-dispatcher.mjs ./scripts/run-shared-event-dispatcher.mjs
 

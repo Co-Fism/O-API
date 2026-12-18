@@ -8,15 +8,20 @@ import {
 import { DomainEventSchemaRegistry } from '../src/Shared/EventAudit/Registry/DomainEventSchemaRegistry.ts';
 import { TransactionalEventAuditAppender } from '../src/Shared/EventAudit/Operations/TransactionalEventAuditAppender.ts';
 
-function createTransactionalConnection({ failSession = false } = {}) {
+function createTransactionalConnection({ failSession = false, commit } = {}) {
   const sessions = [];
   return {
     sessions,
     async startSession() {
       if (failSession) throw new Error('simulated-session-unavailable');
       let active = false;
+      let pending = [];
       const session = {
         inTransaction: () => active,
+        stage: (kind, value) => {
+          assert.equal(active, true);
+          pending.push({ kind, value });
+        },
         async withTransaction(work, options) {
           assert.deepEqual(options, {
             readPreference: 'primary',
@@ -24,10 +29,13 @@ function createTransactionalConnection({ failSession = false } = {}) {
             writeConcern: { w: 'majority' },
           });
           active = true;
+          pending = [];
           try {
             await work();
+            commit(pending);
           } finally {
             active = false;
+            pending = [];
           }
         },
         async endSession() {},
@@ -53,14 +61,14 @@ function createPublisher(registry, { failOutbox = false, failAudit = false, fail
     async append(event, retention, session) {
       assert.equal(session.inTransaction(), true);
       if (failOutbox) throw new Error('simulated-outbox-failure');
-      outboxCalls.push({ event, retention, session });
+      session.stage('outbox', { event, retention, session });
     },
   };
   const auditStore = {
     async append(record, streamId, session) {
       assert.equal(session.inTransaction(), true);
       if (failAudit) throw new Error('simulated-audit-failure');
-      auditCalls.push({ record, streamId, session });
+      session.stage('audit', { record, streamId, session });
       return {
         auditId: record.auditId,
         streamId,
@@ -75,7 +83,15 @@ function createPublisher(registry, { failOutbox = false, failAudit = false, fail
     },
   };
   const appender = new TransactionalEventAuditAppender(eventRegistry, outbox, auditStore);
-  const connection = createTransactionalConnection({ failSession });
+  const connection = createTransactionalConnection({
+    failSession,
+    commit: pending => {
+      for (const item of pending) {
+        if (item.kind === 'outbox') outboxCalls.push(item.value);
+        if (item.kind === 'audit') auditCalls.push(item.value);
+      }
+    },
+  });
   const publisher = new AddressPolicyLifecycleAuditPublisher(registry, connection, appender, eventRegistry);
   publisher.onModuleInit();
   return { publisher, connection, outboxCalls, auditCalls };
@@ -135,7 +151,8 @@ test('policy registration and default changes roll back in memory when durable a
       policies.registerConfiguration({ ...germany, policyVersion: 2 }),
       /ADDRESS_POLICY_LIFECYCLE_AUDIT_APPEND_FAILED/,
     );
-    assert.deepEqual(policies.listRegisteredCountryCodes(), ['IR', 'DE']);
+    assert.deepEqual(policies.listRegisteredCountryCodes(), ['DE', 'IR']);
+    assert.equal(policies.getConfiguration('DE')?.policyVersion, 1, 'failed replacement must restore the prior policy version');
     assert.equal(policies.getDefaultCountryCode(), 'IR');
 
     await assert.rejects(
@@ -156,6 +173,8 @@ test('policy disable rolls back when the append-only audit store fails', async (
       policies.disableCountryPolicy('DE', 1),
       /ADDRESS_POLICY_LIFECYCLE_AUDIT_APPEND_FAILED/,
     );
+    assert.equal(outboxCalls.length, 0, 'outbox write must roll back when the append-only audit write fails');
+    assert.equal(auditCalls.length, 0);
     assert.deepEqual(policies.listRegisteredCountryCodes(), ['DE', 'IR']);
     assert.equal(policies.resolve('DE').countryCode, 'DE');
   } finally {

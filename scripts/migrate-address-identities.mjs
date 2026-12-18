@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ObjectId } from 'bson';
+import { pathToFileURL } from 'node:url';
 
 export const ADDRESS_IDENTITY_MIGRATION_VERSION = 1;
 export const ADDRESS_IDENTITY_LEDGER_COLLECTION = 'address_identity_migration_ledger';
@@ -163,7 +164,13 @@ async function quarantineSource(ledger, descriptor, now, session) {
     );
     return 'conflict';
   }
-  if (existing) return existing.status === 'QUARANTINED' ? 'quarantined' : 'existing';
+  if (existing) {
+    if (existing.status === 'QUARANTINED') return 'quarantined';
+    await ledger.updateOne({ _id: existing._id }, {
+      $set: { status: 'QUARANTINED', quarantineReason: descriptor.quarantineReason, updatedAt: now },
+    }, { session });
+    return 'quarantined';
+  }
   await ledger.insertOne({ ...descriptor, createdAt: now, updatedAt: now }, { session });
   return 'quarantined';
 }
@@ -295,7 +302,7 @@ async function applyUuidSource({ connection, database, ledger, record, descripto
   return outcome;
 }
 
-async function verifyExistingMappings(database, ledger, now) {
+async function verifyExistingMappings(database, ledger, now, { mutate = true } = {}) {
   const mappings = await ledger.find({
     sourceKind: SOURCE_KINDS.TRANSITIONAL_UUID,
     status: { $in: ['APPLIED', 'VERIFIED'] },
@@ -310,16 +317,20 @@ async function verifyExistingMappings(database, ledger, now) {
       'migrationIdentity.sourceFingerprint': mapping.sourceFingerprint,
     }, { projection: { _id: 1 } });
     if (!target) {
-      await ledger.updateOne({ _id: mapping._id }, {
-        $set: { status: 'QUARANTINED', quarantineReason: 'VERIFIED_TARGET_MISSING_OR_CHANGED', updatedAt: now },
-      });
+      if (mutate) {
+        await ledger.updateOne({ _id: mapping._id }, {
+          $set: { status: 'QUARANTINED', quarantineReason: 'VERIFIED_TARGET_MISSING_OR_CHANGED', updatedAt: now },
+        });
+      }
       conflicts += 1;
       continue;
     }
-    await ledger.updateOne({ _id: mapping._id }, {
-      $set: { status: 'VERIFIED', verifiedAt: mapping.verifiedAt ?? now, updatedAt: now },
-      $unset: { quarantineReason: '' },
-    });
+    if (mutate) {
+      await ledger.updateOne({ _id: mapping._id }, {
+        $set: { status: 'VERIFIED', verifiedAt: mapping.verifiedAt ?? now, updatedAt: now },
+        $unset: { quarantineReason: '' },
+      });
+    }
     verified += 1;
   }
   return { verified, conflicts };
@@ -395,7 +406,7 @@ export async function runAddressIdentityMigration({
       else report.planned += 1;
     }
     if (ledger) {
-      const prior = await verifyExistingMappings(database, ledger, now);
+      const prior = await verifyExistingMappings(database, ledger, now, { mutate: false });
       report.verified += prior.verified;
       report.conflicts += prior.conflicts;
     }

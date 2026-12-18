@@ -148,7 +148,7 @@ function parseProbe(stdout) {
 
 function getDatabaseToolsVersion(binary, runCommand) {
   const result = runCommand(binary, ['--version']);
-  const match = /\\bversion:\\s*([0-9]+(?:\\.[0-9A-Za-z+-]+)*)/i.exec(result.stdout);
+  const match = /\bversion:\s*([0-9]+(?:\.[0-9A-Za-z+-]+)*)/i.exec(result.stdout);
   if (!match) throw new Error('ADDRESS_RESTORE_DRILL_DATABASE_TOOLS_VERSION_UNREADABLE');
   return match[1];
 }

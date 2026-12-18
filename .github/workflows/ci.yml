@@ -23,6 +23,7 @@ on:
       - feature/address-domain-foundation
       - feature/address-user-identity-hardening
       - feature/address-legacy-migration-inventory
+      - feature/address-canonical-id-migration-v2
       - feature/address-canonical-id-migration
       - feature/address-canonical-id-migration-v2
   pull_request:
@@ -236,7 +237,21 @@ jobs:
         run: pnpm exec tsx --test tests/shared-event-audit-mongo-failover.integration.test.mjs
 
       - name: Verify required Enterprise Product and Seller Application suites
-        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem' || github.ref == 'refs/heads/feature/address-user-identity-hardening' || github.base_ref == 'feature/address-policy-driven-country-rules' || github.head_ref == 'feature/address-user-identity-hardening'
+        if: >-
+          github.ref == 'refs/heads/Module/EnterpriseProductSystem' ||
+          github.base_ref == 'Module/EnterpriseProductSystem' ||
+          github.head_ref == 'Module/EnterpriseProductSystem' ||
+          github.ref == 'refs/heads/feature/address-user-identity-hardening' ||
+          github.base_ref == 'feature/address-user-identity-hardening' ||
+          github.head_ref == 'feature/address-user-identity-hardening' ||
+          github.ref == 'refs/heads/feature/address-legacy-migration-inventory' ||
+          github.base_ref == 'feature/address-legacy-migration-inventory' ||
+          github.head_ref == 'feature/address-legacy-migration-inventory' ||
+          github.ref == 'refs/heads/feature/address-canonical-id-migration-v2' ||
+          github.base_ref == 'feature/address-canonical-id-migration-v2' ||
+          github.head_ref == 'feature/address-canonical-id-migration-v2' ||
+          github.base_ref == 'feature/address-policy-driven-country-rules' ||
+          github.head_ref == 'feature/address-policy-driven-country-rules'
         shell: bash
         run: |
           node --input-type=module <<'NODE'
@@ -352,16 +367,58 @@ jobs:
         run: pnpm run test:api-load
 
       - name: Test Enterprise Product domain
-        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem' || github.ref == 'refs/heads/feature/address-user-identity-hardening' || github.base_ref == 'feature/address-policy-driven-country-rules' || github.head_ref == 'feature/address-user-identity-hardening'
+        if: >-
+          github.ref == 'refs/heads/Module/EnterpriseProductSystem' ||
+          github.base_ref == 'Module/EnterpriseProductSystem' ||
+          github.head_ref == 'Module/EnterpriseProductSystem' ||
+          github.ref == 'refs/heads/feature/address-user-identity-hardening' ||
+          github.base_ref == 'feature/address-user-identity-hardening' ||
+          github.head_ref == 'feature/address-user-identity-hardening' ||
+          github.ref == 'refs/heads/feature/address-legacy-migration-inventory' ||
+          github.base_ref == 'feature/address-legacy-migration-inventory' ||
+          github.head_ref == 'feature/address-legacy-migration-inventory' ||
+          github.ref == 'refs/heads/feature/address-canonical-id-migration-v2' ||
+          github.base_ref == 'feature/address-canonical-id-migration-v2' ||
+          github.head_ref == 'feature/address-canonical-id-migration-v2' ||
+          github.base_ref == 'feature/address-policy-driven-country-rules' ||
+          github.head_ref == 'feature/address-policy-driven-country-rules'
         timeout-minutes: 4
         run: pnpm run test:enterprise-product
 
       - name: Test Seller Application domain, security, OTP and recovery
-        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem' || github.ref == 'refs/heads/feature/address-user-identity-hardening' || github.base_ref == 'feature/address-policy-driven-country-rules' || github.head_ref == 'feature/address-user-identity-hardening'
+        if: >-
+          github.ref == 'refs/heads/Module/EnterpriseProductSystem' ||
+          github.base_ref == 'Module/EnterpriseProductSystem' ||
+          github.head_ref == 'Module/EnterpriseProductSystem' ||
+          github.ref == 'refs/heads/feature/address-user-identity-hardening' ||
+          github.base_ref == 'feature/address-user-identity-hardening' ||
+          github.head_ref == 'feature/address-user-identity-hardening' ||
+          github.ref == 'refs/heads/feature/address-legacy-migration-inventory' ||
+          github.base_ref == 'feature/address-legacy-migration-inventory' ||
+          github.head_ref == 'feature/address-legacy-migration-inventory' ||
+          github.ref == 'refs/heads/feature/address-canonical-id-migration-v2' ||
+          github.base_ref == 'feature/address-canonical-id-migration-v2' ||
+          github.head_ref == 'feature/address-canonical-id-migration-v2' ||
+          github.base_ref == 'feature/address-policy-driven-country-rules' ||
+          github.head_ref == 'feature/address-policy-driven-country-rules'
         timeout-minutes: 12
         run: pnpm run test:seller-application
 
       - name: Test Seller Application live HTTP E2E and dependency connectivity
-        if: github.ref == 'refs/heads/Module/EnterpriseProductSystem' || github.base_ref == 'Module/EnterpriseProductSystem' || github.head_ref == 'Module/EnterpriseProductSystem' || github.ref == 'refs/heads/feature/address-user-identity-hardening' || github.base_ref == 'feature/address-policy-driven-country-rules' || github.head_ref == 'feature/address-user-identity-hardening'
+        if: >-
+          github.ref == 'refs/heads/Module/EnterpriseProductSystem' ||
+          github.base_ref == 'Module/EnterpriseProductSystem' ||
+          github.head_ref == 'Module/EnterpriseProductSystem' ||
+          github.ref == 'refs/heads/feature/address-user-identity-hardening' ||
+          github.base_ref == 'feature/address-user-identity-hardening' ||
+          github.head_ref == 'feature/address-user-identity-hardening' ||
+          github.ref == 'refs/heads/feature/address-legacy-migration-inventory' ||
+          github.base_ref == 'feature/address-legacy-migration-inventory' ||
+          github.head_ref == 'feature/address-legacy-migration-inventory' ||
+          github.ref == 'refs/heads/feature/address-canonical-id-migration-v2' ||
+          github.base_ref == 'feature/address-canonical-id-migration-v2' ||
+          github.head_ref == 'feature/address-canonical-id-migration-v2' ||
+          github.base_ref == 'feature/address-policy-driven-country-rules' ||
+          github.head_ref == 'feature/address-policy-driven-country-rules'
         timeout-minutes: 12
         run: pnpm run test:seller-application-e2e

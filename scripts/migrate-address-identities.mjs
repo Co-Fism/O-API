@@ -21,7 +21,11 @@ function objectIdHex(value) {
 
 function isValidOwnerUserId(value) {
   return typeof value === 'string' && value.trim().length > 0 &&
-    value.length <= 128 && !/[\\u0000-\\u001F\\u007F]/u.test(value);
+    value.length <= 128 &&
+    !Array.from(value).some(character => {
+      const codePoint = character.codePointAt(0) ?? 0;
+      return codePoint < 0x20 || codePoint === 0x7f;
+    });
 }
 
 const UUID_V4_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

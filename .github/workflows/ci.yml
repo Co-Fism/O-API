@@ -1,6 +1,6 @@
 name: CI
 
-# Address migration branches must run the full build and integration matrix.
+# Address migration branches must pass the full build and integration matrix before review.
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}

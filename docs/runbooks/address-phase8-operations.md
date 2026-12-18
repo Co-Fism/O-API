@@ -80,9 +80,9 @@ For a production-like rehearsal, use `scripts/address-production-restore-drill.m
 
 - `ADDRESS_RESTORE_APPROVAL=I_APPROVE_ISOLATED_RESTORE` and a change/approval reference are supplied.
 - Both MongoDB URIs are full-deployment URIs with no database path; the source and recovery replica sets have different set names and disjoint members.
-- Both clusters have a writable primary, and the recovery cluster has no user databases or collections.
+- Both clusters have a writable primary, use the same MongoDB server version, and the recovery cluster has no user databases or collections.
 - Archive and receipt paths are absolute and do not already exist.
-- The source contains the Address aggregate, shared Outbox and append-only Audit collections with their required unique indexes.
+- The source contains the Address aggregate, shared Outbox, delivery-attempt and append-only Audit collections with their required unique indexes. The `mongodump` and `mongorestore` Database Tools versions must also match.
 
 PowerShell example (use operator-managed secrets; never paste credentials into chat or incident tickets):
 
@@ -96,7 +96,7 @@ $env:ADDRESS_RESTORE_APPROVAL_REFERENCE = "CHG-12345"
 node scripts/address-production-restore-drill.mjs
 ```
 
-The script performs a full `mongodump --oplog`, restores with `mongorestore --oplogReplay`, never uses `--drop`, verifies recovery-cluster isolation and the required Address/EventAudit index sets, computes the archive SHA-256, and writes a permission-restricted receipt without MongoDB URIs or document data. It does not write to the source cluster, delete the archive, clean up the recovery cluster, or approve production cutover.
+The script performs a full `mongodump --oplog`, restores with `mongorestore --oplogReplay`, never uses `--drop`, verifies recovery-cluster isolation and the required Address/EventAudit index sets, computes the archive SHA-256, and writes a permission-restricted receipt without MongoDB URIs or document data. On POSIX hosts the archive and receipt are restricted to owner-only permissions; on Windows, the operator must use an ACL-restricted, encrypted backup directory. It does not write to the source cluster, delete the archive, clean up the recovery cluster, or approve production cutover.
 
 A successful receipt is intentionally marked `RESTORE_VERIFIED_PENDING_OPERATOR_SIGNOFF`. It records backup and restore-verification durations, but explicitly leaves RPO unmeasured and production cutover unapproved. The operator must still run the application suites against the restored cluster, verify historical Order snapshots, record the actual recovery point, and obtain owner sign-off. If a command fails after creating the archive or starting restore, preserve the evidence, investigate, and use a fresh isolated target and new paths for a subsequent drill.
 

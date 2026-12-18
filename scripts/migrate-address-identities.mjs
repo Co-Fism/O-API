@@ -479,6 +479,7 @@ export async function runAddressIdentityMigration({
     ...legacyRecords.map(record => ({
       sourceCollection: LEGACY_ADDRESS_COLLECTION,
       sourceId: isObjectId(record?._id) ? objectIdHex(record._id) : String(record?._id ?? 'UNKNOWN'),
+      sourceDocumentId: isObjectId(record?._id) ? objectIdHex(record._id) : String(record?._id ?? 'UNKNOWN'),
       sourceFingerprint: fingerprintAddressSource(record),
     })),
     ...aggregateRecords.map(record => ({
@@ -486,17 +487,22 @@ export async function runAddressIdentityMigration({
       sourceId: isObjectId(record?.aggregateId)
         ? objectIdHex(record.aggregateId)
         : String(record?.aggregateId ?? record?._id ?? 'UNKNOWN'),
+      sourceDocumentId: isObjectId(record?._id) ? objectIdHex(record._id) : String(record?._id ?? 'UNKNOWN'),
       sourceFingerprint: fingerprintAddressSource(record),
     })),
   ].sort((left, right) =>
     compareText(left.sourceCollection, right.sourceCollection) ||
-    compareText(left.sourceId, right.sourceId),
+    compareText(left.sourceId, right.sourceId) ||
+    compareText(left.sourceDocumentId, right.sourceDocumentId) ||
+    compareText(left.sourceFingerprint, right.sourceFingerprint),
   );
   const ledgerPlanEntries = ledger
     ? await ledger.find({}, {
         projection: {
           sourceKind: 1,
           sourceId: 1,
+          sourceCollection: 1,
+          migrationVersion: 1,
           targetAddressId: 1,
           ownerUserId: 1,
           sourceFingerprint: 1,
@@ -509,7 +515,10 @@ export async function runAddressIdentityMigration({
     compareText(String(left.sourceKind), String(right.sourceKind)) ||
     compareText(String(left.sourceId), String(right.sourceId)) ||
     compareText(String(left.targetAddressId ?? ''), String(right.targetAddressId ?? '')) ||
-    compareText(String(left.sourceFingerprint ?? ''), String(right.sourceFingerprint ?? '')),
+    compareText(String(left.sourceFingerprint ?? ''), String(right.sourceFingerprint ?? '')) ||
+    compareText(String(left.status ?? ''), String(right.status ?? '')) ||
+    compareText(String(left.ownerUserId ?? ''), String(right.ownerUserId ?? '')) ||
+    compareText(String(left.quarantineReason ?? ''), String(right.quarantineReason ?? '')),
   );
   const planFingerprint = createHash('sha256')
     .update(JSON.stringify(canonicalize({ sourcePlanEntries, ledgerPlanEntries })))

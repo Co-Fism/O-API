@@ -72,7 +72,7 @@ The repository can rehearse the operator restore path without production infrast
 
 - Start the normal O-API Docker Compose stack and confirm the API, Redis, and source MongoDB replica set are healthy.
 - Confirm the source MongoDB host port and replica-set identity from `docker ps` and `mongosh`. The current developer setup has used host port `27018` for the source MongoDB and MongoDB `9.0.4`; verify these values rather than assuming they have not changed.
-- Install matching MongoDB Database Tools and `mongosh` on the operator host. `mongodump --version` and `mongorestore --version` must match. Set `ADDRESS_MONGOSH_BIN`, `ADDRESS_MONGODUMP_BIN`, and `ADDRESS_MONGORESTORE_BIN` if the executables are not on PATH.
+- Install matching MongoDB Database Tools (`mongodump` and `mongorestore`) on the operator host; their versions must match. The local flow below runs `mongosh` inside the source and recovery MongoDB containers through Docker, so a host `mongosh` installation is not required. Set `ADDRESS_MONGODUMP_BIN` and `ADDRESS_MONGORESTORE_BIN` if the tools are not on PATH.
 - Use only a disposable local development database. Never point this procedure at a production or shared database.
 
 #### Create representative synthetic data through Swagger
@@ -87,14 +87,14 @@ If checkout cannot run because Product, Cart, Payment or another platform depend
 
 #### Start an isolated recovery replica set
 
-The current local setup maps the source MongoDB to host port `27018`; use host port `27017` for the disposable recovery container only after confirming that port is free. The recovery image must match the source server version.
+The current local setup maps the source MongoDB to host port `27018`; host port `27017` is already occupied on this developer machine, so publish the disposable recovery container on host port `27019`. The recovery image must match the source server version.
 
 PowerShell:
 
 ```powershell
 $sourceVersion = (docker exec shop-mongodb mongosh --quiet --eval 'db.version()').Trim()
 if (-not $sourceVersion) { throw "Could not read source MongoDB version" }
-docker run --detach --name address-restore-local --publish 27017:27017 "mongo:$sourceVersion" mongod --replSet address_restore_rs --bind_ip_all
+docker run --detach --name address-restore-local --publish 27019:27017 "mongo:$sourceVersion" mongod --replSet address_restore_rs --bind_ip_all
 for ($i = 0; $i -lt 60; $i++) {
   docker exec address-restore-local mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok' 2>$null
   if ($LASTEXITCODE -eq 0) { break }
@@ -114,11 +114,15 @@ If the local source container is not named `shop-mongodb`, substitute its actual
 
 #### Run the guarded full backup and restore
 
-The source URI below uses `directConnection=true` to keep the host-side toolchain connected to the locally published MongoDB member even when the replica set advertises a Docker-only hostname. The script independently verifies that the source is a replica-set member, that the target is a different replica set, and that their member identities do not overlap.
+The host-side Database Tools use `directConnection=true` for both published ports. Replica-set probes run through `docker exec` inside each MongoDB container, using container-local loopback URIs; this avoids requiring host `mongosh` and avoids replica-set hostname discovery crossing the Docker/Windows boundary. The script still verifies distinct replica-set names, member identities, writable primaries and target emptiness.
 
 ```powershell
 $env:ADDRESS_BACKUP_SOURCE_URI = "mongodb://127.0.0.1:27018/?directConnection=true"
-$env:ADDRESS_BACKUP_TARGET_URI = "mongodb://127.0.0.1:27017/?replicaSet=address_restore_rs"
+$env:ADDRESS_BACKUP_TARGET_URI = "mongodb://127.0.0.1:27019/?directConnection=true"
+$env:ADDRESS_MONGOSH_SOURCE_CONTAINER = "shop-mongodb"
+$env:ADDRESS_MONGOSH_TARGET_CONTAINER = "address-restore-local"
+$env:ADDRESS_MONGOSH_SOURCE_URI = "mongodb://127.0.0.1:27017/?directConnection=true"
+$env:ADDRESS_MONGOSH_TARGET_URI = "mongodb://127.0.0.1:27017/?directConnection=true"
 $env:ADDRESS_BACKUP_ARCHIVE = "$PWD\address-phase8-local.archive.gz"
 $env:ADDRESS_BACKUP_RECEIPT = "$PWD\address-phase8-local-receipt.json"
 $env:ADDRESS_RESTORE_APPROVAL = "I_APPROVE_ISOLATED_RESTORE"
@@ -126,7 +130,7 @@ $env:ADDRESS_RESTORE_APPROVAL_REFERENCE = "LOCAL-SIMULATION-$(Get-Date -Format y
 node scripts/address-production-restore-drill.mjs
 ```
 
-If the local source is not published on port `27018`, update the URI to the verified host port. If the script rejects the source or target topology, stop and inspect the reported sanitized reason; do not bypass a guard or weaken the script. Never paste credential-bearing MongoDB URIs into chat, terminal transcripts committed to Git, or evidence files.
+If the local source is not published on port `27018`, update its host URI. If the source container has a different name, update `ADDRESS_MONGOSH_SOURCE_CONTAINER`. Keep the two `ADDRESS_MONGOSH_*_URI` values container-local; both containers listen on port `27017` internally. If the recovery container cannot be created because its name is already in use, inspect it and do not reuse it unless it is confirmed disposable and empty. If the script rejects the source or target topology, stop and inspect the reported sanitized reason; do not bypass a guard or weaken the script. Never paste credential-bearing MongoDB URIs into chat, terminal transcripts committed to Git, or evidence files.
 
 #### Verify the restored application
 
@@ -155,7 +159,7 @@ Complete [the Address SLO and alert acceptance worksheet](./address-slo-acceptan
 
 ### Guarded operator drill
 
-For a production-like rehearsal, use `scripts/address-production-restore-drill.mjs` from a trusted operator host with a matching `mongosh`, `mongodump`, and `mongorestore` toolchain. The script is deliberately opt-in and will refuse to run unless all of the following hold:
+For a production-like rehearsal, use `scripts/address-production-restore-drill.mjs` from a trusted operator host with matching `mongodump` and `mongorestore` Database Tools. `mongosh` may run on the host or, by setting all four `ADDRESS_MONGOSH_SOURCE_CONTAINER`, `ADDRESS_MONGOSH_TARGET_CONTAINER`, `ADDRESS_MONGOSH_SOURCE_URI`, and `ADDRESS_MONGOSH_TARGET_URI` values, through Docker exec in isolated source/target containers. The script is deliberately opt-in and will refuse to run unless all of the following hold:
 
 - `ADDRESS_RESTORE_APPROVAL=I_APPROVE_ISOLATED_RESTORE` and a change/approval reference are supplied.
 - Both MongoDB URIs are full-deployment URIs with no database path; the source and recovery replica sets have different set names and disjoint members.

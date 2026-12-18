@@ -9,6 +9,17 @@ import type { AddressAuditContext, AddressEventAuditPort } from '../../Applicati
 import type { AddressTransactionContext } from '../../Application/Ports/AddressUnitOfWork.port.js';
 import { resolveMongoAddressTransactionContext } from '../Transactions/MongoAddressTransactionContext.js';
 
+const legacyMetadataPayload = z.object({
+  aggregateId: z.string().uuid(),
+  aggregateVersion: z.number().int().positive(),
+}).strict();
+
+const legacyUpdatedPayload = legacyMetadataPayload.extend({
+  changedFields: z.array(z.enum(['label', 'location', 'details', 'postalCode', 'buyer', 'recipient'])).min(1).max(6),
+}).strict();
+
+const legacyDefaultPayload = legacyMetadataPayload.extend({ isDefault: z.boolean() }).strict();
+
 const metadataPayload = z.object({
   aggregateId: z.string().regex(/^[0-9a-f]{24}$/),
   aggregateVersion: z.number().int().positive(),
@@ -20,19 +31,35 @@ const updatedPayload = metadataPayload.extend({
 
 const defaultPayload = metadataPayload.extend({ isDefault: z.boolean() }).strict();
 
-/** Register the versioned, PII-free Address event contracts at the composition boundary. */
+/** Register both the historical UUID event contract and the canonical AddressId contract. */
 export function registerAddressDomainEvents(
   registry: DomainEventSchemaRegistry,
   retentionPolicy: EventRetentionPolicy,
 ): void {
-  const definitions = [
-    ['Address.Created', defaultPayload],
-    ['Address.Updated', updatedPayload],
-    ['Address.DefaultChanged', defaultPayload],
-    ['Address.Deleted', metadataPayload],
+  const versions = [
+    {
+      version: 1,
+      definitions: [
+        ['Address.Created', legacyDefaultPayload],
+        ['Address.Updated', legacyUpdatedPayload],
+        ['Address.DefaultChanged', legacyDefaultPayload],
+        ['Address.Deleted', legacyMetadataPayload],
+      ],
+    },
+    {
+      version: 2,
+      definitions: [
+        ['Address.Created', defaultPayload],
+        ['Address.Updated', updatedPayload],
+        ['Address.DefaultChanged', defaultPayload],
+        ['Address.Deleted', metadataPayload],
+      ],
+    },
   ] as const;
-  for (const [eventName, schema] of definitions) {
-    if (!registry.has(eventName, 1)) registry.register(eventName, 1, schema, { retentionPolicy });
+  for (const { version, definitions } of versions) {
+    for (const [eventName, schema] of definitions) {
+      if (!registry.has(eventName, version)) registry.register(eventName, version, schema, { retentionPolicy });
+    }
   }
 }
 
@@ -66,7 +93,7 @@ export class AddressEventAuditAdapter implements AddressEventAuditPort {
       const envelope = createDomainEventEnvelope({
         module: 'Address',
         eventName: event.eventName,
-        schemaVersion: 1,
+        schemaVersion: 2,
         eventId: event.eventId,
         operationId: context.operationId,
         correlationId: context.correlationId,

@@ -28,6 +28,7 @@ on:
       - feature/address-migration-reconciliation-v3
       - feature/address-controlled-cutover-v4
       - feature/address-legacy-retirement-v5
+      - fix/ci-main-full-matrix
   pull_request:
     branches:
       # Keep stacked Address migration PR bases covered by the same full CI.
@@ -249,6 +250,10 @@ jobs:
 
       - name: Verify required Enterprise Product and Seller Application suites
         if: >-
+          github.ref == 'refs/heads/main' ||
+          github.base_ref == 'main' ||
+          github.ref == 'refs/heads/fix/ci-main-full-matrix' ||
+          github.head_ref == 'fix/ci-main-full-matrix' ||
           github.ref == 'refs/heads/Module/EnterpriseProductSystem' ||
           github.base_ref == 'Module/EnterpriseProductSystem' ||
           github.head_ref == 'Module/EnterpriseProductSystem' ||
@@ -388,6 +393,10 @@ jobs:
 
       - name: Test Enterprise Product domain
         if: >-
+          github.ref == 'refs/heads/main' ||
+          github.base_ref == 'main' ||
+          github.ref == 'refs/heads/fix/ci-main-full-matrix' ||
+          github.head_ref == 'fix/ci-main-full-matrix' ||
           github.ref == 'refs/heads/Module/EnterpriseProductSystem' ||
           github.base_ref == 'Module/EnterpriseProductSystem' ||
           github.head_ref == 'Module/EnterpriseProductSystem' ||
@@ -416,6 +425,10 @@ jobs:
 
       - name: Test Seller Application domain, security, OTP and recovery
         if: >-
+          github.ref == 'refs/heads/main' ||
+          github.base_ref == 'main' ||
+          github.ref == 'refs/heads/fix/ci-main-full-matrix' ||
+          github.head_ref == 'fix/ci-main-full-matrix' ||
           github.ref == 'refs/heads/Module/EnterpriseProductSystem' ||
           github.base_ref == 'Module/EnterpriseProductSystem' ||
           github.head_ref == 'Module/EnterpriseProductSystem' ||
@@ -444,6 +457,10 @@ jobs:
 
       - name: Test Seller Application live HTTP E2E and dependency connectivity
         if: >-
+          github.ref == 'refs/heads/main' ||
+          github.base_ref == 'main' ||
+          github.ref == 'refs/heads/fix/ci-main-full-matrix' ||
+          github.head_ref == 'fix/ci-main-full-matrix' ||
           github.ref == 'refs/heads/Module/EnterpriseProductSystem' ||
           github.base_ref == 'Module/EnterpriseProductSystem' ||
           github.head_ref == 'Module/EnterpriseProductSystem' ||

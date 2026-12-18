@@ -34,6 +34,10 @@ const SOURCE_KINDS = Object.freeze({
   TRANSITIONAL_UUID: 'TRANSITIONAL_UUID',
 });
 
+function compareText(left, right) {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 function canonicalize(value) {
   if (isObjectId(value)) return { $oid: objectIdHex(value) };
   if (value instanceof Date) return { $date: value.toISOString() };
@@ -453,8 +457,8 @@ export async function runAddressIdentityMigration({
       sourceFingerprint: fingerprintAddressSource(record),
     })),
   ].sort((left, right) =>
-    left.sourceCollection.localeCompare(right.sourceCollection) ||
-    left.sourceId.localeCompare(right.sourceId),
+    compareText(left.sourceCollection, right.sourceCollection) ||
+    compareText(left.sourceId, right.sourceId),
   );
   const ledgerPlanEntries = ledger
     ? await ledger.find({}, {
@@ -470,8 +474,8 @@ export async function runAddressIdentityMigration({
       }).toArray()
     : [];
   ledgerPlanEntries.sort((left, right) =>
-    String(left.sourceKind).localeCompare(String(right.sourceKind)) ||
-    String(left.sourceId).localeCompare(String(right.sourceId)),
+    compareText(String(left.sourceKind), String(right.sourceKind)) ||
+    compareText(String(left.sourceId), String(right.sourceId)),
   );
   const planFingerprint = createHash('sha256')
     .update(JSON.stringify(canonicalize({ sourcePlanEntries, ledgerPlanEntries })))

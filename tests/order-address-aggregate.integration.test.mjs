@@ -5,6 +5,10 @@ import { NotFoundException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { OrderService } from '../src/Modules/Order/Application/Services/Order.service.ts';
+import { Order } from '../src/Modules/Order/Domain/Entities/Order.entity.ts';
+import { OrderItem } from '../src/Modules/Order/Domain/ValueObjects/OrderItem.vo.ts';
+import { OrderStatus } from '../src/Modules/Order/Domain/Enums/OrderStatus.enum.ts';
+import { OrderInfrastructureMapper } from '../src/Modules/Order/Infrastructure/Mappers/Order.mapper.ts';
 import { CheckoutDto } from '../src/Modules/Order/Application/Dtos/Checkout.dto.ts';
 import { AddressAggregate } from '../src/Modules/Address/Domain/Aggregates/Address.aggregate.ts';
 import { AddressLocation } from '../src/Modules/Address/Domain/ValueObjects/AddressLocation.vo.ts';
@@ -188,11 +192,70 @@ test('checkout rejects a deleted aggregate and does not create an order', async 
   assert.equal(calls.savedOrder, null);
 });
 
-test('checkout DTO accepts UUID aggregate identifiers and rejects Mongo ObjectIds', async () => {
-  const valid = plainToInstance(CheckoutDto, { addressId: randomUUID() });
+test('checkout DTO accepts canonical AddressIds and rejects transitional UUID identifiers', async () => {
+  const valid = plainToInstance(CheckoutDto, { addressId: '65b2f6d2a3c4d5e6f7a8b901' });
   assert.deepEqual(await validate(valid), []);
 
-  const invalid = plainToInstance(CheckoutDto, { addressId: '65b2f6d2a3c4d5e6f7a8b901' });
+  const invalid = plainToInstance(CheckoutDto, { addressId: randomUUID() });
   const errors = await validate(invalid);
   assert.ok(errors.some(error => error.property === 'addressId'));
+});
+
+test('new Address aggregates expose canonical AddressId values', () => {
+  assert.match(makeAddress().getId(), /^[0-9a-f]{24}$/);
+});
+
+test('historical Order hydration preserves legacy ObjectId and transitional UUID references without Address lookup', () => {
+  const snapshot = {
+    province: 'Tehran',
+    city: 'Tehran',
+    street: 'Legacy Street 1',
+    postalCode: '1234567890',
+    receiverName: 'Historical Receiver',
+    receiverPhone: '+989121234567',
+  };
+  const references = ['65b2f6d2a3c4d5e6f7a8b901', randomUUID()];
+
+  for (const addressId of references) {
+    const order = Order.restore({
+      id: '65b2f6d2a3c4d5e6f7a8b903',
+      userId,
+      items: [OrderItem.create(productId, 'Historical Product', 10, 1)],
+      totalPrice: 10,
+      addressId,
+      shippingAddress: snapshot,
+      status: OrderStatus.PENDING,
+      paymentAuthority: null,
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    });
+    assert.equal(order.getAddressId(), addressId);
+    assert.deepEqual(order.getShippingAddress(), snapshot);
+  }
+});
+
+test('Order persistence mapper hydrates historical UUID and ObjectId references without Address resolution', () => {
+  const snapshot = {
+    province: 'Tehran',
+    city: 'Tehran',
+    street: 'Historical Street',
+    postalCode: '1234567890',
+    receiverName: 'Historical Receiver',
+    receiverPhone: '+989121234567',
+  };
+  for (const addressId of ['65b2f6d2a3c4d5e6f7a8b901', randomUUID()]) {
+    const order = OrderInfrastructureMapper.toDomain({
+      _id: { toString: () => '65b2f6d2a3c4d5e6f7a8b903' },
+      userId,
+      items: [{ productId, title: 'Historical Product', price: 10, quantity: 1 }],
+      totalPrice: 10,
+      addressId,
+      shippingAddress: snapshot,
+      status: OrderStatus.PENDING,
+      paymentAuthority: null,
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+    });
+    assert.equal(order.getAddressId(), addressId);
+    assert.deepEqual(order.getShippingAddress(), snapshot);
+  }
 });

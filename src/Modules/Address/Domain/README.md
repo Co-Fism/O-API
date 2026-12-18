@@ -13,7 +13,7 @@ Address owns saved delivery-location data and recipient details. It does not own
 
 ## Domain model
 
-- `AddressAggregate` owns the saved destination, owner reference, buyer/recipient snapshots, default state, soft-delete state, timestamps, and aggregate version.
+- `AddressId` is the canonical aggregate identity: standalone `bson` ObjectId internally, serialized as lowercase 24-hex text. Domain does not depend on Mongoose or MongoDB driver APIs.\n- `AddressAggregate` owns the saved destination, owner reference, buyer/recipient snapshots, default state, soft-delete state, timestamps, and aggregate version.
 - Updates are no-op aware, validate cross-field country/postal-code consistency before mutation, and preserve optional postal-code clearing through an explicit `null`.
 - Reconstitution through `restore` does not replay creation events.
 - Domain events are versioned metadata facts: `Address.Created`, `Address.Updated`, `Address.DefaultChanged`, and `Address.Deleted`.
@@ -23,9 +23,9 @@ Address owns saved delivery-location data and recipient details. It does not own
 
 `AddressEventAuditPort` is the application-facing contract. `AddressEventAuditAdapter` maps Address domain events to versioned shared `DomainEventEnvelope` records and append-only `AuditRecord` facts through `TransactionalEventAuditAppender`.
 
-The adapter requires an already-active MongoDB `ClientSession`. The appending service writes each event to the shared Outbox and its matching COMMITTED Audit fact using that same session. If either append fails, the caller must abort the business transaction. The caller must clear aggregate events only after the encompassing transaction commits; it must not clear events after an aborted or failed transaction.
+The Application port accepts only an opaque `AddressTransactionContext`. The Mongo EventAudit adapter resolves that context to the active native session inside Infrastructure. The shared appender writes each event to the shared Outbox and its matching COMMITTED Audit fact using the same session as the aggregate repository. If either append fails, the caller must abort the business transaction. The caller must clear aggregate events only after the encompassing transaction commits; it must not clear events after an aborted or failed transaction.
 
-The adapter registers strict version-1 schemas for all Address event names. Its audit details contain only aggregate ID, aggregate version, and domain-event ID. No raw address or contact data is sent to EventAudit.
+The adapter retains strict version-1 schemas for historical UUID-based Outbox envelopes and registers version-2 schemas for new canonical AddressId events. Existing envelopes are never rewritten. Its audit details contain only aggregate ID, aggregate version, and domain-event ID. No raw address or contact data is sent to EventAudit.
 
 The adapter is a composition boundary, not a dependency of the Address domain. The new aggregate-backed `/addresses/v2` command routes call it inside the same MongoDB transaction as aggregate persistence. The legacy `/addresses` routes remain on their legacy entity/repository during the compatibility period and do not claim transactional EventAudit coverage.
 
@@ -59,9 +59,9 @@ The Address domain tests run through CI:
 Stage B starts the application-integration cutover without replacing the legacy HTTP flow yet.
 
 - The new aggregate is persisted in the separate `address_aggregates` collection. The legacy `addresses` collection, its ObjectId identifiers, and its documents are not migrated, rewritten, or deleted.
-- `AddressAggregateRepositoryPort` and `AddressUnitOfWorkPort` are application-facing boundaries. MongoDB implementations are infrastructure adapters.
+- `AddressAggregateRepositoryPort`, `AddressUnitOfWorkPort`, and `AddressEventAuditPort` are application-facing boundaries and use an opaque `AddressTransactionContext`; none imports Mongoose. MongoDB implementations are infrastructure adapters.
 - Repository writes require an active transaction and use optimistic aggregate-version matching. Pending domain events remain on the aggregate until the application transaction has committed successfully.
-- The collection enforces unique aggregate identity and at most one non-deleted default address per owner. A default switch must unmark the prior default and mark the new one inside the same transaction.
+- The collection stores `aggregateId` as BSON ObjectId, enforces unique aggregate identity, and allows at most one non-deleted default address per owner. The mapper alone converts between BSON and the canonical 24-hex Domain/API representation. A default switch must unmark the prior default and mark the new one inside the same transaction.
 - Buyer and recipient snapshots are independently persisted and reconstructed. The recipient-is-buyer flag is restored through `RecipientIdentity.sameAsBuyer`, not by trusting two potentially divergent copies.
 - The Mongo unit of work uses snapshot reads, primary routing, and majority write concern. Its callback may be retried by the MongoDB driver and therefore must contain only transactional reads and writes.
 - Integration tests run against a dedicated database whose name explicitly contains `test`; they cover round-trip mapping, transaction rollback, optimistic concurrency, default uniqueness/switching, soft deletion, and preservation of pending events.
@@ -102,7 +102,7 @@ Update accepts any subset of `label`, `location`, `details`, `postalCode`, and `
 
 Set-default accepts `{ "expectedVersion": N }`. Delete requires `expectedVersion` as a query parameter. Read and mutation responses expose an `ETag` containing the aggregate version; the version is also present in the response body.
 
-List accepts `limit` (1–100, default 25) and an opaque `cursor`. Pagination is stable on `createdAt` plus aggregate ID and remains owner-scoped.
+List accepts `limit` (1–100, default 25) and an opaque `cursor`. Pagination is stable on `createdAt` plus canonical 24-hex AddressId and remains owner-scoped.
 
 ### Transaction and failure guarantees
 

@@ -3,6 +3,8 @@ import type { ClientSession, Model } from 'mongoose';
 import { InjectModel } from '@nestjs/mongoose';
 import type { AddressAggregate } from '../../Domain/Aggregates/Address.aggregate.js';
 import type { AddressAggregateRepositoryPort } from '../../Application/Ports/AddressAggregateRepository.port.js';
+import type { AddressTransactionContext } from '../../Application/Ports/AddressUnitOfWork.port.js';
+import { resolveMongoAddressTransactionContext } from '../Transactions/MongoAddressTransactionContext.js';
 import {
   AddressAggregatePersistenceSchema,
 } from '../Schemas/AddressAggregatePersistence.schema.js';
@@ -18,6 +20,15 @@ export class AddressAggregateMongoRepository implements AddressAggregateReposito
   ) {}
 
   async onModuleInit(): Promise<void> {
+    // Do not let a schema rollout silently strand non-ObjectId aggregate records.
+    // Phase 7.3 must reconcile them before this adapter can serve the collection.
+    const incompatibleIdentityCount = await this.model.collection.countDocuments({
+      $nor: [{ aggregateId: { $type: 'objectId' } }],
+    });
+    if (incompatibleIdentityCount > 0) {
+      throw new Error(`ADDRESS_CANONICAL_ID_MIGRATION_REQUIRED:${incompatibleIdentityCount}`);
+    }
+
     // These indexes enforce identity, owner listing and the single-active-default invariant.
     await this.model.createIndexes();
   }
@@ -25,8 +36,9 @@ export class AddressAggregateMongoRepository implements AddressAggregateReposito
   async findById(
     aggregateId: string,
     ownerUserId: string,
-    session: ClientSession,
+    context: AddressTransactionContext,
   ): Promise<AddressAggregate | null> {
+    const session = resolveMongoAddressTransactionContext(context);
     this.assertActiveTransaction(session);
     const record = await this.model.findOne({ aggregateId, ownerUserId }).session(session).exec();
     return record ? AddressAggregatePersistenceMapper.toDomain(record) : null;
@@ -34,9 +46,10 @@ export class AddressAggregateMongoRepository implements AddressAggregateReposito
 
   async findActiveByOwner(
     ownerUserId: string,
-    session: ClientSession,
+    context: AddressTransactionContext,
     query: { limit: number; before?: { createdAt: Date; aggregateId: string } } = { limit: 100 },
   ): Promise<AddressAggregate[]> {
+    const session = resolveMongoAddressTransactionContext(context);
     this.assertActiveTransaction(session);
     if (!Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > 101) {
       throw new TypeError('ADDRESS_PAGE_LIMIT_INVALID');
@@ -62,7 +75,8 @@ export class AddressAggregateMongoRepository implements AddressAggregateReposito
     return records.map(record => AddressAggregatePersistenceMapper.toDomain(record));
   }
 
-  async findDefaultByOwner(ownerUserId: string, session: ClientSession): Promise<AddressAggregate | null> {
+  async findDefaultByOwner(ownerUserId: string, context: AddressTransactionContext): Promise<AddressAggregate | null> {
+    const session = resolveMongoAddressTransactionContext(context);
     this.assertActiveTransaction(session);
     const record = await this.model.findOne({
       ownerUserId,
@@ -78,7 +92,8 @@ export class AddressAggregateMongoRepository implements AddressAggregateReposito
     }
   }
 
-  async save(aggregate: AddressAggregate, session: ClientSession): Promise<void> {
+  async save(aggregate: AddressAggregate, context: AddressTransactionContext): Promise<void> {
+    const session = resolveMongoAddressTransactionContext(context);
     this.assertActiveTransaction(session);
 
     const events = aggregate.getAddressEvents();

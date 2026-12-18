@@ -1,10 +1,8 @@
-import type { ClientSession } from 'mongoose';
+export interface AddressTransactionContext {
+  /** Opaque identity for one transaction callback; it carries no adapter details. */
+  readonly transactionId: string;
+}
 
-/**
- * Owns one MongoDB transaction. The callback can be retried by the MongoDB
- * driver, so all reads and domain mutations must happen inside the callback;
- * network calls and other non-transactional side effects are forbidden there.
- */
 export interface AddressUnitOfWorkPort {
-  execute<T>(work: (session: ClientSession) => Promise<T>): Promise<T>;
+  execute<T>(work: (context: AddressTransactionContext) => Promise<T>): Promise<T>;
 }

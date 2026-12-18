@@ -9,6 +9,7 @@ import { CountryPostalCode } from '../src/Modules/Address/Domain/ValueObjects/Co
 import { AddressEventAuditAdapter, registerAddressDomainEvents } from '../src/Modules/Address/Infrastructure/EventAudit/AddressEventAudit.adapter.ts';
 import { DomainEventSchemaRegistry } from '../src/Shared/EventAudit/Registry/DomainEventSchemaRegistry.ts';
 import { TransactionalEventAuditAppender } from '../src/Shared/EventAudit/Operations/TransactionalEventAuditAppender.ts';
+import { createMongoAddressTransactionContext, revokeMongoAddressTransactionContext } from '../src/Modules/Address/Infrastructure/Transactions/MongoAddressTransactionContext.ts';
 
 function createAggregate() {
   const buyer = BuyerIdentity.create({ fullName: 'Buyer Private Name', phone: '+989123456789' });
@@ -115,11 +116,13 @@ test('Address EventAudit adapter appends strict PII-free envelopes and committed
   const appender = new TransactionalEventAuditAppender(registry, outbox, auditStore);
   const adapter = new AddressEventAuditAdapter(appender);
   const session = { inTransaction: () => true };
+  const transaction = createMongoAddressTransactionContext(session);
   const results = await adapter.append(address.getAddressEvents(), {
     operationId: '123e4567-e89b-42d3-a456-426614174000',
     correlationId: 'request-123',
     actorId: 'user-123',
-  }, session);
+  }, transaction);
+  revokeMongoAddressTransactionContext(transaction);
 
   assert.equal(results.length, 1);
   assert.equal(outboxCalls.length, 1);
@@ -129,6 +132,13 @@ test('Address EventAudit adapter appends strict PII-free envelopes and committed
   const envelope = registry.parse(outboxCalls[0].event);
   assert.equal(envelope.module, 'Address');
   assert.equal(envelope.eventName, 'Address.Created');
+  assert.equal(envelope.schemaVersion, 2, 'new events must use the canonical AddressId schema version');
+  const historicalUuidEnvelope = {
+    ...envelope,
+    schemaVersion: 1,
+    payload: { ...envelope.payload, aggregateId: '4f8d7a2c-8a12-4f3d-9b72-6c8a9f3e2d10' },
+  };
+  assert.doesNotThrow(() => registry.parse(historicalUuidEnvelope), 'historical UUID event envelopes remain readable under schema version 1');
   assert.equal(JSON.stringify(envelope.payload).includes('Buyer Private Name'), false);
   assert.equal(JSON.stringify(envelope.payload).includes('+989123456789'), false);
 

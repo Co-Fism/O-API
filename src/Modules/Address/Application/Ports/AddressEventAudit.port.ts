@@ -1,4 +1,4 @@
-import type { ClientSession } from 'mongoose';
+import type { AddressTransactionContext } from './AddressUnitOfWork.port.js';
 import type { AddressDomainEvent } from '../../Domain/Events/AddressDomainEvent.js';
 
 export interface AddressAuditContext {
@@ -12,6 +12,6 @@ export interface AddressEventAuditPort {
   append(
     events: readonly AddressDomainEvent[],
     context: AddressAuditContext,
-    session: ClientSession,
+    transaction: AddressTransactionContext,
   ): Promise<readonly { eventId: string; auditId: string; streamId: string }[]>;
 }

@@ -1,20 +1,26 @@
 import { Injectable } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
-import type { ClientSession, Connection } from 'mongoose';
-import type { AddressUnitOfWorkPort } from '../../Application/Ports/AddressUnitOfWork.port.js';
+import type { Connection } from 'mongoose';
+import type { AddressTransactionContext, AddressUnitOfWorkPort } from '../../Application/Ports/AddressUnitOfWork.port.js';
+import { createMongoAddressTransactionContext, revokeMongoAddressTransactionContext } from './MongoAddressTransactionContext.js';
 
 @Injectable()
 export class MongoAddressUnitOfWork implements AddressUnitOfWorkPort {
   constructor(@InjectConnection() private readonly connection: Connection) {}
 
-  async execute<T>(work: (session: ClientSession) => Promise<T>): Promise<T> {
+  async execute<T>(work: (context: AddressTransactionContext) => Promise<T>): Promise<T> {
     const session = await this.connection.startSession();
     try {
       let result!: T;
       await session.withTransaction(
         async () => {
-          result = await work(session);
-          return result;
+          const context = createMongoAddressTransactionContext(session);
+          try {
+            result = await work(context);
+            return result;
+          } finally {
+            revokeMongoAddressTransactionContext(context);
+          }
         },
         {
           readPreference: 'primary',

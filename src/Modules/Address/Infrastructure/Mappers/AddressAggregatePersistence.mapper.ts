@@ -4,6 +4,7 @@ import { AddressDetails } from '../../Domain/ValueObjects/AddressDetails.vo.js';
 import { BuyerIdentity } from '../../Domain/ValueObjects/BuyerIdentity.vo.js';
 import { RecipientIdentity } from '../../Domain/ValueObjects/RecipientIdentity.vo.js';
 import { CountryPostalCode } from '../../Domain/ValueObjects/CountryPostalCode.vo.js';
+import { Types } from 'mongoose';
 import type { AddressAggregatePersistenceSchema } from '../Schemas/AddressAggregatePersistence.schema.js';
 
 type StoredArea = { id?: string; name: string };
@@ -36,7 +37,7 @@ export class AddressAggregatePersistenceMapper {
     const deletedAt = aggregate.getDeletedAt();
 
     return {
-      aggregateId: aggregate.getId(),
+      aggregateId: new Types.ObjectId(aggregate.getId()),
       ownerUserId: aggregate.getOwnerUserId(),
       label: aggregate.getLabel(),
       location: {
@@ -96,7 +97,7 @@ export class AddressAggregatePersistenceMapper {
       : RecipientIdentity.create(recipientRecord);
 
     const snapshot: AddressAggregateSnapshot = {
-      id: record.aggregateId,
+      id: record.aggregateId.toHexString(),
       ownerUserId: record.ownerUserId,
       label: record.label,
       location,

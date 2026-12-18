@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { AddressId } from '../ValueObjects/AddressId.vo.js';
 import { AggregateRoot } from '../../../../Shared/Domain/AggregateRoot.js';
 import type { AddressDomainEvent } from '../Events/AddressDomainEvent.js';
 import { createAddressDomainEvent } from '../Events/AddressDomainEvent.js';
@@ -51,7 +51,7 @@ export interface UpdateAddressAggregateProps {
  */
 export class AddressAggregate extends AggregateRoot {
   private constructor(
-    private readonly id: string,
+    private readonly id: AddressId,
     private readonly ownerUserId: string,
     private label: string,
     private location: AddressLocation,
@@ -78,7 +78,7 @@ export class AddressAggregate extends AggregateRoot {
       throw new InvalidAddressValueException('isDefault', 'must be a boolean');
     }
     const aggregate = new AddressAggregate(
-      randomUUID(), props.ownerUserId, label, props.location, props.details,
+      AddressId.generate(), props.ownerUserId, label, props.location, props.details,
       props.postalCode, props.buyer, props.recipient, props.isDefault ?? false,
       0, new Date(now), new Date(now),
     );
@@ -90,7 +90,7 @@ export class AddressAggregate extends AggregateRoot {
   static restore(snapshot: AddressAggregateSnapshot): AddressAggregate {
     this.validateOwner(snapshot.ownerUserId);
     const normalizedLabel = this.normalizeLabel(snapshot.label);
-    if (typeof snapshot.id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(snapshot.id) ||
+    if (typeof snapshot.id !== 'string' || !/^[0-9a-f]{24}$/i.test(snapshot.id) ||
         !Number.isSafeInteger(snapshot.version) || snapshot.version < 1 ||
         !(snapshot.createdAt instanceof Date) || !(snapshot.updatedAt instanceof Date) ||
         !Number.isFinite(snapshot.createdAt.getTime()) || !Number.isFinite(snapshot.updatedAt.getTime()) ||
@@ -101,7 +101,7 @@ export class AddressAggregate extends AggregateRoot {
     this.assertValueObjects(snapshot);
     AddressAggregate.assertPostalCountry(snapshot.location, snapshot.postalCode);
     return new AddressAggregate(
-      snapshot.id, snapshot.ownerUserId, normalizedLabel, snapshot.location, snapshot.details,
+      AddressId.createFromPlain(snapshot.id), snapshot.ownerUserId, normalizedLabel, snapshot.location, snapshot.details,
       snapshot.postalCode, snapshot.buyer, snapshot.recipient, snapshot.isDefault,
       snapshot.version, new Date(snapshot.createdAt), new Date(snapshot.updatedAt),
       snapshot.deletedAt ? new Date(snapshot.deletedAt) : undefined,
@@ -182,7 +182,7 @@ export class AddressAggregate extends AggregateRoot {
     this.version += 1;
     this.addEvent(createAddressDomainEvent({
       eventName,
-      aggregateId: this.id,
+      aggregateId: this.id.toString(),
       aggregateVersion: this.version,
       occurredAt: now,
       payload: extra,
@@ -241,7 +241,7 @@ export class AddressAggregate extends AggregateRoot {
     return normalized;
   }
 
-  getId(): string { return this.id; }
+  getId(): string { return this.id.toString(); }
   getOwnerUserId(): string { return this.ownerUserId; }
   getLabel(): string { return this.label; }
   getLocation(): AddressLocation { return this.location; }

@@ -5,6 +5,7 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { createServer as createTcpServer, createConnection as createTcpConnection } from 'node:net';
 import { mkdtemp, readdir, rm, stat, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { performance } from 'node:perf_hooks';
 import path from 'node:path';
 import mongoose from 'mongoose';
 import Redis from 'ioredis';

@@ -2213,10 +2213,15 @@ test('E2E Address MongoDB outage returns a recoverable outcome and same-key retr
   }
 
   await waitForMongoRecovery(30000);
-  const afterReadAndMutationOutage = await addressModel.findById(recoveredBody.id).lean().exec();
+  const afterReadAndMutationOutage = await addressModel.findOne({
+    aggregateId: recoveredBody.id,
+    ownerUserId,
+  }).lean().exec();
   assert.ok(afterReadAndMutationOutage, 'Mongo outage must not remove the committed Address');
+  assert.equal(String(afterReadAndMutationOutage.aggregateId), recoveredBody.id);
   assert.equal(afterReadAndMutationOutage.version, 1, 'failed update/default/delete requests must not mutate the aggregate');
   assert.equal(afterReadAndMutationOutage.label, 'Mongo Recovery Home');
+  assert.equal(afterReadAndMutationOutage.deletedAt ?? null, null, 'failed delete must not mark the aggregate deleted');
   assert.equal(await addressModel.countDocuments({ ownerUserId }).exec(), beforeCount + 1);
 });
 
@@ -2373,7 +2378,7 @@ test('E2E Address sustained concurrent soak preserves receipts and bounded laten
   assert.ok(maxMs < 10000, 'Address soak max exceeded 10s: ' + maxMs + 'ms');
   console.log('ADDRESS_E2E_SOAK ' + JSON.stringify({
     durationMs: Math.round(totalElapsedMs),
-    rounds, concurrency, creates: totalCreates, retries: totalCreates,
+    rounds: round, concurrency, creates: totalCreates, retries: totalCreates,
     p95Ms: Math.round(p95Ms), maxMs: Math.round(maxMs),
     durableAggregates: finalCount - beforeCount,
     duplicateAggregates: 0,

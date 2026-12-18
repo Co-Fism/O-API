@@ -8,6 +8,7 @@ import { OrderService } from '../src/Modules/Order/Application/Services/Order.se
 import { Order } from '../src/Modules/Order/Domain/Entities/Order.entity.ts';
 import { OrderItem } from '../src/Modules/Order/Domain/ValueObjects/OrderItem.vo.ts';
 import { OrderStatus } from '../src/Modules/Order/Domain/Enums/OrderStatus.enum.ts';
+import { OrderInfrastructureMapper } from '../src/Modules/Order/Infrastructure/Mappers/Order.mapper.ts';
 import { CheckoutDto } from '../src/Modules/Order/Application/Dtos/Checkout.dto.ts';
 import { AddressAggregate } from '../src/Modules/Address/Domain/Aggregates/Address.aggregate.ts';
 import { AddressLocation } from '../src/Modules/Address/Domain/ValueObjects/AddressLocation.vo.ts';
@@ -226,6 +227,33 @@ test('historical Order hydration preserves legacy ObjectId and transitional UUID
       status: OrderStatus.PENDING,
       paymentAuthority: null,
       createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    });
+    assert.equal(order.getAddressId(), addressId);
+    assert.deepEqual(order.getShippingAddress(), snapshot);
+  }
+});
+
+test('Order persistence mapper hydrates historical UUID and ObjectId references without Address resolution', () => {
+  const snapshot = {
+    province: 'Tehran',
+    city: 'Tehran',
+    street: 'Historical Street',
+    postalCode: '1234567890',
+    receiverName: 'Historical Receiver',
+    receiverPhone: '+989121234567',
+  };
+  for (const addressId of ['65b2f6d2a3c4d5e6f7a8b901', randomUUID()]) {
+    const order = OrderInfrastructureMapper.toDomain({
+      _id: { toString: () => '65b2f6d2a3c4d5e6f7a8b903' },
+      userId,
+      items: [{ productId, title: 'Historical Product', price: 10, quantity: 1 }],
+      totalPrice: 10,
+      addressId,
+      shippingAddress: snapshot,
+      status: OrderStatus.PENDING,
+      paymentAuthority: null,
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      updatedAt: new Date('2026-01-01T00:00:00.000Z'),
     });
     assert.equal(order.getAddressId(), addressId);
     assert.deepEqual(order.getShippingAddress(), snapshot);

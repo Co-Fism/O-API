@@ -160,7 +160,7 @@ test('one active default per owner is enforced and switching defaults is atomic'
     deletedAt: null,
   }).exec();
   assert.equal(defaults.length, 1);
-  assert.equal(defaults[0].aggregateId, second.getId());
+  assert.equal(defaults[0].aggregateId.toHexString(), second.getId());
 });
 
 test('soft deletion is persisted and excluded from active owner listings', async () => {

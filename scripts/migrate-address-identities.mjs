@@ -204,20 +204,25 @@ function sourceDescriptor(collectionName, record) {
 }
 
 async function quarantineSource(ledger, descriptor, now, session) {
+  const options = session ? { session } : {};
   const existing = await ledger.findOne(
     { sourceKind: descriptor.sourceKind, sourceId: descriptor.sourceId },
-    { session },
+    options,
   );
   if (existing && existing.sourceFingerprint !== descriptor.sourceFingerprint) {
     await ledger.updateOne(
       { _id: existing._id },
       { $set: { status: 'QUARANTINED', quarantineReason: 'SOURCE_FINGERPRINT_DRIFT', updatedAt: now } },
-      { session },
+      options,
     );
     return 'conflict';
   }
   if (existing) {
-    if (existing.status === 'QUARANTINED') return 'existing';
+    if (existing.status === 'QUARANTINED' &&
+        existing.quarantineReason === descriptor.quarantineReason &&
+        (existing.targetAddressId ?? null) === (descriptor.targetAddressId ?? null)) {
+      return 'existing';
+    }
     await ledger.updateOne({ _id: existing._id }, {
       $set: {
         status: 'QUARANTINED',
@@ -225,10 +230,10 @@ async function quarantineSource(ledger, descriptor, now, session) {
         targetAddressId: descriptor.targetAddressId ?? null,
         updatedAt: now,
       },
-    }, { session });
+    }, options);
     return 'updated';
   }
-  await ledger.insertOne({ ...descriptor, createdAt: now, updatedAt: now }, { session });
+  await ledger.insertOne({ ...descriptor, createdAt: now, updatedAt: now }, options);
   return 'inserted';
 }
 

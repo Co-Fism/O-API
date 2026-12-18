@@ -15,6 +15,7 @@ import { AddressDetails } from '../../Domain/ValueObjects/AddressDetails.vo.js';
 import { BuyerIdentity } from '../../Domain/ValueObjects/BuyerIdentity.vo.js';
 import { RecipientIdentity } from '../../Domain/ValueObjects/RecipientIdentity.vo.js';
 import { CountryPostalCode } from '../../Domain/ValueObjects/CountryPostalCode.vo.js';
+import { AddressId } from '../../Domain/ValueObjects/AddressId.vo.js';
 import { AddressCountryPolicyRegistry } from '../../Domain/Policies/AddressCountryPolicyRegistry.js';
 import { UserService } from '../../../User/Application/Services/User.service.js';
 import type { AddressAggregateRepositoryPort } from '../Ports/AddressAggregateRepository.port.js';
@@ -500,9 +501,18 @@ export class AddressAggregateApplicationService {
   }
 
   private async requireActive(ownerUserId: string, addressId: string, context: AddressTransactionContext): Promise<AddressAggregate> {
-    const aggregate = await this.repository.findById(addressId, ownerUserId, context);
+    const canonicalAddressId = this.parseAddressId(addressId);
+    const aggregate = await this.repository.findById(canonicalAddressId, ownerUserId, context);
     if (!aggregate || aggregate.isDeleted()) throw new NotFoundException('Address not found.');
     return aggregate;
+  }
+
+  private parseAddressId(value: string): string {
+    try {
+      return AddressId.createFromPlain(value).toString();
+    } catch {
+      throw new BadRequestException('Invalid Address ID. Expected 24 hexadecimal characters.');
+    }
   }
 
   private assertExpectedVersion(aggregate: AddressAggregate, expectedVersion: number): void {

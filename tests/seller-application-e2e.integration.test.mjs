@@ -2204,7 +2204,9 @@ test('E2E Address MongoDB outage returns a recoverable outcome and same-key retr
     for (const response of unavailableResponses) {
       await expectStatus(response, 503);
       const failure = await response.json();
-      assert.equal(failure.statusCode, 503);
+      assert.equal(failure.code, 'ADDRESS_PERSISTENCE_UNAVAILABLE');
+      assert.equal(failure.retryCode, 'ADDRESS_CREATE_RETRY_SAME_KEY');
+      assert.match(failure.message, /temporarily unavailable/i);
     }
   } finally {
     setMongoProxyAvailable(true);

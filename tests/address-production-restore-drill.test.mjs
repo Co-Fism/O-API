@@ -134,7 +134,7 @@ test('restore target must be empty before any archive command can run', () => {
     () => assertTargetEmpty(makeProbe({ setName: 'recoveryRs', hosts: ['recovery:27117'] })),
     /ADDRESS_RESTORE_DRILL_TARGET_NOT_EMPTY/,
   );
-}));
+});
 
 test('restored manifest must retain Address idempotency and shared EventAudit indexes', () => {
   assert.equal(verifyRestoredManifest(requiredManifest, requiredManifest).length, 5);
@@ -152,7 +152,7 @@ test('restored manifest must retain Address idempotency and shared EventAudit in
     () => verifyRestoredManifest(requiredManifest, mismatchedIndexSet),
     /ADDRESS_RESTORE_DRILL_INDEX_MANIFEST_MISMATCH:shared_audit_records/,
   );
-}));
+});
 
 test('full replica-set backup and isolated oplog restore produce a sanitized, pending-signoff receipt', async () => withTempDirectory(async directory => {
   const env = makeEnv(directory);

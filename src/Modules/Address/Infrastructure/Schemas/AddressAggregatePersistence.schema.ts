@@ -15,6 +15,12 @@ export class AddressAggregatePersistenceSchema {
   @Prop({ type: String, required: true, index: true })
   ownerUserId!: string;
 
+  @Prop({ type: String, required: false, maxlength: 36 })
+  creationRequestId?: string;
+
+  @Prop({ type: String, required: false, match: /^[a-f0-9]{64}$/ })
+  creationRequestFingerprint?: string;
+
   @Prop({ type: String, required: true })
   label!: string;
 
@@ -71,5 +77,14 @@ AddressAggregatePersistenceSchemaFactory.index(
       isDefault: true,
       deletedAt: null,
     },
+  },
+);
+
+AddressAggregatePersistenceSchemaFactory.index(
+  { ownerUserId: 1, creationRequestId: 1 },
+  {
+    unique: true,
+    name: 'uniq_address_create_request_per_owner',
+    partialFilterExpression: { creationRequestId: { $type: 'string' } },
   },
 );

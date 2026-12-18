@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import type { ClientSession } from 'mongoose';
 import { createAuditRecord } from '../../../../Shared/EventAudit/Contracts/AuditRecord.js';
 import { createDomainEventEnvelope } from '../../../../Shared/EventAudit/Contracts/DomainEventEnvelope.js';
 import type { EventRetentionPolicy } from '../../../../Shared/EventAudit/Contracts/EventRetentionPolicy.js';

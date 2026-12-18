@@ -9,13 +9,17 @@ const sourceUri = process.env.ADDRESS_TEST_MONGO_URI
   ?? 'mongodb://127.0.0.1:27017/address_stage_b_test?replicaSet=rs0';
 const toolsContainer = process.env.ADDRESS_MONGO_TOOLS_CONTAINER ?? 'o-api-ci-mongodb';
 const sourceUrl = new URL(sourceUri);
-const sourceDatabase = sourceUrl.pathname.replace(/^\\/+|\\/+$/g, '');
+const sourceDatabase = sourceUrl.pathname.split('/').filter(Boolean).join('/');
 const fixtureCollection = `address_phase8_oplog_drill_${randomUUID().replaceAll('-', '')}`;
 const archivePath = `/tmp/address-phase8-oplog-${randomUUID()}.archive`;
-const restoreDbPath = `/data/db/address-phase8-restore-${randomUUID().replaceAll('-', '')}`;
-const restoreLogPath = `${restoreDbPath}.log`;
-const restorePidPath = `${restoreDbPath}.pid`;
-const standalonePort = 27117;
+const restoreId = randomUUID().replaceAll('-', '');
+const restorePorts = [27117, 27118, 27119];
+const restoreSetName = 'address_restore_rs';
+const restoreDbPaths = restorePorts.map(port => `/data/db/address-phase8-restore-${port}-${restoreId}`);
+const restoreLogPaths = restoreDbPaths.map(path => `${path}.log`);
+const restorePidPaths = restoreDbPaths.map(path => `${path}.pid`);
+const restoreUri = `mongodb://127.0.0.1:${restorePorts[0]}/${sourceDatabase}?replicaSet=${restoreSetName}`;
+const restoreAdminUri = `mongodb://127.0.0.1:${restorePorts[0]}/?replicaSet=${restoreSetName}`;
 
 function dockerExec(...args) {
   return execFileSync('docker', ['exec', toolsContainer, ...args], {
@@ -48,21 +52,46 @@ function checksum(sequence) {
   return createHash('sha256').update(String(sequence)).digest('hex');
 }
 
-async function waitForStandalone() {
-  for (let attempt = 0; attempt < 60; attempt += 1) {
+async function startRestoreReplicaSet() {
+  for (let index = 0; index < restorePorts.length; index += 1) {
+    dockerExec('mkdir', '-p', restoreDbPaths[index]);
+    dockerExec(
+      'mongod',
+      '--replSet', restoreSetName,
+      '--port', String(restorePorts[index]),
+      '--bind_ip_all',
+      '--dbpath', restoreDbPaths[index],
+      '--fork',
+      '--logpath', restoreLogPaths[index],
+      '--pidfilepath', restorePidPaths[index],
+      '--wiredTigerCacheSizeGB', '0.25',
+    );
+  }
+
+  const members = restorePorts.map((port, index) => ({ _id: index, host: `127.0.0.1:${port}` }));
+  dockerExec(
+    'mongosh', '--quiet', '--port', String(restorePorts[0]),
+    '--eval', `rs.initiate({ _id: '${restoreSetName}', members: ${JSON.stringify(members)} })`,
+  );
+
+  for (let attempt = 0; attempt < 90; attempt += 1) {
     try {
-      if (dockerExec('mongosh', '--quiet', '--port', String(standalonePort),
-        '--eval', 'db.adminCommand({ ping: 1 }).ok').trim() === '1') return;
+      const state = JSON.parse(dockerExec(
+        'mongosh', '--quiet', '--port', String(restorePorts[0]),
+        '--eval',
+        'const s = rs.status(); JSON.stringify({ members: s.members.length, primary: s.members.filter(m => m.stateStr === "PRIMARY").length, secondaries: s.members.filter(m => m.stateStr === "SECONDARY").length })',
+      ));
+      if (state.members === 3 && state.primary === 1 && state.secondaries === 2) return;
     } catch {
-      // The isolated restore mongod may still be starting.
+      // The isolated recovery replica set may still be electing and syncing.
     }
     await delay(500);
   }
-  throw new Error('Isolated restore mongod did not become ready.');
+  throw new Error('Isolated three-member recovery replica set did not elect a primary and two secondaries.');
 }
 
-test('three-member replica-set oplog backup restores consistently into an isolated recovery node', {
-  timeout: 180000,
+test('three-member replica-set oplog backup restores consistently into an isolated recovery replica set', {
+  timeout: 240000,
 }, async () => {
   assert.match(sourceDatabase, /_test$/, 'full deployment backup is allowed only from an isolated test database');
   assert.ok(toolsContainer.length > 0);
@@ -79,7 +108,6 @@ test('three-member replica-set oplog backup restores consistently into an isolat
 
   const sourceConnection = await mongoose.createConnection(sourceUri).asPromise();
   const collection = sourceConnection.db.collection(fixtureCollection);
-  const restoreUri = `mongodb://127.0.0.1:${standalonePort}/${sourceDatabase}?directConnection=true`;
   let restoreStarted = false;
 
   try {
@@ -98,19 +126,8 @@ test('three-member replica-set oplog backup restores consistently into an isolat
     ]);
     await collection.createIndex({ ordinal: 1 }, { name: 'address_oplog_drill_ordinal' });
 
-    dockerExec('mkdir', '-p', restoreDbPath);
-    dockerExec(
-      'mongod',
-      '--port', String(standalonePort),
-      '--bind_ip_all',
-      '--dbpath', restoreDbPath,
-      '--fork',
-      '--logpath', restoreLogPath,
-      '--pidfilepath', restorePidPath,
-      '--wiredTigerCacheSizeGB', '0.25',
-    );
     restoreStarted = true;
-    await waitForStandalone();
+    await startRestoreReplicaSet();
 
     const dump = startDocker(
       'mongodump',
@@ -138,7 +155,7 @@ test('three-member replica-set oplog backup restores consistently into an isolat
 
     dockerExec(
       'mongorestore',
-      `--uri=${restoreUri}`,
+      `--uri=${restoreAdminUri}`,
       `--archive=${archivePath}`,
       '--gzip',
       '--oplogReplay',
@@ -167,21 +184,32 @@ test('three-member replica-set oplog backup restores consistently into an isolat
     } finally {
       await recoveryConnection.close();
     }
+
+    const recoveryState = JSON.parse(dockerExec(
+      'mongosh', '--quiet', '--port', String(restorePorts[0]),
+      '--eval',
+      'const s = rs.status(); JSON.stringify({ members: s.members.length, primary: s.members.filter(m => m.stateStr === "PRIMARY").length, secondaries: s.members.filter(m => m.stateStr === "SECONDARY").length })',
+    ));
+    assert.equal(recoveryState.members, 3);
+    assert.equal(recoveryState.primary, 1);
+    assert.equal(recoveryState.secondaries, 2, 'restored recovery replica set must retain all healthy members');
   } finally {
     await collection.drop().catch(() => undefined);
     await sourceConnection.close().catch(() => undefined);
     if (restoreStarted) {
-      try {
-        dockerExec(
-          'mongosh', '--quiet', '--port', String(standalonePort),
-          '--eval', 'db.adminCommand({ shutdown: 1 })',
-        );
-      } catch {
-        // mongod shutdown closes its own shell connection.
+      for (const port of restorePorts) {
+        try {
+          dockerExec(
+            'mongosh', '--quiet', '--port', String(port),
+            '--eval', 'db.adminCommand({ shutdown: 1 })',
+          );
+        } catch {
+          // mongod shutdown closes its own shell connection.
+        }
       }
     }
     try {
-      dockerExec('rm', '-rf', restoreDbPath, restoreLogPath, restorePidPath, archivePath);
+      dockerExec('rm', '-rf', ...restoreDbPaths, ...restoreLogPaths, ...restorePidPaths, archivePath);
     } catch {
       // The CI container is ephemeral; preserve the primary test failure.
     }

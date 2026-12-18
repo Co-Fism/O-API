@@ -2091,7 +2091,7 @@ test('E2E Address bounded concurrent create and retry load preserves idempotency
   }));
 });
 
-test('E2E Address MongoDB outage returns a recoverable outcome and same-key retry converges exactly once', { timeout: 90000 }, async () => {
+test('E2E Address MongoDB outage returns a recoverable outcome and same-key retry converges exactly once', { timeout: 120000 }, async () => {
   assert.equal(enabled, true, 'mandatory Address MongoDB chaos prerequisites must be configured; do not skip this test');
   await setupPromise;
   const ownerUserId = await createUser('USER', 'AddressMongoChaos', undefined, '+4915112345680');
@@ -2177,6 +2177,44 @@ test('E2E Address MongoDB outage returns a recoverable outcome and same-key retr
   });
   await expectStatus(secondRetry, 201);
   assert.equal((await secondRetry.json()).id, recoveredBody.id);
+  assert.equal(await addressModel.countDocuments({ ownerUserId }).exec(), beforeCount + 1);
+
+  // Every aggregate route must fail closed while MongoDB is unreachable.
+  // Run them concurrently so the fault window is shared and bounded.
+  setMongoProxyAvailable(false);
+  let unavailableResponses;
+  try {
+    unavailableResponses = await Promise.all([
+      request('/addresses/v2', { token }),
+      request('/addresses/v2/' + recoveredBody.id, { token }),
+      request('/addresses/v2/' + recoveredBody.id, {
+        method: 'PATCH', token,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expectedVersion: 1, label: 'Must Not Persist During Mongo Outage' }),
+      }),
+      request('/addresses/v2/' + recoveredBody.id + '/default', {
+        method: 'POST', token,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expectedVersion: 1 }),
+      }),
+      request('/addresses/v2/' + recoveredBody.id + '?expectedVersion=1', {
+        method: 'DELETE', token,
+      }),
+    ]);
+    for (const response of unavailableResponses) {
+      await expectStatus(response, 503);
+      const failure = await response.json();
+      assert.equal(failure.statusCode, 503);
+    }
+  } finally {
+    setMongoProxyAvailable(true);
+  }
+
+  await waitForMongoRecovery(30000);
+  const afterReadAndMutationOutage = await addressModel.findById(recoveredBody.id).lean().exec();
+  assert.ok(afterReadAndMutationOutage, 'Mongo outage must not remove the committed Address');
+  assert.equal(afterReadAndMutationOutage.version, 1, 'failed update/default/delete requests must not mutate the aggregate');
+  assert.equal(afterReadAndMutationOutage.label, 'Mongo Recovery Home');
   assert.equal(await addressModel.countDocuments({ ownerUserId }).exec(), beforeCount + 1);
 });
 

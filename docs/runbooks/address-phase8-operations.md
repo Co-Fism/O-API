@@ -89,8 +89,8 @@ PowerShell example (use operator-managed secrets; never paste credentials into c
 ```powershell
 $env:ADDRESS_BACKUP_SOURCE_URI = "mongodb://<backup-user>:<secret>@<source-members>/?replicaSet=<source-rs>&authSource=admin"
 $env:ADDRESS_BACKUP_TARGET_URI = "mongodb://<restore-user>:<secret>@<isolated-members>/?replicaSet=<recovery-rs>&authSource=admin"
-$env:ADDRESS_BACKUP_ARCHIVE = "D:\\secure-backups\\address-phase8\\full.archive.gz"
-$env:ADDRESS_BACKUP_RECEIPT = "D:\\secure-backups\\address-phase8\\restore-receipt.json"
+$env:ADDRESS_BACKUP_ARCHIVE = "D:\secure-backups\address-phase8\full.archive.gz"
+$env:ADDRESS_BACKUP_RECEIPT = "D:\secure-backups\address-phase8\restore-receipt.json"
 $env:ADDRESS_RESTORE_APPROVAL = "I_APPROVE_ISOLATED_RESTORE"
 $env:ADDRESS_RESTORE_APPROVAL_REFERENCE = "CHG-12345"
 node scripts/address-production-restore-drill.mjs

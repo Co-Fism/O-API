@@ -9,7 +9,7 @@ import type { AddressDomainEvent } from '../../Domain/Events/AddressDomainEvent.
 import type { AddressAuditContext, AddressEventAuditPort } from '../../Application/Ports/AddressEventAudit.port.js';
 
 const metadataPayload = z.object({
-  aggregateId: z.string().uuid(),
+  aggregateId: z.string().regex(/^[0-9a-f]{24}$/),
   aggregateVersion: z.number().int().positive(),
 }).strict();
 

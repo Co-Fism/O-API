@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   createMongoAddressTransactionContext,
   resolveMongoAddressTransactionContext,
+  revokeMongoAddressTransactionContext,
 } from '../src/Modules/Address/Infrastructure/Transactions/MongoAddressTransactionContext.ts';
 
 test('Mongo transaction context resolves only while its owning session is active', () => {
@@ -11,7 +12,8 @@ test('Mongo transaction context resolves only while its owning session is active
   const context = createMongoAddressTransactionContext(session);
   assert.equal(resolveMongoAddressTransactionContext(context), session);
 
-  active = false;
+  revokeMongoAddressTransactionContext(context);
+  assert.equal(active, true, 'the native session may still be active while this callback context is already expired');
   assert.throws(
     () => resolveMongoAddressTransactionContext(context),
     /ADDRESS_TRANSACTION_CONTEXT_EXPIRED_OR_INVALID/,

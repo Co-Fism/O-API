@@ -56,7 +56,7 @@ export class MongoAddressUnitOfWork implements AddressUnitOfWorkPort {
   constructor(@InjectConnection() private readonly connection: Connection) {}
 
   async execute<T>(work: (context: AddressTransactionContext) => Promise<T>): Promise<T> {
-    let session;
+    let session: Awaited<ReturnType<Connection['startSession']>>;
     try {
       session = await this.connection.startSession();
     } catch (error) {
@@ -100,9 +100,10 @@ export class MongoAddressUnitOfWork implements AddressUnitOfWorkPort {
       } catch (error) {
         // Preserve the transaction's primary failure. If the operation itself
         // succeeded but session cleanup failed, surface a dependency failure.
-        if (operationError !== undefined) throw operationError;
-        if (isMongoInfrastructureUnavailable(error)) throw new AddressPersistenceUnavailableError();
-        throw error;
+        if (operationError === undefined) {
+          if (isMongoInfrastructureUnavailable(error)) throw new AddressPersistenceUnavailableError();
+          throw error;
+        }
       }
     }
   }

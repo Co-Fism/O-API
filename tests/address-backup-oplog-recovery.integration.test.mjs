@@ -79,7 +79,7 @@ test('three-member replica-set oplog backup restores consistently into an isolat
 
   const sourceConnection = await mongoose.createConnection(sourceUri).asPromise();
   const collection = sourceConnection.db.collection(fixtureCollection);
-  const restoreUri = `mongodb://127.0.0.1:${standalonePort}/?directConnection=true`;
+  const restoreUri = `mongodb://127.0.0.1:${standalonePort}/${sourceDatabase}?directConnection=true`;
   let restoreStarted = false;
 
   try {

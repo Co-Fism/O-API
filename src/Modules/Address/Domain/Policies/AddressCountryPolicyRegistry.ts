@@ -12,13 +12,20 @@ export interface AddressCountryPolicyRegistryEvent {
   readonly occurredAt: string;
 }
 
+export type AddressCountryPolicyEventObserver =
+  (event: AddressCountryPolicyRegistryEvent) => void | Promise<void>;
+
 /**
  * In-memory runtime index. Policy source and durable owner authorization are
  * deliberately outside this class; the future PCC adapter can compose here.
+ *
+ * Runtime mutations await the single lifecycle observer before reporting
+ * success. The previous in-memory state is restored when durable observation
+ * fails, so callers cannot mistake an unaudited mutation for a successful one.
  */
 export class AddressCountryPolicyRegistry {
   private readonly policies = new Map<string, AddressValidationPolicy>();
-  private readonly listeners = new Set<(event: AddressCountryPolicyRegistryEvent) => void>();
+  private readonly listeners = new Set<AddressCountryPolicyEventObserver>();
   private defaultCountryCode: string;
 
   constructor(
@@ -26,40 +33,48 @@ export class AddressCountryPolicyRegistry {
     defaultCountryCode = 'IR',
   ) {
     this.defaultCountryCode = CountryCode.create(defaultCountryCode).getValue();
-    for (const policy of policies) this.register(policy);
+    for (const policy of policies) this.install(policy);
     if (!this.policies.has(this.defaultCountryCode)) {
       throw new InvalidAddressValueException('defaultCountryCode', 'must have an enabled country policy');
     }
   }
 
-  onPolicyEvent(listener: (event: AddressCountryPolicyRegistryEvent) => void): () => void {
+  onPolicyEvent(listener: AddressCountryPolicyEventObserver): () => void {
+    if (typeof listener !== 'function') throw new TypeError('ADDRESS_POLICY_EVENT_OBSERVER_REQUIRED');
+    if (this.listeners.size > 0) {
+      throw new Error('ADDRESS_POLICY_LIFECYCLE_REQUIRES_SINGLE_DURABLE_OBSERVER');
+    }
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
 
-  private publish(event: Omit<AddressCountryPolicyRegistryEvent, 'occurredAt' | 'defaultCountryCode'>): void {
+  private async publish(event: Omit<AddressCountryPolicyRegistryEvent, 'occurredAt' | 'defaultCountryCode'>): Promise<void> {
     const immutable: AddressCountryPolicyRegistryEvent = Object.freeze({
       ...event,
       defaultCountryCode: this.defaultCountryCode,
       occurredAt: new Date().toISOString(),
     });
-    for (const listener of this.listeners) listener(immutable);
+    for (const listener of this.listeners) await listener(immutable);
   }
 
   getDefaultCountryCode(): string {
     return this.defaultCountryCode;
   }
 
-  setDefaultCountryCode(countryCode: string): void {
+  async setDefaultCountryCode(countryCode: string): Promise<void> {
     const normalized = CountryCode.create(countryCode).getValue();
     const policy = this.policies.get(normalized);
     if (!policy) {
       throw new InvalidAddressValueException('defaultCountryCode', 'must have an enabled country policy');
     }
     const previous = this.defaultCountryCode;
+    if (previous === normalized) return;
     this.defaultCountryCode = normalized;
-    if (previous !== normalized) {
-      this.publish({ type: 'DEFAULT_COUNTRY_CHANGED', countryCode: normalized, policyVersion: policy.policyVersion });
+    try {
+      await this.publish({ type: 'DEFAULT_COUNTRY_CHANGED', countryCode: normalized, policyVersion: policy.policyVersion });
+    } catch (error) {
+      this.defaultCountryCode = previous;
+      throw error;
     }
   }
 
@@ -79,29 +94,44 @@ export class AddressCountryPolicyRegistry {
       : null;
   }
 
-  registerConfiguration(config: CountryAddressPolicyConfiguration): void {
+  async registerConfiguration(config: CountryAddressPolicyConfiguration): Promise<void> {
     if (!config.fields) {
       throw new InvalidAddressValueException('fields', 'registered country policies must define JSON field validation rules');
     }
-    this.register(new ConfiguredCountryAddressValidationPolicy(config));
+    await this.register(new ConfiguredCountryAddressValidationPolicy(config));
   }
 
-  register(policy: AddressValidationPolicy): void {
+  private install(policy: AddressValidationPolicy): { countryCode: string; previous?: AddressValidationPolicy } {
     if (!policy || typeof policy.countryCode !== 'string' ||
         !Number.isSafeInteger(policy.policyVersion) || policy.policyVersion < 1 ||
         typeof policy.validate !== 'function' || typeof policy.normalizePhone !== 'function' || policy.countryCode === '*') {
       throw new InvalidAddressValueException('countryPolicy', 'contains invalid policy metadata');
     }
     const countryCode = CountryCode.create(policy.countryCode).getValue();
-    const existing = this.policies.get(countryCode);
-    if (existing && policy.policyVersion <= existing.policyVersion) {
+    const previous = this.policies.get(countryCode);
+    if (previous && policy.policyVersion <= previous.policyVersion) {
       throw new InvalidAddressValueException('policyVersion', 'must increase when a country policy is replaced');
     }
     this.policies.set(countryCode, policy);
-    this.publish({ type: 'POLICY_REGISTERED', countryCode, policyVersion: policy.policyVersion });
+    return { countryCode, ...(previous ? { previous } : {}) };
   }
 
-  disableCountryPolicy(countryCode: string, expectedPolicyVersion: number): void {
+  async register(policy: AddressValidationPolicy): Promise<void> {
+    const installed = this.install(policy);
+    try {
+      await this.publish({
+        type: 'POLICY_REGISTERED',
+        countryCode: installed.countryCode,
+        policyVersion: policy.policyVersion,
+      });
+    } catch (error) {
+      if (installed.previous) this.policies.set(installed.countryCode, installed.previous);
+      else this.policies.delete(installed.countryCode);
+      throw error;
+    }
+  }
+
+  async disableCountryPolicy(countryCode: string, expectedPolicyVersion: number): Promise<void> {
     const normalized = CountryCode.create(countryCode).getValue();
     if (normalized === this.defaultCountryCode) {
       throw new InvalidAddressValueException('countryCode', 'the active default country policy cannot be disabled');
@@ -114,7 +144,12 @@ export class AddressCountryPolicyRegistry {
       throw new InvalidAddressValueException('policyVersion', 'does not match the currently enabled country policy');
     }
     this.policies.delete(normalized);
-    this.publish({ type: 'POLICY_DISABLED', countryCode: normalized, policyVersion: existing.policyVersion });
+    try {
+      await this.publish({ type: 'POLICY_DISABLED', countryCode: normalized, policyVersion: existing.policyVersion });
+    } catch (error) {
+      this.policies.set(normalized, existing);
+      throw error;
+    }
   }
 
   listRegisteredCountryCodes(): string[] {

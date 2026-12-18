@@ -55,13 +55,12 @@ export class AddressCountryPolicyRegistry {
     return result;
   }
 
-  private async publish(event: Omit<AddressCountryPolicyRegistryEvent, 'occurredAt' | 'defaultCountryCode'>): Promise<void> {
+  private async publish(event: Omit<AddressCountryPolicyRegistryEvent, 'occurredAt'>): Promise<void> {
     if (this.listeners.size !== 1) {
       throw new Error('ADDRESS_POLICY_LIFECYCLE_OBSERVER_UNAVAILABLE');
     }
     const immutable: AddressCountryPolicyRegistryEvent = Object.freeze({
       ...event,
-      defaultCountryCode: this.defaultCountryCode,
       occurredAt: new Date().toISOString(),
     });
     for (const listener of this.listeners) await listener(immutable);
@@ -80,13 +79,13 @@ export class AddressCountryPolicyRegistry {
       }
       const previous = this.defaultCountryCode;
       if (previous === normalized) return;
+      await this.publish({
+        type: 'DEFAULT_COUNTRY_CHANGED',
+        countryCode: normalized,
+        policyVersion: policy.policyVersion,
+        defaultCountryCode: normalized,
+      });
       this.defaultCountryCode = normalized;
-      try {
-        await this.publish({ type: 'DEFAULT_COUNTRY_CHANGED', countryCode: normalized, policyVersion: policy.policyVersion });
-      } catch (error) {
-        this.defaultCountryCode = previous;
-        throw error;
-      }
     });
   }
 
@@ -113,35 +112,35 @@ export class AddressCountryPolicyRegistry {
     await this.register(new ConfiguredCountryAddressValidationPolicy(config));
   }
 
-  private install(policy: AddressValidationPolicy): { countryCode: string; previous?: AddressValidationPolicy } {
+  private validatePolicy(policy: AddressValidationPolicy): { countryCode: string } {
     if (!policy || typeof policy.countryCode !== 'string' ||
         !Number.isSafeInteger(policy.policyVersion) || policy.policyVersion < 1 ||
         typeof policy.validate !== 'function' || typeof policy.normalizePhone !== 'function' || policy.countryCode === '*') {
       throw new InvalidAddressValueException('countryPolicy', 'contains invalid policy metadata');
     }
     const countryCode = CountryCode.create(policy.countryCode).getValue();
-    const previous = this.policies.get(countryCode);
-    if (previous && policy.policyVersion <= previous.policyVersion) {
+    const existing = this.policies.get(countryCode);
+    if (existing && policy.policyVersion <= existing.policyVersion) {
       throw new InvalidAddressValueException('policyVersion', 'must increase when a country policy is replaced');
     }
-    this.policies.set(countryCode, policy);
-    return { countryCode, ...(previous ? { previous } : {}) };
+    return { countryCode };
+  }
+
+  private install(policy: AddressValidationPolicy): void {
+    const validated = this.validatePolicy(policy);
+    this.policies.set(validated.countryCode, policy);
   }
 
   async register(policy: AddressValidationPolicy): Promise<void> {
     return this.runExclusive(async () => {
-      const installed = this.install(policy);
-      try {
-        await this.publish({
-          type: 'POLICY_REGISTERED',
-          countryCode: installed.countryCode,
-          policyVersion: policy.policyVersion,
-        });
-      } catch (error) {
-        if (installed.previous) this.policies.set(installed.countryCode, installed.previous);
-        else this.policies.delete(installed.countryCode);
-        throw error;
-      }
+      const validated = this.validatePolicy(policy);
+      await this.publish({
+        type: 'POLICY_REGISTERED',
+        countryCode: validated.countryCode,
+        policyVersion: policy.policyVersion,
+        defaultCountryCode: this.defaultCountryCode,
+      });
+      this.policies.set(validated.countryCode, policy);
     });
   }
 
@@ -158,13 +157,13 @@ export class AddressCountryPolicyRegistry {
       if (!Number.isSafeInteger(expectedPolicyVersion) || existing.policyVersion !== expectedPolicyVersion) {
         throw new InvalidAddressValueException('policyVersion', 'does not match the currently enabled country policy');
       }
+      await this.publish({
+        type: 'POLICY_DISABLED',
+        countryCode: normalized,
+        policyVersion: existing.policyVersion,
+        defaultCountryCode: this.defaultCountryCode,
+      });
       this.policies.delete(normalized);
-      try {
-        await this.publish({ type: 'POLICY_DISABLED', countryCode: normalized, policyVersion: existing.policyVersion });
-      } catch (error) {
-        this.policies.set(normalized, existing);
-        throw error;
-      }
     });
   }
 

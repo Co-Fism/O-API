@@ -165,14 +165,14 @@ async function quarantineSource(ledger, descriptor, now, session) {
     return 'conflict';
   }
   if (existing) {
-    if (existing.status === 'QUARANTINED') return 'quarantined';
+    if (existing.status === 'QUARANTINED') return 'existing';
     await ledger.updateOne({ _id: existing._id }, {
       $set: { status: 'QUARANTINED', quarantineReason: descriptor.quarantineReason, updatedAt: now },
     }, { session });
-    return 'quarantined';
+    return 'updated';
   }
   await ledger.insertOne({ ...descriptor, createdAt: now, updatedAt: now }, { session });
-  return 'quarantined';
+  return 'inserted';
 }
 
 async function applyUuidSource({ connection, database, ledger, record, descriptor, now }) {
@@ -441,7 +441,7 @@ export async function runAddressIdentityMigration({
     const result = await quarantineSource(writableLedger, descriptor, now);
     if (result === 'conflict') report.conflicts += 1;
     else report.quarantined += 1;
-    if (result === 'quarantined') report.writes.ledgerEntries += 1;
+    if (result === 'inserted' || result === 'updated') report.writes.ledgerEntries += 1;
   }
 
   for (const record of malformedAggregateRecords) {
@@ -505,7 +505,7 @@ async function main() {
   }
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1].replaceAll('\\\\', '/')}`).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch(error => {
     console.error('Address identity migration failed:', error);
     process.exitCode = 1;

@@ -27,6 +27,7 @@ on:
       - feature/address-canonical-id-migration-v2
       - feature/address-migration-reconciliation-v3
       - feature/address-controlled-cutover-v4
+      - feature/address-legacy-retirement-v5
   pull_request:
     branches:
       # Keep stacked Address migration PR bases covered by the same full CI.
@@ -264,6 +265,9 @@ jobs:
           github.base_ref == 'feature/address-migration-reconciliation-v3' ||
           github.head_ref == 'feature/address-migration-reconciliation-v3' ||
           github.ref == 'refs/heads/feature/address-controlled-cutover-v4' ||
+          github.ref == 'refs/heads/feature/address-legacy-retirement-v5' ||
+          github.base_ref == 'feature/address-legacy-retirement-v5' ||
+          github.head_ref == 'feature/address-legacy-retirement-v5' ||
           github.base_ref == 'feature/address-controlled-cutover-v4' ||
           github.head_ref == 'feature/address-controlled-cutover-v4' ||
           github.base_ref == 'feature/address-policy-driven-country-rules' ||
@@ -400,6 +404,9 @@ jobs:
           github.base_ref == 'feature/address-migration-reconciliation-v3' ||
           github.head_ref == 'feature/address-migration-reconciliation-v3' ||
           github.ref == 'refs/heads/feature/address-controlled-cutover-v4' ||
+          github.ref == 'refs/heads/feature/address-legacy-retirement-v5' ||
+          github.base_ref == 'feature/address-legacy-retirement-v5' ||
+          github.head_ref == 'feature/address-legacy-retirement-v5' ||
           github.base_ref == 'feature/address-controlled-cutover-v4' ||
           github.head_ref == 'feature/address-controlled-cutover-v4' ||
           github.base_ref == 'feature/address-policy-driven-country-rules' ||
@@ -425,6 +432,9 @@ jobs:
           github.base_ref == 'feature/address-migration-reconciliation-v3' ||
           github.head_ref == 'feature/address-migration-reconciliation-v3' ||
           github.ref == 'refs/heads/feature/address-controlled-cutover-v4' ||
+          github.ref == 'refs/heads/feature/address-legacy-retirement-v5' ||
+          github.base_ref == 'feature/address-legacy-retirement-v5' ||
+          github.head_ref == 'feature/address-legacy-retirement-v5' ||
           github.base_ref == 'feature/address-controlled-cutover-v4' ||
           github.head_ref == 'feature/address-controlled-cutover-v4' ||
           github.base_ref == 'feature/address-policy-driven-country-rules' ||
@@ -450,6 +460,9 @@ jobs:
           github.base_ref == 'feature/address-migration-reconciliation-v3' ||
           github.head_ref == 'feature/address-migration-reconciliation-v3' ||
           github.ref == 'refs/heads/feature/address-controlled-cutover-v4' ||
+          github.ref == 'refs/heads/feature/address-legacy-retirement-v5' ||
+          github.base_ref == 'feature/address-legacy-retirement-v5' ||
+          github.head_ref == 'feature/address-legacy-retirement-v5' ||
           github.base_ref == 'feature/address-controlled-cutover-v4' ||
           github.head_ref == 'feature/address-controlled-cutover-v4' ||
           github.base_ref == 'feature/address-policy-driven-country-rules' ||

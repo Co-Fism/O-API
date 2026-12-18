@@ -58,6 +58,12 @@ The mandatory `test:address-backup-restore` test uses MongoDB Database Tools aga
 
 This is a collection-level CI drill, not a production point-in-time backup.
 
+### Automated replica-set oplog recovery drill
+
+The mandatory `test:address-backup-oplog-recovery` suite runs against the isolated three-member CI replica set. It creates a uniquely named synthetic collection inside the `*_test` database, performs a full-deployment `mongodump --oplog` while a concurrent writer changes an atomic sequence/checksum pair, and restores the archive with `mongorestore --oplogReplay` into a fresh standalone recovery node. It verifies the complete fixture, a valid atomic state, and restored secondary indexes. Cleanup is restricted to the unique synthetic collection and the ephemeral recovery node.
+
+This verifies the backup toolchain and oplog replay path under concurrent writes. It is still an isolated CI rehearsal: it does not prove production backup scheduling, encryption, off-site retention, recovery-cluster capacity, RPO/RTO, or production cutover readiness.
+
 ### Production backup and restore controls
 
 1. Verify the target is the intended replica set and the backup destination is access-controlled and encrypted at rest.

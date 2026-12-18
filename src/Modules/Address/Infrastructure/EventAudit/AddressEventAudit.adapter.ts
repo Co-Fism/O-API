@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import type { ClientSession } from 'mongoose';
 import { createAuditRecord } from '../../../../Shared/EventAudit/Contracts/AuditRecord.js';
 import { createDomainEventEnvelope } from '../../../../Shared/EventAudit/Contracts/DomainEventEnvelope.js';
 import type { EventRetentionPolicy } from '../../../../Shared/EventAudit/Contracts/EventRetentionPolicy.js';
@@ -7,9 +6,11 @@ import { DomainEventSchemaRegistry } from '../../../../Shared/EventAudit/Registr
 import { TransactionalEventAuditAppender } from '../../../../Shared/EventAudit/Operations/TransactionalEventAuditAppender.js';
 import type { AddressDomainEvent } from '../../Domain/Events/AddressDomainEvent.js';
 import type { AddressAuditContext, AddressEventAuditPort } from '../../Application/Ports/AddressEventAudit.port.js';
+import type { AddressTransactionContext } from '../../Application/Ports/AddressUnitOfWork.port.js';
+import { resolveMongoAddressTransactionContext } from '../Transactions/MongoAddressTransactionContext.js';
 
 const metadataPayload = z.object({
-  aggregateId: z.string().uuid(),
+  aggregateId: z.string().regex(/^[0-9a-f]{24}$/),
   aggregateVersion: z.number().int().positive(),
 }).strict();
 
@@ -46,8 +47,9 @@ export class AddressEventAuditAdapter implements AddressEventAuditPort {
   async append(
     events: readonly AddressDomainEvent[],
     context: AddressAuditContext,
-    session: ClientSession,
+    transaction: AddressTransactionContext,
   ): Promise<readonly { eventId: string; auditId: string; streamId: string }[]> {
+    const session = resolveMongoAddressTransactionContext(transaction);
     if (!session || !session.inTransaction()) {
       throw new Error('ADDRESS_EVENT_AUDIT_REQUIRES_ACTIVE_TRANSACTION');
     }

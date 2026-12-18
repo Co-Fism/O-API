@@ -74,6 +74,17 @@ function createTransitionalAggregate(overrides = {}) {
   };
 }
 
+async function applyReviewedPlan() {
+  const preview = await runAddressIdentityMigration({ database, mode: 'dry-run' });
+  assert.match(preview.planFingerprint, /^[0-9a-f]{64}$/);
+  return runAddressIdentityMigration({
+    database,
+    connection,
+    mode: 'apply',
+    expectedPlanFingerprint: preview.planFingerprint,
+  });
+}
+
 async function insert(name, documents) {
   const collection = database.collection(name);
   if (documents.length) await collection.insertMany(documents);
@@ -105,6 +116,7 @@ test('dry-run is strictly read-only and reports legacy quarantine plus UUID iden
   assert.equal(report.sourceCounts.legacyAddresses, 1);
   assert.equal(report.sourceCounts.transitionalAggregates, 1);
   assert.equal(report.planned, 1);
+  assert.match(report.planFingerprint, /^[0-9a-f]{64}$/);
   assert.equal(report.quarantined, 1);
   assert.deepEqual(report.writes, {
     ledgerEntries: 0,
@@ -128,7 +140,7 @@ test('apply records a durable UUID mapping, changes only the live aggregate iden
   await insert(ADDRESS_AGGREGATE_COLLECTION, [transitional]);
   await insert('orders', [historicalOrder]);
 
-  const first = await runAddressIdentityMigration({ database, connection, mode: 'apply' });
+  const first = await applyReviewedPlan();
   assert.equal(first.verified, 1);
   assert.equal(first.writes.aggregateIdentityUpdates, 1);
 
@@ -150,7 +162,7 @@ test('apply records a durable UUID mapping, changes only the live aggregate iden
 
   assert.deepEqual(await database.collection('orders').findOne({ _id: historicalOrder._id }), historicalOrder);
 
-  const second = await runAddressIdentityMigration({ database, connection, mode: 'apply' });
+  const second = await applyReviewedPlan();
   const ledgerCount = await database.collection(ADDRESS_IDENTITY_LEDGER_COLLECTION).countDocuments({
     sourceKind: 'TRANSITIONAL_UUID',
     sourceId: transitional.aggregateId,
@@ -166,7 +178,7 @@ test('legacy address rows are durably quarantined without rewriting or deleting 
   const legacy = createLegacyAddress();
   await insert(LEGACY_ADDRESS_COLLECTION, [legacy]);
 
-  const report = await runAddressIdentityMigration({ database, connection, mode: 'apply' });
+  const report = await applyReviewedPlan();
   const unchanged = await database.collection(LEGACY_ADDRESS_COLLECTION).findOne({ _id: legacy._id });
   const ledger = await database.collection(ADDRESS_IDENTITY_LEDGER_COLLECTION).findOne({
     sourceKind: 'LEGACY_OBJECT_ID',
@@ -204,7 +216,7 @@ test('source fingerprint drift quarantines a UUID mapping and leaves the aggrega
   );
 
   const before = await database.collection(ADDRESS_AGGREGATE_COLLECTION).findOne({ _id: transitional._id });
-  const report = await runAddressIdentityMigration({ database, connection, mode: 'apply' });
+  const report = await applyReviewedPlan();
   const after = await database.collection(ADDRESS_AGGREGATE_COLLECTION).findOne({ _id: transitional._id });
   const ledger = await database.collection(ADDRESS_IDENTITY_LEDGER_COLLECTION).findOne({
     sourceKind: 'TRANSITIONAL_UUID',

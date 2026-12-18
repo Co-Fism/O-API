@@ -387,7 +387,7 @@ async function verifyExistingMappings(database, ledger, now, { mutate = true } =
       conflicts += 1;
       continue;
     }
-    if (mutate) {
+    if (mutate && (mapping.status !== 'VERIFIED' || !mapping.verifiedAt)) {
       await ledger.updateOne({ _id: mapping._id }, {
         $set: { status: 'VERIFIED', verifiedAt: mapping.verifiedAt ?? now, updatedAt: now },
         $unset: { quarantineReason: '' },

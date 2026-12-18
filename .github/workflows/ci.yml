@@ -98,6 +98,7 @@ jobs:
         run: |
           docker run -d --name o-api-ci-mongodb \
             -p 27017:27017 -p 27018:27018 -p 27019:27019 \
+            -p 27117:27117 -p 27118:27118 -p 27119:27119 \
             mongo:7 bash -lc '
               set -e
               mkdir -p /data/db/rs0 /data/db/rs1 /data/db/rs2

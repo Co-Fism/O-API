@@ -135,17 +135,3 @@ The read-only MongoDB anomaly query is not required as a blocker for 7.1 because
 The lack of a local grep transcript is a recorded evidence limitation, not a claim that the command was executed. Before retiring legacy code, the implementation must include a final repository-wide reference scan and CI verification.
 
 **Next phase:** Phase 7.2 — implement the canonical AddressId contract and a non-destructive, idempotent, resumable identity/reconciliation foundation. Preserve legacy ObjectIds where safe, explicitly map transitional UUIDs, isolate transaction contexts from Mongoose in Application, and retain all historical Order references/snapshots unchanged.
-
-
-Phase 7.1 is complete only when all of the following are evidenced:
-
-1. Branch-local search has enumerated every in-repository import/reference to legacy `AddressService`, `IAddressRepository`, `AddressSchema`, old collection name, and `/addresses` route.
-2. Every consumer is classified as migrated, compatibility-only, external/unknown, or safe to retire—with the exact owning module/package and contract.
-3. Legacy and new API payloads, ID formats, auth/ownership rules, role behavior, default semantics, and deletion semantics are compared.
-4. Legacy data anomalies are quantified: missing User, missing/blank phone and receiver name, missing/blank postal code, duplicate defaults, and missing canonical sender name. Country and province/city cannot be declared unknown/valid from the legacy schema because it stores no country or structured geography; phone/postal format validation must not assume a country.
-5. The import mapping and unresolved-record policy are approved before any migration code is written.
-6. Historical Order invariants and rollback boundaries are explicitly tested in the later migration phase.
-
-**Phase 7.1 status:** the in-repository architectural baseline, old/new API surfaces, known first-party consumers, identity incompatibility, and canonical `AddressId` decision are documented at the exact branch head. The targeted source inspection is complete. Formal closure is still blocked on three evidence items that cannot be obtained from the GitHub repository snapshot: (1) output of the exhaustive local `git grep` at the recorded commit, (2) confirmation from the operator whether any deployed/external client or job calls the legacy route/collection, and (3) the read-only local MongoDB anomaly report. Do not represent these as zero or complete by assumption. Once those three results are reviewed, update this document with the evidence and close 7.1; do not begin migration writes before that.
-
-**Next phase after closure:** 7.2 — design the non-destructive, idempotent, resumable migration and reconciliation plan. The design must include legacy ObjectId and transitional UUID mapping into canonical AddressId, without rewriting historical Order references.

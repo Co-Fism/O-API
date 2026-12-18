@@ -18,7 +18,7 @@ import { CountryPostalCode } from '../../Domain/ValueObjects/CountryPostalCode.v
 import { AddressCountryPolicyRegistry } from '../../Domain/Policies/AddressCountryPolicyRegistry.js';
 import { UserService } from '../../../User/Application/Services/User.service.js';
 import type { AddressAggregateRepositoryPort } from '../Ports/AddressAggregateRepository.port.js';
-import type { AddressUnitOfWorkPort } from '../Ports/AddressUnitOfWork.port.js';
+import type { AddressTransactionContext, AddressUnitOfWorkPort } from '../Ports/AddressUnitOfWork.port.js';
 import type { AddressEventAuditPort, AddressAuditContext } from '../Ports/AddressEventAudit.port.js';
 import type { CreateAddressAggregateDto } from '../Dtos/CreateAddressAggregate.dto.js';
 import type { UpdateAddressAggregateDto } from '../Dtos/UpdateAddressAggregate.dto.js';
@@ -217,7 +217,7 @@ export class AddressAggregateApplicationService {
 
   async get(ownerUserId: string, addressId: string): Promise<AddressAggregateResponseDto> {
     const aggregate = await this.unitOfWork.execute(session =>
-      this.repository.findById(addressId, ownerUserId, session),
+      this.repository.findById(addressId, ownerUserId, context),
     );
     if (!aggregate || aggregate.isDeleted()) throw new NotFoundException('Address not found.');
     return this.toResponse(aggregate);
@@ -499,7 +499,7 @@ export class AddressAggregateApplicationService {
     });
   }
 
-  private async requireActive(ownerUserId: string, addressId: string, session: import('mongoose').ClientSession): Promise<AddressAggregate> {
+  private async requireActive(ownerUserId: string, addressId: string, context: AddressTransactionContext): Promise<AddressAggregate> {
     const aggregate = await this.repository.findById(addressId, ownerUserId, session);
     if (!aggregate || aggregate.isDeleted()) throw new NotFoundException('Address not found.');
     return aggregate;
@@ -521,10 +521,10 @@ export class AddressAggregateApplicationService {
   private async appendEvents(
     aggregates: readonly AddressAggregate[],
     context: AddressAuditContext,
-    session: import('mongoose').ClientSession,
+    transaction: AddressTransactionContext,
   ): Promise<void> {
     const events = aggregates.flatMap(aggregate => aggregate.getAddressEvents());
-    if (events.length) await this.eventAudit.append(events, context, session);
+    if (events.length) await this.eventAudit.append(events, context, transaction);
   }
 
   private clearCommittedEvents(aggregates: readonly AddressAggregate[]): void {
@@ -608,7 +608,7 @@ export class AddressAggregateApplicationService {
       const createdAt = new Date(parsed.createdAt);
       if (!Number.isFinite(createdAt.getTime()) ||
           typeof parsed.aggregateId !== 'string' ||
-          !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parsed.aggregateId)) {
+          !/^[0-9a-f]{24}$/i.test(parsed.aggregateId)) {
         throw new Error('cursor-invalid');
       }
       return { createdAt, aggregateId: parsed.aggregateId };

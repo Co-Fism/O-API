@@ -258,6 +258,58 @@ test('audit append failure aborts the aggregate write and leaves no partial addr
   assert.equal(afterCount, beforeCount);
 });
 
+test('User sender-profile dependency failure prevents every Address aggregate write', async () => {
+  const beforeCount = await model.countDocuments({ ownerUserId: owners[3] }).exec();
+  const userFailure = new Error('USER_SESSION_REVOCATION_UNAVAILABLE');
+  const failingUserService = {
+    async ensureAddressSenderProfile() { throw userFailure; },
+  };
+  const failingService = new AddressAggregateApplicationService(
+    repository,
+    unitOfWork,
+    failingUserService,
+    audit,
+    countryPolicies,
+  );
+  await assert.rejects(
+    failingService.create(owners[3], dto('Must Not Persist'), context(owners[3])),
+    /USER_SESSION_REVOCATION_UNAVAILABLE/,
+  );
+  assert.equal(await model.countDocuments({ ownerUserId: owners[3] }).exec(), beforeCount);
+});
+
+test('if Address commit fails after User profile completion, response carries the replacement token and stable retry code', async () => {
+  const beforeCount = await model.countDocuments({ ownerUserId: owners[3] }).exec();
+  const replacementToken = 'TEST_ONLY_REPLACEMENT_ACCESS_TOKEN';
+  const completedUserService = {
+    async ensureAddressSenderProfile() {
+      return { fullName: 'Completed Sender', phone: '+4915112345678', accessToken: replacementToken };
+    },
+  };
+  const completedProfileService = new AddressAggregateApplicationService(
+    repository,
+    unitOfWork,
+    completedUserService,
+    audit,
+    countryPolicies,
+  );
+  audit.failNext = true;
+  await assert.rejects(
+    completedProfileService.create(owners[3], dto('Audit Must Roll Back'), context(owners[3])),
+    error => {
+      assert.equal(error.getStatus?.(), 503);
+      const response = error.getResponse?.();
+      assert.equal(response?.code, 'ADDRESS_PROFILE_COMPLETED_RETRY_REQUIRED', `unexpected error response: ${JSON.stringify(response)}`);
+      assert.equal(response?.retryCode, 'ADDRESS_PROFILE_COMPLETED_RETRY_REQUIRED');
+      assert.equal(response?.profileCompleted, true);
+      assert.equal(response?.accessToken, replacementToken);
+      return true;
+    },
+  );
+  assert.equal(await model.countDocuments({ ownerUserId: owners[3] }).exec(), beforeCount);
+  assert.equal(audit.calls.some(event => JSON.stringify(event).includes(replacementToken)), false);
+});
+
 test('account without a canonical phone cannot create an address', async () => {
   const noPhoneService = new AddressAggregateApplicationService(
     repository,

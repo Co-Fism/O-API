@@ -208,11 +208,13 @@ test('sender profile completion feature flag defaults on, accepts explicit boole
 
 test('token validation accepts only the current token version and rejects revoked or incomplete claims', async () => {
   const service = new TokenRevocationService({
-    async mget() { return [null, '8']; },
+    async mget(revokedKey) {
+      return [revokedKey.endsWith('jti-revoked') ? '1' : null, '8'];
+    },
   });
   assert.equal(await service.isRevoked({ sub: USER_ID, jti: 'jti-current', ver: 8 }), false);
   assert.equal(await service.isRevoked({ sub: USER_ID, jti: 'jti-stale', ver: 7 }), true);
-  assert.equal(await service.isRevoked({ sub: USER_ID, jti: 'jti-revoked', ver: 8 }).then(() => false), false);
+  assert.equal(await service.isRevoked({ sub: USER_ID, jti: 'jti-revoked', ver: 8 }), true);
   assert.equal(await service.isRevoked({ sub: USER_ID, jti: '', ver: 8 }), true);
 });
 

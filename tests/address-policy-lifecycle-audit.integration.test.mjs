@@ -105,7 +105,7 @@ test('country policy lifecycle changes append permanent Outbox and Audit evidenc
     assert.ok(germany);
     await policies.registerConfiguration({ ...germany, policyVersion: 2 });
     await policies.setDefaultCountryCode('DE');
-    await policies.disableCountryPolicy('IR', 1);
+    await policies.disableCountryPolicy('IR', policies.resolve('IR').policyVersion);
 
     assert.deepEqual(outboxCalls.map(call => call.event.eventName), [
       'Address.CountryPolicyLifecycleChanged',

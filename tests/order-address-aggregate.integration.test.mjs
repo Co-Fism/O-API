@@ -188,11 +188,11 @@ test('checkout rejects a deleted aggregate and does not create an order', async 
   assert.equal(calls.savedOrder, null);
 });
 
-test('checkout DTO accepts UUID aggregate identifiers and rejects Mongo ObjectIds', async () => {
-  const valid = plainToInstance(CheckoutDto, { addressId: randomUUID() });
+test('checkout DTO accepts canonical AddressIds and rejects transitional UUID identifiers', async () => {
+  const valid = plainToInstance(CheckoutDto, { addressId: '65b2f6d2a3c4d5e6f7a8b901' });
   assert.deepEqual(await validate(valid), []);
 
-  const invalid = plainToInstance(CheckoutDto, { addressId: '65b2f6d2a3c4d5e6f7a8b901' });
+  const invalid = plainToInstance(CheckoutDto, { addressId: randomUUID() });
   const errors = await validate(invalid);
   assert.ok(errors.some(error => error.property === 'addressId'));
 });

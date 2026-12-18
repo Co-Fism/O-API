@@ -180,6 +180,10 @@ jobs:
         timeout-minutes: 3
         run: pnpm run test:user-address-sender-profile
 
+      - name: Test User token revocation against real Redis, including lost replies
+        timeout-minutes: 3
+        run: pnpm run test:token-revocation-redis
+
       - name: Test Address country JSON policy loading, validation and lifecycle events
         timeout-minutes: 3
         run: pnpm run test:address-country-policy-config

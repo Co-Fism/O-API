@@ -27,6 +27,7 @@ import type { AddressAggregateResponseDto, AddressAggregatePageResponseDto } fro
 import {
   AddressAggregateConcurrencyError,
   AddressDefaultConflictError,
+  AddressCreationRequestConflictError,
 } from '../Errors/AddressPersistence.errors.js';
 
 type Cursor = { createdAt: string; aggregateId: string };
@@ -55,7 +56,29 @@ export class AddressAggregateApplicationService {
   ): Promise<AddressAggregateResponseDto> {
     const changed: AddressAggregate[] = [];
     let refreshedAccessToken: string | undefined;
+    const idempotencyKey = context.idempotencyKey;
     try {
+      if (typeof idempotencyKey !== 'string' ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idempotencyKey)) {
+        throw new BadRequestException({
+          code: 'ADDRESS_IDEMPOTENCY_KEY_REQUIRED',
+          message: 'A valid UUID Idempotency-Key header is required for address creation.',
+        });
+      }
+      const requestFingerprint = this.fingerprintCreateRequest(dto);
+      const priorReceipt = await this.unitOfWork.execute(transaction =>
+        this.repository.findByCreationRequestId(ownerUserId, idempotencyKey, transaction),
+      );
+      if (priorReceipt) {
+        if (priorReceipt.requestFingerprint !== requestFingerprint) {
+          throw new ConflictException({
+            code: 'ADDRESS_IDEMPOTENCY_KEY_REUSED',
+            message: 'This Idempotency-Key was already used with a different address request.',
+          });
+        }
+        return this.toResponse(priorReceipt.aggregate);
+      }
+
       const location = this.buildLocation(dto.location);
       const senderPolicy = this.countryPolicies.resolve(location.getCountryCode());
       senderPolicy.validateLocation?.(location);
@@ -140,7 +163,10 @@ export class AddressAggregateApplicationService {
             changed.push(previous);
           }
         }
-        await this.repository.save(aggregate, transaction);
+        await this.repository.save(aggregate, transaction, {
+          idempotencyKey,
+          requestFingerprint,
+        });
         changed.push(aggregate);
         await this.appendEvents(changed, context, transaction);
         return this.toResponse(aggregate);
@@ -148,6 +174,25 @@ export class AddressAggregateApplicationService {
       this.clearCommittedEvents(changed);
       return refreshedAccessToken ? { ...result, accessToken: refreshedAccessToken } : result;
     } catch (error) {
+      if (error instanceof AddressCreationRequestConflictError) {
+        const committedReceipt = await this.unitOfWork.execute(transaction =>
+          this.repository.findByCreationRequestId(ownerUserId, idempotencyKey!, transaction),
+        );
+        if (!committedReceipt) {
+          throw new ServiceUnavailableException({
+            code: 'ADDRESS_CREATE_OUTCOME_INDETERMINATE',
+            retryCode: 'ADDRESS_CREATE_RETRY_SAME_KEY',
+            message: 'The create result could not be reconciled. Retry with the same Idempotency-Key.',
+          });
+        }
+        if (committedReceipt.requestFingerprint !== this.fingerprintCreateRequest(dto)) {
+          throw new ConflictException({
+            code: 'ADDRESS_IDEMPOTENCY_KEY_REUSED',
+            message: 'This Idempotency-Key was already used with a different address request.',
+          });
+        }
+        return this.toResponse(committedReceipt.aggregate);
+      }
       let translated: unknown = error;
       try {
         this.translateError(error);
@@ -407,6 +452,25 @@ export class AddressAggregateApplicationService {
     } catch (error) {
       this.translateError(error);
     }
+  }
+
+  private fingerprintCreateRequest(dto: CreateAddressAggregateDto): string {
+    const canonicalize = (value: unknown): unknown => {
+      if (Array.isArray(value)) return value.map(canonicalize);
+      if (value && typeof value === 'object') {
+        const record = value as Record<string, unknown>;
+        return Object.fromEntries(
+          Object.keys(record)
+            .filter(key => record[key] !== undefined)
+            .sort()
+            .map(key => [key, canonicalize(record[key])]),
+        );
+      }
+      return value;
+    };
+    return createHash('sha256')
+      .update(JSON.stringify(canonicalize(dto)))
+      .digest('hex');
   }
 
   private validateCountryPolicy(

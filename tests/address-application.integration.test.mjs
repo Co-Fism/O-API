@@ -966,6 +966,54 @@ test('Address create request receipt index is unique per owner and partial for l
   assert.deepEqual(receiptIndex.partialFilterExpression, { creationRequestId: { $type: 'string' } });
 });
 
+test('durable Address receipts survive soft deletion and are never independently TTL-expired', async () => {
+  const owner = owners[0];
+  const beforeCount = await model.countDocuments({ ownerUserId: owner }).exec();
+  const idempotencyKey = randomUUID();
+  const payload = dto('Retained Receipt Home');
+
+  const created = await service.create(owner, payload, {
+    ...context(owner),
+    idempotencyKey,
+  });
+  const deleted = await service.delete(owner, created.id, created.version, context(owner));
+  assert.equal(deleted.id, created.id);
+  assert.equal(deleted.deleted, true);
+
+  const storedAfterDelete = await model.findOne({
+    aggregateId: created.id,
+    ownerUserId: owner,
+  }).lean().exec();
+  assert.ok(storedAfterDelete, 'soft deletion must retain the aggregate document that owns the durable receipt');
+  assert.ok(storedAfterDelete.deletedAt instanceof Date, 'soft deletion must be durable');
+  assert.equal(storedAfterDelete.creationRequestId, idempotencyKey);
+  assert.match(storedAfterDelete.creationRequestFingerprint, /^[a-f0-9]{64}$/);
+
+  const auditAfterDelete = audit.calls.length;
+  const retry = await service.create(owner, payload, {
+    ...context(owner),
+    idempotencyKey,
+  });
+  assert.equal(retry.id, created.id, 'retry after soft deletion must resolve to the original aggregate identity');
+  assert.equal(retry.version, storedAfterDelete.version);
+  assert.equal(audit.calls.length, auditAfterDelete, 'receipt replay must not emit a second create event');
+  assert.equal(await model.countDocuments({ ownerUserId: owner }).exec(), beforeCount + 1);
+
+  const storedAfterRetry = await model.findOne({
+    aggregateId: created.id,
+    ownerUserId: owner,
+  }).lean().exec();
+  assert.ok(storedAfterRetry?.deletedAt instanceof Date, 'same-key retry must never resurrect a soft-deleted Address');
+  assert.equal(storedAfterRetry.creationRequestId, idempotencyKey);
+
+  const indexes = await model.collection.indexes();
+  assert.equal(
+    indexes.some(index => index.expireAfterSeconds !== undefined),
+    false,
+    'Address aggregate storage must not have TTL indexes that can erase durable replay receipts',
+  );
+});
+
 test('concurrent Address creates with the same owner and key converge on one committed aggregate', async () => {
   const owner = owners[3];
   const beforeCount = await model.countDocuments({ ownerUserId: owner }).exec();

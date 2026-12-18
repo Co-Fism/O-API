@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import type { ClientSession, Connection } from 'mongoose';
 import type { AddressTransactionContext, AddressUnitOfWorkPort } from '../../Application/Ports/AddressUnitOfWork.port.js';
-import { createMongoAddressTransactionContext } from './MongoAddressTransactionContext.js';
+import { createMongoAddressTransactionContext, revokeMongoAddressTransactionContext } from './MongoAddressTransactionContext.js';
 
 @Injectable()
 export class MongoAddressUnitOfWork implements AddressUnitOfWorkPort {
@@ -14,8 +14,13 @@ export class MongoAddressUnitOfWork implements AddressUnitOfWorkPort {
       let result!: T;
       await session.withTransaction(
         async () => {
-          result = await work(createMongoAddressTransactionContext(session));
-          return result;
+          const context = createMongoAddressTransactionContext(session);
+          try {
+            result = await work(context);
+            return result;
+          } finally {
+            revokeMongoAddressTransactionContext(context);
+          }
         },
         {
           readPreference: 'primary',

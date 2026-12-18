@@ -100,43 +100,101 @@ The repository-wide GitHub code-search index available during this review resolv
 
 The GitHub repository connector can read files at an exact branch/commit and the recursive tree has been enumerated, but its code-search index is default-branch-only. A complete branch-local text search must therefore be run against the user's actual checkout. External clients/deployments and the live local MongoDB contents are not accessible through the repository connector; their evidence cannot be inferred from source code.
 
-Run the following read-only PowerShell commands from `C:\Users\admin 1\Desktop\project-api\apps\api` on the Phase 7.1 branch and provide their output. These do not modify source or data:
+Run the following read-only PowerShell commands from `C:\\Users\\admin 1\\Desktop\\project-api\\apps\\api` on `feature/address-legacy-migration-inventory` and provide their output. These do not modify source or data:
 
 ```powershell
-$patterns = @('AddressService','IAddressRepository','AddressSchema','AddressAggregateApplicationService','address_aggregates','addresses','/addresses')
-foreach ($pattern in $patterns) {
-  Write-Output "===== $pattern ====="
-  rg -n -S --hidden -g '!node_modules' -g '!dist' -g '!coverage' -- $pattern .
-}
+git status --short
+git branch --show-current
+git rev-parse HEAD
+git grep -n -I -E "AddressService|IAddressRepository|AddressSchema|AddressAggregateApplicationService|address_aggregates|addresses|/addresses" HEAD -- .
 ```
 
 Run a read-only legacy-data baseline in `mongosh` against the local `shop_db` database. It reports counts and anomaly buckets only; it performs no writes:
 
 ```javascript
 use shop_db
-const addresses = db.addresses;
-const total = addresses.countDocuments({});
-const userIds = addresses.distinct('userId');
-const existingUsers = db.users.distinct('_id').map(String);
-const userSet = new Set(existingUsers);
-const missingOwner = addresses.countDocuments({ userId: { $nin: existingUsers } });
-const duplicateDefaults = addresses.aggregate([
+
+const total = db.addresses.countDocuments({});
+const distinctOwners = db.addresses.distinct('userId').length;
+const existingUserIds = db.users.distinct('_id').map((id) => id.toString());
+
+const missingOwner = db.addresses.countDocuments({
+  userId: { $nin: existingUserIds }
+});
+
+const duplicateDefaultOwners = db.addresses.aggregate([
   { $match: { isDefault: true } },
   { $group: { _id: '$userId', count: { $sum: 1 }, ids: { $push: '$_id' } } },
   { $match: { count: { $gt: 1 } } }
 ]).toArray();
-const malformedPostal = addresses.countDocuments({ $or: [
-  { postalCode: { $exists: false } }, { postalCode: null },
-  { postalCode: { $not: /^[0-9]{10}$/ } }
-] });
-const incompleteReceiver = addresses.countDocuments({ $or: [
-  { receiverName: { $exists: false } }, { receiverName: null }, { receiverName: /^\\s*$/ },
-  { receiverPhone: { $exists: false } }, { receiverPhone: null }, { receiverPhone: /^\\s*$/ }
-] });
-printjson({ total, distinctOwners: userIds.length, missingOwner, duplicateDefaultOwners: duplicateDefaults, malformedPostal, incompleteReceiver });
+
+const missingPostalCode = db.addresses.countDocuments({
+  $or: [
+    { postalCode: { $exists: false } },
+    { postalCode: null },
+    { postalCode: /^\\s*$/ }
+  ]
+});
+
+const iranFormatPostalSignal = db.addresses.countDocuments({
+  postalCode: { $not: /^[0-9]{10}$/ }
+});
+
+const incompleteReceiver = db.addresses.countDocuments({
+  $or: [
+    { receiverName: { $exists: false } },
+    { receiverName: null },
+    { receiverName: /^\\s*$/ },
+    { receiverPhone: { $exists: false } },
+    { receiverPhone: null },
+    { receiverPhone: /^\\s*$/ }
+  ]
+});
+
+const missingCanonicalSenderProfile = db.addresses.aggregate([
+  {
+    $lookup: {
+      from: 'users',
+      let: {
+        ownerObjectId: {
+          $convert: { input: '$userId', to: 'objectId', onError: null, onNull: null }
+        }
+      },
+      pipeline: [
+        { $match: { $expr: { $eq: ['$_id', '$$ownerObjectId'] } } },
+        { $project: { fullName: 1 } }
+      ],
+      as: 'owner'
+    }
+  },
+  {
+    $match: {
+      $or: [
+        { owner: { $size: 0 } },
+        { 'owner.0.fullName': { $exists: false } },
+        { 'owner.0.fullName': null },
+        { 'owner.0.fullName': /^\\s*$/ }
+      ]
+    }
+  },
+  { $count: 'count' }
+]).toArray();
+
+printjson({
+  total,
+  distinctOwners,
+  missingOwner,
+  duplicateDefaultOwners,
+  missingPostalCode,
+  iranFormatPostalSignal,
+  incompleteReceiver,
+  missingCanonicalSenderProfile: missingCanonicalSenderProfile[0]?.count ?? 0
+});
 ```
 
-Important: the postal-code expression above is an initial Iran-oriented anomaly signal only, not a final validity verdict for every record; country cannot be inferred from the old schema. Also report whether deployed frontend/mobile/third-party clients still call `/addresses`, and whether any scheduled jobs or integrations access the `addresses` collection directly.
+The `iranFormatPostalSignal` is only a rough signal: the legacy schema has no country code, so it must not be treated as a definitive invalid-record count or used to coerce data. Country and province/city identity cannot be inferred safely from the legacy fields alone. Phone format likewise cannot be judged conclusively until the owner/country is established. If the collection names or field shapes differ in the local database, report that rather than modifying data.
+
+Also report whether deployed frontend/mobile/third-party clients still call `/addresses`, and whether any scheduled jobs or integrations access the `addresses` collection directly.
 
 ## 9. Phase 7.1 exit criteria
 

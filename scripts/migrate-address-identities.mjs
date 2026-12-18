@@ -211,6 +211,7 @@ async function applyUuidSource({ connection, database, ledger, record, descripto
   let ledgerEntryCreated = false;
   try {
     await session.withTransaction(async () => {
+      outcome = 'conflict';
       ledgerEntryCreated = false;
       const sourceFilter = { sourceKind: SOURCE_KINDS.TRANSITIONAL_UUID, sourceId: descriptor.sourceId };
       let mapping = await ledger.findOne(sourceFilter, { session });

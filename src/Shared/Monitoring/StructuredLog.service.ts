@@ -195,6 +195,12 @@ export class StructuredLogService {
             'credential', 'credentials', 'otp', 'code', 'email', 'phone',
             'userid', 'actorid', 'targetuserid', 'sub', 'jti', 'body', 'query',
             'filter', 'payload', 'nationalid', 'taxid', 'storagekey',
+            // Address/User profile data is personal data even when the key is not a credential.
+            'name', 'fullname', 'firstname', 'lastname', 'senderfullname', 'recipientfullname',
+            'buyer', 'recipient', 'address', 'addressline', 'street', 'alley', 'plaque', 'unit',
+            'buildingname', 'deliveryinstructions', 'postalcode', 'postcode', 'zipcode',
+            'city', 'province', 'district', 'region', 'location', 'phonenumber', 'emailaddress',
+            'requestbody', 'responsebody',
         ]);
         if (sensitiveKeys.has(normalizedKey)) return '[REDACTED]';
         if (Array.isArray(value)) return value.map((item) => this.sanitize(item));

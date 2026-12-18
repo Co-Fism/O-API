@@ -102,7 +102,12 @@ export class AddressPolicyLifecycleAuditPublisher implements OnModuleInit, OnMod
       },
     });
 
-    const session = await this.connection.startSession();
+    let session: Awaited<ReturnType<Connection['startSession']>>;
+    try {
+      session = await this.connection.startSession();
+    } catch (error) {
+      throw new Error('ADDRESS_POLICY_LIFECYCLE_AUDIT_SESSION_START_FAILED', { cause: error });
+    }
     let committed = false;
     let operationError: unknown;
     try {

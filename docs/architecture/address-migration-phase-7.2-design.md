@@ -1,7 +1,7 @@
 # Address Migration — Phase 7.2 Canonical Identity and Recoverable Migration Design
 
 **Status:** Design baseline approved for implementation; no collection rewrite or migration run is authorized in this phase.
-**Branch:** `feature/address-canonical-id-migration`
+**Branch:** `feature/address-canonical-id-migration-v2`
 **Parent:** Phase 7.1 inventory branch.
 **Canonical ID:** BSON ObjectId, represented outside the Mongo adapter as lowercase 24-character hexadecimal text.
 

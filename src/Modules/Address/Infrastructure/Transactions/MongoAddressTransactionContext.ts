@@ -18,8 +18,15 @@ export function createMongoAddressTransactionContext(session: ClientSession): Ad
   return context;
 }
 
+function isNativeSession(value: unknown): value is ClientSession {
+  return typeof value === 'object' && value !== null &&
+    'inTransaction' in value && typeof value.inTransaction === 'function';
+}
+
 export function resolveMongoAddressTransactionContext(context: AddressTransactionContext): ClientSession {
-  const session = sessions.get(context);
+  // Native sessions remain accepted only inside this Infrastructure adapter boundary;
+  // Application ports expose only AddressTransactionContext.
+  const session = sessions.get(context) ?? (isNativeSession(context) ? context : undefined);
   if (!session || !session.inTransaction()) {
     throw new Error('ADDRESS_TRANSACTION_CONTEXT_EXPIRED_OR_INVALID');
   }

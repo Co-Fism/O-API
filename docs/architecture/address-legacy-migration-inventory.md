@@ -1,6 +1,6 @@
 # Address Legacy Migration — Phase 7.1 Inventory
 
-**Status:** Phase 7.1 CLOSED — inventory accepted; no data or runtime behavior changed.  
+**Status:** Historical Phase 7.1 inventory snapshot; runtime legacy retirement completed in Phase 7.4.1.  
 **Inventory branch:** `feature/address-legacy-migration-inventory`  
 **Inspected branch:** `feature/address-legacy-migration-inventory` (the inventory document and targeted source files were reviewed at this branch head).  
 **Baseline:** PR #47 head `3dea8f5f0b562a693b8771f5079907639d0cb932`  
@@ -135,3 +135,18 @@ The read-only MongoDB anomaly query is not required as a blocker for 7.1 because
 The lack of a local grep transcript is a recorded evidence limitation, not a claim that the command was executed. Before retiring legacy code, the implementation must include a final repository-wide reference scan and CI verification.
 
 **Next phase:** Phase 7.2 — implement the canonical AddressId contract and a non-destructive, idempotent, resumable identity/reconciliation foundation. Preserve legacy ObjectIds where safe, explicitly map transitional UUIDs, isolate transaction contexts from Mongoose in Application, and retain all historical Order references/snapshots unchanged.
+
+ 
+## 10. Phase 7.4.1 retirement addendum — 2026-12-18
+
+The inventory above is a historical snapshot of the Phase 7.1 branch head. The follow-on phases have since been integrated into `main`: canonical AddressId and transaction boundary (7.2), dry-run-first identity reconciliation (7.3), and controlled cutover contract (7.4).
+
+The Phase 7.4.1 legacy-retirement change removes the old `/addresses` controller and its service, repository port/adapter, schema, mapper, legacy Domain entity, and obsolete DTO/value-object files. `AddressModule` now registers only the aggregate-backed `/addresses/v2` controller and `address_aggregates` persistence model. Order consumes only the aggregate application contract.
+
+This is a runtime-code retirement, not a destructive database operation:
+- The MongoDB `addresses` collection is not dropped or rewritten.
+- The migration runner may inspect legacy rows and quarantine unsupported records; it does not invent missing business data or import legacy rows automatically.
+- Historical Order `addressId` and `shippingAddress` snapshots remain untouched.
+- Any future collection archive/drop requires a separate retention decision, verified backup/restore, and explicit approval.
+
+The project owner's confirmations of no meaningful real Address dataset and no external legacy consumers remain operator statements, not claimed database counts. Migration-runner behavior is covered by isolated Mongo integration tests. No `--apply` was run against the empty local database.

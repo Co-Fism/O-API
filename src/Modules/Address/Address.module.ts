@@ -1,13 +1,9 @@
 import { Module, ServiceUnavailableException } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
-import { AddressController } from './Application/Controllers/Address.controller.js';
 import { AddressAggregateController } from './Application/Controllers/AddressAggregate.controller.js';
-import { AddressService } from './Application/Services/Address.service.js';
 import { AddressAggregateApplicationService } from './Application/Services/AddressAggregateApplication.service.js';
 import { AddressCountryPolicyRegistry } from './Domain/Policies/AddressCountryPolicyRegistry.js';
 import { AddressCountryPolicyFileLoader } from './Infrastructure/Policies/AddressCountryPolicyFileLoader.js';
-import { AddressSchema, AddressSchemaFactory } from './Infrastructure/Schemas/Address.schema.js';
-import { AddressRepositoryImpl } from './Infrastructure/Repositories/Address.repository.impl.js';
 import { AuthSharedModule } from '../../Shared/AuthShared.module.js';
 import { UserModule } from '../User/User.module.js';
 import { AddressAggregatePersistenceSchema, AddressAggregatePersistenceSchemaFactory } from './Infrastructure/Schemas/AddressAggregatePersistence.schema.js';
@@ -22,22 +18,19 @@ import { loadAddressSenderProfileCompletionEnabled } from './Infrastructure/Conf
 @Module({
   imports: [
     MongooseModule.forFeature([
-      { name: AddressSchema.name, schema: AddressSchemaFactory },
       { name: AddressAggregatePersistenceSchema.name, schema: AddressAggregatePersistenceSchemaFactory },
     ]),
     AuthSharedModule,
     UserModule,
   ],
-  controllers: [AddressController, AddressAggregateController],
+  controllers: [AddressAggregateController],
   providers: [
-    AddressService,
     AddressAggregateApplicationService,
     {
       provide: 'AddressSenderProfileCompletionEnabled',
       useFactory: loadAddressSenderProfileCompletionEnabled,
     },
     { provide: AddressCountryPolicyRegistry, useFactory: () => AddressCountryPolicyFileLoader.loadFromEnvironment() },
-    { provide: 'IAddressRepository', useClass: AddressRepositoryImpl },
     { provide: 'AddressAggregateRepositoryPort', useClass: AddressAggregateMongoRepository },
     { provide: 'AddressUnitOfWorkPort', useClass: MongoAddressUnitOfWork },
     {

@@ -7,12 +7,16 @@
 
 ## 1. Migration decision already in force
 
-The new Address aggregate is a replacement system, not a cosmetic v2 wrapper around the old entity. The two persistence models are currently separate:
+The new Address aggregate is a replacement system, not a cosmetic v2 wrapper around the old entity. The inspected baseline currently has two separate persistence models:
 
 - Legacy: MongoDB collection `addresses`, Mongoose `AddressSchema`, Mongo ObjectId identity.
-- New: MongoDB collection `address_aggregates`, `AddressAggregatePersistenceSchema`, UUID aggregate identity, explicit version, soft-delete timestamp, country-neutral location/details, buyer and recipient identity snapshots.
+- New: MongoDB collection `address_aggregates`, `AddressAggregatePersistenceSchema`, UUID `aggregateId`, explicit version, soft-delete timestamp, country-neutral location/details, buyer and recipient identity snapshots.
 
-No legacy document has been migrated, rewritten, or deleted by the inspected changes. Keep this separation until a deliberate, verified cutover. Do not silently reinterpret legacy ObjectIds as aggregate UUIDs.
+**Phase 7.1 identity decision (approved by the user):** Address will use BSON ObjectId as its canonical domain identity, encapsulated in an Address `AddressId` Value Object. The Domain may depend on the standalone `bson` package, as the existing `UserId` Value Object already does; it must not depend on Mongoose, MongoDB driver APIs, collections, or database-specific repositories. The VO owns validation, generation, equality, and canonical lowercase 24-hex serialization. Application/API contracts carry the canonical 24-hex string. Mongo persistence maps it to BSON ObjectId; a future SQL adapter stores the same canonical value in `CHAR(24)` (or equivalent), so changing persistence does not change the domain identity policy.
+
+This decision means the current UUID-based aggregate identity is a transitional implementation to be replaced deliberately. Do not cast UUID strings to ObjectId or silently reinterpret IDs. Phase 7.2 must define an explicit, durable mapping for every existing UUID aggregate ID and every legacy ObjectId, including collision detection and preservation of historical Order `addressId` values. Where a legacy ObjectId can safely remain the canonical ID, preserve it; otherwise record the old-to-new mapping. Existing Order snapshots and historical references must remain readable and must not be rewritten merely to normalize IDs.
+
+No legacy document has been migrated, rewritten, or deleted by the inspected changes. Keep this separation until a deliberate, verified cutover.
 
 ## 2. Confirmed legacy runtime surface
 
@@ -34,7 +38,7 @@ The old API does not expose a detail GET or update endpoint in the inspected con
 
 The current inspected `OrderService.checkout` uses `AddressAggregateApplicationService.get(ownerUserId, addressId)`; it no longer injects `IAddressRepository` or reads the legacy Address entity. The current `CheckoutDto` validates an Address aggregate UUID (`IsUUID('4')`), not a Mongo ObjectId.
 
-At checkout, Order copies the Address aggregate into `shippingAddress`, including country, administrative areas, address details, postal code, buyer and recipient identity, and compatibility display fields. The Order schema and mapper preserve the snapshot. The code comment and implementation explicitly state that Order must not resolve Address again after creation.
+At checkout, Order copies the Address aggregate into `shippingAddress`, including country, administrative areas, address details, postal code, buyer and recipient identity, and compatibility display fields. The Order schema and mapper preserve the snapshot. The code comment and implementation explicitly state that Order must not resolve Address again after creation. The current checkout DTO accepts UUID v4; this must change to strict canonical 24-hex `AddressId` validation when the identity implementation is migrated. Historical Order `addressId` values remain opaque historical references and must not be force-converted.
 
 **Historical Order rule:** do not rewrite historical `addressId` values or shipping snapshots as part of this migration. Existing Order documents may contain legacy ObjectId strings and older, smaller shipping snapshots. New orders use aggregate UUIDs and the full immutable snapshot. The `addressId` field is therefore a historical/reference field, not permission to load the live Address during order reads.
 
@@ -50,7 +54,7 @@ The new Address application service uses `UserService.ensureAddressSenderProfile
 
 | Concern | Legacy `addresses` | New `address_aggregates` | Required treatment |
 |---|---|---|---|
-| Identity | Mongo ObjectId | UUID `aggregateId` | Create and persist an explicit old-ID → new-ID mapping; never derive UUID from ObjectId or overwrite historical Order IDs. |
+| Identity | BSON ObjectId | UUID `aggregateId` in the inspected baseline; target is domain `AddressId` backed by BSON ObjectId | Preserve legacy ObjectIds when safe; explicitly map existing UUID aggregate IDs to canonical ObjectIds; detect collisions; never rewrite historical Order IDs. |
 | Owner | `userId` | `ownerUserId` | Preserve exact owner association and verify owner exists. |
 | Label | `title` | `label` | Map with policy length/normalization validation. |
 | Location | Plain `province`, `city` strings | `countryCode` plus structured province/city identifiers and names | Country must not be guessed. Province/city IDs must be resolved against the selected country policy/geography. |
@@ -74,7 +78,7 @@ No endpoint redirect or implicit dual-write is present in the inspected code. Do
 
 ## 6. Inventory coverage and limits
 
-The inventory directly inspected the current PR #47 head for:
+The Git tree at the Phase 7.1 base was enumerated recursively (654 file blobs; tree response not truncated). The inventory directly inspected the following PR #47 head surfaces:
 
 - Address module composition, both controllers and services, both repository/schema paths, aggregate ports and Mongo unit-of-work.
 - Order checkout service, DTO, controller, persistence schema, domain snapshot contract, and mapper.
@@ -92,7 +96,49 @@ The repository-wide GitHub code-search index available during this review resolv
 - No test weakening or skipping.
 - No fault-injection suite for User token issuance in this phase; the user explicitly deferred that failure-management work to Phase 8.
 
-## 8. Phase 7.1 exit criteria
+## 8. Remaining evidence required to close Phase 7.1
+
+The GitHub repository connector can read files at an exact branch/commit and the recursive tree has been enumerated, but its code-search index is default-branch-only. A complete branch-local text search must therefore be run against the user's actual checkout. External clients/deployments and the live local MongoDB contents are not accessible through the repository connector; their evidence cannot be inferred from source code.
+
+Run the following read-only PowerShell commands from `C:\Users\admin 1\Desktop\project-api\apps\api` on the Phase 7.1 branch and provide their output. These do not modify source or data:
+
+```powershell
+$patterns = @('AddressService','IAddressRepository','AddressSchema','AddressAggregateApplicationService','address_aggregates','addresses','/addresses')
+foreach ($pattern in $patterns) {
+  Write-Output "===== $pattern ====="
+  rg -n -S --hidden -g '!node_modules' -g '!dist' -g '!coverage' -- $pattern .
+}
+```
+
+Run a read-only legacy-data baseline in `mongosh` against the local `shop_db` database. It reports counts and anomaly buckets only; it performs no writes:
+
+```javascript
+use shop_db
+const addresses = db.addresses;
+const total = addresses.countDocuments({});
+const userIds = addresses.distinct('userId');
+const existingUsers = db.users.distinct('_id').map(String);
+const userSet = new Set(existingUsers);
+const missingOwner = addresses.countDocuments({ userId: { $nin: existingUsers } });
+const duplicateDefaults = addresses.aggregate([
+  { $match: { isDefault: true } },
+  { $group: { _id: '$userId', count: { $sum: 1 }, ids: { $push: '$_id' } } },
+  { $match: { count: { $gt: 1 } } }
+]).toArray();
+const malformedPostal = addresses.countDocuments({ $or: [
+  { postalCode: { $exists: false } }, { postalCode: null },
+  { postalCode: { $not: /^[0-9]{10}$/ } }
+] });
+const incompleteReceiver = addresses.countDocuments({ $or: [
+  { receiverName: { $exists: false } }, { receiverName: null }, { receiverName: /^\\s*$/ },
+  { receiverPhone: { $exists: false } }, { receiverPhone: null }, { receiverPhone: /^\\s*$/ }
+] });
+printjson({ total, distinctOwners: userIds.length, missingOwner, duplicateDefaultOwners: duplicateDefaults, malformedPostal, incompleteReceiver });
+```
+
+Important: the postal-code expression above is an initial Iran-oriented anomaly signal only, not a final validity verdict for every record; country cannot be inferred from the old schema. Also report whether deployed frontend/mobile/third-party clients still call `/addresses`, and whether any scheduled jobs or integrations access the `addresses` collection directly.
+
+## 9. Phase 7.1 exit criteria
 
 Phase 7.1 is complete only when all of the following are evidenced:
 
@@ -103,4 +149,6 @@ Phase 7.1 is complete only when all of the following are evidenced:
 5. The import mapping and unresolved-record policy are approved before any migration code is written.
 6. Historical Order invariants and rollback boundaries are explicitly tested in the later migration phase.
 
-**Next phase after this inventory:** 7.2 — design the non-destructive, idempotent, resumable migration and reconciliation plan. Implementation must wait until the full branch-local/external consumer inventory and data anomaly report are available.
+**Phase 7.1 status:** repository tree and core module contracts are inventoried, and the canonical AddressId policy is now decided. Phase 7.1 is not yet closed: branch-local reference search, external-client/deployment inventory, and live-data anomaly counts are still outstanding. Do not start migration implementation until these evidence items are reviewed.
+
+**Next phase after closure:** 7.2 — design the non-destructive, idempotent, resumable migration and reconciliation plan. The design must include legacy ObjectId and transitional UUID mapping into canonical AddressId, without rewriting historical Order references.

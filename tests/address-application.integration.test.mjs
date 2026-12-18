@@ -298,7 +298,7 @@ test('concurrent duplicate default commands serialize and stale retry is rejecte
   assert.equal(outcomes.filter(item => item.status === 'rejected' && item.reason.getStatus?.() === 409).length, 1);
   const defaults = await model.find({ ownerUserId: owners[2], isDefault: true, deletedAt: null }).exec();
   assert.equal(defaults.length, 1);
-  assert.equal(defaults[0].aggregateId, target.id);
+  assert.equal(defaults[0].aggregateId.toHexString(), target.id);
   assert.ok(first.id);
 });
 

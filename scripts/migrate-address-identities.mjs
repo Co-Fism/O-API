@@ -99,6 +99,31 @@ async function collectionExists(database, name) {
   return matches.length > 0;
 }
 
+async function ensureAggregateIdentityIndex(collection) {
+  const indexes = await collection.listIndexes().toArray();
+  const expectedName = 'uniq_address_aggregate_id';
+  const named = indexes.find(index => index.name === expectedName);
+  if (named) {
+    const compatible = JSON.stringify(named.key) === JSON.stringify({ aggregateId: 1 }) &&
+      named.unique === true &&
+      !named.partialFilterExpression;
+    if (!compatible) throw new Error('ADDRESS_AGGREGATE_IDENTITY_INDEX_INCOMPATIBLE');
+    return;
+  }
+
+  const sameKey = indexes.find(index =>
+    Object.keys(index.key ?? {}).length === 1 && index.key.aggregateId === 1,
+  );
+  if (sameKey) {
+    throw new Error('ADDRESS_AGGREGATE_IDENTITY_INDEX_NAME_OR_OPTIONS_INCOMPATIBLE');
+  }
+
+  await collection.createIndex(
+    { aggregateId: 1 },
+    { unique: true, name: expectedName },
+  );
+}
+
 async function ensureLedger(database) {
   if (!(await collectionExists(database, ADDRESS_IDENTITY_LEDGER_COLLECTION))) {
     await database.createCollection(ADDRESS_IDENTITY_LEDGER_COLLECTION);
@@ -156,6 +181,7 @@ function sourceDescriptor(collectionName, record) {
         : typeof record?.ownerUserId === 'string' ? record.ownerUserId : null,
       sourceFingerprint: fingerprintAddressSource(record),
       targetAddressId: null,
+      migrationVersion: ADDRESS_IDENTITY_MIGRATION_VERSION,
       status: 'QUARANTINED',
       quarantineReason: classification.reason,
     };
@@ -549,6 +575,9 @@ export async function runAddressIdentityMigration({
     throw new Error('ADDRESS_IDENTITY_MIGRATION_REQUIRES_REPLICA_SET_OR_SHARDED_CLUSTER');
   }
   const writableLedger = await ensureLedger(database);
+  if (aggregateExists) {
+    await ensureAggregateIdentityIndex(database.collection(ADDRESS_AGGREGATE_COLLECTION));
+  }
 
   for (const record of legacyRecords) {
     const descriptor = sourceDescriptor(LEGACY_ADDRESS_COLLECTION, record);

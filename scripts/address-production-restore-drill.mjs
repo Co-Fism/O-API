@@ -57,15 +57,19 @@ function requireText(value, name) {
 
 function validateMongoUri(value, name) {
   const uri = requireText(value, name);
-  let parsed;
-  try {
-    parsed = new URL(uri);
-  } catch {
+  const match = /^(mongodb(?:\\+srv)?:\\/\\/)([^/?#]+)(\\/?) (?:\\?[^#]*)?$/ix.exec(uri);
+  if (!match) {
     throw new Error(`ADDRESS_RESTORE_DRILL_MONGO_URI_INVALID:${name}`);
   }
-  if (!['mongodb:', 'mongodb+srv:'].includes(parsed.protocol) ||
-      !parsed.hostname || (parsed.pathname !== '' && parsed.pathname !== '/')) {
-    throw new Error(`ADDRESS_RESTORE_DRILL_FULL_DEPLOYMENT_URI_REQUIRED:${name}`);
+  const protocol = match[1].toLowerCase();
+  const authority = match[2];
+  const hostList = authority.slice(authority.lastIndexOf('@') + 1).split(',');
+  const hostPattern = /^(?:\\[[0-9a-f:.%]+\\](?::[0-9]{1,5})?|[a-z0-9.-]+(?::[0-9]{1,5})?)$/i;
+  if (hostList.length === 0 || hostList.some(host => !hostPattern.test(host))) {
+    throw new Error(`ADDRESS_RESTORE_DRILL_MONGO_URI_INVALID:${name}`);
+  }
+  if (protocol === 'mongodb+srv://' && (hostList.length !== 1 || hostList[0].includes(':'))) {
+    throw new Error(`ADDRESS_RESTORE_DRILL_MONGO_URI_INVALID:${name}`);
   }
   return uri;
 }

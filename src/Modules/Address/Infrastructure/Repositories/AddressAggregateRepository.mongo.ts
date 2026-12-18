@@ -20,6 +20,18 @@ export class AddressAggregateMongoRepository implements AddressAggregateReposito
   ) {}
 
   async onModuleInit(): Promise<void> {
+    // Do not let a schema rollout silently strand transitional UUID records.
+    // Phase 7.3 must reconcile them before this adapter can serve the collection.
+    const incompatibleIdentityCount = await this.model.collection.countDocuments({
+      $or: [
+        { aggregateId: { $exists: false } },
+        { aggregateId: { $type: 'string' } },
+      ],
+    });
+    if (incompatibleIdentityCount > 0) {
+      throw new Error(`ADDRESS_CANONICAL_ID_MIGRATION_REQUIRED:${incompatibleIdentityCount}`);
+    }
+
     // These indexes enforce identity, owner listing and the single-active-default invariant.
     await this.model.createIndexes();
   }

@@ -1,5 +1,5 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import type { HydratedDocument } from 'mongoose';
+import { Types, type HydratedDocument } from 'mongoose';
 
 export type AddressAggregatePersistenceDocument = HydratedDocument<AddressAggregatePersistenceSchema>;
 
@@ -9,8 +9,8 @@ export type AddressAggregatePersistenceDocument = HydratedDocument<AddressAggreg
  */
 @Schema({ collection: 'address_aggregates', timestamps: false, versionKey: false })
 export class AddressAggregatePersistenceSchema {
-  @Prop({ type: String, required: true })
-  aggregateId!: string;
+  @Prop({ type: Types.ObjectId, required: true })
+  aggregateId!: Types.ObjectId;
 
   @Prop({ type: String, required: true, index: true })
   ownerUserId!: string;

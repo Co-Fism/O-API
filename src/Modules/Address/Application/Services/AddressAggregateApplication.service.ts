@@ -176,14 +176,25 @@ export class AddressAggregateApplicationService {
       return refreshedAccessToken ? { ...result, accessToken: refreshedAccessToken } : result;
     } catch (error) {
       if (error instanceof AddressCreationRequestConflictError) {
-        const committedReceipt = await this.unitOfWork.execute(transaction =>
-          this.repository.findByCreationRequestId(ownerUserId, idempotencyKey!, transaction),
-        );
+        let committedReceipt;
+        try {
+          committedReceipt = await this.unitOfWork.execute(transaction =>
+            this.repository.findByCreationRequestId(ownerUserId, idempotencyKey!, transaction),
+          );
+        } catch {
+          throw new ServiceUnavailableException({
+            code: 'ADDRESS_CREATE_OUTCOME_INDETERMINATE',
+            retryCode: 'ADDRESS_CREATE_RETRY_SAME_KEY',
+            message: 'The create result could not be reconciled. Retry with the same Idempotency-Key.',
+            ...(refreshedAccessToken ? { profileCompleted: true, accessToken: refreshedAccessToken } : {}),
+          });
+        }
         if (!committedReceipt) {
           throw new ServiceUnavailableException({
             code: 'ADDRESS_CREATE_OUTCOME_INDETERMINATE',
             retryCode: 'ADDRESS_CREATE_RETRY_SAME_KEY',
             message: 'The create result could not be reconciled. Retry with the same Idempotency-Key.',
+            ...(refreshedAccessToken ? { profileCompleted: true, accessToken: refreshedAccessToken } : {}),
           });
         }
         if (committedReceipt.requestFingerprint !== this.fingerprintCreateRequest(dto)) {

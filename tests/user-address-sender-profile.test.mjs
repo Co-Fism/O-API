@@ -206,6 +206,32 @@ test('sender profile completion feature flag defaults on, accepts explicit boole
   assert.throws(() => loadAddressSenderProfileCompletionEnabled('sometimes'), /must be a boolean/);
 });
 
+test('explicit User full-name update does not persist when session revocation fails', async () => {
+  const h = createHarness('Previous Canonical Name', { revoke: new Error('REDIS_REVOKE_UNAVAILABLE') });
+  await assert.rejects(
+    h.service.updateFullNameAndRotateToken(USER_ID, 'New Canonical Name'),
+    /REDIS_REVOKE_UNAVAILABLE/,
+  );
+  assert.equal(h.revokeCalls, 1);
+  assert.equal(h.saveCalls, 0);
+  assert.equal(h.publishCalls, 0);
+  assert.equal(h.tokenCalls, 0);
+});
+
+test('explicit User full-name update surfaces JWT signing failure after persistence and revocation', async () => {
+  const h = createHarness('Previous Canonical Name', { sign: new Error('JWT_SIGNING_FAILED_FOR_PROFILE_UPDATE') });
+  await assert.rejects(
+    h.service.updateFullNameAndRotateToken(USER_ID, 'New Canonical Name'),
+    /JWT_SIGNING_FAILED_FOR_PROFILE_UPDATE/,
+  );
+  assert.equal(h.revokeCalls, 1);
+  assert.equal(h.saveCalls, 1);
+  assert.equal(h.publishCalls, 1);
+  assert.equal(h.versionCalls, 1);
+  assert.equal(h.tokenCalls, 1);
+  assert.equal(h.calls.includes('log.token.created'), false);
+});
+
 test('token validation accepts only the current token version and rejects revoked or incomplete claims', async () => {
   const service = new TokenRevocationService({
     async mget(revokedKey) {

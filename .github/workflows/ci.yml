@@ -184,6 +184,10 @@ jobs:
           ADDRESS_MONGO_TOOLS_CONTAINER: o-api-ci-mongodb
         run: pnpm run test:address-backup-restore
 
+      - name: Test guarded production replica-set restore drill
+        timeout-minutes: 2
+        run: pnpm run test:address-production-restore-drill
+
       - name: Test User address sender profile completion and snapshot isolation
         timeout-minutes: 3
         run: pnpm run test:user-address-sender-profile

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
@@ -13,8 +13,9 @@ const sourceDatabase = sourceUrl.pathname.split('/').filter(Boolean).join('/');
 const fixtureId = randomUUID().replaceAll('-', '');
 const stateCollectionName = `a_address_phase8_state_${fixtureId}`;
 const payloadCollectionName = `z_address_phase8_payload_${fixtureId}`;
-const payloadDocumentCount = 10000;
-const payloadBytes = 'address-phase8-oplog-payload-'.repeat(280);
+const payloadDocumentCount = 16000;
+const replayCollectionName = `m_address_phase8_replay_${fixtureId}`;
+const replayDocumentCount = 128;
 const archivePath = `/tmp/address-phase8-oplog-${randomUUID()}.archive`;
 const restoreId = randomUUID().replaceAll('-', '');
 const restorePorts = [27117, 27118, 27119];
@@ -155,7 +156,7 @@ test('three-member replica-set oplog backup restores consistently into an isolat
     await payloadCollection.insertMany(Array.from({ length: payloadDocumentCount }, (_, index) => ({
       _id: `payload-${index}`,
       ordinal: index,
-      payload: `${index}:${payloadBytes}`,
+      payload: `${index}:${randomBytes(4096).toString('base64')}`,
     })));
     await payloadCollection.createIndex({ ordinal: 1 }, { name: 'address_oplog_drill_ordinal' });
 
@@ -165,33 +166,33 @@ test('three-member replica-set oplog backup restores consistently into an isolat
     const dump = startDocker(
       'mongodump',
       '--verbose',
-      '--numParallelCollections=1',
       '--uri=mongodb://127.0.0.1:27017/?replicaSet=rs0',
       '--oplog',
       `--archive=${archivePath}`,
       '--gzip',
     );
     const dumpExit = waitForExit(dump);
-    const payloadDumpMarker = `writing ${sourceDatabase}.${payloadCollectionName} to archive`;
-    const stateDumpMarker = `writing ${sourceDatabase}.${stateCollectionName} to archive`;
-    const dumpOutput = await waitForOutput(dump, payloadDumpMarker);
-    const stateDumpPosition = dumpOutput.indexOf(stateDumpMarker);
-    const payloadDumpPosition = dumpOutput.indexOf(payloadDumpMarker);
-    assert.ok(stateDumpPosition >= 0 && stateDumpPosition < payloadDumpPosition,
-      'state collection must be archived before the large payload collection starts');
-    assert.equal(dump.exitCode, null, 'mongodump must still be active when concurrent writes begin');
-
-    const expectedReplayedSequence = 100;
-    for (let sequence = 1; sequence <= expectedReplayedSequence; sequence += 1) {
-      assert.equal(dump.exitCode, null, 'mongodump must remain active throughout the concurrent write window');
-      await stateCollection.updateOne(
-        { _id: 'state' },
-        { $set: { sequence, checksum: checksum(sequence) } },
-      );
-      await delay(2);
-    }
+    await waitForOutput(dump, 'getting most recent oplog timestamp');
     assert.equal(dump.exitCode, null,
-      'large payload collection must still be dumping after all concurrent state mutations complete');
+      'mongodump must remain active after capturing the starting oplog timestamp');
+
+    // This collection does not exist at the backup's starting timestamp. Its
+    // creation and inserts therefore can only appear in the restored result
+    // if mongorestore actually replays the captured oplog.
+    const replayCollection = sourceConnection.db.collection(replayCollectionName);
+    const replayDocuments = Array.from({ length: replayDocumentCount }, (_, index) => ({
+      _id: `replayed-${index}`,
+      ordinal: index,
+      proof: checksum(index + 1),
+    }));
+    await replayCollection.insertMany(replayDocuments, { ordered: true });
+    const expectedReplayedSequence = 1;
+    await stateCollection.updateOne(
+      { _id: 'state' },
+      { $set: { sequence: expectedReplayedSequence, checksum: checksum(expectedReplayedSequence) } },
+    );
+    assert.equal(dump.exitCode, null,
+      'mongodump must remain active until post-snapshot collection creation and writes complete');
     await dumpExit;
 
     dockerExec(
@@ -206,16 +207,24 @@ test('three-member replica-set oplog backup restores consistently into an isolat
     try {
       const restoredState = recoveryConnection.db.collection(stateCollectionName);
       const restoredPayload = recoveryConnection.db.collection(payloadCollectionName);
+      const restoredReplay = recoveryConnection.db.collection(replayCollectionName);
       assert.equal(await restoredState.countDocuments({}), 1, 'state fixture must restore exactly once');
       assert.equal(await restoredPayload.countDocuments({}), payloadDocumentCount,
         'full backup must restore every large payload document');
       const state = await restoredState.findOne({ _id: 'state' });
       assert.ok(state, 'replayed state document must exist');
       assert.equal(state.sequence, expectedReplayedSequence,
-        'oplog replay must apply every state mutation completed after the state collection dump and before backup completion');
-      assert.ok(state.sequence > 0, 'a snapshot-only restore must fail this replay proof');
+        'oplog replay must apply the post-snapshot state mutation');
       assert.equal(state.checksum, checksum(state.sequence), 'replayed document must reflect the exact atomic state');
       assert.equal(state.purpose, 'atomic-oplog-replay-proof');
+
+      assert.equal(await restoredReplay.countDocuments({}), replayDocumentCount,
+        'a collection created only after the backup snapshot must be recreated by oplog replay');
+      assert.deepEqual(
+        await restoredReplay.find({}, { projection: { _id: 1, ordinal: 1, proof: 1 } }).sort({ ordinal: 1 }).toArray(),
+        replayDocuments,
+        'all post-snapshot inserts must be replayed exactly once and without mutation',
+      );
 
       const indexes = await restoredPayload.listIndexes().toArray();
       assert.ok(
@@ -242,6 +251,7 @@ test('three-member replica-set oplog backup restores consistently into an isolat
   } finally {
     await stateCollection.drop().catch(() => undefined);
     await payloadCollection.drop().catch(() => undefined);
+    await sourceConnection.db.collection(replayCollectionName).drop().catch(() => undefined);
     await sourceConnection.close().catch(() => undefined);
     if (restoreStarted) {
       for (const port of restorePorts) {

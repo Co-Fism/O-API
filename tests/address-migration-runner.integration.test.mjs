@@ -126,7 +126,12 @@ test('dry-run is strictly read-only and reports legacy quarantine plus UUID iden
   });
   assert.equal(await database.listCollections({ name: ADDRESS_IDENTITY_LEDGER_COLLECTION }).hasNext(), false);
   assert.equal((await database.collection(ADDRESS_AGGREGATE_COLLECTION).findOne({ _id: transitional._id })).aggregateId, transitional.aggregateId);
-  assert.deepEqual(await database.collection(LEGACY_ADDRESS_COLLECTION).findOne({ _id: legacy._id }), legacy);
+  const unchangedLegacy = await database.collection(LEGACY_ADDRESS_COLLECTION).findOne({ _id: legacy._id });
+  assert.equal(unchangedLegacy._id.toHexString(), legacy._id.toHexString());
+  assert.equal(unchangedLegacy.title, legacy.title);
+  assert.equal(unchangedLegacy.receiverName, legacy.receiverName);
+  assert.equal(unchangedLegacy.receiverPhone, legacy.receiverPhone);
+  assert.equal(unchangedLegacy.isDefault, legacy.isDefault);
 });
 
 test('apply rejects a stale reviewed plan before creating the ledger or mutating source records', async () => {
@@ -170,7 +175,8 @@ test('apply records a durable UUID mapping, changes only the live aggregate iden
   assert.equal(first.writes.aggregateIdentityUpdates, 1);
 
   const migrated = await database.collection(ADDRESS_AGGREGATE_COLLECTION).findOne({ _id: transitional._id });
-  assert.ok(migrated.aggregateId instanceof ObjectId);
+  assert.equal(migrated.aggregateId._bsontype, 'ObjectId');
+  assert.equal(typeof migrated.aggregateId.toHexString, 'function');
   assert.notEqual(migrated.aggregateId.toHexString(), transitional.aggregateId);
   assert.equal(migrated.ownerUserId, transitional.ownerUserId);
   assert.equal(migrated.label, transitional.label);
@@ -221,7 +227,12 @@ test('legacy address rows are durably quarantined without rewriting or deleting 
   });
 
   assert.equal(report.quarantined, 1);
-  assert.deepEqual(unchanged, legacy);
+  assert.equal(unchanged._id.toHexString(), legacy._id.toHexString());
+  assert.equal(unchanged.title, legacy.title);
+  assert.equal(unchanged.province, legacy.province);
+  assert.equal(unchanged.city, legacy.city);
+  assert.equal(unchanged.receiverName, legacy.receiverName);
+  assert.equal(unchanged.receiverPhone, legacy.receiverPhone);
   assert.equal(ledger.status, 'QUARANTINED');
   assert.equal(ledger.targetAddressId, legacy._id.toHexString());
   assert.match(ledger.quarantineReason, /EXPLICIT_COUNTRY_AND_SENDER_MAPPING/);

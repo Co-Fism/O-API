@@ -1,8 +1,9 @@
 # Address Legacy Migration — Phase 7.1 Inventory
 
 **Status:** Inventory baseline only; no data or runtime behavior changed.  
-**Inspected branch:** `feature/address-user-identity-hardening`  
-**Inspected head:** `3dea8f5f0b562a693b8771f5079907639d0cb932`  
+**Inventory branch:** `feature/address-legacy-migration-inventory`  
+**Inspected head:** `9af0dcbd78fac3b4f86137b407f51087a49f38af`  
+**Baseline:** PR #47 head `3dea8f5f0b562a693b8771f5079907639d0cb932`  
 **Stack position:** PR #47, based on `feature/address-policy-driven-country-rules` (PR #45 remains an earlier open draft in the stack).
 
 ## 1. Migration decision already in force
@@ -13,6 +14,10 @@ The new Address aggregate is a replacement system, not a cosmetic v2 wrapper aro
 - New: MongoDB collection `address_aggregates`, `AddressAggregatePersistenceSchema`, UUID `aggregateId`, explicit version, soft-delete timestamp, country-neutral location/details, buyer and recipient identity snapshots.
 
 **Phase 7.1 identity decision (approved by the user):** Address will use BSON ObjectId as its canonical domain identity, encapsulated in an Address `AddressId` Value Object. The Domain may depend on the standalone `bson` package, as the existing `UserId` Value Object already does; it must not depend on Mongoose, MongoDB driver APIs, collections, or database-specific repositories. The VO owns validation, generation, equality, and canonical lowercase 24-hex serialization. Application/API contracts carry the canonical 24-hex string. Mongo persistence maps it to BSON ObjectId; a future SQL adapter stores the same canonical value in `CHAR(24)` (or equivalent), so changing persistence does not change the domain identity policy.
+
+**Implementation gap found:** the current legacy `Address` entity directly constructs `ObjectId` and stores its ID as a string, but it has no `AddressId` Value Object. The replacement aggregate currently calls `randomUUID()` in the Domain, validates UUID syntax during restore, stores `aggregateId` as a string, and exposes UUID in its response. `CheckoutDto` uses `IsUUID('4')`, and `tests/order-address-aggregate.integration.test.mjs` explicitly asserts that UUID is accepted and a 24-hex Mongo ObjectId is rejected. Therefore the approved policy is not implemented yet; Phase 7.2 must include a deliberate ID-contract migration, not merely a persistence mapper change.
+
+**Existing reusable precedent:** `src/Modules/User/Domain/ValueObjects/UserId.vo.ts` uses the standalone `bson` package (not Mongoose) and encapsulates generation, parsing, equality, and string conversion. Address should follow the same dependency boundary, while exposing an immutable `AddressId` rather than leaking `ObjectId` into consumers.
 
 This decision means the current UUID-based aggregate identity is a transitional implementation to be replaced deliberately. Do not cast UUID strings to ObjectId or silently reinterpret IDs. Phase 7.2 must define an explicit, durable mapping for every existing UUID aggregate ID and every legacy ObjectId, including collision detection and preservation of historical Order `addressId` values. Where a legacy ObjectId can safely remain the canonical ID, preserve it; otherwise record the old-to-new mapping. Existing Order snapshots and historical references must remain readable and must not be rewritten merely to normalize IDs.
 
@@ -40,7 +45,7 @@ The current inspected `OrderService.checkout` uses `AddressAggregateApplicationS
 
 At checkout, Order copies the Address aggregate into `shippingAddress`, including country, administrative areas, address details, postal code, buyer and recipient identity, and compatibility display fields. The Order schema and mapper preserve the snapshot. The code comment and implementation explicitly state that Order must not resolve Address again after creation. The current checkout DTO accepts UUID v4; this must change to strict canonical 24-hex `AddressId` validation when the identity implementation is migrated. Historical Order `addressId` values remain opaque historical references and must not be force-converted.
 
-**Historical Order rule:** do not rewrite historical `addressId` values or shipping snapshots as part of this migration. Existing Order documents may contain legacy ObjectId strings and older, smaller shipping snapshots. New orders use aggregate UUIDs and the full immutable snapshot. The `addressId` field is therefore a historical/reference field, not permission to load the live Address during order reads.
+**Historical Order rule:** do not rewrite historical `addressId` values or shipping snapshots as part of this migration. Existing Order documents may contain legacy ObjectId strings and older, smaller shipping snapshots. New orders use aggregate UUIDs and the full immutable snapshot. The `addressId` field is therefore a historical/reference field, not permission to load the live Address during order reads. The current Order integration test also explicitly locks in the temporary UUID-only contract; it must be revised when the canonical `AddressId` cutover is implemented, while separate historical-document compatibility tests preserve old ObjectId and UUID references as opaque strings.
 
 ### Cart
 
@@ -78,14 +83,19 @@ No endpoint redirect or implicit dual-write is present in the inspected code. Do
 
 ## 6. Inventory coverage and limits
 
-The Git tree at the Phase 7.1 base was enumerated recursively (654 file blobs; tree response not truncated). The inventory directly inspected the following PR #47 head surfaces:
+The Git tree at the Phase 7.1 head was enumerated recursively (654 file blobs; tree response not truncated, 648 text/code/documentation candidates). Top-level structure contains the API (`src`, `tests`, `config`, `scripts`, `infra`, `docs`) and no in-repository `apps`, `frontend`, `mobile`, `clients`, or `sdk` tree. This establishes that client applications are not included in this repository snapshot; it does not establish whether deployed/external clients exist.
 
-- Address module composition, both controllers and services, both repository/schema paths, aggregate ports and Mongo unit-of-work.
-- Order checkout service, DTO, controller, persistence schema, domain snapshot contract, and mapper.
-- Cart application service.
-- Address aggregate integration and persistence tests.
+The inventory directly inspected the following branch-head surfaces:
 
-The repository-wide GitHub code-search index available during this review resolves against the default branch, not the unmerged PR #47 head. It is therefore not treated as proof that no additional consumers exist. Before deleting or unmounting legacy code, Phase 7.1 still requires a branch-local full-text search (including frontend/client packages, scripts, test fixtures, imports, DI tokens, collection names, and API route strings) and a review of deployment/external-client usage. Any consumers outside this repository must be inventoried separately.
+- Address module composition, both controllers and services, both repository/schema paths, aggregate ports, Mongo unit-of-work, and legacy/new Domain entities/aggregate.
+- Order checkout service, DTO, persistence schema, domain snapshot contract, mapper, and the explicit UUID-vs-ObjectId integration assertion.
+- Cart application service and module wiring; no direct Address service/repository reference was found in the inspected Cart service.
+- User service/module and existing `UserId` Value Object; sender-profile integration tests.
+- All eight Address-specific test files, including EventAudit, policy, persistence, controller, application, User identity, and Order checkout integration tests.
+
+**Additional persistence-abstraction finding:** `AddressUnitOfWorkPort` currently imports Mongoose `ClientSession` into the Application layer, and the Mongo repository uses that concrete session type. This is a persistence leak that must be removed behind a technology-neutral transaction context/port before claiming that an SQL adapter can replace Mongo without Application/Domain changes. It is an architecture item for Phase 7.2 design; no runtime refactor is included in this inventory.
+
+The repository-wide GitHub code-search index available during this review resolves against the default branch, not the unmerged branch head. Exact-commit file reads and targeted inspection were used instead. The inspected direct runtime wiring confirms both controllers remain registered, Order is the new aggregate consumer, Cart has no direct Address dependency, and User is called for sender identity. This targeted review is not equivalent to a branch-wide `git grep`; the exact local command below remains the final exhaustive source-search evidence. Any consumers outside this repository must be inventoried separately.
 
 ## 7. Explicit non-goals for Phase 7.1
 
@@ -128,7 +138,7 @@ const duplicateDefaultOwners = db.addresses.aggregate([
   { $match: { count: { $gt: 1 } } }
 ]).toArray();
 
-const missingPostalCode = db.addresses.countDocuments({
+const malformedPostalCode = db.addresses.countDocuments({
   $or: [
     { postalCode: { $exists: false } },
     { postalCode: null },
@@ -185,7 +195,7 @@ printjson({
   distinctOwners,
   missingOwner,
   duplicateDefaultOwners,
-  missingPostalCode,
+  malformedPostalCode,
   iranFormatPostalSignal,
   incompleteReceiver,
   missingCanonicalSenderProfile: missingCanonicalSenderProfile[0]?.count ?? 0
@@ -207,6 +217,6 @@ Phase 7.1 is complete only when all of the following are evidenced:
 5. The import mapping and unresolved-record policy are approved before any migration code is written.
 6. Historical Order invariants and rollback boundaries are explicitly tested in the later migration phase.
 
-**Phase 7.1 status:** repository tree and core module contracts are inventoried, and the canonical AddressId policy is now decided. Phase 7.1 is not yet closed: branch-local reference search, external-client/deployment inventory, and live-data anomaly counts are still outstanding. Do not start migration implementation until these evidence items are reviewed.
+**Phase 7.1 status:** the in-repository architectural baseline, old/new API surfaces, known first-party consumers, identity incompatibility, and canonical `AddressId` decision are documented at the exact branch head. The targeted source inspection is complete. Formal closure is still blocked on three evidence items that cannot be obtained from the GitHub repository snapshot: (1) output of the exhaustive local `git grep` at the recorded commit, (2) confirmation from the operator whether any deployed/external client or job calls the legacy route/collection, and (3) the read-only local MongoDB anomaly report. Do not represent these as zero or complete by assumption. Once those three results are reviewed, update this document with the evidence and close 7.1; do not begin migration writes before that.
 
 **Next phase after closure:** 7.2 — design the non-destructive, idempotent, resumable migration and reconciliation plan. The design must include legacy ObjectId and transitional UUID mapping into canonical AddressId, without rewriting historical Order references.

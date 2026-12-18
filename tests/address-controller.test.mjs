@@ -40,13 +40,15 @@ test('controller binds trusted actor and request correlation, exposes ETags, and
   const request = { id: 'request-id', traceId: 'trusted-trace-id' };
   const body = { label: 'Home' };
 
-  await controller.create('owner-1', body, request, response);
+  const idempotencyKey = '2b6f4a61-7f6d-4c45-8b2f-2e5b7f4a6d21';
+  await controller.create('owner-1', body, idempotencyKey, request, response);
   assert.equal(response.headers.ETag, '"7"');
   assert.equal(calls[0][0], 'create');
   assert.equal(calls[0][1], 'owner-1');
   assert.equal(calls[0][2], body);
   assert.equal(calls[0][3].correlationId, 'trusted-trace-id');
   assert.equal(calls[0][3].actorId, 'owner-1');
+  assert.equal(calls[0][3].idempotencyKey, idempotencyKey);
   assert.match(calls[0][3].operationId, /^[0-9a-f-]{36}$/);
 
   await controller.list('owner-1', '50', 'opaque-cursor');
@@ -69,6 +71,16 @@ test('controller binds trusted actor and request correlation, exposes ETags, and
   await controller.delete('owner-1', 'address-id', '6', request);
   assert.deepEqual(calls[6].slice(0, 3), ['delete', 'owner-1', 'address-id']);
   assert.equal(calls[6][3], 6);
+});
+
+test('controller rejects missing or malformed create idempotency keys with HTTP 400', async () => {
+  const controller = new AddressAggregateController({
+    async create() { throw new Error('create must not be called for an invalid key'); },
+  });
+  const response = { setHeader() {} };
+  const request = { id: 'request-id' };
+  await assert.rejects(controller.create('owner-1', {}, undefined, request, response), error => error.getStatus?.() === 400);
+  await assert.rejects(controller.create('owner-1', {}, 'not-a-uuid', request, response), error => error.getStatus?.() === 400);
 });
 
 test('controller rejects malformed pagination and delete versions with HTTP 400', async () => {

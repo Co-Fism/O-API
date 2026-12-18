@@ -74,6 +74,10 @@ This verifies the backup toolchain and oplog replay path under concurrent writes
 6. Run the Address domain, persistence, application, User/token, and Order integration suites against the restored environment.
 7. Obtain explicit recovery approval before any production cutover. Never restore over the live database as an exploratory step.
 
+### SLO and alert acceptance
+
+Complete [the Address SLO and alert acceptance worksheet](./address-slo-acceptance-template.md) from representative production-like measurements. Do not convert the CI soak p95 or synthetic request rate into a production target. RPO must be measured with a durable marker that is checked after restore; RTO must include application and dependency verification, not just the MongoDB restore command. Numeric SLOs and alert thresholds remain pending until the service owner approves the measured baseline.
+
 ### Guarded operator drill
 
 For a production-like rehearsal, use `scripts/address-production-restore-drill.mjs` from a trusted operator host with a matching `mongosh`, `mongodump`, and `mongorestore` toolchain. The script is deliberately opt-in and will refuse to run unless all of the following hold:

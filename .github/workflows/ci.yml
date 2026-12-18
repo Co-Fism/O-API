@@ -354,6 +354,13 @@ jobs:
           console.log('All mandatory suites, test files, package scripts and isolated service settings are verified.');
           NODE
 
+      - name: Test full replica-set oplog backup and isolated recovery
+        timeout-minutes: 4
+        env:
+          ADDRESS_TEST_MONGO_URI: mongodb://127.0.0.1:27017/address_stage_b_test?replicaSet=rs0
+          ADDRESS_MONGO_TOOLS_CONTAINER: o-api-ci-mongodb
+        run: pnpm run test:address-backup-oplog-recovery
+
       - name: Validate Docker Compose configuration
         timeout-minutes: 3
         run: |

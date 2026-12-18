@@ -27,6 +27,12 @@ const requiredManifest = [
   },
   {
     database: 'shop_db',
+    collection: 'shared_domain_event_delivery_attempts',
+    estimatedDocumentCount: 9,
+    indexes: ['_id_', 'uniq_shared_delivery_attempt_id', 'uniq_shared_delivery_event_attempt_number'],
+  },
+  {
+    database: 'shop_db',
     collection: 'shared_audit_records',
     estimatedDocumentCount: 31,
     indexes: ['_id_', 'uniq_shared_audit_id', 'uniq_shared_audit_stream_sequence'],
@@ -130,7 +136,7 @@ test('restore target must be empty before any archive command can run', () => {
 }));
 
 test('restored manifest must retain Address idempotency and shared EventAudit indexes', () => {
-  assert.equal(verifyRestoredManifest(requiredManifest, requiredManifest).length, 4);
+  assert.equal(verifyRestoredManifest(requiredManifest, requiredManifest).length, 5);
   const missingIndex = requiredManifest.map(item => item.collection === 'address_aggregates'
     ? { ...item, indexes: ['_id_', 'uniq_address_aggregate_id'] }
     : item);
@@ -211,7 +217,7 @@ test('full replica-set backup and isolated oplog restore produce a sanitized, pe
   assert.equal(receipt.destructiveDropOptionUsed, false);
   assert.equal(receipt.productionCutoverApproved, false);
   assert.equal(receipt.rpoMeasurement, 'NOT_MEASURED_BY_THIS_DRILL');
-  assert.equal(receipt.requiredCollectionChecks.length, 4);
+  assert.equal(receipt.requiredCollectionChecks.length, 5);
   assert.equal(JSON.stringify(receipt).includes(env.ADDRESS_BACKUP_SOURCE_URI), false);
   assert.equal(JSON.stringify(receipt).includes(env.ADDRESS_BACKUP_TARGET_URI), false);
   assert.equal(result.receiptPath, env.ADDRESS_BACKUP_RECEIPT);

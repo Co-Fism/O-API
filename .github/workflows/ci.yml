@@ -10,6 +10,7 @@ permissions:
 on:
   push:
     branches:
+      # Address migration stack phases are gated by this full CI workflow.
       - main
       - UpMaster
       - Module/AdvancedUserModule
@@ -24,6 +25,7 @@ on:
       - feature/address-canonical-id-migration-v2
   pull_request:
     branches:
+      # Keep stacked Address migration PR bases covered by the same full CI.
       - main
       - UpMaster
       - Module/AdvancedUserModule

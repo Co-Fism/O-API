@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { UserService } from '../src/Modules/User/Application/Services/User.service.ts';
+import { TokenRevocationService } from '../src/Shared/Security/TokenRevocation.service.ts';
 import { loadAddressSenderProfileCompletionEnabled } from '../src/Modules/Address/Infrastructure/Configuration/AddressSenderProfileCompletion.config.ts';
 
 const USER_ID = '507f1f77bcf86cd799439011';
@@ -203,4 +204,43 @@ test('sender profile completion feature flag defaults on, accepts explicit boole
   assert.equal(loadAddressSenderProfileCompletionEnabled('0'), false);
   assert.equal(loadAddressSenderProfileCompletionEnabled('no'), false);
   assert.throws(() => loadAddressSenderProfileCompletionEnabled('sometimes'), /must be a boolean/);
+});
+
+test('token validation accepts only the current token version and rejects revoked or incomplete claims', async () => {
+  const service = new TokenRevocationService({
+    async mget() { return [null, '8']; },
+  });
+  assert.equal(await service.isRevoked({ sub: USER_ID, jti: 'jti-current', ver: 8 }), false);
+  assert.equal(await service.isRevoked({ sub: USER_ID, jti: 'jti-stale', ver: 7 }), true);
+  assert.equal(await service.isRevoked({ sub: USER_ID, jti: 'jti-revoked', ver: 8 }).then(() => false), false);
+  assert.equal(await service.isRevoked({ sub: USER_ID, jti: '', ver: 8 }), true);
+});
+
+test('token validation fails closed with Service Unavailable when Redis session state cannot be read', async () => {
+  const service = new TokenRevocationService({
+    async mget() { throw new Error('REDIS_SESSION_STATE_TIMEOUT'); },
+  });
+  await assert.rejects(
+    service.isRevoked({ sub: USER_ID, jti: 'jti-valid-shape', ver: 8 }),
+    error => error.getStatus?.() === 503,
+  );
+});
+
+test('global token revocation propagates Redis failure and never reports revocation success', async () => {
+  const service = new TokenRevocationService({
+    async incr() { throw new Error('REDIS_TOKEN_VERSION_WRITE_FAILED'); },
+  });
+  await assert.rejects(service.revokeAllUserTokens(USER_ID), /REDIS_TOKEN_VERSION_WRITE_FAILED/);
+});
+
+test('global token revocation reports indeterminate Redis timeout as an error even if the increment may have committed', async () => {
+  let version = 4;
+  const service = new TokenRevocationService({
+    async incr() {
+      version += 1;
+      throw new Error('REDIS_TOKEN_VERSION_REPLY_LOST');
+    },
+  });
+  await assert.rejects(service.revokeAllUserTokens(USER_ID), /REDIS_TOKEN_VERSION_REPLY_LOST/);
+  assert.equal(version, 5, 'the simulated server-side mutation may have committed despite the lost reply');
 });

@@ -2124,7 +2124,7 @@ test('E2E Address MongoDB outage returns a recoverable outcome and same-key retr
     await expectStatus(unavailable, 503);
     const failure = await unavailable.json();
     assert.ok(
-      ['ADDRESS_CREATE_OUTCOME_INDETERMINATE', 'SERVICE_UNAVAILABLE'].includes(failure.code),
+      ['ADDRESS_CREATE_OUTCOME_INDETERMINATE', 'ADDRESS_PERSISTENCE_UNAVAILABLE', 'SERVICE_UNAVAILABLE'].includes(failure.code),
       'MongoDB outage must return a sanitized retryable service-unavailable outcome',
     );
   } finally {

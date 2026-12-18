@@ -1,9 +1,9 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsNotEmpty, IsOptional, IsString, IsUUID } from 'class-validator';
+import { IsNotEmpty, IsOptional, IsString, Matches } from 'class-validator';
 
 class CheckoutDto {
-    @ApiProperty({ description: 'Address aggregate UUID selected for checkout', example: '4f8d7a2c-8a12-4f3d-9b72-6c8a9f3e2d10' })
-    @IsUUID('4', { message: 'Invalid Address aggregate ID' })
+    @ApiProperty({ description: 'canonical AddressId selected for checkout (24 hexadecimal characters)', example: '65b2f6d2a3c4d5e6f7a8b901' })
+    @Matches(/^[0-9a-f]{24}$/i, { message: 'Invalid Address ID' })
     @IsNotEmpty()
     addressId!: string;
 

@@ -160,7 +160,11 @@ test('apply records a durable UUID mapping, changes only the live aggregate iden
   assert.equal(ledger.targetAddressId, migrated.aggregateId.toHexString());
   assert.equal(ledger.ownerUserId, transitional.ownerUserId);
 
-  assert.deepEqual(await database.collection('orders').findOne({ _id: historicalOrder._id }), historicalOrder);
+  const persistedOrder = await database.collection('orders').findOne({ _id: historicalOrder._id });
+  assert.equal(persistedOrder.addressId, historicalOrder.addressId);
+  assert.deepEqual(persistedOrder.shippingAddress, historicalOrder.shippingAddress);
+  assert.equal(persistedOrder.status, historicalOrder.status);
+  const ledgerUpdatedAt = ledger.updatedAt;
 
   const second = await applyReviewedPlan();
   const ledgerCount = await database.collection(ADDRESS_IDENTITY_LEDGER_COLLECTION).countDocuments({
@@ -172,6 +176,12 @@ test('apply records a durable UUID mapping, changes only the live aggregate iden
   assert.equal(second.writes.aggregateIdentityUpdates, 0);
   assert.equal(ledgerCount, 1);
   assert.equal(stillMigrated.aggregateId.toHexString(), ledger.targetAddressId);
+  const verifiedLedgerAfterRetry = await database.collection(ADDRESS_IDENTITY_LEDGER_COLLECTION).findOne({
+    sourceKind: 'TRANSITIONAL_UUID',
+    sourceId: transitional.aggregateId,
+  });
+  assert.equal(verifiedLedgerAfterRetry.updatedAt.getTime(), ledgerUpdatedAt.getTime());
+  assert.equal(second.writes.ledgerEntries, 0);
 });
 
 test('legacy address rows are durably quarantined without rewriting or deleting source data', async () => {

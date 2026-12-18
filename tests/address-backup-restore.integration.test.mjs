@@ -8,7 +8,7 @@ const sourceUri = process.env.ADDRESS_TEST_MONGO_URI
   ?? 'mongodb://127.0.0.1:27017/address_stage_b_test?replicaSet=rs0';
 const toolsContainer = process.env.ADDRESS_MONGO_TOOLS_CONTAINER ?? 'o-api-ci-mongodb';
 const sourceUrl = new URL(sourceUri);
-const sourceDatabase = sourceUrl.pathname.replace(/^\\/+|\\/+$/g, '');
+const sourceDatabase = sourceUrl.pathname.replace(/^\/+|\/+$/g, '');
 const restoreDatabase = `${sourceDatabase}_restore_${randomUUID().replaceAll('-', '')}`;
 const archivePath = `/tmp/address-phase8-${randomUUID()}.archive`;
 

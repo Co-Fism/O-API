@@ -2277,33 +2277,39 @@ test('E2E Address idempotency isolates owners and rejects same-owner payload mut
   assert.equal((await originalRetry.json()).id, firstId);
 });
 
-test('E2E Address sustained concurrent soak preserves receipts and bounded latency', { timeout: 120000 }, async () => {
+test('E2E Address sustained concurrent soak preserves receipts and bounded latency', { timeout: 180000 }, async () => {
   assert.equal(enabled, true, 'mandatory Address soak prerequisites must be configured; do not skip this test');
   await setupPromise;
   const ownerUserId = await createUser('USER', 'AddressSoak', undefined, '+4915112345683');
   const token = signToken(ownerUserId, 'USER');
-  const rounds = 5;
+  const soakDurationMs = 60_000;
   const concurrency = 8;
-  const operations = Array.from({ length: rounds * concurrency }, (_, index) => ({
-    idempotencyKey: randomUUID(),
-    payload: {
-      label: 'Soak Home ' + (index + 1),
-      location: {
-        countryCode: 'DE',
-        province: { name: 'Hamburg' },
-        city: { name: 'Hamburg' },
-      },
-      details: { addressLine: 'Soak Test Street ' + (index + 1) },
-      postalCode: '20095',
-      recipient: { sameAsBuyer: true },
-    },
-  }));
   const beforeCount = await addressModel.countDocuments({ ownerUserId }).exec();
   const durations = [];
+  const aggregateIds = new Set();
   const startedAt = performance.now();
+  let round = 0;
+  let totalCreates = 0;
 
-  for (let round = 0; round < rounds; round += 1) {
-    const batch = operations.slice(round * concurrency, (round + 1) * concurrency);
+  while (performance.now() - startedAt < soakDurationMs) {
+    const batch = Array.from({ length: concurrency }, (_, index) => {
+      const sequence = totalCreates + index + 1;
+      return {
+        idempotencyKey: randomUUID(),
+        payload: {
+          label: 'Soak Home ' + sequence,
+          location: {
+            countryCode: 'DE',
+            province: { name: 'Hamburg' },
+            city: { name: 'Hamburg' },
+          },
+          details: { addressLine: 'Soak Test Street ' + sequence },
+          postalCode: '20095',
+          recipient: { sameAsBuyer: true },
+        },
+      };
+    });
+
     const results = await Promise.all(batch.map(async operation => {
       const requestStartedAt = performance.now();
       const response = await request('/addresses/v2', {
@@ -2318,10 +2324,15 @@ test('E2E Address sustained concurrent soak preserves receipts and bounded laten
       await expectStatus(response, 201);
       const body = await response.json();
       durations.push(performance.now() - requestStartedAt);
+      assert.ok(body.id, 'every accepted create must return an aggregate identity');
       return body.id;
     }));
-    assert.equal(new Set(results).size, concurrency, 'each logical create in a soak batch must have a unique aggregate');
-    assert.equal(await addressModel.countDocuments({ ownerUserId }).exec(), beforeCount + (round + 1) * concurrency);
+
+    assert.equal(new Set(results).size, concurrency, 'each soak batch must create unique aggregate identities');
+    for (const id of results) {
+      assert.equal(aggregateIds.has(id), false, 'distinct create requests must never converge on one aggregate');
+      aggregateIds.add(id);
+    }
 
     const retries = await Promise.all(batch.map(async operation => {
       const response = await request('/addresses/v2', {
@@ -2337,19 +2348,34 @@ test('E2E Address sustained concurrent soak preserves receipts and bounded laten
       return (await response.json()).id;
     }));
     assert.deepEqual(retries, results, 'same-key retries must converge to the original aggregate identities');
-    assert.equal(await addressModel.countDocuments({ ownerUserId }).exec(), beforeCount + (round + 1) * concurrency);
+
+    totalCreates += concurrency;
+    round += 1;
+    if (round % 5 === 0) {
+      assert.equal(
+        await addressModel.countDocuments({ ownerUserId }).exec(),
+        beforeCount + totalCreates,
+        'durable aggregate count must match every completed soak batch',
+      );
+    }
   }
+
+  const totalElapsedMs = performance.now() - startedAt;
+  assert.ok(totalElapsedMs >= soakDurationMs, 'the sustained soak must run for the full configured duration');
+  const finalCount = await addressModel.countDocuments({ ownerUserId }).exec();
+  assert.equal(finalCount, beforeCount + totalCreates, 'every successful logical create must have exactly one durable aggregate');
+  assert.equal(aggregateIds.size, totalCreates, 'all logical creates must retain distinct aggregate identities');
 
   const sorted = durations.sort((left, right) => left - right);
   const p95Ms = sorted[Math.ceil(sorted.length * 0.95) - 1];
   const maxMs = sorted[sorted.length - 1];
   assert.ok(p95Ms < 5000, 'Address soak p95 exceeded 5s: ' + p95Ms + 'ms');
   assert.ok(maxMs < 10000, 'Address soak max exceeded 10s: ' + maxMs + 'ms');
-  assert.equal(await addressModel.countDocuments({ ownerUserId }).exec(), beforeCount + rounds * concurrency);
   console.log('ADDRESS_E2E_SOAK ' + JSON.stringify({
-    rounds, concurrency, creates: operations.length, retries: operations.length,
+    durationMs: Math.round(totalElapsedMs),
+    rounds, concurrency, creates: totalCreates, retries: totalCreates,
     p95Ms: Math.round(p95Ms), maxMs: Math.round(maxMs),
-    totalElapsedMs: Math.round(performance.now() - startedAt),
+    durableAggregates: finalCount - beforeCount,
     duplicateAggregates: 0,
   }));
 });

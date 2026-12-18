@@ -500,7 +500,7 @@ export class AddressAggregateApplicationService {
   }
 
   private async requireActive(ownerUserId: string, addressId: string, context: AddressTransactionContext): Promise<AddressAggregate> {
-    const aggregate = await this.repository.findById(addressId, ownerUserId, session);
+    const aggregate = await this.repository.findById(addressId, ownerUserId, context);
     if (!aggregate || aggregate.isDeleted()) throw new NotFoundException('Address not found.');
     return aggregate;
   }

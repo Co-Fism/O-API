@@ -14,7 +14,7 @@ The migration runner has two modes:
 - Default / `--dry-run`: read-only inventory and reconciliation report. It must not create collections or indexes, insert ledger rows, update Address documents, or change Orders. The report includes a SHA-256 `planFingerprint` over all selected source documents and existing ledger decisions.
 - Explicit `--apply`: requires the exact `planFingerprint` from the reviewed dry-run. The runner recomputes it before any write and aborts if the source set, source content, or ledger mapping changed. It then creates the identity ledger and its verified indexes, records mapping/quarantine decisions, and performs only the approved transitional UUID-to-ObjectId identity update inside a Mongo transaction.
 
-The command requires `MONGO_URI`. Apply mode also requires a replica set or sharded cluster. No command was executed in apply mode during this implementation.
+The command requires `MONGO_URI`. Apply mode also requires a replica set or sharded cluster. No CLI migration was executed with `--apply` against a developer, staging or production database. Apply-mode behavior is exercised only against isolated integration-test databases.
 
 ## 2. Durable identity ledger
 

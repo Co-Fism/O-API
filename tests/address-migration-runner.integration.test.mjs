@@ -125,6 +125,8 @@ test('dry-run is strictly read-only and reports legacy quarantine plus UUID iden
     orderDocumentsChanged: 0,
   });
   assert.equal(await database.listCollections({ name: ADDRESS_IDENTITY_LEDGER_COLLECTION }).hasNext(), false);
+  const aggregateIndexes = await database.collection(ADDRESS_AGGREGATE_COLLECTION).listIndexes().toArray();
+  assert.equal(aggregateIndexes.some(index => index.name === 'uniq_address_aggregate_id'), false);
   assert.equal((await database.collection(ADDRESS_AGGREGATE_COLLECTION).findOne({ _id: transitional._id })).aggregateId, transitional.aggregateId);
   const unchangedLegacy = await database.collection(LEGACY_ADDRESS_COLLECTION).findOne({ _id: legacy._id });
   assert.equal(unchangedLegacy._id.toHexString(), legacy._id.toHexString());

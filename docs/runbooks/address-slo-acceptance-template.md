@@ -24,6 +24,31 @@ This worksheet is the required evidence record for setting Address production SL
 
 The workload profile must describe request mix, tenant distribution, concurrency, warm-up, sustained duration, burst profile, and dataset size. Record enough detail to reproduce the measurement.
 
+## 1A. Local simulated recovery evidence
+
+Complete this section after the Docker rehearsal in `address-phase8-operations.md`. These fields document a reproducible developer-environment exercise only; they must not be copied into production SLO, RPO or RTO approval.
+
+| Evidence | Recorded value |
+|---|---|
+| Local simulation status | `PENDING` |
+| Build SHA | |
+| Source MongoDB version / replica-set identity | |
+| Recovery MongoDB version / replica-set identity | |
+| Database Tools versions | |
+| Synthetic Address creation through Swagger | |
+| EventAudit / Outbox verification | |
+| Full backup archive SHA-256 | |
+| Backup duration | |
+| Restore verification duration | |
+| Restored Address read through Swagger | |
+| New Address + EventAudit append on restored API | |
+| Order snapshot before/after Address mutation | |
+| Address, User/token, EventAudit and Order suite results | |
+| Blocked checks and their missing dependencies | |
+| Evidence receipt location | |
+
+Use `PASS`, `FAIL`, or `BLOCKED` for each check. A blocked cross-module check must name the missing dependency; it is not a pass. Do not include PII, tokens, credentials or MongoDB URIs in this worksheet.
+
 ## 2. Required measurements
 
 For each Address route—create, list, get, update, set-default and delete—record request count, throughput, p50, p95, p99 and maximum latency. Separate successful responses from validation/authentication 4xx, rate-limit 429, dependency-retryable 503 and unexpected 5xx. Do not hide dependency failures inside a single aggregate error percentage.

@@ -458,6 +458,7 @@ async function setup() {
   const currentPrimaryUri = await resolveMongoPrimaryUri(mongoUri);
   process.env.MONGO_URI = await startMongoProxy(currentPrimaryUri);
   process.env.JWT_SECRET = jwtSecret;
+  process.env.SHARED_AUDIT_HMAC_KEY = 'a'.repeat(64);
   process.env.OTP_HASH_SECRET = otpSecret;
   process.env.SELLER_APPLICATION_AUDIT_HMAC_KEY = auditSecret;
   process.env.PRIVATE_SELLER_DOCUMENT_KEY = privateKey;

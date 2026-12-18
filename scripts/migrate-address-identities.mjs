@@ -201,6 +201,11 @@ async function applyUuidSource({ connection, database, ledger, record, descripto
         return;
       }
 
+      if (mapping?.status === 'QUARANTINED') {
+        outcome = 'conflict';
+        return;
+      }
+
       if (mapping && mapping.sourceFingerprint !== descriptor.sourceFingerprint) {
         await ledger.updateOne({ _id: mapping._id }, {
           $set: { status: 'QUARANTINED', quarantineReason: 'SOURCE_FINGERPRINT_DRIFT', updatedAt: now },
@@ -379,17 +384,29 @@ export async function runAddressIdentityMigration({
 
   report.sourceCounts.legacyAddresses = legacyRecords.length;
   const uuidRecords = [];
+  const malformedAggregateRecords = [];
   for (const record of aggregateRecords) {
     const classification = classifyAddressSource(ADDRESS_AGGREGATE_COLLECTION, record);
     if (classification.kind === SOURCE_KINDS.TRANSITIONAL_UUID) uuidRecords.push(record);
     else if (classification.kind === 'ALREADY_CANONICAL') report.sourceCounts.canonicalAggregates += 1;
-    else report.sourceCounts.malformedAggregates += 1;
+    else {
+      report.sourceCounts.malformedAggregates += 1;
+      malformedAggregateRecords.push(record);
+    }
   }
   report.sourceCounts.transitionalAggregates = uuidRecords.length;
 
   if (mode === 'dry-run') {
     for (const record of legacyRecords) {
       const descriptor = sourceDescriptor(LEGACY_ADDRESS_COLLECTION, record);
+      const existing = ledger
+        ? await ledger.findOne({ sourceKind: descriptor.sourceKind, sourceId: descriptor.sourceId })
+        : null;
+      if (existing && existing.sourceFingerprint !== descriptor.sourceFingerprint) report.conflicts += 1;
+      else report.quarantined += 1;
+    }
+    for (const record of malformedAggregateRecords) {
+      const descriptor = sourceDescriptor(ADDRESS_AGGREGATE_COLLECTION, record);
       const existing = ledger
         ? await ledger.findOne({ sourceKind: descriptor.sourceKind, sourceId: descriptor.sourceId })
         : null;
@@ -421,6 +438,14 @@ export async function runAddressIdentityMigration({
 
   for (const record of legacyRecords) {
     const descriptor = sourceDescriptor(LEGACY_ADDRESS_COLLECTION, record);
+    const result = await quarantineSource(writableLedger, descriptor, now);
+    if (result === 'conflict') report.conflicts += 1;
+    else report.quarantined += 1;
+    if (result === 'quarantined') report.writes.ledgerEntries += 1;
+  }
+
+  for (const record of malformedAggregateRecords) {
+    const descriptor = sourceDescriptor(ADDRESS_AGGREGATE_COLLECTION, record);
     const result = await quarantineSource(writableLedger, descriptor, now);
     if (result === 'conflict') report.conflicts += 1;
     else report.quarantined += 1;

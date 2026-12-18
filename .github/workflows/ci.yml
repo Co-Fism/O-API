@@ -23,7 +23,6 @@ on:
       - feature/address-domain-foundation
       - feature/address-user-identity-hardening
       - feature/address-legacy-migration-inventory
-      - feature/address-canonical-id-migration-v2
       - feature/address-canonical-id-migration
       - feature/address-canonical-id-migration-v2
   pull_request:
@@ -37,6 +36,7 @@ on:
       - feature/address-policy-driven-country-rules
       - feature/address-user-identity-hardening
       - feature/address-legacy-migration-inventory
+      - feature/address-canonical-id-migration-v2
   workflow_dispatch:
 
 jobs:

@@ -307,7 +307,7 @@ test('malformed aggregate identities are quarantined instead of coerced', async 
   const malformed = createTransitionalAggregate({ aggregateId: 'not-an-object-id-or-uuid' });
   await insert(ADDRESS_AGGREGATE_COLLECTION, [malformed]);
 
-  const report = await runAddressIdentityMigration({ database, connection, mode: 'apply' });
+  const report = await applyReviewedPlan();
   const unchanged = await database.collection(ADDRESS_AGGREGATE_COLLECTION).findOne({ _id: malformed._id });
   const ledger = await database.collection(ADDRESS_IDENTITY_LEDGER_COLLECTION).findOne({
     sourceKind: 'TRANSITIONAL_UUID',

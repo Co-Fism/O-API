@@ -93,7 +93,7 @@ The transaction still atomically covers aggregate writes, Outbox append and COMM
 
 ## 7. Rollout and rollback boundaries
 
-Phase 7.2 establishes identity contracts and transaction abstraction only. It does not:
+Phase 7.2 establishes identity contracts and transaction abstraction only. The Mongo repository now performs a read-only startup preflight and refuses to serve `address_aggregates` while UUID-string or missing aggregate IDs remain; it never rewrites them. Therefore this branch must not be deployed against a populated transitional collection until Phase 7.3 has completed its dry-run/reconciliation and any required migration. It does not:
 - run a data migration,
 - rewrite either Address collection,
 - rewrite Orders,

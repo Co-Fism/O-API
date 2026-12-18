@@ -48,6 +48,7 @@ const requiredManifest = [
 function makeProbe({ setName, hosts, userDatabases = ['shop_db'], manifest = requiredManifest }) {
   return {
     setName,
+    serverVersion: '7.0.26',
     hosts,
     primary: hosts[0],
     isWritablePrimary: true,
@@ -212,6 +213,7 @@ test('full replica-set backup and isolated oplog restore produce a sanitized, pe
   assert.equal(receipt.archiveSha256, createHash('sha256').update(archive).digest('hex'));
   assert.equal(receipt.sourceReplicaSetName, 'sourceRs');
   assert.equal(receipt.targetReplicaSetName, 'recoveryRs');
+  assert.equal(receipt.mongoServerVersion, '7.0.26');
   assert.equal(receipt.targetWasEmptyBeforeRestore, true);
   assert.equal(receipt.sourceUntouched, true);
   assert.equal(receipt.destructiveDropOptionUsed, false);

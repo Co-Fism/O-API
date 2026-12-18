@@ -10,7 +10,7 @@ import { AddressAggregatePersistenceSchema, AddressAggregatePersistenceSchemaFac
 import { AddressAggregateMongoRepository } from './Infrastructure/Repositories/AddressAggregateRepository.mongo.js';
 import { MongoAddressUnitOfWork } from './Infrastructure/Transactions/MongoAddressUnitOfWork.js';
 import { AddressEventAuditAdapter, registerAddressDomainEvents } from './Infrastructure/EventAudit/AddressEventAudit.adapter.js';
-import { AddressPolicyLifecycleAuditPublisher, registerAddressPolicyLifecycleEvent } from './Infrastructure/EventAudit/AddressPolicyLifecycleAuditPublisher.js';
+import { AddressPolicyLifecycleAuditPublisher } from './Infrastructure/EventAudit/AddressPolicyLifecycleAuditPublisher.js';
 import type { AddressEventAuditPort } from './Application/Ports/AddressEventAudit.port.js';
 import { DomainEventSchemaRegistry } from '../../Shared/EventAudit/Registry/DomainEventSchemaRegistry.js';
 import { TransactionalEventAuditAppender } from '../../Shared/EventAudit/Operations/TransactionalEventAuditAppender.js';
@@ -55,7 +55,6 @@ import { loadAddressSenderProfileCompletionEnabled } from './Infrastructure/Conf
           retentionScore: '100',
           legalHold: false,
         });
-        registerAddressPolicyLifecycleEvent(registry);
         return new AddressEventAuditAdapter(appender);
       },
       inject: [

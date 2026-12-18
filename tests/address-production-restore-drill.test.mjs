@@ -335,7 +335,7 @@ test('Docker-backed mongosh probes use isolated source and target containers wit
       const probe = container === 'shop-mongodb'
         ? source
         : restored ? restoredTarget : emptyTarget;
-      return { stdout: `ADDRESS_RESTORE_PROBE:${JSON.stringify(probe)}\\n`, stderr: '' };
+      return { stdout: `ADDRESS_RESTORE_PROBE:${JSON.stringify(probe)}\n`, stderr: '' };
     }
     if (binary === 'mongodump' && args[0] === '--version') return { stdout: 'mongodump version: 100.20.1', stderr: '' };
     if (binary === 'mongorestore' && args[0] === '--version') return { stdout: 'mongorestore version: 100.20.1', stderr: '' };

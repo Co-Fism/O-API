@@ -20,7 +20,7 @@ export class AddressAggregateMongoRepository implements AddressAggregateReposito
   ) {}
 
   async onModuleInit(): Promise<void> {
-    // Do not let a schema rollout silently strand transitional UUID records.
+    // Do not let a schema rollout silently strand non-ObjectId aggregate records.
     // Phase 7.3 must reconcile them before this adapter can serve the collection.
     const incompatibleIdentityCount = await this.model.collection.countDocuments({
       $nor: [{ aggregateId: { $type: 'objectId' } }],

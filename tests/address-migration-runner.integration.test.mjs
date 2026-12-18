@@ -324,7 +324,7 @@ test('malformed aggregate identities are quarantined instead of coerced', async 
   const unchanged = await database.collection(ADDRESS_AGGREGATE_COLLECTION).findOne({ _id: malformed._id });
   const ledger = await database.collection(ADDRESS_IDENTITY_LEDGER_COLLECTION).findOne({
     sourceKind: 'TRANSITIONAL_UUID',
-    sourceId: malformed.aggregateId,
+    sourceId: malformed._id.toHexString(),
   });
 
   assert.equal(report.sourceCounts.malformedAggregates, 1);

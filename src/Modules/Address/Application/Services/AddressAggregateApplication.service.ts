@@ -29,6 +29,7 @@ import {
   AddressAggregateConcurrencyError,
   AddressDefaultConflictError,
   AddressCreationRequestConflictError,
+  AddressPersistenceUnavailableError,
 } from '../Errors/AddressPersistence.errors.js';
 
 type Cursor = { createdAt: string; aggregateId: string };
@@ -706,6 +707,13 @@ export class AddressAggregateApplicationService {
   }
 
   private translateError(error: unknown): never {
+    if (error instanceof AddressPersistenceUnavailableError) {
+      throw new ServiceUnavailableException({
+        code: 'ADDRESS_PERSISTENCE_UNAVAILABLE',
+        retryCode: 'ADDRESS_CREATE_RETRY_SAME_KEY',
+        message: 'Address persistence is temporarily unavailable. Retry with the same Idempotency-Key.',
+      });
+    }
     if (error instanceof InvalidAddressValueException) throw new BadRequestException(error.message);
     if (error instanceof AddressAggregateConcurrencyError || error instanceof AddressDefaultConflictError) {
       throw new ConflictException({

@@ -225,3 +225,22 @@ test('concurrent policy replacements are serialized across the durable audit bou
   assert.equal(observed, 2);
   assert.equal(policies.resolve('DE').policyVersion, 3);
 });
+
+
+test('policy mutation fails closed when the shared EventAudit appender is not composed', async () => {
+  const policies = createRegistry();
+  const eventSchemas = new DomainEventSchemaRegistry();
+  const connection = createTransactionalConnection({ commit: () => {} });
+  const publisher = new AddressPolicyLifecycleAuditPublisher(policies, connection, undefined, eventSchemas);
+  publisher.onModuleInit();
+  try {
+    await assert.rejects(
+      policies.setDefaultCountryCode('DE'),
+      /ADDRESS_POLICY_LIFECYCLE_AUDIT_UNAVAILABLE/,
+    );
+    assert.equal(policies.getDefaultCountryCode(), 'IR');
+    assert.equal(connection.sessions.length, 0);
+  } finally {
+    publisher.onModuleDestroy();
+  }
+});

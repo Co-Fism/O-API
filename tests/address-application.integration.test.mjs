@@ -137,8 +137,8 @@ before(async () => {
   audit = {
     calls: [],
     failNext: false,
-    async append(events, auditContext, session) {
-      assert.equal(session.inTransaction(), true, 'audit append must share the business transaction');
+    async append(events, auditContext, transaction) {
+      assert.equal(typeof transaction.transactionId, 'string', 'Application receives an opaque transaction context');
       assert.ok(auditContext.operationId);
       assert.ok(auditContext.correlationId);
       if (this.failNext) {

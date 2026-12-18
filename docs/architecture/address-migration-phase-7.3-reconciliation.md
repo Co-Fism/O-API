@@ -65,7 +65,7 @@ The integration suite verifies this invariant before and after applying a transi
 Read-only preview (default behavior):
 
 ```powershell
-$env:MONGO_URI = "mongodb://127.0.0.1:27018/shop_db?replicaSet=rs0"
+$env:MONGO_URI = "mongodb://127.0.0.1:27018/shop_db?directConnection=true"
 pnpm run migrate:address-identities -- --dry-run
 ```
 

@@ -200,3 +200,19 @@ test('persistence mapper rejects a corrupted same-as-buyer recipient snapshot', 
     /ADDRESS_PERSISTED_BUYER_RECIPIENT_SNAPSHOT_MISMATCH/,
   );
 });
+
+test('repository startup fails closed on transitional UUID aggregate IDs without rewriting them', async () => {
+  const transitionalId = '4f8d7a2c-8a12-4f3d-9b72-6c8a9f3e2d10';
+  await model.collection.insertOne({ aggregateId: transitionalId, ownerUserId });
+  try {
+    const guardedRepository = new AddressAggregateMongoRepository(model);
+    await assert.rejects(
+      guardedRepository.onModuleInit(),
+      /ADDRESS_CANONICAL_ID_MIGRATION_REQUIRED:1/,
+    );
+    const untouched = await model.collection.findOne({ aggregateId: transitionalId });
+    assert.equal(untouched?.aggregateId, transitionalId, 'the startup guard must never mutate transitional records');
+  } finally {
+    await model.collection.deleteOne({ aggregateId: transitionalId });
+  }
+});

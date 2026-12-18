@@ -302,3 +302,69 @@ test('operator drill refuses mismatched MongoDB Database Tools before creating a
   assert.equal(calls.some(call => call.binary === 'mongodump' && call.args.includes('--oplog')), false);
   assert.equal(existsSync(env.ADDRESS_BACKUP_ARCHIVE), false);
 }));
+
+
+test('Docker-backed mongosh probes use isolated source and target containers without a host mongosh install', async () => withTempDirectory(async directory => {
+  const env = makeEnv(directory, {
+    ADDRESS_MONGOSH_SOURCE_CONTAINER: 'shop-mongodb',
+    ADDRESS_MONGOSH_TARGET_CONTAINER: 'address-restore-local',
+    ADDRESS_MONGOSH_SOURCE_URI: 'mongodb://127.0.0.1:27017/?directConnection=true',
+    ADDRESS_MONGOSH_TARGET_URI: 'mongodb://127.0.0.1:27017/?directConnection=true',
+  });
+  const source = makeProbe({ setName: 'sourceRs', hosts: ['mongodb:27017'] });
+  const emptyTarget = makeProbe({
+    setName: 'recoveryRs',
+    hosts: ['127.0.0.1:27017'],
+    userDatabases: [],
+    manifest: [],
+  });
+  const restoredTarget = makeProbe({
+    setName: 'recoveryRs',
+    hosts: ['127.0.0.1:27017'],
+    manifest: requiredManifest,
+  });
+  const calls = [];
+  let restored = false;
+  const runCommand = (binary, args) => {
+    calls.push({ binary, args });
+    if (binary === 'docker') {
+      assert.equal(args[0], 'exec');
+      const container = args[1];
+      assert.ok(['shop-mongodb', 'address-restore-local'].includes(container));
+      assert.equal(args[2], 'mongosh');
+      const probe = container === 'shop-mongodb'
+        ? source
+        : restored ? restoredTarget : emptyTarget;
+      return { stdout: `ADDRESS_RESTORE_PROBE:${JSON.stringify(probe)}\\n`, stderr: '' };
+    }
+    if (binary === 'mongodump' && args[0] === '--version') return { stdout: 'mongodump version: 100.20.1', stderr: '' };
+    if (binary === 'mongorestore' && args[0] === '--version') return { stdout: 'mongorestore version: 100.20.1', stderr: '' };
+    if (binary === 'mongodump') {
+      const archiveIndex = args.indexOf('--archive');
+      writeFileSync(args[archiveIndex + 1], 'docker-probed synthetic archive');
+      return { stdout: '', stderr: '' };
+    }
+    if (binary === 'mongorestore') {
+      restored = true;
+      return { stdout: '', stderr: '' };
+    }
+    throw new Error(`unexpected binary: ${binary}`);
+  };
+
+  const result = await executeAddressProductionRestoreDrill(env, { runCommand });
+  assert.equal(result.receipt.status, 'RESTORE_VERIFIED_PENDING_OPERATOR_SIGNOFF');
+  assert.equal(calls.filter(call => call.binary === 'docker').length, 4);
+  assert.equal(calls.some(call => call.binary === 'mongosh'), false);
+  assert.ok(calls.some(call => call.binary === 'docker' && call.args[1] === 'shop-mongodb'));
+  assert.ok(calls.some(call => call.binary === 'docker' && call.args[1] === 'address-restore-local'));
+}));
+
+test('Docker-backed mongosh configuration must provide both containers and both internal URIs', () => withTempDirectory(directory => {
+  const env = makeEnv(directory, {
+    ADDRESS_MONGOSH_SOURCE_CONTAINER: 'shop-mongodb',
+  });
+  assert.throws(
+    () => readAddressRestoreDrillConfig(env),
+    /ADDRESS_RESTORE_DRILL_DOCKER_MONGOSH_CONFIG_INCOMPLETE/,
+  );
+}));

@@ -1,0 +1,308 @@
+#!/usr/bin/env node
+import { createHash } from 'node:crypto';
+import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { isAbsolute, dirname, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+
+const APPROVAL_PHRASE = 'I_APPROVE_ISOLATED_RESTORE';
+const SYSTEM_DATABASES = new Set(['admin', 'config', 'local']);
+const REQUIRED_INDEXES = Object.freeze({
+  address_aggregates: ['uniq_address_aggregate_id', 'uniq_address_create_request_per_owner'],
+  shared_domain_event_outbox: ['uniq_shared_outbox_event_id'],
+  shared_audit_records: ['uniq_shared_audit_id', 'uniq_shared_audit_stream_sequence'],
+  shared_audit_stream_heads: ['uniq_shared_audit_stream_head'],
+});
+
+const PROBE_SCRIPT = String.raw`
+const hello = db.adminCommand({ hello: 1 });
+if (!hello.ok || !hello.setName || !Array.isArray(hello.hosts) || hello.hosts.length === 0) {
+  throw new Error('ADDRESS_RESTORE_DRILL_REPLICA_SET_REQUIRED');
+}
+const listed = db.adminCommand({ listDatabases: 1, nameOnly: true });
+if (!listed.ok || !Array.isArray(listed.databases)) {
+  throw new Error('ADDRESS_RESTORE_DRILL_DATABASE_LIST_FAILED');
+}
+const userDatabases = listed.databases.map(item => item.name).filter(name => !['admin', 'config', 'local'].includes(name));
+const manifest = [];
+for (const databaseName of userDatabases) {
+  const database = db.getSiblingDB(databaseName);
+  for (const info of database.getCollectionInfos()) {
+    if (info.type !== 'collection' || info.name.startsWith('system.')) continue;
+    const collection = database.getCollection(info.name);
+    manifest.push({
+      database: databaseName,
+      collection: info.name,
+      estimatedDocumentCount: collection.estimatedDocumentCount(),
+      indexes: collection.getIndexes().map(index => index.name).sort(),
+    });
+  }
+}
+print('ADDRESS_RESTORE_PROBE:' + JSON.stringify({
+  setName: hello.setName,
+  hosts: hello.hosts,
+  primary: hello.primary || null,
+  isWritablePrimary: hello.isWritablePrimary === true,
+  userDatabases,
+  manifest,
+}));
+`;
+
+function requireText(value, name) {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new Error(`ADDRESS_RESTORE_DRILL_CONFIG_REQUIRED:${name}`);
+  }
+  return value.trim();
+}
+
+function validateMongoUri(value, name) {
+  const uri = requireText(value, name);
+  let parsed;
+  try {
+    parsed = new URL(uri);
+  } catch {
+    throw new Error(`ADDRESS_RESTORE_DRILL_MONGO_URI_INVALID:${name}`);
+  }
+  if (!['mongodb:', 'mongodb+srv:'].includes(parsed.protocol) ||
+      !parsed.hostname || (parsed.pathname !== '' && parsed.pathname !== '/')) {
+    throw new Error(`ADDRESS_RESTORE_DRILL_FULL_DEPLOYMENT_URI_REQUIRED:${name}`);
+  }
+  return uri;
+}
+
+export function readAddressRestoreDrillConfig(env) {
+  if (env.ADDRESS_RESTORE_APPROVAL !== APPROVAL_PHRASE) {
+    throw new Error('ADDRESS_RESTORE_DRILL_EXPLICIT_APPROVAL_REQUIRED');
+  }
+  const sourceUri = validateMongoUri(env.ADDRESS_BACKUP_SOURCE_URI, 'ADDRESS_BACKUP_SOURCE_URI');
+  const targetUri = validateMongoUri(env.ADDRESS_BACKUP_TARGET_URI, 'ADDRESS_BACKUP_TARGET_URI');
+  if (sourceUri === targetUri) throw new Error('ADDRESS_RESTORE_DRILL_SOURCE_TARGET_MUST_DIFFER');
+
+  const archivePath = resolve(requireText(env.ADDRESS_BACKUP_ARCHIVE, 'ADDRESS_BACKUP_ARCHIVE'));
+  const receiptPath = resolve(requireText(env.ADDRESS_BACKUP_RECEIPT, 'ADDRESS_BACKUP_RECEIPT'));
+  if (!isAbsolute(archivePath) || !isAbsolute(receiptPath) || archivePath === receiptPath) {
+    throw new Error('ADDRESS_RESTORE_DRILL_PATHS_INVALID');
+  }
+  const approvalReference = requireText(env.ADDRESS_RESTORE_APPROVAL_REFERENCE, 'ADDRESS_RESTORE_APPROVAL_REFERENCE');
+  if (approvalReference.length > 200) throw new Error('ADDRESS_RESTORE_DRILL_APPROVAL_REFERENCE_INVALID');
+
+  return Object.freeze({
+    sourceUri,
+    targetUri,
+    archivePath,
+    receiptPath,
+    approvalReference,
+    mongoshBinary: env.ADDRESS_MONGOSH_BIN || 'mongosh',
+    mongodumpBinary: env.ADDRESS_MONGODUMP_BIN || 'mongodump',
+    mongorestoreBinary: env.ADDRESS_MONGORESTORE_BIN || 'mongorestore',
+  });
+}
+
+function defaultCommandRunner(binary, args) {
+  const result = spawnSync(binary, args, {
+    encoding: 'utf8',
+    windowsHide: true,
+    maxBuffer: 32 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (result.error || result.status !== 0) {
+    // Never echo raw command output: Database Tools errors can include connection details.
+    throw new Error(`ADDRESS_RESTORE_DRILL_COMMAND_FAILED:${binary}`);
+  }
+  return { stdout: result.stdout || '', stderr: result.stderr || '' };
+}
+
+function parseProbe(stdout) {
+  const marker = 'ADDRESS_RESTORE_PROBE:';
+  const line = String(stdout).split(/\r?\n/).reverse().find(item => item.startsWith(marker));
+  if (!line) throw new Error('ADDRESS_RESTORE_DRILL_PROBE_OUTPUT_INVALID');
+  let value;
+  try {
+    value = JSON.parse(line.slice(marker.length));
+  } catch {
+    throw new Error('ADDRESS_RESTORE_DRILL_PROBE_JSON_INVALID');
+  }
+  if (typeof value.setName !== 'string' || !value.setName ||
+      !Array.isArray(value.hosts) || value.hosts.length === 0 ||
+      value.isWritablePrimary !== true ||
+      !Array.isArray(value.userDatabases) || !Array.isArray(value.manifest)) {
+    throw new Error('ADDRESS_RESTORE_DRILL_REPLICA_SET_PROBE_INVALID');
+  }
+  return value;
+}
+
+function probeMongo(uri, mongoshBinary, runCommand) {
+  const result = runCommand(mongoshBinary, [uri, '--quiet', '--eval', PROBE_SCRIPT]);
+  return parseProbe(result.stdout);
+}
+
+export function assertIsolatedReplicaSets(source, target) {
+  if (source.setName === target.setName) {
+    throw new Error('ADDRESS_RESTORE_DRILL_TARGET_REPLICA_SET_NAME_MUST_DIFFER');
+  }
+  const sourceHosts = new Set(source.hosts.map(host => String(host).toLowerCase()));
+  if (target.hosts.some(host => sourceHosts.has(String(host).toLowerCase()))) {
+    throw new Error('ADDRESS_RESTORE_DRILL_SOURCE_TARGET_MEMBERS_OVERLAP');
+  }
+}
+
+export function assertTargetEmpty(target) {
+  if (target.userDatabases.length !== 0 || target.manifest.length !== 0) {
+    throw new Error('ADDRESS_RESTORE_DRILL_TARGET_NOT_EMPTY');
+  }
+}
+
+function findCollection(manifest, collectionName) {
+  return manifest.find(item => item.collection === collectionName);
+}
+
+export function assertRequiredSourceIndexes(sourceManifest) {
+  for (const [collectionName, requiredIndexes] of Object.entries(REQUIRED_INDEXES)) {
+    const collection = findCollection(sourceManifest, collectionName);
+    if (!collection || requiredIndexes.some(index => !collection.indexes.includes(index))) {
+      throw new Error(`ADDRESS_RESTORE_DRILL_SOURCE_INDEX_MISSING:${collectionName}`);
+    }
+  }
+}
+
+export function verifyRestoredManifest(sourceManifest, restoredManifest) {
+  const checks = [];
+  for (const [collectionName, requiredIndexes] of Object.entries(REQUIRED_INDEXES)) {
+    const source = findCollection(sourceManifest, collectionName);
+    const restored = findCollection(restoredManifest, collectionName);
+    if (!source || !restored) throw new Error(`ADDRESS_RESTORE_DRILL_REQUIRED_COLLECTION_MISSING:${collectionName}`);
+    if (requiredIndexes.some(index => !restored.indexes.includes(index))) {
+      throw new Error(`ADDRESS_RESTORE_DRILL_RESTORED_INDEX_MISSING:${collectionName}`);
+    }
+    const sourceIndexes = [...source.indexes].sort();
+    const restoredIndexes = [...restored.indexes].sort();
+    if (JSON.stringify(sourceIndexes) !== JSON.stringify(restoredIndexes)) {
+      throw new Error(`ADDRESS_RESTORE_DRILL_INDEX_MANIFEST_MISMATCH:${collectionName}`);
+    }
+    checks.push({
+      collection: collectionName,
+      estimatedDocumentCount: restored.estimatedDocumentCount,
+      verifiedIndexes: requiredIndexes,
+      sourceAndRestoreIndexSetsMatch: true,
+    });
+  }
+  return checks;
+}
+
+function sha256File(path) {
+  return new Promise((resolveHash, rejectHash) => {
+    const hash = createHash('sha256');
+    createReadStream(path)
+      .on('data', chunk => hash.update(chunk))
+      .on('error', rejectHash)
+      .on('end', () => resolveHash(hash.digest('hex')));
+  });
+}
+
+function summarizeManifest(manifest) {
+  return {
+    databaseCount: new Set(manifest.map(item => item.database)).size,
+    collectionCount: manifest.length,
+    totalEstimatedDocuments: manifest.reduce((total, item) => total + Number(item.estimatedDocumentCount || 0), 0),
+  };
+}
+
+export async function executeAddressProductionRestoreDrill(
+  env = process.env,
+  { runCommand = defaultCommandRunner, now = () => new Date() } = {},
+) {
+  const config = readAddressRestoreDrillConfig(env);
+  mkdirSync(dirname(config.archivePath), { recursive: true });
+  mkdirSync(dirname(config.receiptPath), { recursive: true });
+  if (existsSync(config.archivePath)) throw new Error('ADDRESS_RESTORE_DRILL_ARCHIVE_ALREADY_EXISTS');
+  if (existsSync(config.receiptPath)) throw new Error('ADDRESS_RESTORE_DRILL_RECEIPT_ALREADY_EXISTS');
+
+  const source = probeMongo(config.sourceUri, config.mongoshBinary, runCommand);
+  const targetBefore = probeMongo(config.targetUri, config.mongoshBinary, runCommand);
+  assertIsolatedReplicaSets(source, targetBefore);
+  assertTargetEmpty(targetBefore);
+  assertRequiredSourceIndexes(source.manifest);
+
+  const backupStartedAt = now();
+  runCommand(config.mongodumpBinary, [
+    '--uri', config.sourceUri,
+    '--oplog',
+    '--archive', config.archivePath,
+    '--gzip',
+  ]);
+  const backupCompletedAt = now();
+  if (!existsSync(config.archivePath) || statSync(config.archivePath).size <= 0) {
+    throw new Error('ADDRESS_RESTORE_DRILL_ARCHIVE_EMPTY');
+  }
+  const archiveBytes = statSync(config.archivePath).size;
+  const archiveSha256 = await sha256File(config.archivePath);
+
+  const targetBeforeRestore = probeMongo(config.targetUri, config.mongoshBinary, runCommand);
+  assertIsolatedReplicaSets(source, targetBeforeRestore);
+  assertTargetEmpty(targetBeforeRestore);
+
+  const restoreStartedAt = now();
+  runCommand(config.mongorestoreBinary, [
+    '--uri', config.targetUri,
+    '--oplogReplay',
+    '--archive', config.archivePath,
+    '--gzip',
+  ]);
+  const restored = probeMongo(config.targetUri, config.mongoshBinary, runCommand);
+  if (restored.setName !== targetBefore.setName ||
+      JSON.stringify([...restored.hosts].sort()) !== JSON.stringify([...targetBefore.hosts].sort())) {
+    throw new Error('ADDRESS_RESTORE_DRILL_TARGET_IDENTITY_CHANGED');
+  }
+  const requiredCollectionChecks = verifyRestoredManifest(source.manifest, restored.manifest);
+  const verificationCompletedAt = now();
+  const receipt = {
+    schemaVersion: 1,
+    status: 'RESTORE_VERIFIED_PENDING_OPERATOR_SIGNOFF',
+    approvalReference: config.approvalReference,
+    sourceReplicaSetName: source.setName,
+    targetReplicaSetName: restored.setName,
+    sourceUntouched: true,
+    targetWasEmptyBeforeRestore: true,
+    fullReplicaSetOplogBackup: true,
+    oplogReplay: true,
+    destructiveDropOptionUsed: false,
+    archiveBytes,
+    archiveSha256,
+    backupStartedAt: backupStartedAt.toISOString(),
+    backupCompletedAt: backupCompletedAt.toISOString(),
+    backupDurationMs: backupCompletedAt.getTime() - backupStartedAt.getTime(),
+    restoreStartedAt: restoreStartedAt.toISOString(),
+    verificationCompletedAt: verificationCompletedAt.toISOString(),
+    restoreVerificationDurationMs: verificationCompletedAt.getTime() - restoreStartedAt.getTime(),
+    requiredCollectionChecks,
+    restoredManifestSummary: summarizeManifest(restored.manifest),
+    rpoMeasurement: 'NOT_MEASURED_BY_THIS_DRILL',
+    productionCutoverApproved: false,
+    manualAcceptanceRequired: [
+      'Run Address, User/token, EventAudit and Order application suites against the restored recovery environment.',
+      'Verify historical Order snapshots remain unchanged.',
+      'Record the actual recovery point and approve RPO/RTO targets with the service owner.',
+      'Obtain explicit owner sign-off before any production cutover.',
+    ],
+  };
+  writeFileSync(config.receiptPath, `${JSON.stringify(receipt, null, 2)}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+  return { receipt, receiptPath: config.receiptPath };
+}
+
+const invokedPath = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href : '';
+if (invokedPath && import.meta.url === invokedPath) {
+  try {
+    const result = await executeAddressProductionRestoreDrill();
+    process.stdout.write(JSON.stringify({
+      status: result.receipt.status,
+      receiptPath: result.receiptPath,
+      archiveSha256: result.receipt.archiveSha256,
+      restoreVerificationDurationMs: result.receipt.restoreVerificationDurationMs,
+      productionCutoverApproved: false,
+    }, null, 2) + '\n');
+  } catch (error) {
+    const code = error instanceof Error ? error.message.split(':')[0] : 'ADDRESS_RESTORE_DRILL_FAILED';
+    process.stderr.write(`Address production restore drill failed safely: ${code}\n`);
+    process.exitCode = 1;
+  }
+}

@@ -44,7 +44,7 @@ export function registerAddressPolicyLifecycleEvent(
  */
 @Injectable()
 export class AddressPolicyLifecycleAuditPublisher implements OnModuleInit, OnModuleDestroy {
-  private unsubscribe?: () => void;
+  private unsubscribe: (() => void) | undefined;
 
   constructor(
     private readonly policies: AddressCountryPolicyRegistry,

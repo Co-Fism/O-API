@@ -190,6 +190,7 @@ async function quarantineSource(ledger, descriptor, now, session) {
 async function applyUuidSource({ connection, database, ledger, record, descriptor, now }) {
   const session = await connection.startSession();
   let outcome = 'conflict';
+  let ledgerEntryCreated = false;
   try {
     await session.withTransaction(async () => {
       const sourceFilter = { sourceKind: SOURCE_KINDS.TRANSITIONAL_UUID, sourceId: descriptor.sourceId };
@@ -208,6 +209,7 @@ async function applyUuidSource({ connection, database, ledger, record, descripto
             createdAt: now,
             updatedAt: now,
           }, { session });
+          ledgerEntryCreated = true;
         }
         outcome = 'quarantined';
         return;
@@ -241,6 +243,7 @@ async function applyUuidSource({ connection, database, ledger, record, descripto
           updatedAt: now,
         };
         await ledger.insertOne(mapping, { session });
+        ledgerEntryCreated = true;
         mapping = await ledger.findOne(sourceFilter, { session });
       }
 
@@ -316,7 +319,7 @@ async function applyUuidSource({ connection, database, ledger, record, descripto
   } finally {
     await session.endSession();
   }
-  return outcome;
+  return { status: outcome, ledgerEntryCreated };
 }
 
 async function verifyExistingMappings(database, ledger, now, { mutate = true } = {}) {
@@ -467,11 +470,11 @@ export async function runAddressIdentityMigration({
   for (const record of uuidRecords) {
     const descriptor = sourceDescriptor(ADDRESS_AGGREGATE_COLLECTION, record);
     const result = await applyUuidSource({ connection, database, ledger: writableLedger, record, descriptor, now });
-    if (result === 'verified') {
+    if (result.ledgerEntryCreated) report.writes.ledgerEntries += 1;
+    if (result.status === 'verified') {
       report.verified += 1;
       report.writes.aggregateIdentityUpdates += 1;
-      report.writes.ledgerEntries += 1;
-    } else if (result === 'quarantined') report.quarantined += 1;
+    } else if (result.status === 'quarantined') report.quarantined += 1;
     else report.conflicts += 1;
   }
 

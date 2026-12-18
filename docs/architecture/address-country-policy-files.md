@@ -65,6 +65,21 @@ Startup logs contain country code, policy version, SHA-256 of each policy file, 
 
 The in-memory registry exposes metadata-only lifecycle events for policy registration, default-country changes, and disabling a policy. Runtime file changes are not watched: deployments activate a new version by restarting the process. A future PCC integration can replace the file loader with a durable policy source and owner authorization/approval/audit adapter while continuing to provide the same registry contract. The Address domain does not implement its own settings UI, owner management, approval workflow, or policy database.
 
+## Address create idempotency and uncertain responses
+
+Every `POST /addresses/v2` request must include a client-generated UUID in the `Idempotency-Key` header. The client must reuse the exact same key and payload when retrying a request whose outcome is unknown. A new logical create uses a new key.
+
+The Address aggregate stores the request key and a SHA-256 fingerprint of the canonical request in the same MongoDB transaction as the aggregate and EventAudit append. A partial unique index on `(ownerUserId, creationRequestId)` makes retries and concurrent duplicate submissions converge on one aggregate while leaving pre-existing aggregate documents without request metadata valid. The fingerprint contains no raw PII; the key is owner-scoped.
+
+- Same owner + same key + same payload: return the previously committed aggregate; do not call User again, create another aggregate, or append another domain event.
+- Same owner + same key + different payload: return HTTP 409 with `ADDRESS_IDEMPOTENCY_KEY_REUSED`; no mutation occurs.
+- Different owners may independently use the same UUID.
+- A lost HTTP response after Mongo commit is reconciled by retrying with the same key. The server reads the durable receipt and returns the existing aggregate.
+- If the User profile was completed and its old sessions revoked but the response containing the replacement token was lost, the client must first authenticate again through the supported OTP flow, then retry with the same key. The receipt lookup does not issue or persist access tokens.
+- If a concurrent write or database response cannot be reconciled, return `ADDRESS_CREATE_OUTCOME_INDETERMINATE` and instruct the client to retry with the same key. Never generate a new key for an uncertain request.
+
+The receipt and aggregate are committed atomically. The generic Redis idempotency cache is deliberately not used for this path because caching a response could persist a replacement access token and would not be atomic with the MongoDB aggregate/EventAudit transaction.
+
 ## Sender identity and User integration
 
 The sender is the authenticated account holder, not a free-form address field. Address requires the User account phone. If the User profile already has a real full name, that value is authoritative and a conflicting client-supplied name is rejected. OTP-created accounts whose full name is the `New User` placeholder must submit `senderFullName`; Address passes it to UserService. User persists the full name, revokes prior sessions/login challenges, and issues a fresh access token. The create-address response includes `accessToken` only when this profile-completion transition occurred. If the profile was completed but address persistence subsequently fails, the error response carries `ADDRESS_PROFILE_COMPLETED_RETRY_REQUIRED` and the new token so the client can retry without being stranded on a revoked token. Address never creates or signs JWTs itself.

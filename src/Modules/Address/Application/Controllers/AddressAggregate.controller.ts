@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   Inject,
   Param,
   Patch,
@@ -14,7 +15,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiHeader, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../../../Shared/Guards/JwtAuth.guard.js';
 import { GetUser } from '../../../../Shared/Decorators/GetUser.decorator.js';
 import { AddressAggregateApplicationService } from '../Services/AddressAggregateApplication.service.js';
@@ -41,13 +42,22 @@ export class AddressAggregateController {
 
   @Post()
   @ApiOperation({ summary: 'Create a saved delivery address for the authenticated account' })
+  @ApiHeader({ name: 'Idempotency-Key', required: true, description: 'Client-generated UUID; reuse the same value when retrying an uncertain create result.' })
   async create(
     @GetUser('sub') ownerUserId: string,
     @Body() dto: CreateAddressAggregateDto,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
     @Req() request: RequestContext,
     @Res({ passthrough: true }) response: HeaderResponse,
   ) {
-    const result = await this.addresses.create(ownerUserId, dto, this.context(ownerUserId, request));
+    if (typeof idempotencyKey !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idempotencyKey)) {
+      throw new BadRequestException({
+        code: 'ADDRESS_IDEMPOTENCY_KEY_REQUIRED',
+        message: 'A valid UUID Idempotency-Key header is required for address creation.',
+      });
+    }
+    const result = await this.addresses.create(ownerUserId, dto, this.context(ownerUserId, request, idempotencyKey));
     response.setHeader('ETag', this.etag(result.version));
     return result;
   }
@@ -151,11 +161,12 @@ export class AddressAggregateController {
     );
   }
 
-  private context(actorId: string, request: RequestContext) {
+  private context(actorId: string, request: RequestContext, idempotencyKey?: string) {
     return {
       operationId: randomUUID(),
       correlationId: request.traceId ?? request.id ?? randomUUID(),
       actorId,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
     };
   }
 

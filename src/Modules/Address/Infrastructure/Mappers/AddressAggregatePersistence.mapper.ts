@@ -27,8 +27,16 @@ type StoredDetails = {
 type StoredIdentity = { fullName: string; phone: string };
 type StoredRecipient = StoredIdentity & { isBuyer: boolean };
 
+export interface AddressCreationRequestMetadata {
+  readonly idempotencyKey: string;
+  readonly requestFingerprint: string;
+}
+
 export class AddressAggregatePersistenceMapper {
-  static toPersistence(aggregate: AddressAggregate): Partial<AddressAggregatePersistenceSchema> {
+  static toPersistence(
+    aggregate: AddressAggregate,
+    creationRequest?: AddressCreationRequestMetadata,
+  ): Partial<AddressAggregatePersistenceSchema> {
     const location = aggregate.getLocation();
     const details = aggregate.getDetails();
     const buyer = aggregate.getBuyer();
@@ -39,6 +47,10 @@ export class AddressAggregatePersistenceMapper {
     return {
       aggregateId: new Types.ObjectId(aggregate.getId()),
       ownerUserId: aggregate.getOwnerUserId(),
+      ...(creationRequest ? {
+        creationRequestId: creationRequest.idempotencyKey,
+        creationRequestFingerprint: creationRequest.requestFingerprint,
+      } : {}),
       label: aggregate.getLabel(),
       location: {
         countryCode: location.getCountryCode(),

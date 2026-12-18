@@ -5,6 +5,8 @@ export interface AddressAuditContext {
   readonly operationId: string;
   readonly correlationId: string;
   readonly actorId?: string;
+  /** Client-generated UUID used only to reconcile repeated Address create requests. */
+  readonly idempotencyKey?: string;
 }
 
 /** Application boundary: implementations must append event and audit evidence atomically. */

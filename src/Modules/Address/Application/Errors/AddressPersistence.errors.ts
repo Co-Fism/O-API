@@ -11,3 +11,10 @@ export class AddressDefaultConflictError extends Error {
     this.name = 'AddressDefaultConflictError';
   }
 }
+
+export class AddressCreationRequestConflictError extends Error {
+  constructor(readonly ownerUserId: string, readonly idempotencyKey: string) {
+    super('ADDRESS_CREATE_REQUEST_ALREADY_COMMITTED');
+    this.name = 'AddressCreationRequestConflictError';
+  }
+}

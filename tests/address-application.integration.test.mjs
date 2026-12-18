@@ -299,6 +299,7 @@ test('if Address commit fails after User profile completion, response carries th
     error => {
       assert.equal(error.getStatus?.(), 503);
       const response = error.getResponse?.();
+      console.log('PHASE8_ADDRESS_FAILURE_RESPONSE', error.constructor?.name, JSON.stringify(response));
       assert.equal(response?.code, 'ADDRESS_PROFILE_COMPLETED_RETRY_REQUIRED', `unexpected error response: ${JSON.stringify(response)}`);
       assert.equal(response?.retryCode, 'ADDRESS_PROFILE_COMPLETED_RETRY_REQUIRED');
       assert.equal(response?.profileCompleted, true);

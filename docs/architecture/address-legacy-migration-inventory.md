@@ -2,7 +2,7 @@
 
 **Status:** Inventory baseline only; no data or runtime behavior changed.  
 **Inventory branch:** `feature/address-legacy-migration-inventory`  
-**Inspected head:** `9af0dcbd78fac3b4f86137b407f51087a49f38af`  
+**Inspected head:** `c05803d3aaca01793f46e35cb6f6a484faf3a4ee`  
 **Baseline:** PR #47 head `3dea8f5f0b562a693b8771f5079907639d0cb932`  
 **Stack position:** PR #47, based on `feature/address-policy-driven-country-rules` (PR #45 remains an earlier open draft in the stack).
 
@@ -213,7 +213,7 @@ Phase 7.1 is complete only when all of the following are evidenced:
 1. Branch-local search has enumerated every in-repository import/reference to legacy `AddressService`, `IAddressRepository`, `AddressSchema`, old collection name, and `/addresses` route.
 2. Every consumer is classified as migrated, compatibility-only, external/unknown, or safe to retire—with the exact owning module/package and contract.
 3. Legacy and new API payloads, ID formats, auth/ownership rules, role behavior, default semantics, and deletion semantics are compared.
-4. Legacy data anomalies are quantified: missing User, malformed phone/postal code, unknown country/area, duplicate defaults, incomplete receiver data, and missing canonical sender name.
+4. Legacy data anomalies are quantified: missing User, missing/blank phone and receiver name, missing/blank postal code, duplicate defaults, and missing canonical sender name. Country and province/city cannot be declared unknown/valid from the legacy schema because it stores no country or structured geography; phone/postal format validation must not assume a country.
 5. The import mapping and unresolved-record policy are approved before any migration code is written.
 6. Historical Order invariants and rollback boundaries are explicitly tested in the later migration phase.
 

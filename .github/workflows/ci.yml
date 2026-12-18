@@ -19,6 +19,8 @@ on:
       - Bots/MI-Intelligence
       - feature/address-domain-foundation
       - feature/address-user-identity-hardening
+      - feature/address-legacy-migration-inventory
+      - feature/address-canonical-id-migration
   pull_request:
     branches:
       - main
@@ -27,6 +29,8 @@ on:
       - Module/EnterpriseProductSystem
       - feature/shared-event-audit-infrastructure
       - feature/address-policy-driven-country-rules
+      - feature/address-user-identity-hardening
+      - feature/address-legacy-migration-inventory
   workflow_dispatch:
 
 jobs:

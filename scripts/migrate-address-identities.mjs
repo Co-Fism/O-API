@@ -475,7 +475,9 @@ export async function runAddressIdentityMigration({
     : [];
   ledgerPlanEntries.sort((left, right) =>
     compareText(String(left.sourceKind), String(right.sourceKind)) ||
-    compareText(String(left.sourceId), String(right.sourceId)),
+    compareText(String(left.sourceId), String(right.sourceId)) ||
+    compareText(String(left.targetAddressId ?? ''), String(right.targetAddressId ?? '')) ||
+    compareText(String(left.sourceFingerprint ?? ''), String(right.sourceFingerprint ?? '')),
   );
   const planFingerprint = createHash('sha256')
     .update(JSON.stringify(canonicalize({ sourcePlanEntries, ledgerPlanEntries })))

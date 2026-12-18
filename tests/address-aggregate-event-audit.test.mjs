@@ -9,6 +9,7 @@ import { CountryPostalCode } from '../src/Modules/Address/Domain/ValueObjects/Co
 import { AddressEventAuditAdapter, registerAddressDomainEvents } from '../src/Modules/Address/Infrastructure/EventAudit/AddressEventAudit.adapter.ts';
 import { DomainEventSchemaRegistry } from '../src/Shared/EventAudit/Registry/DomainEventSchemaRegistry.ts';
 import { TransactionalEventAuditAppender } from '../src/Shared/EventAudit/Operations/TransactionalEventAuditAppender.ts';
+import { createMongoAddressTransactionContext, revokeMongoAddressTransactionContext } from '../src/Modules/Address/Infrastructure/Transactions/MongoAddressTransactionContext.ts';
 
 function createAggregate() {
   const buyer = BuyerIdentity.create({ fullName: 'Buyer Private Name', phone: '+989123456789' });
@@ -115,11 +116,13 @@ test('Address EventAudit adapter appends strict PII-free envelopes and committed
   const appender = new TransactionalEventAuditAppender(registry, outbox, auditStore);
   const adapter = new AddressEventAuditAdapter(appender);
   const session = { inTransaction: () => true };
+  const transaction = createMongoAddressTransactionContext(session);
   const results = await adapter.append(address.getAddressEvents(), {
     operationId: '123e4567-e89b-42d3-a456-426614174000',
     correlationId: 'request-123',
     actorId: 'user-123',
-  }, session);
+  }, transaction);
+  revokeMongoAddressTransactionContext(transaction);
 
   assert.equal(results.length, 1);
   assert.equal(outboxCalls.length, 1);

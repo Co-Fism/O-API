@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { hostname } from 'node:os';
-import { Inject, Injectable, ServiceUnavailableException, TooManyRequestsException } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, ServiceUnavailableException, TooManyRequestsException } from '@nestjs/common';
 import type { Redis } from 'ioredis';
 import type { TrafficControlContext, TrafficControlDecision } from './TrafficControl.types.js';
 import { TrafficControlPolicyRegistry } from './TrafficControlPolicyRegistry.service.js';
@@ -30,13 +30,17 @@ function digest(value: string): string {
 }
 
 @Injectable()
-export class TrafficControlEngine {
+export class TrafficControlEngine implements OnModuleDestroy {
   private readonly serverId = process.env.TRAFFIC_CONTROL_SERVER_ID?.trim() || hostname();
 
   constructor(
     @Inject('TRAFFIC_CONTROL_REDIS_CLIENT') private readonly redis: Redis,
     private readonly policies: TrafficControlPolicyRegistry,
   ) {}
+
+  onModuleDestroy(): void {
+    this.redis.disconnect();
+  }
 
   async consume(context: TrafficControlContext): Promise<TrafficControlDecision> {
     const policies = this.policies.resolve(context.module, context.operation);

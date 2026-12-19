@@ -10,7 +10,7 @@ function validatePolicy(policy: TrafficControlPolicy): void {
       !/^[a-z0-9*][a-z0-9._*-]{0,63}$/i.test(policy.module) ||
       !/^[a-z0-9*][a-z0-9._*-]{0,63}$/i.test(policy.operation) ||
       !/^(\*|GET|POST|PUT|PATCH|DELETE|HEAD)$/i.test(method) ||
-      typeof route !== 'string' || !/^\/(?:[a-zA-Z0-9:_*-]+\/?)*$/.test(route) ||
+      typeof route !== 'string' || (route !== '*' && !/^\/(?:[a-zA-Z0-9:_*-]+\/?)*$/.test(route)) ||
       !['server', 'global'].includes(policy.scope) || !['actor', 'ip', 'server'].includes(policy.subject) ||
       !Array.isArray(policy.windows) || policy.windows.length === 0 || policy.windows.length > 5) {
     throw new Error('Traffic Control policy is incomplete.');

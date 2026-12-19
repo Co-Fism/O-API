@@ -80,6 +80,42 @@ Use a dedicated test identity and set `STRESS_AUTHORIZATION` only if the chosen 
 
 The central Traffic Control admission middleware remains enabled during this test. `THROTTLE_DISABLE_FOR_LOADTEST` bypasses only the separate Nest throttler; it does not bypass Traffic Control. Do not disable the system being measured.
 
+
+## Multi-source Docker mode
+
+The multi-source runner starts separate ephemeral Node containers on the same user-defined Docker network as the API. Each worker receives its own Docker network address; the coordinator verifies that the reported source IPv4 addresses are unique before labeling the report multi-source. It does not spoof `X-Forwarded-For` or change proxy trust.
+
+Requirements:
+
+- The API container must be running (default: `shop-api`).
+- The API container must be attached to exactly one Docker network, or set `STRESS_DOCKER_NETWORK` to one of its attached networks.
+- The worker image must already exist locally (default: `node:22-slim`, matching the API Dockerfile base). If it is not cached, pull it explicitly with `docker pull node:22-slim`.
+- The Compose API service DNS name is `api` by default. The runner rewrites localhost targets to that service name for workers; override with `STRESS_DOCKER_API_HOST` only when your network uses another verified alias.
+- The host running the coordinator needs Docker CLI access and permission to bind-mount the repository's `scripts` directory read-only.
+
+PowerShell example:
+
+```powershell
+$env:STRESS_BASE_URL = "http://localhost:3000"
+$env:STRESS_TEST_PATHS = "/addresses/v2,/users/me,/sellers"
+$env:STRESS_AUTHORIZATION = "Bearer YOUR_TEST_TOKEN"
+$env:STRESS_SOURCE_COUNT = "3"
+$env:STRESS_STAGES = "3,6,9"
+$env:STRESS_MAX_CONCURRENCY = "9"
+$env:STRESS_DURATION_SECONDS = "20"
+$env:STRESS_TIMEOUT_MS = "10000"
+$env:STRESS_DOCKER_API_CONTAINER = "shop-api"
+$env:STRESS_DOCKER_WORKER_IMAGE = "node:22-slim"
+$env:STRESS_REPORT_FILE = "artifacts/traffic-control-multi-source-report.json"
+node scripts/api-load-test-multi-source.mjs
+```
+
+Each stage distributes total concurrency across source containers (for example, concurrency 8 across 3 sources becomes 3, 3, and 2 workers). Workers wait for a shared start time, and the coordinator aggregates raw request samples before calculating combined percentiles. The report lists each worker's verified source IP, request count, per-route metrics, and API-container CPU/memory samples. The actual number of sources in a stage is the smaller of `STRESS_SOURCE_COUNT` and that stage's concurrency.
+
+The runner does not set `THROTTLE_DISABLE_FOR_LOADTEST`, does not disable Shared Traffic Control, and does not change policy budgets. It is expected that per-route aggregate or total-server quotas may still produce 429 responses even when source IPs differ. That is a valid policy result, not evidence of backend saturation.
+
+**Calibration is intentionally blocked in this first multi-source iteration.** Event-loop lag P95, MongoDB command P95, and Redis command P95 are emitted as unavailable rather than fabricated. The report includes explicit `calibrationBlockers`; do not use its RPS as a capacity recommendation until those stage-aligned measurements are implemented and populated.
+
 ## Capacity calibration boundary
 
 The offline analyzer in `src/Shared/TrafficControl/TrafficControlCapacityCalibration.ts` needs ordered samples for throughput, P95 latency, non-throttle error rate, API CPU/memory utilization, event-loop lag, MongoDB P95, and Redis P95. The runner provides HTTP and container CPU/memory measurements. Event-loop and database/cache latency must be collected from their corresponding monitoring instrumentation over the same stage window. Never fill missing metrics with zero or substitute unrelated host averages.

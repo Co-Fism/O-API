@@ -29,23 +29,55 @@ export function formatTrafficControlStartupCode(
   return `${resources}-NETNA-${redis}-${policies}-${healthy ? 'OK' : 'DEGRADED'}`;
 }
 
-function readLimit(path: string): number | undefined {
+function readPositiveNumber(path: string): number | undefined {
   try {
     const value = readFileSync(path, 'utf8').trim();
-    if (value === 'max') return undefined;
+    if (value === 'max' || value === '') return undefined;
     const parsed = Number(value);
     return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
   } catch { return undefined; }
 }
 
-function readMemory(): { limit?: number; current?: number | undefined } {
-  const limit = readLimit('/sys/fs/cgroup/memory.max');
-  const current = readLimit('/sys/fs/cgroup/memory.current');
+/** Parses Linux cpuset syntax (for example "0-3,6,8-9") without assuming contiguous CPUs. */
+export function parseCpuSet(value: string): number {
+  const text = value.trim();
+  if (!text) return 0;
+  const cpus = new Set<number>();
+  for (const part of text.split(',')) {
+    const match = /^(\\d+)(?:-(\\d+))?$/.exec(part.trim());
+    if (!match) return 0;
+    const first = Number(match[1]);
+    const last = Number(match[2] ?? match[1]);
+    if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first < 0 || last < first || last - first > 4096) return 0;
+    for (let cpu = first; cpu <= last; cpu += 1) cpus.add(cpu);
+  }
+  return cpus.size;
+}
+
+function readCpuSet(): number | undefined {
+  for (const path of [
+    '/sys/fs/cgroup/cpuset.cpus.effective',
+    '/sys/fs/cgroup/cpuset/cpuset.cpus',
+  ]) {
+    try {
+      const count = parseCpuSet(readFileSync(path, 'utf8'));
+      if (count > 0) return count;
+    } catch { /* try the next cgroup layout */ }
+  }
+  return undefined;
+}
+
+function readMemory(): { limit?: number; current?: number } {
+  const limit = readPositiveNumber('/sys/fs/cgroup/memory.max');
+  const current = readPositiveNumber('/sys/fs/cgroup/memory.current');
   if (limit !== undefined) return { limit, current };
-  const legacyLimit = readLimit('/sys/fs/cgroup/memory/memory.limit_in_bytes');
-  const legacyCurrent = readLimit('/sys/fs/cgroup/memory/memory.usage_in_bytes');
+
+  const legacyLimit = readPositiveNumber('/sys/fs/cgroup/memory/memory.limit_in_bytes');
+  const legacyCurrent = readPositiveNumber('/sys/fs/cgroup/memory/memory.usage_in_bytes');
   if (legacyLimit !== undefined && legacyLimit < totalmem() * 4) return { limit: legacyLimit, current: legacyCurrent };
-  return {};
+  // An unlimited cgroup can still expose its current usage. Keep that measurement,
+  // but do not misrepresent the host-visible memory total as a hard container limit.
+  return { current };
 }
 
 function readCpuQuota(): number | undefined {
@@ -77,12 +109,20 @@ function readMountedDiskAvailability(): number {
   return Number.isFinite(minimum) ? Math.max(0, minimum) : 0;
 }
 
-/** Read-only cgroup and mounted-filesystem discovery; never requires Docker Socket access. */
+/**
+ * Read-only cgroup v1/v2 and mounted-filesystem discovery.
+ * CPU quota is preferred; an effective cpuset is the fallback when the
+ * container has no quota. Unbounded memory is reported as host-visible RAM,
+ * not falsely described as a hard memory limit.
+ */
 @Injectable()
 export class TrafficControlResourceDiscovery {
   discover(): TrafficControlResourceProfile {
     const memory = readMemory();
-    const cpuCores = Math.max(0.1, Math.min(cpus().length, readCpuQuota() ?? cpus().length));
+    const cpuQuota = readCpuQuota();
+    const cpuSet = readCpuSet();
+    const visibleCpuCount = cpus().length;
+    const cpuCores = Math.max(0.1, Math.min(visibleCpuCount, cpuQuota ?? cpuSet ?? visibleCpuCount));
     const memoryLimitBytes = memory.limit ?? totalmem();
     const memoryAvailableBytes = Math.max(0, Math.min(
       memory.current === undefined ? freemem() : memoryLimitBytes - memory.current,
@@ -91,6 +131,7 @@ export class TrafficControlResourceDiscovery {
     const cpuFactor = Math.floor(cpuCores / 2);
     const memoryFactor = Math.floor(memoryAvailableBytes / (2 * GIB));
     const capacityFactor = Math.max(1, Math.min(8, cpuFactor, memoryFactor || 1));
+    const hasContainerConstraint = cpuQuota !== undefined || cpuSet !== undefined || memory.limit !== undefined;
     return Object.freeze({
       cpuCores: Number(cpuCores.toFixed(2)),
       memoryLimitBytes,
@@ -98,7 +139,7 @@ export class TrafficControlResourceDiscovery {
       diskAvailableBytes: readMountedDiskAvailability(),
       capacityFactor,
       detectedAt: new Date().toISOString(),
-      source: memory.limit !== undefined || readCpuQuota() !== undefined ? 'container-cgroup' : 'host-fallback',
+      source: hasContainerConstraint ? 'container-cgroup' : 'host-fallback',
     });
   }
 }

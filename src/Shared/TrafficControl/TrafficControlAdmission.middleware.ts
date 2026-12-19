@@ -14,6 +14,8 @@ const ROUTE_MODULES: Readonly<Record<string, string>> = {
   wallets: 'wallet', wallet: 'wallet',
   auth: 'auth', notifications: 'notification', notification: 'notification',
   support: 'support', status: 'system', monitoring: 'monitoring',
+  'master-products': 'eps', 'master-product-tags': 'eps',
+  sellers: 'seller', seller: 'seller',
   eps: 'eps', 'enterprise-product-system': 'eps',
 };
 

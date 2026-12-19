@@ -1,69 +1,39 @@
 # Shared Traffic Control
 
-## Purpose
+## Request admission
 
-Every inbound HTTP request passes through one central admission middleware before body parsing, validation, authentication guards, controllers, or business services. A request is either admitted to the application pipeline or rejected centrally with 429. Business modules do not implement rate-limit counters, keys, TTL handling, or 429 responses.
+Every inbound HTTP request passes through one central Express admission middleware before body parsing, validation, authentication guards, controllers, or business services. Rejected requests receive 429; an unavailable or uncertain distributed counter decision fails closed with 503.
 
-Internal jobs or service operations that do not enter through HTTP can use `TrafficControlEngine.execute({ module, operation, actorId, ip }, work)`.
+## Policy layers
 
-## Enablement and local startup
+The route catalog is centralized in `TrafficControl.route-policies.ts`. Policies match HTTP method plus a segment-aware route template; `:id` matches exactly one path segment. Every matching layer composes in one atomic Redis decision:
 
-Traffic Control is part of the API process, not a separately launched service. It is always enabled for inbound HTTP requests; there is intentionally no environment flag that disables admission.
+- a server-scoped per-IP catch-all applies to every route;
+- a server-scoped aggregate ceiling caps all routes on each server;
+- route-specific per-IP budgets are global across replicas;
+- route aggregate budgets are global across replicas and protect a single endpoint from distributed traffic.
 
-- Docker Compose: set `REDIS_HOST=redis` and `REDIS_PORT=6379` in `.env`. Compose waits for the Redis service health check before starting the API.
-- Running the API directly on the host: use `REDIS_HOST=127.0.0.1` and `REDIS_PORT=6379` when Redis is published on localhost.
-- `TRAFFIC_CONTROL_SERVER_ID` is optional. Set a stable value when replicas should share one server-scoped quota; replicas with different values get independent server-scoped budgets. If omitted, the process hostname is used.
+Unknown routes never bypass the catch-all. Query strings and parameter values are excluded from policy identity and Redis keys. Route policies are initial conservative guardrails for relatively small deployments, not production capacity guarantees.
 
-Start the stack with `docker compose up -d --build`; start only the API process in a host development workflow with `pnpm dev` after MongoDB, Redis, and the other required dependencies are available. Confirm Redis responds to `PING` and inspect the API logs for startup errors. If the dedicated Redis connection is unavailable, admission rejects requests with 503 rather than silently bypassing protection.
+## Container resource discovery
 
-## Request lifecycle
+At process initialization, read-only discovery checks cgroup v2/v1 CPU quota and memory limit/current usage, with host values as fallback. It also checks free space on known mount paths. It does not access the Docker Socket, mutate container limits, or infer disk IOPS from volume size.
 
-1. Nest's implicit body parser is disabled.
-2. The central Express admission middleware runs as the first application middleware and uses only transport metadata (method, path, trusted client IP).
-3. The engine resolves all applicable policy layers and asks the configured counter-store adapter for one atomic decision.
-4. An allowed request continues to body parsing and the normal Nest lifecycle.
-5. A rejected request receives 429 and `Retry-After`; controller/business code is never invoked.
-6. If the distributed counter store is unavailable or its decision is uncertain, admission fails closed with 503. The response code distinguishes the bounded cause: `TRAFFIC_CONTROL_REDIS_NOT_READY`, `TRAFFIC_CONTROL_REDIS_COMMAND_FAILED`, `TRAFFIC_CONTROL_REDIS_CONNECTION_LOST`, `TRAFFIC_CONTROL_REDIS_INVALID_RESPONSE`, `TRAFFIC_CONTROL_POLICY_UNAVAILABLE`, `TRAFFIC_CONTROL_ACTOR_IDENTITY_MISSING`, or `TRAFFIC_CONTROL_INTERNAL_ERROR`. Response messages remain generic and never expose Redis errors, keys, IPs, or actor identifiers.
+A bounded capacity factor scales route-specific defaults. The base per-IP safety guardrail remains fixed, so a large host cannot silently weaken this baseline. The current profile is retained in the private policy registry. A future authorized runtime operation can re-run discovery and atomically replace generated defaults without rebuilding or restarting Docker.
 
-This first stage is deliberately pre-authentication. Actor-specific limits will be added as a separate authenticated stage after the authentication lifecycle is integrated; the pre-auth stage never trusts a client-supplied user ID.
+## Runtime governance and EventAudit
 
-## Modular boundaries and storage
+The registry remains private to TrafficControlModule. There is no public HTTP policy-management endpoint, CLI, or parallel role/permission system. PCC will own authorization for viewing, changing, resetting, and managing policies by actor and scope through replaceable ports.
 
-- `TrafficControlEngine` depends on the `TrafficControlCounterStore` and `TrafficControlPolicySource` ports only.
-- `TrafficControlRedisCounterStore` is the current distributed atomic-counter adapter. Its Redis connection is owned by TrafficControlModule; the module does not import the broad Redis module.
-- Traffic Control has no MongoDB dependency and writes no request records to a relational/document database.
-- Policy snapshots are immutable, validated, versioned in-memory configuration. The mutable registry is private to the TrafficControl module and is not exported to business modules.
-- A future storage adapter can replace Redis without changing the engine or business modules. Distributed quotas require a shared atomic coordination backend; an in-process-only fallback is intentionally forbidden because it would silently split quotas across replicas.
-- Bounded process-local telemetry counters record allow/reject/unavailable totals by a fixed module allowlist. No raw IP, user ID, route parameter, or per-request database write is used. Failure telemetry also keeps fixed-cardinality counters by the failure reason above; it stores no exception text or request identity.
+Externally initiated policy changes must be authorized by PCC and durably recorded through Shared EventAudit before the new immutable snapshot becomes active. This implementation step does not expose a user-facing policy mutation path until that EventAudit/PCC governance boundary is wired; no un-audited policy update is accepted as an operational feature.
 
-## Policy composition
+## Boundaries and failure behavior
 
-Every matching policy is evaluated, not only the most-specific policy. The mandatory catch-all policy therefore remains active when module-specific policies are introduced later. This allows independent layers (global safety ceiling and module-specific budgets) to compose atomically.
-
-The route classifier explicitly covers Address, Auth, Cart, Order, Payment, Product, Category, Review, User, Wallet, Support, Monitoring, Infrastructure Status, Enterprise Product, and Seller endpoints. Unknown paths are grouped into a bounded `other` bucket.
-
-The current default is one server-scoped, per-IP catch-all policy with 10 requests/second, 100/minute, and 1,000/hour. These are initial guardrails, not production capacity commitments. Module-specific budgets are intentionally a later step.
-
-## Scope and server identity
-
-Every policy chooses one of two scopes:
-
-- `server`: independent budget for each configured server identity.
-- `global`: all API servers share the same Redis budget.
-
-Set `TRAFFIC_CONTROL_SERVER_ID` to a stable identity for the quota domain. Replicas that should share one server budget must use the same value. When unset, the runtime uses the OS hostname.
-
-## Security and PCC integration seam
-
-- Client IP is taken from Express's resolved `request.ip`; do not enable broad `trust proxy`. When deployed behind a proxy, trust only the exact ingress/load-balancer hops.
-- Raw actor IDs and IPs are never placed in Redis keys; identities are SHA-256-derived.
-- Policy updates are not exposed through HTTP or business-module injection.
-- PCC is not connected in this phase. A future PCC adapter must authenticate a privileged caller, authorize the exact policy-management capability, validate the entire snapshot and expected version, reject rollback/replay, publish a signed/versioned snapshot to every replica, require acknowledgements, and write an immutable security audit record. PCC must not be allowed to bypass the admission engine or alter storage credentials.
-- No PCC dependency is introduced into domain or business modules.
-
-## Operational limits
-
-- A Redis outage returns 503; no local-memory fallback.
-- A depleted policy returns 429 with `Retry-After`.
-- Load-test bypass is accepted only outside production; environment validation rejects it in production.
-- Application-level admission cannot stop volumetric traffic that saturates upstream bandwidth. CDN/WAF/edge filtering remains necessary for network-layer DDoS.
+- Engine depends on replaceable counter-store and policy-source ports.
+- Redis uses a dedicated connection; Traffic Control has no MongoDB or broad Redis-module dependency.
+- Resource discovery is read-only and separate from enforcement.
+- Redis outage or uncertain counter decision returns 503; no local-memory fallback.
+- Exhausted policy returns 429 with `Retry-After`.
+- Raw IPs, actor IDs, query strings, and route parameter values are not stored in Redis keys.
+- Trust only explicitly configured ingress proxy hops.
+- Application admission cannot prevent upstream bandwidth saturation; CDN/WAF/edge filtering remains necessary for volumetric DDoS.

@@ -12,13 +12,14 @@ export class TrafficControlEngine {
     @Inject(TRAFFIC_CONTROL_POLICY_SOURCE) private readonly policies: TrafficControlPolicySource,
   ) {}
   async consume(context: TrafficControlContext): Promise<TrafficControlDecision> {
-    const policies = this.policies.resolve(context.module, context.operation, context.method, context.route);
+    const method = context.method ?? '*', route = context.route ?? '*';
+    const policies = this.policies.resolve(context.module, context.operation, method, route);
     if (!policies.length) throw new TrafficControlUnavailableError('policy_missing');
     const counters: TrafficControlCounter[] = [];
     for (const policy of policies) {
       const subject = this.resolveSubject(policy, context);
       const scope = policy.scope === 'server' ? this.serverId : 'global';
-      const identity = digest([scope, policy.id, policy.module, policy.operation, policy.method, policy.route, subject].join(':'));
+      const identity = digest([scope, policy.id, policy.module, policy.operation, policy.method ?? '*', policy.route ?? '*', subject].join(':'));
       for (const window of policy.windows) counters.push({
         key: `oapi:traffic:v1:${identity}:${window.windowMs}`, limit: window.limit, windowMs: window.windowMs,
       });

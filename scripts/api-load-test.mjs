@@ -139,8 +139,8 @@ async function runWorker({ baseUrl, paths, deadline, workerId, timeoutMs, header
     }
 }
 
-export async function runLoadTest(config) {
-    const { baseUrl, paths, stages, durationSeconds, timeoutMs, headers, dockerContainer } = config;
+export export async function runLoadTest(config) {
+    const { baseUrl, paths, stages, durationSeconds, timeoutMs, headers, dockerContainer, includeRawSamples = false } = config;
     const results = [];
     for (const concurrency of stages) {
         const samples = [];
@@ -183,6 +183,14 @@ export async function runLoadTest(config) {
                 path,
                 ...summarizeStage(samples.filter((sample) => sample.path === path), elapsedMs, concurrency),
             })),
+            ...(includeRawSamples ? {
+                samples: samples.map(sample => ({
+                    path: sample.path,
+                    status: sample.status,
+                    error: sample.error,
+                    durationMs: Number(sample.durationMs.toFixed(3)),
+                })),
+            } : {}),
         });
     }
     return {

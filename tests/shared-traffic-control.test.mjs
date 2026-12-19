@@ -93,6 +93,10 @@ test('policy replacement is versioned, validated and rejects stale updates', () 
   assert.equal(version, 2);
   assert.equal(registry.resolve('address', 'create')[0].id, 'address-create-v1');
   assert.throws(() => registry.replacePolicies([], 1), /version conflict/i);
+  assert.throws(() => registry.replacePolicies([{
+    id: 'address-only-v1', module: 'address', operation: 'create', enabled: true,
+    scope: 'server', subject: 'actor', windows: [{ limit: 3, windowMs: 60_000 }],
+  }], 2), /catch-all/i);
 });
 
 test('internal module operations use the same central engine', async () => {

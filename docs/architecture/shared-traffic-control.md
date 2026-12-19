@@ -30,7 +30,9 @@ This first stage is deliberately pre-authentication. Actor-specific limits will 
 
 Every matching policy is evaluated, not only the most-specific policy. The mandatory catch-all policy therefore remains active when module-specific policies are introduced later. This allows independent layers (global safety ceiling and module-specific budgets) to compose atomically.
 
-The route classifier explicitly covers Address, Auth, Cart, Order, Payment, Product, Category, Review, User, Wallet, Support, Monitoring, Infrastructure Status, Enterprise Product, and Seller endpoints. Unknown paths are grouped into a bounded `other` bucket.\n\nThe current default is one server-scoped, per-IP catch-all policy with 10 requests/second, 100/minute, and 1,000/hour. These are initial guardrails, not production capacity commitments. Module-specific budgets are intentionally a later step.
+The route classifier explicitly covers Address, Auth, Cart, Order, Payment, Product, Category, Review, User, Wallet, Support, Monitoring, Infrastructure Status, Enterprise Product, and Seller endpoints. Unknown paths are grouped into a bounded `other` bucket.
+
+The current default is one server-scoped, per-IP catch-all policy with 10 requests/second, 100/minute, and 1,000/hour. These are initial guardrails, not production capacity commitments. Module-specific budgets are intentionally a later step.
 
 ## Scope and server identity
 

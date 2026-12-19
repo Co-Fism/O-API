@@ -33,6 +33,13 @@ async function bootstrap() {
     // env
     const nodeEnv = configService.get<string>('NODE_ENV') || 'development';
 
+    // Only trust explicitly configured ingress hops; never enable blanket trust proxy.
+    const trustedProxyHops = configService.get<string>('TRUST_PROXY');
+    if (trustedProxyHops) {
+        const trustedHops = trustedProxyHops.split(',').map(value => value.trim()).filter(Boolean);
+        if (trustedHops.length > 0) app.set('trust proxy', trustedHops);
+    }
+
     // logger
     app.useLogger(app.get(Logger));
 

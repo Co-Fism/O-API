@@ -73,6 +73,9 @@ export class TrafficControlPolicyRegistry {
       throw new Error('Traffic Control policy version conflict.');
     }
     if (next.length > 100) throw new Error('Traffic Control supports at most 100 active policies per snapshot.');
+    if (!next.some(policy => policy.enabled && policy.module === '*' && policy.operation === '*')) {
+      throw new Error('An enabled catch-all Traffic Control policy is required.');
+    }
     const ids = new Set<string>();
     for (const policy of next) {
       validatePolicy(policy);

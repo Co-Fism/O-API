@@ -35,6 +35,13 @@ async function bootstrap() {
     // logger
     app.useLogger(app.get(Logger));
 
+    // Central admission is the first Express middleware. It rejects abusive
+    // traffic before parsing bodies, validation, authentication, or controller work.
+    app.use(createTrafficControlAdmissionMiddleware(
+        app.get(TrafficControlEngine),
+        app.get(TrafficControlTelemetry),
+    ));
+
     // body
     app.use(json({ limit: '10mb' }));
     app.use(urlencoded({ extended: true, limit: '10mb' }));

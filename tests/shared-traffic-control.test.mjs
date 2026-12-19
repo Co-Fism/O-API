@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { HttpException, HttpStatus, ServiceUnavailableException } from '@nestjs/common';
 import { TrafficControlEngine } from '../src/Shared/TrafficControl/TrafficControlEngine.service.ts';
 import { TrafficControlPolicyRegistry } from '../src/Shared/TrafficControl/TrafficControlPolicyRegistry.service.ts';
+import { TrafficControlRedisCounterStore } from '../src/Shared/TrafficControl/TrafficControlRedisCounterStore.service.ts';
+import { TrafficControlTelemetry } from '../src/Shared/TrafficControl/TrafficControlTelemetry.service.ts';
+import { createTrafficControlAdmissionMiddleware } from '../src/Shared/TrafficControl/TrafficControlAdmission.middleware.ts';
 
 function fakeRedis() {
   const values = new Map();
@@ -11,6 +15,7 @@ function fakeRedis() {
   const redis = new EventEmitter();
   Object.assign(redis, {
     status: 'ready',
+    disconnect() {},
     async eval(_script, keyCount, ...args) {
       const keys = args.slice(0, keyCount);
       const params = args.slice(keyCount);
@@ -33,43 +38,42 @@ function fakeRedis() {
   return redis;
 }
 
-function createEngine(redis = fakeRedis()) {
-  const registry = new TrafficControlPolicyRegistry();
-  return { engine: new TrafficControlEngine(redis, registry), registry, redis };
+function createEngine(redis = fakeRedis(), registry = new TrafficControlPolicyRegistry()) {
+  const store = new TrafficControlRedisCounterStore(redis);
+  return { engine: new TrafficControlEngine(store, registry), registry, redis, store };
 }
 
-test('central default policies allow the configured request budget and reject the next request', async () => {
+test('global policy applies across all module routes and rejects the request after its budget', async () => {
   const { engine } = createEngine();
   for (let index = 0; index < 10; index += 1) {
     await engine.assertAllowed({ module: 'address', operation: 'create', ip: '192.0.2.10' });
   }
   await assert.rejects(
-    () => engine.assertAllowed({ module: 'address', operation: 'create', ip: '192.0.2.10' }),
+    () => engine.assertAllowed({ module: 'order', operation: 'read', ip: '192.0.2.10' }),
     error => error instanceof HttpException && error.getStatus() === HttpStatus.TOO_MANY_REQUESTS,
   );
 });
 
 test('server-scoped budgets are isolated by server identity', async () => {
-  const { engine, redis } = createEngine();
+  const redis = fakeRedis();
   const original = process.env.TRAFFIC_CONTROL_SERVER_ID;
   try {
     process.env.TRAFFIC_CONTROL_SERVER_ID = 'server-a';
-    const serverA = new TrafficControlEngine(redis, new TrafficControlPolicyRegistry());
+    const serverA = createEngine(redis).engine;
     process.env.TRAFFIC_CONTROL_SERVER_ID = 'server-b';
-    const serverB = new TrafficControlEngine(redis, new TrafficControlPolicyRegistry());
+    const serverB = createEngine(redis).engine;
     for (let index = 0; index < 10; index += 1) {
       await serverA.assertAllowed({ module: 'address', operation: 'create', ip: '192.0.2.11' });
     }
     await assert.rejects(() => serverA.assertAllowed({ module: 'address', operation: 'create', ip: '192.0.2.11' }), error => error instanceof HttpException && error.getStatus() === HttpStatus.TOO_MANY_REQUESTS);
     await serverB.assertAllowed({ module: 'address', operation: 'create', ip: '192.0.2.11' });
-    assert.ok(engine);
   } finally {
     if (original === undefined) delete process.env.TRAFFIC_CONTROL_SERVER_ID;
     else process.env.TRAFFIC_CONTROL_SERVER_ID = original;
   }
 });
 
-test('Redis outage fails closed and never falls back to process-local counters', async () => {
+test('storage outage fails closed and never falls back to process-local counters', async () => {
   const redis = fakeRedis();
   redis.status = 'reconnecting';
   const { engine } = createEngine(redis);
@@ -79,7 +83,7 @@ test('Redis outage fails closed and never falls back to process-local counters',
   );
 });
 
-test('policy replacement is versioned, validated and rejects stale updates', () => {
+test('policy replacement composes global protection with a future module-specific policy', () => {
   const registry = new TrafficControlPolicyRegistry();
   const version = registry.replacePolicies([{
     id: 'address-create-v1',
@@ -87,7 +91,7 @@ test('policy replacement is versioned, validated and rejects stale updates', () 
     operation: 'create',
     enabled: true,
     scope: 'server',
-    subject: 'actor',
+    subject: 'ip',
     windows: [{ limit: 3, windowMs: 60_000 }],
   }, {
     id: 'fallback-http-v1',
@@ -99,11 +103,14 @@ test('policy replacement is versioned, validated and rejects stale updates', () 
     windows: [{ limit: 10, windowMs: 1_000 }],
   }], 1);
   assert.equal(version, 2);
-  assert.equal(registry.resolve('address', 'create')[0].id, 'address-create-v1');
+  assert.deepEqual(
+    registry.resolve('address', 'create').map(policy => policy.id).sort(),
+    ['address-create-v1', 'fallback-http-v1'],
+  );
   assert.throws(() => registry.replacePolicies([], 1), /version conflict/i);
   assert.throws(() => registry.replacePolicies([{
     id: 'address-only-v1', module: 'address', operation: 'create', enabled: true,
-    scope: 'server', subject: 'actor', windows: [{ limit: 3, windowMs: 60_000 }],
+    scope: 'server', subject: 'ip', windows: [{ limit: 3, windowMs: 60_000 }],
   }], 2), /catch-all/i);
 });
 
@@ -112,6 +119,56 @@ test('invalid policy scope and subject values are rejected', () => {
   const catchAll = { id: 'fallback-v1', module: '*', operation: '*', enabled: true, scope: 'server', subject: 'ip', windows: [{ limit: 10, windowMs: 1_000 }] };
   assert.throws(() => registry.replacePolicies([{ ...catchAll, scope: 'local' }], 1), /incomplete/i);
   assert.throws(() => registry.replacePolicies([{ ...catchAll, subject: 'tenant' }], 1), /incomplete/i);
+});
+
+test('central middleware returns 429 without invoking the downstream pipeline', async () => {
+  const telemetry = new TrafficControlTelemetry();
+  const middleware = createTrafficControlAdmissionMiddleware({
+    async consume() { return { allowed: false, retryAfterMs: 2500, policyIds: ['global'] }; },
+  }, telemetry);
+  let nextCalled = false;
+  const response = {
+    headersSent: false,
+    headers: {},
+    statusCode: 0,
+    body: undefined,
+    setHeader(name, value) { this.headers[name] = value; return this; },
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; this.headersSent = true; return this; },
+  };
+  middleware({ path: '/addresses', method: 'POST', ip: '192.0.2.20', socket: { remoteAddress: '192.0.2.20' } }, response, () => { nextCalled = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(response.statusCode, 429);
+  assert.equal(response.headers['Retry-After'], '3');
+  assert.equal(nextCalled, false);
+  assert.equal(telemetry.snapshot().address.rejected, 1);
+});
+
+test('central middleware fails closed with 503 when admission storage is unavailable', async () => {
+  const telemetry = new TrafficControlTelemetry();
+  const middleware = createTrafficControlAdmissionMiddleware({
+    async consume() { throw new ServiceUnavailableException(); },
+  }, telemetry);
+  const response = {
+    headersSent: false,
+    statusCode: 0,
+    body: undefined,
+    setHeader() { return this; },
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; this.headersSent = true; return this; },
+  };
+  middleware({ path: '/orders', method: 'GET', ip: '192.0.2.21', socket: { remoteAddress: '192.0.2.21' } }, response, () => assert.fail('must not pass when admission is unavailable'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(response.statusCode, 503);
+  assert.equal(response.body.code, 'TRAFFIC_CONTROL_UNAVAILABLE');
+  assert.equal(telemetry.snapshot().order.unavailable, 1);
+});
+
+test('Nest body parsing is disabled until after the central admission middleware', () => {
+  const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+  assert.match(main, /bodyParser:\s*false/);
+  assert.ok(main.indexOf('createTrafficControlAdmissionMiddleware(') < main.indexOf('app.use(json('));
+  assert.ok(main.indexOf('app.use(json(') < main.indexOf('app.use(urlencoded('));
 });
 
 test('internal module operations use the same central engine', async () => {

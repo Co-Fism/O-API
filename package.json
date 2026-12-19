@@ -16,7 +16,7 @@
     "test:monitoring-lock": "tsx --test tests/monitoring-lock.integration.test.mjs",
     "test:monitoring-redis": "tsx --test tests/monitoring-redis.integration.test.mjs",
     "test:monitoring-reliability": "tsx --test tests/monitoring-reliability.integration.test.mjs",
-    "test:api-load": "node --test tests/api-load-test.test.mjs",
+    "test:api-load": "node --check scripts/api-load-test-worker.mjs && node --test tests/api-load-test.test.mjs",
     "test:capacity-control": "tsx --test tests/redis-capacity-limiter.test.mjs tests/seller-document-upload-admission.test.mjs",
     "test:enterprise-product": "tsx --test tests/enterprise-product-master-product.test.mjs",
     "test:seller-application-e2e": "tsx --test tests/seller-application-e2e.integration.test.mjs",

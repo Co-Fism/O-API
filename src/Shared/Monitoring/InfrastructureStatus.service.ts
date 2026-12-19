@@ -409,6 +409,49 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
         };
     }
 
+    async getLoadTestSample() {
+        const measure = async (probe: () => Promise<unknown>): Promise<number | null> => {
+            const startedAt = performance.now();
+            try {
+                await probe();
+                return Number((performance.now() - startedAt).toFixed(3));
+            } catch {
+                return null;
+            }
+        };
+
+        const mongoPingLatencyMs = await measure(async () => {
+            const db = this.mongo.db;
+            if (this.mongo.readyState !== 1 || !db) throw new Error('MongoDB is not ready');
+            await db.admin().ping();
+        });
+        const redisPingLatencyMs = await measure(async () => {
+            if (this.redis.status !== 'ready') throw new Error('Redis is not ready');
+            const response = await this.redis.ping();
+            if (response !== 'PONG') throw new Error('Redis returned an invalid ping response');
+        });
+        const usage = process.memoryUsage();
+        const container = await this.readContainerMemory();
+
+        return {
+            sampledAt: new Date().toISOString(),
+            process: {
+                eventLoopLagP95Ms: Number((this.eventLoopDelay.percentile(95) / 1e6).toFixed(3)),
+                memoryRssBytes: usage.rss,
+                heapUsedBytes: usage.heapUsed,
+            },
+            container: container ? {
+                memoryLimitBytes: container.memoryLimitBytes,
+                memoryUsedBytes: container.memoryUsedBytes,
+                memoryUsagePercent: container.memoryUsagePercent,
+            } : null,
+            dependencies: {
+                mongoPingLatencyMs,
+                redisPingLatencyMs,
+            },
+        };
+    }
+
     getMetrics() {
         return {
             updatedAt: this.updatedAt ?? null,

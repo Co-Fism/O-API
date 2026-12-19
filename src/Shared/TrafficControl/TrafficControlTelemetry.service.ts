@@ -22,7 +22,7 @@ export class TrafficControlTelemetry {
     const key = (MODULES as readonly string[]).includes(moduleName)
       ? moduleName as ModuleName
       : 'other';
-    this.counts[key][outcome] += 1;
+    this.counts[key][outcome] = Math.min(Number.MAX_SAFE_INTEGER, this.counts[key][outcome] + 1);
   }
 
   snapshot(): Readonly<Record<ModuleName, Readonly<Counts>>> {

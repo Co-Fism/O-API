@@ -291,7 +291,7 @@ test('Redis Lua script is sent with real line breaks, not escaped newline text',
 });
 
 import { createDefaultTrafficControlPolicies, routePatternMatches, normalizeTrafficControlPath } from '../src/Shared/TrafficControl/TrafficControl.route-policies.ts';
-import { TrafficControlResourceDiscovery } from '../src/Shared/TrafficControl/TrafficControlResourceDiscovery.service.ts';
+import { TrafficControlResourceDiscovery, parseCpuSet } from '../src/Shared/TrafficControl/TrafficControlResourceDiscovery.service.ts';
 import { analyzeTrafficControlCapacity } from '../src/Shared/TrafficControl/TrafficControlCapacityCalibration.ts';
 
 test('route policy catalog distinguishes methods, parameterized paths, and aggregate budgets', () => {
@@ -321,6 +321,16 @@ test('route policy catalog distinguishes methods, parameterized paths, and aggre
   assert.ok(large.find(policy => policy.id === 'default-http-total-server').windows[0].limit >
     small.find(policy => policy.id === 'default-http-total-server').windows[0].limit);
   assert.ok(registry.getResourceProfile().capacityFactor >= 1);
+});
+
+
+test('CPU set discovery parses sparse ranges and rejects malformed or unsafe values', () => {
+  assert.equal(parseCpuSet('0-3,6,8-9'), 7);
+  assert.equal(parseCpuSet('2,2,3'), 2);
+  assert.equal(parseCpuSet(''), 0);
+  assert.equal(parseCpuSet('0-4,not-a-cpu'), 0);
+  assert.equal(parseCpuSet('4-2'), 0);
+  assert.equal(parseCpuSet('0-99999'), 0);
 });
 
 test('resource profile is bounded and exposes only host/container capacity measurements', () => {

@@ -4,7 +4,7 @@ export type TrafficControlOutcome = 'allowed' | 'rejected' | 'unavailable';
 
 const MODULES = [
   'address', 'user', 'product', 'category', 'cart', 'order', 'payment',
-  'review', 'wallet', 'auth', 'notification', 'support', 'eps', 'monitoring',
+  'review', 'wallet', 'auth', 'notification', 'support', 'seller', 'eps', 'monitoring',
   'system', 'other',
 ] as const;
 

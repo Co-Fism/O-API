@@ -44,7 +44,7 @@ export function parseCpuSet(value: string): number {
   if (!text) return 0;
   const cpus = new Set<number>();
   for (const part of text.split(',')) {
-    const match = /^(\\d+)(?:-(\\d+))?$/.exec(part.trim());
+    const match = /^(\d+)(?:-(\d+))?$/.exec(part.trim());
     if (!match) return 0;
     const first = Number(match[1]);
     const last = Number(match[2] ?? match[1]);
@@ -82,7 +82,7 @@ function readMemory(): { limit?: number; current?: number } {
 
 function readCpuQuota(): number | undefined {
   try {
-    const [quotaText, periodText] = readFileSync('/sys/fs/cgroup/cpu.max', 'utf8').trim().split(/\\s+/);
+    const [quotaText, periodText] = readFileSync('/sys/fs/cgroup/cpu.max', 'utf8').trim().split(/\s+/);
     const quota = Number(quotaText), period = Number(periodText);
     if (quotaText !== 'max' && quota > 0 && period > 0) return Math.max(0.1, quota / period);
   } catch { /* cgroup v2 unavailable */ }

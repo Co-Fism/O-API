@@ -21,14 +21,16 @@ function validatePolicy(policy: TrafficControlPolicy): void {
   if (!/^[a-z0-9][a-z0-9._-]{1,95}$/i.test(policy.id)) {
     throw new Error('Traffic Control policy id is invalid.');
   }
-  if (!policy.module || !policy.operation || !Array.isArray(policy.windows) || policy.windows.length === 0) {
+  if (!policy.module || !policy.operation || !Array.isArray(policy.windows) || policy.windows.length === 0 || policy.windows.length > 5) {
     throw new Error('Traffic Control policy is incomplete.');
   }
+  const durations = new Set<number>();
   for (const window of policy.windows) {
     if (!Number.isSafeInteger(window.limit) || window.limit < 1 ||
-        !Number.isSafeInteger(window.windowMs) || window.windowMs < 100) {
+        !Number.isSafeInteger(window.windowMs) || window.windowMs < 100 || window.windowMs > 2_592_000_000 || window.limit > 1_000_000 || durations.has(window.windowMs)) {
       throw new Error('Traffic Control policy window is invalid.');
     }
+    durations.add(window.windowMs);
   }
 }
 
@@ -70,6 +72,7 @@ export class TrafficControlPolicyRegistry {
     if (expectedVersion !== this.version) {
       throw new Error('Traffic Control policy version conflict.');
     }
+    if (next.length > 100) throw new Error('Traffic Control supports at most 100 active policies per snapshot.');
     const ids = new Set<string>();
     for (const policy of next) {
       validatePolicy(policy);

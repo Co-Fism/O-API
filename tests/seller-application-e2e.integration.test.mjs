@@ -13,6 +13,7 @@ import sharp from 'sharp';
 import { HttpAdapterHost, ModulesContainer, NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
+import { json, urlencoded } from 'express';
 
 const mongoUri = process.env.SELLER_APPLICATION_TEST_MONGO_URI;
 const redisUrl = process.env.REDIS_URL;
@@ -488,12 +489,15 @@ async function setup() {
   process.env.CLAMAV_HOST = '127.0.0.1';
   process.env.CLAMAV_PORT = String(clamavPort);
 
-  const [{ AppModule }, { RedisModule }, { UserModule }, { ProductModule }, { ReviewModule }, { UserSchema }, { AddressAggregatePersistenceSchema }, { SellerApplicationSchema }, { SellerApplicationService }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }, { DomainEventInboxModule }, { MongoDomainEventInboxService }] = await Promise.all([
+  const [{ AppModule }, { RedisModule }, { UserModule }, { ProductModule }, { ReviewModule }, { TrafficControlEngine }, { TrafficControlTelemetry }, { createTrafficControlAdmissionMiddleware }, { UserSchema }, { AddressAggregatePersistenceSchema }, { SellerApplicationSchema }, { SellerApplicationService }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }, { DomainEventInboxModule }, { MongoDomainEventInboxService }] = await Promise.all([
     import('../dist/app.module.js'),
     import('../dist/Shared/Redis/Redis.module.js'),
     import('../dist/Modules/User/User.module.js'),
     import('../dist/Modules/Product/Product.module.js'),
     import('../dist/Modules/Reviews/Review.module.js'),
+    import('../dist/Shared/TrafficControl/TrafficControlEngine.service.js'),
+    import('../dist/Shared/TrafficControl/TrafficControlTelemetry.service.js'),
+    import('../dist/Shared/TrafficControl/TrafficControlAdmission.middleware.js'),
     import('../dist/Modules/User/Infrastructure/Schemas/User.schema.js'),
     import('../dist/Modules/Address/Infrastructure/Schemas/AddressAggregatePersistence.schema.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplication.schema.js'),
@@ -516,12 +520,19 @@ async function setup() {
 
   console.error('[SELLER_E2E] full application module graph imported');
   try {
-    app = await NestFactory.create(AppModule, { logger: ['error', 'warn'] });
+    app = await NestFactory.create(AppModule, { bodyParser: false, logger: ['error', 'warn'] });
   } catch (error) {
     console.error('[SELLER_E2E] NestFactory.create failed', error);
     throw error;
   }
   console.error('[SELLER_E2E] Nest container created');
+  // Mirror production bootstrap: central admission must run before body parsing.
+  app.use(createTrafficControlAdmissionMiddleware(
+    app.get(TrafficControlEngine),
+    app.get(TrafficControlTelemetry),
+  ));
+  app.use(json({ limit: '10mb' }));
+  app.use(urlencoded({ extended: true, limit: '10mb' }));
   // Use the same exception filters as the production bootstrap.
   const structuredLogs = app.get(StructuredLogService);
   app.useGlobalFilters(
@@ -972,20 +983,20 @@ test('E2E audit outage: lifecycle mutation fails closed and leaves Mongo state u
   assert.notEqual(after.profile.storefrontName, 'Must Not Persist During Audit Outage');
 });
 
-test('E2E rate limit: a burst is rejected with HTTP 429 rather than converted to HTTP 500', { skip: !enabled, timeout: 30000 }, async () => {
+test('E2E rate limit: central admission rejects an over-budget burst with HTTP 429, not HTTP 500', { skip: !enabled, timeout: 30000 }, async () => {
   await setupPromise;
-  process.env.THROTTLE_DISABLE_FOR_LOADTEST = 'false';
-  try {
-    const responses = await Promise.all(Array.from({ length: 11 }, () =>
-      request('/users/me/seller-applications', { token: applicantToken }),
-    ));
-    const statuses = responses.map(response => response.status);
-    assert.equal(statuses.filter(status => status === 200).length, 10);
-    assert.equal(statuses.filter(status => status === 429).length, 1);
-    assert.equal(statuses.some(status => status >= 500), false, 'throttling must not become an internal server error');
-  } finally {
-    process.env.THROTTLE_DISABLE_FOR_LOADTEST = 'true';
-  }
+  // Let prior E2E traffic leave the shared one-second server/IP window.
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  const responses = await Promise.all(Array.from({ length: 11 }, () =>
+    request('/users/me/seller-applications/rate-limit-probe/unmatched', { token: applicantToken }),
+  ));
+  const statuses = responses.map(response => response.status);
+  assert.equal(statuses.filter(status => status === 404).length, 10,
+    'the ten admitted requests should reach normal Nest routing');
+  assert.equal(statuses.filter(status => status === 429).length, 1,
+    'the eleventh request must be rejected by the catch-all admission budget');
+  assert.equal(statuses.some(status => status >= 500), false,
+    'throttling must not become an internal server error');
 });
 
 test('E2E uncertain behavior: concurrent first-draft submissions preserve one current record without server errors', { skip: !enabled, timeout: 60000 }, async () => {

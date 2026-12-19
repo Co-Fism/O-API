@@ -476,7 +476,6 @@ async function setup() {
   process.env.SMTP_PASS = 'e2e-password';
   process.env.SMTP_FROM_EMAIL = 'no-reply@example.test';
   process.env.SMTP_FROM_NAME = 'Seller Application E2E';
-  process.env.THROTTLE_DISABLE_FOR_LOADTEST = 'true';
   const redisAddress = new URL(redisUrl);
   process.env.REDIS_HOST = redisAddress.hostname;
   process.env.REDIS_PORT = redisAddress.port || '6379';
@@ -489,7 +488,7 @@ async function setup() {
   process.env.CLAMAV_HOST = '127.0.0.1';
   process.env.CLAMAV_PORT = String(clamavPort);
 
-  const [{ AppModule }, { RedisModule }, { UserModule }, { ProductModule }, { ReviewModule }, { TrafficControlEngine }, { TrafficControlTelemetry }, { createTrafficControlAdmissionMiddleware }, { UserSchema }, { AddressAggregatePersistenceSchema }, { SellerApplicationSchema }, { SellerApplicationService }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }, { DomainEventInboxModule }, { MongoDomainEventInboxService }] = await Promise.all([
+  const [{ AppModule }, { RedisModule }, { UserModule }, { ProductModule }, { ReviewModule }, { TrafficControlEngine }, { TrafficControlTelemetry }, { TrafficControlPolicyRegistry }, { createTrafficControlAdmissionMiddleware }, { UserSchema }, { AddressAggregatePersistenceSchema }, { SellerApplicationSchema }, { SellerApplicationService }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }, { DomainEventInboxModule }, { MongoDomainEventInboxService }] = await Promise.all([
     import('../dist/app.module.js'),
     import('../dist/Shared/Redis/Redis.module.js'),
     import('../dist/Modules/User/User.module.js'),
@@ -497,6 +496,7 @@ async function setup() {
     import('../dist/Modules/Reviews/Review.module.js'),
     import('../dist/Shared/TrafficControl/TrafficControlEngine.service.js'),
     import('../dist/Shared/TrafficControl/TrafficControlTelemetry.service.js'),
+    import('../dist/Shared/TrafficControl/TrafficControlPolicyRegistry.service.js'),
     import('../dist/Shared/TrafficControl/TrafficControlAdmission.middleware.js'),
     import('../dist/Modules/User/Infrastructure/Schemas/User.schema.js'),
     import('../dist/Modules/Address/Infrastructure/Schemas/AddressAggregatePersistence.schema.js'),
@@ -526,6 +526,31 @@ async function setup() {
     throw error;
   }
   console.error('[SELLER_E2E] Nest container created');
+  // Keep the production catch-all budgets intact while isolating route-specific
+  // business-flow counters from unrelated E2E scenarios. The real Redis-backed
+  // admission middleware remains enabled; the dedicated burst test below still
+  // exercises the unchanged production per-IP catch-all budget.
+  const trafficControlRegistry = app.get(TrafficControlPolicyRegistry);
+  const productionPolicySnapshot = trafficControlRegistry.getOperationalSnapshot();
+  const productionCatchAllIds = new Set(['default-http-per-ip', 'default-http-total-server']);
+  const e2ePolicies = productionPolicySnapshot.policies.map(policy => {
+    if (productionCatchAllIds.has(policy.id)) return policy;
+    return {
+      ...policy,
+      id: 'e2e-' + policy.id,
+      windows: policy.windows.map(window => ({
+        ...window,
+        limit: window.windowMs === 1000 ? 1000 : 30000,
+      })),
+    };
+  });
+  trafficControlRegistry.replacePolicies(e2ePolicies, trafficControlRegistry.getVersion());
+  const activeCatchAllPolicies = trafficControlRegistry.getOperationalSnapshot().policies
+    .filter(policy => productionCatchAllIds.has(policy.id));
+  assert.deepEqual(activeCatchAllPolicies, productionPolicySnapshot.policies
+    .filter(policy => productionCatchAllIds.has(policy.id)),
+  'E2E setup must preserve the exact production catch-all policies');
+
   // Mirror production bootstrap: central admission must run before body parsing.
   app.use(createTrafficControlAdmissionMiddleware(
     app.get(TrafficControlEngine),

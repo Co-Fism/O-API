@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { hostname } from 'node:os';
 import { Inject, Injectable, ServiceUnavailableException, TooManyRequestsException } from '@nestjs/common';
 import type { Redis } from 'ioredis';
-import type { TrafficControlContext, TrafficControlDecision, TrafficControlPolicy } from './TrafficControl.types.js';
+import type { TrafficControlContext, TrafficControlDecision } from './TrafficControl.types.js';
 import { TrafficControlPolicyRegistry } from './TrafficControlPolicyRegistry.service.js';
 
 const CONSUME_SCRIPT = [

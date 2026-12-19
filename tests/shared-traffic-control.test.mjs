@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
-import { HttpException, HttpStatus, ServiceUnavailableException } from '@nestjs/common';
+import { HttpException, HttpStatus } from '@nestjs/common';
 import { TrafficControlUnavailableError } from '../src/Shared/TrafficControl/TrafficControl.types.ts';
 import { TrafficControlEngine } from '../src/Shared/TrafficControl/TrafficControlEngine.service.ts';
 import { TrafficControlPolicyRegistry } from '../src/Shared/TrafficControl/TrafficControlPolicyRegistry.service.ts';
@@ -81,6 +81,49 @@ test('storage outage fails closed and never falls back to process-local counters
   await assert.rejects(
     () => engine.assertAllowed({ module: 'address', operation: 'create', ip: '192.0.2.12' }),
     error => error instanceof TrafficControlUnavailableError && error.reason === 'redis_not_ready',
+  );
+});
+
+test('Redis command failures and malformed decisions have separate failure classifications', async () => {
+  const commandFailure = fakeRedis();
+  commandFailure.eval = async () => { throw new Error('private Redis detail'); };
+  const commandStore = createEngine(commandFailure).store;
+  await assert.rejects(
+    () => commandStore.consume([{ key: 'counter', limit: 1, windowMs: 1000 }]),
+    error => error instanceof TrafficControlUnavailableError && error.reason === 'redis_command_failed',
+  );
+
+  const malformedResponse = fakeRedis();
+  malformedResponse.eval = async () => ['not-a-decision', 'not-a-ttl'];
+  const malformedStore = createEngine(malformedResponse).store;
+  await assert.rejects(
+    () => malformedStore.consume([{ key: 'counter', limit: 1, windowMs: 1000 }]),
+    error => error instanceof TrafficControlUnavailableError && error.reason === 'redis_invalid_response',
+  );
+});
+
+test('missing policies and missing actor identity are classified independently', async () => {
+  const noPolicies = {
+    getVersion: () => 1,
+    resolve: () => [],
+  };
+  const noPolicyEngine = createEngine(fakeRedis(), noPolicies).engine;
+  await assert.rejects(
+    () => noPolicyEngine.consume({ module: 'address', operation: 'create' }),
+    error => error instanceof TrafficControlUnavailableError && error.reason === 'policy_missing',
+  );
+
+  const actorPolicyRegistry = {
+    getVersion: () => 1,
+    resolve: () => [{
+      id: 'actor-policy', module: '*', operation: '*', enabled: true,
+      scope: 'server', subject: 'actor', windows: [{ limit: 5, windowMs: 1000 }],
+    }],
+  };
+  const actorEngine = createEngine(fakeRedis(), actorPolicyRegistry).engine;
+  await assert.rejects(
+    () => actorEngine.consume({ module: 'address', operation: 'create' }),
+    error => error instanceof TrafficControlUnavailableError && error.reason === 'actor_identity_missing',
   );
 });
 

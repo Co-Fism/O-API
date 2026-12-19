@@ -20,6 +20,17 @@ export class InfrastructureStatusController {
         private readonly logs: StructuredLogService,
     ) {}
 
+    private assertInfraStatusKey(suppliedKey?: string): void {
+        const expectedKey = this.config.get<string>('INFRA_STATUS_API_KEY');
+        if (!expectedKey) throw new NotFoundException();
+        if (!suppliedKey) throw new UnauthorizedException();
+        const supplied = Buffer.from(suppliedKey);
+        const expected = Buffer.from(expectedKey);
+        if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+            throw new UnauthorizedException();
+        }
+    }
+
     @Get()
     @Throttle({
         short: { limit: 3, ttl: 60_000 },
@@ -91,6 +102,26 @@ export class InfrastructureStatusController {
         return this.logs.getMonitoringEvidence(parsedLimit, range, bucket, includeSamples === 'true');
     }
 
+
+    @Get('metrics/load-test-sample')
+    @UseGuards(JwtAuthGuard, RolesGuard, InfrastructureMetricsAccessGuard)
+    @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+    @Throttle({
+        short: { limit: 60, ttl: 60_000 },
+        medium: { limit: 600, ttl: 60 * 60_000 },
+        long: { limit: 3000, ttl: 24 * 60 * 60_000 },
+    })
+    @ApiBearerAuth()
+    @ApiHeader({ name: 'x-infra-status-key', required: true })
+    @ApiOperation({
+        summary: 'Collect a protected live sample for controlled load-test capacity analysis',
+        description: 'Measures API-process event-loop lag and MongoDB/Redis ping round-trip latency. Restricted to high-access infrastructure operators and requires the infrastructure status key.',
+    })
+    async getLoadTestSample(@Headers('x-infra-status-key') suppliedKey?: string) {
+        this.assertInfraStatusKey(suppliedKey);
+        return this.status.getLoadTestSample();
+    }
+
     @Get('metrics')
     @Throttle({
         short: { limit: 5, ttl: 60_000 },
@@ -102,14 +133,7 @@ export class InfrastructureStatusController {
     @ApiHeader({ name: 'x-infra-status-key', required: true })
     @ApiOperation({ summary: 'Get protected host, container, process and disk resource metrics (high-access admin, owner or developer only)' })
     getMetrics(@Headers('x-infra-status-key') suppliedKey?: string) {
-        const expectedKey = this.config.get<string>('INFRA_STATUS_API_KEY');
-        if (!expectedKey) throw new NotFoundException();
-        if (!suppliedKey) throw new UnauthorizedException();
-        const supplied = Buffer.from(suppliedKey);
-        const expected = Buffer.from(expectedKey);
-        if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
-            throw new UnauthorizedException();
-        }
+        this.assertInfraStatusKey(suppliedKey);
         return this.status.getMetrics();
     }
 }

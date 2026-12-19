@@ -70,14 +70,16 @@ function readCpuSet(): number | undefined {
 function readMemory(): { limit?: number; current?: number } {
   const limit = readPositiveNumber('/sys/fs/cgroup/memory.max');
   const current = readPositiveNumber('/sys/fs/cgroup/memory.current');
-  if (limit !== undefined) return { limit, current };
+  if (limit !== undefined) return { limit, ...(current === undefined ? {} : { current }) };
 
   const legacyLimit = readPositiveNumber('/sys/fs/cgroup/memory/memory.limit_in_bytes');
   const legacyCurrent = readPositiveNumber('/sys/fs/cgroup/memory/memory.usage_in_bytes');
-  if (legacyLimit !== undefined && legacyLimit < totalmem() * 4) return { limit: legacyLimit, current: legacyCurrent };
+  if (legacyLimit !== undefined && legacyLimit < totalmem() * 4) {
+    return { limit: legacyLimit, ...(legacyCurrent === undefined ? {} : { current: legacyCurrent }) };
+  }
   // An unlimited cgroup can still expose its current usage. Keep that measurement,
   // but do not misrepresent the host-visible memory total as a hard container limit.
-  return { current };
+  return current === undefined ? {} : { current };
 }
 
 function readCpuQuota(): number | undefined {

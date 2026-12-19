@@ -53,8 +53,35 @@ node --test tests/api-load-test.test.mjs
 
 ## Metrics
 
-Each concurrency stage reports aggregate requests and RPS, successful 2xx requests and successful RPS, success rate, 429 throttled count/rate, other 4xx count, 5xx count, network errors, non-throttle error rate, status distribution, and min/P50/P95/P99/max response latency. It also includes `pathMetrics`, with the same metrics calculated independently for every configured route. Compare these route-level P95/P99 and successful RPS values to identify which endpoint drives latency or errors.
+Each concurrency stage reports aggregate requests and RPS, successful 2xx requests and successful RPS, success rate, 429 throttled count/rate, other 4xx count, 5xx count, network errors, non-throttle error rate, status distribution, and min/P50/P95/P99/max response latency. It also includes `pathMetrics`, with the same metrics calculated independently for every configured route. Compare these route-level P95/P99 and successful RPS values to identify which endpoint drives latency or errors. Set `STRESS_DOCKER_CONTAINER=shop-api` to sample the API container with `docker stats` during each stage. The report then includes CPU and memory percentage average/P95/maximum, sample count, and latest memory usage. If Docker metrics collection fails, the runner fails rather than silently omitting those measurements.
 
 The `errorRate` and optional `STRESS_MAX_ERROR_RATE` threshold exclude HTTP 429 because throttling is reported separately. This does not mean throttled requests succeeded: use `successRate` and `throttledRate` to assess the configured request policy.
 
 This is an HTTP read-path load test. It does not by itself prove write-path correctness, payment behavior, database durability, multi-hour soak stability, or production capacity. Those require dedicated scenarios and explicit staging data fixtures.
+
+
+## Traffic Control measurement example
+
+Run the existing GET-only runner against your local Docker stack (PowerShell):
+
+```powershell
+$env:STRESS_BASE_URL = "http://localhost:3000"
+$env:STRESS_TEST_PATHS = "/addresses/v2,/users/me,/sellers"
+$env:STRESS_STAGES = "2,4,8"
+$env:STRESS_MAX_CONCURRENCY = "8"
+$env:STRESS_DURATION_SECONDS = "20"
+$env:STRESS_TIMEOUT_MS = "10000"
+$env:STRESS_DOCKER_CONTAINER = "shop-api"
+$env:STRESS_REPORT_FILE = "artifacts/traffic-control-load-report.json"
+node scripts/api-load-test.mjs
+```
+
+Use a dedicated test identity and set `STRESS_AUTHORIZATION` only if the chosen routes require authentication. Confirm each route is safe to read with the current local dataset. Start with low concurrency, inspect the JSON report, and only then increase the stages. HTTP 429 responses are expected evidence that a Traffic Control budget was enforced; they are reported separately from service errors.
+
+The central Traffic Control admission middleware remains enabled during this test. `THROTTLE_DISABLE_FOR_LOADTEST` bypasses only the separate Nest throttler; it does not bypass Traffic Control. Do not disable the system being measured.
+
+## Capacity calibration boundary
+
+The offline analyzer in `src/Shared/TrafficControl/TrafficControlCapacityCalibration.ts` needs ordered samples for throughput, P95 latency, non-throttle error rate, API CPU/memory utilization, event-loop lag, MongoDB P95, and Redis P95. The runner provides HTTP and container CPU/memory measurements. Event-loop and database/cache latency must be collected from their corresponding monitoring instrumentation over the same stage window. Never fill missing metrics with zero or substitute unrelated host averages.
+
+Until all required signals are collected for a representative workload, the load report is diagnostic only and must not be used to set a new capacity limit. Once complete, feed the samples to `analyzeTrafficControlCapacity`; it identifies the first saturation stage and applies a conservative 65% headroom to the preceding sustainable throughput. No-saturation and already-saturated-at-first-stage runs produce no recommendation. Calibration never mutates active Redis policies.

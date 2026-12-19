@@ -20,6 +20,8 @@ async function main() {
     await new Promise(resolve => setTimeout(resolve, waitMs));
   }
 
+  const startedAtEpochMs = Date.now();
+  const startSkewMs = startedAtEpochMs - Number(config.startAtEpochMs);
   const report = await runLoadTest({
     baseUrl: config.baseUrl,
     paths: config.paths,
@@ -42,6 +44,8 @@ async function main() {
   process.stdout.write(JSON.stringify({
     sourceId: config.sourceId,
     sourceIp: sourceIPv4(),
+    startedAtEpochMs,
+    startSkewMs,
     concurrency: config.concurrency,
     elapsedMs: stage.elapsedMs,
     samples: stage.samples,

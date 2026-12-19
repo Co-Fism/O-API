@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parsePaths, percentile, summarizeStage, summarizeContainerMetrics } from '../scripts/api-load-test.mjs';
-import { distributeConcurrency, parseDockerNetworks, aggregateWorkerSamples, verifyUniqueSourceIps } from '../scripts/api-load-test-multi-source.mjs';
+import { distributeConcurrency, parseDockerNetworks, aggregateWorkerSamples, verifyUniqueSourceIps, parseDockerCpuCapacity, summarizeDiagnosticSamples } from '../scripts/api-load-test-multi-source.mjs';
+import { readFileSync } from 'node:fs';
 
 test('accepts only explicit relative GET paths', () => {
     assert.deepEqual(parsePaths('/api-json,/products'), ['/api-json', '/products']);
@@ -131,4 +132,38 @@ test('refuses multi-source reports when Docker worker addresses are missing or d
     assert.throws(() => verifyUniqueSourceIps([
       { sourceIp: null },
     ]), /valid IPv4/i);
+  });
+
+test('normalizes Docker CPU percentages against the API container CPU capacity', () => {
+    assert.equal(parseDockerCpuCapacity({ NanoCpus: 2_000_000_000 }, 16), 2);
+    assert.equal(parseDockerCpuCapacity({ CpuQuota: 150000, CpuPeriod: 100000 }, 16), 1.5);
+    assert.equal(parseDockerCpuCapacity({ CpusetCpus: '0-2,5' }, 16), 4);
+    assert.equal(parseDockerCpuCapacity({}, 16), 16);
+    assert.throws(() => parseDockerCpuCapacity({ CpusetCpus: '3-1' }, 16), /unsafe/i);
+  });
+
+test('summarizes stage-aligned event-loop, MongoDB and Redis diagnostic probes without filling missing values', () => {
+    const result = summarizeDiagnosticSamples([
+      { eventLoopLagP95Ms: 2, mongoPingLatencyMs: 3, redisPingLatencyMs: 1 },
+      { eventLoopLagP95Ms: 4, mongoPingLatencyMs: 5, redisPingLatencyMs: 2 },
+      { eventLoopLagP95Ms: 3, mongoPingLatencyMs: null, redisPingLatencyMs: 3 },
+    ]);
+    assert.equal(result.sampleCount, 3);
+    assert.equal(result.eventLoopSampleCount, 3);
+    assert.equal(result.mongoSampleCount, 2);
+    assert.equal(result.redisSampleCount, 3);
+    assert.equal(result.eventLoopLagP95Ms, 4);
+    assert.equal(result.mongoPingLatencyP95Ms, 5);
+    assert.equal(result.redisPingLatencyP95Ms, 3);
+    assert.equal(summarizeDiagnosticSamples([]), null);
+  });
+
+test('live load-test metrics endpoint is protected by privileged role, JWT guard and infrastructure key', () => {
+    const source = readFileSync(new URL('../src/Shared/Monitoring/InfrastructureStatus.controller.ts', import.meta.url), 'utf8');
+    const endpoint = source.slice(source.indexOf("@Get('metrics/load-test-sample')"), source.indexOf("@Get('metrics')"));
+    assert.match(endpoint, /@UseGuards\(JwtAuthGuard, RolesGuard, InfrastructureMetricsAccessGuard\)/);
+    assert.match(endpoint, /@Roles\(UserRole\.ADMIN, UserRole\.DEVELOPER\)/);
+    assert.match(endpoint, /@ApiHeader\(\{ name: 'x-infra-status-key', required: true \}\)/);
+    assert.match(endpoint, /this\.assertInfraStatusKey\(suppliedKey\)/);
+    assert.match(endpoint, /this\.status\.getLoadTestSample\(\)/);
   });

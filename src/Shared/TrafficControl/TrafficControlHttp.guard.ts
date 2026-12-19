@@ -1,4 +1,4 @@
-import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
+import { CanActivate, ExecutionContext, HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { TrafficControlEngine } from './TrafficControlEngine.service.js';
 
@@ -65,10 +65,8 @@ export class TrafficControlHttpGuard implements CanActivate {
       });
       return true;
     } catch (error) {
-      if (error && typeof error === 'object' && 'getStatus' in error &&
-          typeof (error as { getStatus?: unknown }).getStatus === 'function' &&
-          (error as { getStatus(): number }).getStatus() === 429) {
-        const payload = (error as { getResponse(): unknown }).getResponse();
+      if (error instanceof HttpException && error.getStatus() === HttpStatus.TOO_MANY_REQUESTS) {
+        const payload = error.getResponse();
         const retry = payload && typeof payload === 'object' &&
           'retryAfterSeconds' in payload ? Number((payload as { retryAfterSeconds: unknown }).retryAfterSeconds) : 1;
         response.setHeader('Retry-After', String(Math.max(1, retry || 1)));

@@ -1,6 +1,7 @@
-import { Inject, Injectable, OnModuleDestroy, ServiceUnavailableException } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
 import type { Redis } from 'ioredis';
 import type { TrafficControlCounter, TrafficControlCounterDecision, TrafficControlCounterStore } from './TrafficControl.types.js';
+import { TrafficControlUnavailableError } from './TrafficControl.types.js';
 
 const CONSUME_SCRIPT = [
   'for i = 1, #KEYS do',
@@ -34,7 +35,7 @@ export class TrafficControlRedisCounterStore implements TrafficControlCounterSto
   async consume(counters: readonly TrafficControlCounter[]): Promise<TrafficControlCounterDecision> {
     if (counters.length === 0) return { allowed: true, retryAfterMs: 0 };
     if (this.redis.status !== 'ready') {
-      throw new ServiceUnavailableException('Traffic control storage is temporarily unavailable.');
+      throw new TrafficControlUnavailableError('redis_not_ready');
     }
 
     const keys = counters.map(counter => counter.key);
@@ -43,15 +44,16 @@ export class TrafficControlRedisCounterStore implements TrafficControlCounterSto
     try {
       result = await this.redis.eval(CONSUME_SCRIPT, keys.length, ...keys, ...args);
       if (this.redis.status !== 'ready') {
-        throw new ServiceUnavailableException('Traffic control storage is temporarily unavailable.');
+        throw new TrafficControlUnavailableError('redis_connection_lost');
       }
-    } catch {
-      throw new ServiceUnavailableException('Traffic control storage is temporarily unavailable.');
+    } catch (error) {
+      if (error instanceof TrafficControlUnavailableError) throw error;
+      throw new TrafficControlUnavailableError('redis_command_failed');
     }
 
     if (!Array.isArray(result) || result.length < 2 ||
         ![0, 1].includes(Number(result[0])) || !Number.isFinite(Number(result[1]))) {
-      throw new ServiceUnavailableException('Traffic control storage returned an invalid decision.');
+      throw new TrafficControlUnavailableError('redis_invalid_response');
     }
 
     return {

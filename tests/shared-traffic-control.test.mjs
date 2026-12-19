@@ -280,3 +280,33 @@ test('Redis Lua script is sent with real line breaks, not escaped newline text',
   assert.match(receivedScript, /\n/);
   assert.doesNotMatch(receivedScript, /\\n/);
 });
+
+import { createDefaultTrafficControlPolicies, routePatternMatches, normalizeTrafficControlPath } from '../src/Shared/TrafficControl/TrafficControl.route-policies.ts';
+import { TrafficControlResourceDiscovery } from '../src/Shared/TrafficControl/TrafficControlResourceDiscovery.service.ts';
+
+test('route policy catalog distinguishes methods, parameterized paths, and aggregate budgets', () => {
+  const profile = new TrafficControlResourceDiscovery().discover();
+  const policies = createDefaultTrafficControlPolicies(profile);
+  const registry = new TrafficControlPolicyRegistry();
+  assert.equal(routePatternMatches('/addresses/v2/:id', '/addresses/v2/507f1f77bcf86cd799439011'), true);
+  assert.equal(routePatternMatches('/addresses/v2/:id', '/addresses/v2/507f1f77bcf86cd799439011/default'), false);
+  assert.equal(normalizeTrafficControlPath('/api/v1/addresses/v2/abc'), '/addresses/v2/abc');
+  const addressCreate = policies.filter(policy => policy.method === 'POST' && policy.route === '/addresses/v2');
+  assert.equal(addressCreate.length, 2);
+  assert.deepEqual(addressCreate.map(policy => policy.subject).sort(), ['ip', 'server']);
+  const userRead = policies.filter(policy => policy.method === 'GET' && policy.route === '/users/me');
+  assert.equal(userRead.length, 2);
+  assert.ok(addressCreate.find(policy => policy.subject === 'server').windows[0].limit <
+    userRead.find(policy => policy.subject === 'server').windows[0].limit);
+  assert.ok(registry.getResourceProfile().capacityFactor >= 1);
+});
+
+test('resource profile is bounded and exposes only host/container capacity measurements', () => {
+  const profile = new TrafficControlResourceDiscovery().discover();
+  assert.ok(profile.cpuCores > 0);
+  assert.ok(profile.memoryLimitBytes > 0);
+  assert.ok(profile.memoryAvailableBytes >= 0);
+  assert.ok(profile.diskAvailableBytes >= 0);
+  assert.ok(profile.capacityFactor >= 1 && profile.capacityFactor <= 8);
+  assert.ok(['container-cgroup', 'host-fallback'].includes(profile.source));
+});

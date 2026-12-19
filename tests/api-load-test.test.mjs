@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parsePaths, percentile, summarizeStage, summarizeContainerMetrics } from '../scripts/api-load-test.mjs';
-import { distributeConcurrency, parseDockerNetworks, aggregateWorkerSamples } from '../scripts/api-load-test-multi-source.mjs';
+import { distributeConcurrency, parseDockerNetworks, aggregateWorkerSamples, verifyUniqueSourceIps } from '../scripts/api-load-test-multi-source.mjs';
 
 test('accepts only explicit relative GET paths', () => {
     assert.deepEqual(parsePaths('/api-json,/products'), ['/api-json', '/products']);
@@ -117,4 +117,18 @@ test('aggregates raw samples from independent source IP workers before calculati
     assert.equal(result.pathMetrics[0].successfulRequests, 1);
     assert.equal(result.pathMetrics[0].throttledRequests, 1);
     assert.equal(result.pathMetrics[1].serverErrorRequests, 1);
+  });
+
+test('refuses multi-source reports when Docker worker addresses are missing or duplicated', () => {
+    assert.deepEqual(verifyUniqueSourceIps([
+      { sourceIp: '172.20.0.10' },
+      { sourceIp: '172.20.0.11' },
+    ]), ['172.20.0.10', '172.20.0.11']);
+    assert.throws(() => verifyUniqueSourceIps([
+      { sourceIp: '172.20.0.10' },
+      { sourceIp: '172.20.0.10' },
+    ]), /unique source IP/i);
+    assert.throws(() => verifyUniqueSourceIps([
+      { sourceIp: null },
+    ]), /valid IPv4/i);
   });

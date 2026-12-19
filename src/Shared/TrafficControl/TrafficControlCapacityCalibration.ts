@@ -3,6 +3,7 @@ export interface TrafficControlCapacitySample {
   readonly throughputRps: number;
   readonly p95LatencyMs: number;
   readonly errorRate: number;
+  readonly throttledRate: number;
   readonly cpuUtilizationPercent: number;
   readonly memoryUtilizationPercent: number;
   readonly eventLoopLagP95Ms: number;
@@ -13,6 +14,7 @@ export interface TrafficControlCapacitySample {
 export interface TrafficControlCapacityThresholds {
   readonly maxP95LatencyMs: number;
   readonly maxErrorRate: number;
+  readonly maxThrottledRate: number;
   readonly maxCpuUtilizationPercent: number;
   readonly maxMemoryUtilizationPercent: number;
   readonly maxEventLoopLagP95Ms: number;
@@ -33,6 +35,7 @@ export interface TrafficControlCapacityCalibration {
 const DEFAULT_THRESHOLDS: TrafficControlCapacityThresholds = Object.freeze({
   maxP95LatencyMs: 500,
   maxErrorRate: 0.01,
+  maxThrottledRate: 0.01,
   maxCpuUtilizationPercent: 85,
   maxMemoryUtilizationPercent: 90,
   maxEventLoopLagP95Ms: 100,
@@ -64,6 +67,7 @@ export function analyzeTrafficControlCapacity(
         !Number.isFinite(sample.throughputRps) || sample.throughputRps < 0 ||
         !Number.isFinite(sample.p95LatencyMs) || sample.p95LatencyMs < 0 ||
         !Number.isFinite(sample.errorRate) || sample.errorRate < 0 || sample.errorRate > 1 ||
+        !Number.isFinite(sample.throttledRate) || sample.throttledRate < 0 || sample.throttledRate > 1 ||
         !Number.isFinite(sample.cpuUtilizationPercent) || sample.cpuUtilizationPercent < 0 || sample.cpuUtilizationPercent > 100 ||
         !Number.isFinite(sample.memoryUtilizationPercent) || sample.memoryUtilizationPercent < 0 || sample.memoryUtilizationPercent > 100 ||
         !Number.isFinite(sample.eventLoopLagP95Ms) || sample.eventLoopLagP95Ms < 0 ||
@@ -77,6 +81,7 @@ export function analyzeTrafficControlCapacity(
   const signalNames: (keyof TrafficControlCapacityThresholds)[] = [
     'maxP95LatencyMs',
     'maxErrorRate',
+    'maxThrottledRate',
     'maxCpuUtilizationPercent',
     'maxMemoryUtilizationPercent',
     'maxEventLoopLagP95Ms',
@@ -86,6 +91,7 @@ export function analyzeTrafficControlCapacity(
   const sampleSignals: Record<keyof TrafficControlCapacityThresholds, (sample: TrafficControlCapacitySample) => boolean> = {
     maxP95LatencyMs: sample => sample.p95LatencyMs > thresholds.maxP95LatencyMs,
     maxErrorRate: sample => sample.errorRate > thresholds.maxErrorRate,
+    maxThrottledRate: sample => sample.throttledRate > thresholds.maxThrottledRate,
     maxCpuUtilizationPercent: sample => sample.cpuUtilizationPercent > thresholds.maxCpuUtilizationPercent,
     maxMemoryUtilizationPercent: sample => sample.memoryUtilizationPercent > thresholds.maxMemoryUtilizationPercent,
     maxEventLoopLagP95Ms: sample => sample.eventLoopLagP95Ms > thresholds.maxEventLoopLagP95Ms,

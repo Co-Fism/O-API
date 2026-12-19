@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { HttpException, HttpStatus, ServiceUnavailableException } from '@nestjs/common';
+import { TrafficControlUnavailableError } from '../src/Shared/TrafficControl/TrafficControl.types.ts';
 import { TrafficControlEngine } from '../src/Shared/TrafficControl/TrafficControlEngine.service.ts';
 import { TrafficControlPolicyRegistry } from '../src/Shared/TrafficControl/TrafficControlPolicyRegistry.service.ts';
 import { TrafficControlRedisCounterStore } from '../src/Shared/TrafficControl/TrafficControlRedisCounterStore.service.ts';
@@ -79,7 +80,7 @@ test('storage outage fails closed and never falls back to process-local counters
   const { engine } = createEngine(redis);
   await assert.rejects(
     () => engine.assertAllowed({ module: 'address', operation: 'create', ip: '192.0.2.12' }),
-    error => error instanceof ServiceUnavailableException && error.getStatus() === 503,
+    error => error instanceof TrafficControlUnavailableError && error.reason === 'redis_not_ready',
   );
 });
 
@@ -147,7 +148,7 @@ test('central middleware returns 429 without invoking the downstream pipeline', 
 test('central middleware fails closed with 503 when admission storage is unavailable', async () => {
   const telemetry = new TrafficControlTelemetry();
   const middleware = createTrafficControlAdmissionMiddleware({
-    async consume() { throw new ServiceUnavailableException(); },
+    async consume() { throw new TrafficControlUnavailableError('redis_command_failed'); },
   }, telemetry);
   const response = {
     headersSent: false,
@@ -160,7 +161,8 @@ test('central middleware fails closed with 503 when admission storage is unavail
   middleware({ path: '/orders', method: 'GET', ip: '192.0.2.21', socket: { remoteAddress: '192.0.2.21' } }, response, () => assert.fail('must not pass when admission is unavailable'));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(response.statusCode, 503);
-  assert.equal(response.body.code, 'TRAFFIC_CONTROL_UNAVAILABLE');
+  assert.equal(response.body.code, 'TRAFFIC_CONTROL_REDIS_COMMAND_FAILED');
+  assert.equal(telemetry.failureSnapshot().redis_command_failed, 1);
   assert.equal(telemetry.snapshot().order.unavailable, 1);
 });
 

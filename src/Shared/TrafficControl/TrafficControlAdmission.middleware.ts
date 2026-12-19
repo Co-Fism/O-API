@@ -1,4 +1,3 @@
-import { ServiceUnavailableException } from '@nestjs/common';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { TrafficControlEngine } from './TrafficControlEngine.service.js';
 import { TrafficControlTelemetry } from './TrafficControlTelemetry.service.js';

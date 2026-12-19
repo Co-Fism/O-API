@@ -21,7 +21,7 @@ const CONSUME_SCRIPT = [
   '  if ttl > retry then retry = ttl end',
   'end',
   'return {1, retry}',
-].join('\\n');
+].join('\n');
 
 /** Distributed atomic counter adapter; replaceable without changing the engine or modules. */
 @Injectable()

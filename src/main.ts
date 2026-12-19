@@ -4,6 +4,7 @@ import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Logger } from 'nestjs-pino';
+import { Redis } from 'ioredis';
 import helmet from 'helmet';
 import compression from 'compression';
 import { json, urlencoded } from 'express';
@@ -17,6 +18,9 @@ import { StructuredLogService } from './Shared/Monitoring/StructuredLog.service.
 import { TrafficControlEngine } from './Shared/TrafficControl/TrafficControlEngine.service.js';
 import { TrafficControlTelemetry } from './Shared/TrafficControl/TrafficControlTelemetry.service.js';
 import { createTrafficControlAdmissionMiddleware } from './Shared/TrafficControl/TrafficControlAdmission.middleware.js';
+import { TrafficControlPolicyRegistry } from './Shared/TrafficControl/TrafficControlPolicyRegistry.service.js';
+import { formatTrafficControlStartupCode } from './Shared/TrafficControl/TrafficControlResourceDiscovery.service.js';
+import { TRAFFIC_CONTROL_REDIS_CLIENT } from './Shared/TrafficControl/TrafficControl.module.js';
 
 async function bootstrap() {
     // app
@@ -80,21 +84,18 @@ async function bootstrap() {
     // compress
     app.use(compression());
 
-    
-
     // assets
     app.useStaticAssets(path.join(process.cwd(), 'public'), {
         prefix: '/',
     });
 
-    //sentry
+    // sentry and exception filters
     const httpAdapterHost = app.get(HttpAdapterHost);
     const structuredLogs = app.get(StructuredLogService);
     app.useGlobalFilters(new SentryExceptionFilter(httpAdapterHost, structuredLogs));
-    // filters
     app.useGlobalFilters(new DomainExceptionFilter(structuredLogs));
-    //swaggerConfig
-     const swaggerConfig = new DocumentBuilder()
+
+    const swaggerConfig = new DocumentBuilder()
         .setTitle('O-API')
         .setDescription('O-API modular commerce backend API — active development, not production-ready.')
         .setVersion('0.32.0')
@@ -102,7 +103,6 @@ async function bootstrap() {
         .build();
     const document = SwaggerModule.createDocument(app, swaggerConfig);
 
-    // Keep Auth and User endpoints under the new functional groups only.
     const authUserTagDescriptions = [
         { name: 'Auth - OTP', description: 'OTP request and verification flows used to authenticate accounts.' },
         { name: 'Auth - Sessions', description: 'Session revocation and logout operations.' },
@@ -117,7 +117,6 @@ async function bootstrap() {
         const isAuthRoute = route.startsWith('/auth/');
         const isUserRoute = route.startsWith('/users/');
         if (!isAuthRoute && !isUserRoute) continue;
-
         for (const operation of Object.values(pathItem ?? {})) {
             if (!operation || typeof operation !== 'object' || !('tags' in operation)) continue;
             const currentTags = Array.isArray(operation.tags) ? operation.tags : [];
@@ -133,9 +132,33 @@ async function bootstrap() {
     ];
 
     SwaggerModule.setup('api', app, document);
-    // start
+
+    // Start HTTP first, then report actual Redis connectivity and policy readiness.
     await app.listen(port);
     console.log(`Application is running on: http://localhost:${port}`);
+
+    const registry = app.get(TrafficControlPolicyRegistry);
+    const redis = app.get<Redis>(TRAFFIC_CONTROL_REDIS_CLIENT, { strict: false });
+    let redisHealthy = false;
+    try {
+        redisHealthy = (await redis.ping()) === 'PONG';
+    } catch {
+        redisHealthy = false;
+    }
+
+    const snapshot = registry.getOperationalSnapshot();
+    const hasCatchAll = snapshot.policies.some(policy =>
+        policy.enabled && policy.module === '*' && policy.operation === '*' &&
+        policy.method === '*' && policy.route === '*'
+    );
+    const policyHealthy = hasCatchAll && snapshot.policyCount > 0;
+    const startupCode = formatTrafficControlStartupCode(
+        snapshot.resourceProfile,
+        redisHealthy,
+        policyHealthy ? snapshot.policyCount : 0,
+    );
+    const status = redisHealthy && policyHealthy ? 'HEALTHY' : 'DEGRADED';
+    console.log(`[O-API][TRAFFIC-CONTROL][${status}] ${startupCode}`);
 }
 
 bootstrap();

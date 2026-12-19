@@ -1010,18 +1010,35 @@ test('E2E audit outage: lifecycle mutation fails closed and leaves Mongo state u
 
 test('E2E rate limit: central admission rejects an over-budget burst with HTTP 429, not HTTP 500', { skip: !enabled, timeout: 30000 }, async () => {
   await setupPromise;
-  // Let prior E2E traffic leave the shared one-second server/IP window.
-  await new Promise(resolve => setTimeout(resolve, 1100));
-  const responses = await Promise.all(Array.from({ length: 11 }, () =>
-    request('/users/me/seller-applications/rate-limit-probe/unmatched', { token: applicantToken }),
-  ));
-  const statuses = responses.map(response => response.status);
-  assert.equal(statuses.filter(status => status === 404).length, 10,
-    'the ten admitted requests should reach normal Nest routing');
-  assert.equal(statuses.filter(status => status === 429).length, 1,
-    'the eleventh request must be rejected by the catch-all admission budget');
-  assert.equal(statuses.some(status => status >= 500), false,
-    'throttling must not become an internal server error');
+  const productionCatchAllIds = new Set(['default-http-per-ip', 'default-http-total-server']);
+  const businessPolicies = e2eTrafficControlPolicies
+    .filter(policy => !productionCatchAllIds.has(policy.id.slice('e2e-'.length)));
+  trafficControlPolicyRegistry.replacePolicies(
+    [...businessPolicies, ...productionCatchAllPolicies],
+    trafficControlPolicyRegistry.getVersion(),
+  );
+  try {
+    const activeCatchAllPolicies = trafficControlPolicyRegistry.getOperationalSnapshot().policies
+      .filter(policy => productionCatchAllIds.has(policy.id));
+    assert.deepEqual(activeCatchAllPolicies, productionCatchAllPolicies,
+      'the burst scenario must use the exact production catch-all policies');
+    // These production counters have not been used by the business-flow tests.
+    const responses = await Promise.all(Array.from({ length: 11 }, () =>
+      request('/users/me/seller-applications/rate-limit-probe/unmatched', { token: applicantToken }),
+    ));
+    const statuses = responses.map(response => response.status);
+    assert.equal(statuses.filter(status => status === 404).length, 10,
+      'the ten admitted requests should reach normal Nest routing');
+    assert.equal(statuses.filter(status => status === 429).length, 1,
+      'the eleventh request must be rejected by the production per-IP catch-all budget');
+    assert.equal(statuses.some(status => status >= 500), false,
+      'throttling must not become an internal server error');
+  } finally {
+    trafficControlPolicyRegistry.replacePolicies(
+      e2eTrafficControlPolicies,
+      trafficControlPolicyRegistry.getVersion(),
+    );
+  }
 });
 
 test('E2E uncertain behavior: concurrent first-draft submissions preserve one current record without server errors', { skip: !enabled, timeout: 60000 }, async () => {

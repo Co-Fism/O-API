@@ -139,7 +139,7 @@ async function runWorker({ baseUrl, paths, deadline, workerId, timeoutMs, header
     }
 }
 
-export export async function runLoadTest(config) {
+export async function runLoadTest(config) {
     const { baseUrl, paths, stages, durationSeconds, timeoutMs, headers, dockerContainer, includeRawSamples = false } = config;
     const results = [];
     for (const concurrency of stages) {

@@ -244,7 +244,7 @@ export async function runMultiSourceLoadTest(config) {
           throw new Error('Protected metrics endpoint returned an invalid diagnostic sample');
         }
         diagnosticSamples.push({
-          eventLoopLagP95Ms: Number(sample.process.eventLoopLagP95Ms),
+          eventLoopLagP95Ms: typeof sample.process.eventLoopLagP95Ms === 'number' && Number.isFinite(sample.process.eventLoopLagP95Ms) ? sample.process.eventLoopLagP95Ms : null,
           mongoPingLatencyMs: sample.dependencies.mongoPingLatencyMs === null ? null : Number(sample.dependencies.mongoPingLatencyMs),
           redisPingLatencyMs: sample.dependencies.redisPingLatencyMs === null ? null : Number(sample.dependencies.redisPingLatencyMs),
           sampledAt: sample.sampledAt,

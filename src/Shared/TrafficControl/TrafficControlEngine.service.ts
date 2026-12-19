@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { hostname } from 'node:os';
-import { Inject, Injectable, OnModuleDestroy, ServiceUnavailableException, TooManyRequestsException } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, OnModuleDestroy, ServiceUnavailableException, HttpException } from '@nestjs/common';
 import type { Redis } from 'ioredis';
-import type { TrafficControlContext, TrafficControlDecision } from './TrafficControl.types.js';
+import type { TrafficControlContext, TrafficControlDecision, TrafficControlPolicy } from './TrafficControl.types.js';
 import { TrafficControlPolicyRegistry } from './TrafficControlPolicyRegistry.service.js';
 
 const CONSUME_SCRIPT = [
@@ -87,13 +87,13 @@ export class TrafficControlEngine implements OnModuleDestroy {
     const decision = await this.consume(context);
     if (!decision.allowed) {
       const seconds = Math.max(1, Math.ceil(decision.retryAfterMs / 1000));
-      throw new TooManyRequestsException({
+      throw new HttpException({
         statusCode: 429,
         code: 'TRAFFIC_CONTROL_LIMIT_EXCEEDED',
         message: 'Request rate limit exceeded. Retry shortly.',
         retryAfterSeconds: seconds,
         policyIds: decision.policyIds,
-      });
+      }, HttpStatus.TOO_MANY_REQUESTS);
     }
   }
 

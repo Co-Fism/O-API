@@ -167,8 +167,6 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
         const diskAvailable = disk.bavail * disk.bsize;
         const memoryTotal = os.totalmem();
         const memoryFree = os.freemem();
-        const eventLoopLagP95Ms = Number((this.loadTestEventLoopDelay.percentile(95) / 1e6).toFixed(3));
-        this.loadTestEventLoopDelay.reset();
         const usage = process.memoryUsage();
         const container = await this.readContainerMemory();
         const diskUsagePercent = diskTotal > 0 ? (diskTotal - diskAvailable) / diskTotal * 100 : 0;

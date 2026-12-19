@@ -99,6 +99,13 @@ test('policy replacement is versioned, validated and rejects stale updates', () 
   }], 2), /catch-all/i);
 });
 
+test('invalid policy scope and subject values are rejected', () => {
+  const registry = new TrafficControlPolicyRegistry();
+  const catchAll = { id: 'fallback-v1', module: '*', operation: '*', enabled: true, scope: 'server', subject: 'ip', windows: [{ limit: 10, windowMs: 1_000 }] };
+  assert.throws(() => registry.replacePolicies([{ ...catchAll, scope: 'local' }], 1), /incomplete/i);
+  assert.throws(() => registry.replacePolicies([{ ...catchAll, subject: 'tenant' }], 1), /incomplete/i);
+});
+
 test('internal module operations use the same central engine', async () => {
   let invoked = false;
   const { engine } = createEngine();

@@ -47,7 +47,7 @@ Both commands are native Compose operations; no separate CLI container, Docker S
 
 The current capacity factor is a conservative hardware/container heuristic, not a measured RPS promise. CPU and available memory are useful upper-bound signals, but the sustainable request rate also depends on route cost, event-loop delay, MongoDB/Redis latency, connection pools, and downstream services. Disk free space is reported for operations visibility; it is not currently used to increase request quotas.
 
-The next calibration layer should be an explicit, opt-in staging/offline load exercise, never an automatic production stress test:
+A pure calibration analyzer is now available in `TrafficControlCapacityCalibration.ts`. It accepts already-collected samples and identifies the first saturation knee; it does not generate traffic, persist results, or modify live policy. The complete measurement runner, environment fingerprinting, durable calibration history, and operator approval flow remain future work. The intended exercise is explicit and staging/offline only, never an automatic production stress test:
 
 1. Run representative read, write, authentication, and upload workflows separately against a staging deployment.
 2. Increase concurrency in controlled steps while recording achieved throughput, p50/p95/p99 latency, timeout/5xx rate, event-loop lag, CPU throttling, memory pressure, and MongoDB/Redis latency/pool saturation.

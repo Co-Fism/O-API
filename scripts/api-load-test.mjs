@@ -216,6 +216,10 @@ async function main() {
     if (stageValues.some((value, index) => value > maxConcurrency || (index > 0 && value <= stageValues[index - 1]))) {
         throw new Error('STRESS_STAGES must be strictly increasing and not exceed STRESS_MAX_CONCURRENCY');
     }
+    const dockerContainer = process.env.STRESS_DOCKER_CONTAINER?.trim() || undefined;
+    if (dockerContainer && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(dockerContainer)) {
+        throw new Error('STRESS_DOCKER_CONTAINER must be a plain Docker container name or ID');
+    }
     const headers = { accept: 'application/json', 'user-agent': 'O-API-Load-Test/1.0' };
     if (process.env.STRESS_AUTHORIZATION) headers.authorization = process.env.STRESS_AUTHORIZATION;
     const report = await runLoadTest({
@@ -225,7 +229,7 @@ async function main() {
         durationSeconds: parsePositiveInteger(process.env.STRESS_DURATION_SECONDS, 'STRESS_DURATION_SECONDS', 15),
         timeoutMs: parsePositiveInteger(process.env.STRESS_TIMEOUT_MS, 'STRESS_TIMEOUT_MS', 10000),
         headers,
-        dockerContainer: process.env.STRESS_DOCKER_CONTAINER?.trim() || undefined,
+        dockerContainer,
     });
     const output = JSON.stringify(report, null, 2);
     console.log(output);

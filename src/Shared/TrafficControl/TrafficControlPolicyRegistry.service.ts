@@ -53,24 +53,14 @@ export class TrafficControlPolicyRegistry {
   }
 
   resolve(moduleName: string, operation: string): readonly TrafficControlPolicy[] {
-    const exact = this.policies.filter(policy =>
+    // Compose every matching layer: catch-all protection remains active when
+    // a module-specific policy is added later. Each policy consumes its own
+    // counters atomically in the same store operation.
+    return this.policies.filter(policy =>
       policy.enabled &&
       (policy.module === moduleName || policy.module === '*') &&
       (policy.operation === operation || policy.operation === '*'),
     );
-    const mostSpecific = exact.filter(policy =>
-      policy.module === moduleName && policy.operation === operation,
-    );
-    if (mostSpecific.length) return mostSpecific;
-    const moduleSpecific = exact.filter(policy =>
-      policy.module === moduleName && policy.operation === '*',
-    );
-    if (moduleSpecific.length) return moduleSpecific;
-    const operationSpecific = exact.filter(policy =>
-      policy.module === '*' && policy.operation === operation,
-    );
-    if (operationSpecific.length) return operationSpecific;
-    return exact.filter(policy => policy.module === '*' && policy.operation === '*');
   }
 
   replacePolicies(next: readonly TrafficControlPolicy[], expectedVersion: number): number {

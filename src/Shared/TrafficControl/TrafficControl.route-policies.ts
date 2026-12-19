@@ -59,7 +59,7 @@ export function createDefaultTrafficControlPolicies(profile: TrafficControlResou
   const factor=profile.capacityFactor;
   const result: TrafficControlPolicy[]=[
     {id:'default-http-per-ip',module:'*',operation:'*',method:'*',route:'*',enabled:true,scope:'server',subject:'ip',
-      windows:[{limit:10*factor,windowMs:1000},{limit:100*factor,windowMs:60000},{limit:1000*factor,windowMs:3600000}]},
+      windows:[{limit:10,windowMs:1000},{limit:100,windowMs:60000},{limit:1000,windowMs:3600000}]},
     {id:'default-http-total-server',module:'*',operation:'*',method:'*',route:'*',enabled:true,scope:'server',subject:'server',
       windows:[{limit:100*factor,windowMs:1000},{limit:3000*factor,windowMs:60000}]},
   ];

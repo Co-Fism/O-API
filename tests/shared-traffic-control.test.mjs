@@ -312,7 +312,7 @@ test('route policy catalog distinguishes methods, parameterized paths, and aggre
   assert.deepEqual(unsupported.map(policy => policy.id).sort(), ['default-http-per-ip', 'default-http-total-server']);
   const small = createDefaultTrafficControlPolicies({ ...profile, capacityFactor: 1 });
   const large = createDefaultTrafficControlPolicies({ ...profile, capacityFactor: 8 });
-  const globalBudget = list => list.find(policy => policy.id === 'route-post-addresses-v2-aggregate').windows[0].limit;
+  const globalBudget = list => list.find(policy => policy.method === 'POST' && policy.route === '/addresses/v2' && policy.subject === 'server').windows[0].limit;
   assert.equal(globalBudget(small), globalBudget(large));
   assert.ok(large.find(policy => policy.id === 'default-http-total-server').windows[0].limit >
     small.find(policy => policy.id === 'default-http-total-server').windows[0].limit);

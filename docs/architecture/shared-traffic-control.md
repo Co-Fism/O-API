@@ -6,6 +6,16 @@ Every inbound HTTP request passes through one central admission middleware befor
 
 Internal jobs or service operations that do not enter through HTTP can use `TrafficControlEngine.execute({ module, operation, actorId, ip }, work)`.
 
+## Enablement and local startup
+
+Traffic Control is part of the API process, not a separately launched service. It is always enabled for inbound HTTP requests; there is intentionally no environment flag that disables admission.
+
+- Docker Compose: set `REDIS_HOST=redis` and `REDIS_PORT=6379` in `.env`. Compose waits for the Redis service health check before starting the API.
+- Running the API directly on the host: use `REDIS_HOST=127.0.0.1` and `REDIS_PORT=6379` when Redis is published on localhost.
+- `TRAFFIC_CONTROL_SERVER_ID` is optional. Set a stable value when replicas should share one server-scoped quota; replicas with different values get independent server-scoped budgets. If omitted, the process hostname is used.
+
+Start the stack with `docker compose up -d --build`; start only the API process in a host development workflow with `pnpm dev` after MongoDB, Redis, and the other required dependencies are available. Confirm Redis responds to `PING` and inspect the API logs for startup errors. If the dedicated Redis connection is unavailable, admission rejects requests with 503 rather than silently bypassing protection.
+
 ## Request lifecycle
 
 1. Nest's implicit body parser is disabled.

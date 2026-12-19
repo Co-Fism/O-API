@@ -21,7 +21,12 @@ function validatePolicy(policy: TrafficControlPolicy): void {
   if (!/^[a-z0-9][a-z0-9._-]{1,95}$/i.test(policy.id)) {
     throw new Error('Traffic Control policy id is invalid.');
   }
-  if (!policy.module || !policy.operation || !Array.isArray(policy.windows) || policy.windows.length === 0 || policy.windows.length > 5) {
+  if (typeof policy.enabled !== 'boolean' ||
+      !/^[a-z0-9*][a-z0-9._*-]{0,63}$/i.test(policy.module) ||
+      !/^[a-z0-9*][a-z0-9._*-]{0,63}$/i.test(policy.operation) ||
+      !['server', 'global'].includes(policy.scope) ||
+      !['actor', 'ip', 'server'].includes(policy.subject) ||
+      !Array.isArray(policy.windows) || policy.windows.length === 0 || policy.windows.length > 5) {
     throw new Error('Traffic Control policy is incomplete.');
   }
   const durations = new Set<number>();

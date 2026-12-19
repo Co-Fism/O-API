@@ -20,7 +20,8 @@ import { createTrafficControlAdmissionMiddleware } from './Shared/TrafficControl
 
 async function bootstrap() {
     // app
-    // Disable Nest's implicit body parser so the central admission gate runs first.\n    const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false });
+    // Disable Nest's implicit body parser so the central admission gate runs first.
+    const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false });
 
     // config
     const configService = app.get(ConfigService);

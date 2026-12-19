@@ -289,6 +289,7 @@ test('Redis Lua script is sent with real line breaks, not escaped newline text',
 
 import { createDefaultTrafficControlPolicies, routePatternMatches, normalizeTrafficControlPath } from '../src/Shared/TrafficControl/TrafficControl.route-policies.ts';
 import { TrafficControlResourceDiscovery } from '../src/Shared/TrafficControl/TrafficControlResourceDiscovery.service.ts';
+import { analyzeTrafficControlCapacity } from '../src/Shared/TrafficControl/TrafficControlCapacityCalibration.ts';
 
 test('route policy catalog distinguishes methods, parameterized paths, and aggregate budgets', () => {
   const profile = new TrafficControlResourceDiscovery().discover();
@@ -390,4 +391,69 @@ test('real Redis enforces atomic shared quotas across independent engines and ex
     else process.env.TRAFFIC_CONTROL_SERVER_ID = originalServerId;
     await Promise.allSettled([redisA.quit(), redisB.quit()]);
   }
+});
+
+
+test('offline capacity calibration finds the first saturation knee and keeps headroom', () => {
+  const baseline = {
+    errorRate: 0,
+    cpuUtilizationPercent: 45,
+    memoryUtilizationPercent: 50,
+    eventLoopLagP95Ms: 8,
+    mongoP95LatencyMs: 20,
+    redisP95LatencyMs: 4,
+  };
+  const result = analyzeTrafficControlCapacity([
+    { ...baseline, concurrency: 10, throughputRps: 100, p95LatencyMs: 60 },
+    { ...baseline, concurrency: 20, throughputRps: 190, p95LatencyMs: 90 },
+    { ...baseline, concurrency: 30, throughputRps: 230, p95LatencyMs: 620 },
+    { ...baseline, concurrency: 40, throughputRps: 235, p95LatencyMs: 900 },
+  ]);
+  assert.equal(result.status, 'saturation-observed');
+  assert.equal(result.saturationConcurrency, 30);
+  assert.equal(result.sustainableThroughputRps, 190);
+  assert.equal(result.recommendedThroughputRps, 123);
+  assert.deepEqual(result.limitingSignals, ['maxP95LatencyMs']);
+});
+
+test('offline capacity calibration never invents a recommendation without an observed saturation knee', () => {
+  const baseline = {
+    errorRate: 0,
+    cpuUtilizationPercent: 40,
+    memoryUtilizationPercent: 45,
+    eventLoopLagP95Ms: 5,
+    mongoP95LatencyMs: 15,
+    redisP95LatencyMs: 3,
+  };
+  const result = analyzeTrafficControlCapacity([
+    { ...baseline, concurrency: 5, throughputRps: 50, p95LatencyMs: 40 },
+    { ...baseline, concurrency: 10, throughputRps: 95, p95LatencyMs: 55 },
+    { ...baseline, concurrency: 20, throughputRps: 180, p95LatencyMs: 70 },
+  ]);
+  assert.equal(result.status, 'no-saturation-observed');
+  assert.equal(result.recommendedThroughputRps, null);
+  assert.equal(result.saturationConcurrency, null);
+});
+
+test('offline capacity calibration rejects unordered samples and unsafe headroom', () => {
+  const baseline = {
+    errorRate: 0,
+    cpuUtilizationPercent: 40,
+    memoryUtilizationPercent: 45,
+    eventLoopLagP95Ms: 5,
+    mongoP95LatencyMs: 15,
+    redisP95LatencyMs: 3,
+    p95LatencyMs: 40,
+    throughputRps: 50,
+  };
+  assert.throws(() => analyzeTrafficControlCapacity([
+    { ...baseline, concurrency: 10 },
+    { ...baseline, concurrency: 10 },
+    { ...baseline, concurrency: 20 },
+  ]), /ordered by increasing concurrency/i);
+  assert.throws(() => analyzeTrafficControlCapacity([
+    { ...baseline, concurrency: 10 },
+    { ...baseline, concurrency: 20 },
+    { ...baseline, concurrency: 30 },
+  ], { headroomFactor: 1 }), /headroom/i);
 });

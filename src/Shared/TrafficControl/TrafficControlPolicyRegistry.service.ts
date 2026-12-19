@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import type { TrafficControlPolicy } from './TrafficControl.types.js';
 import { TrafficControlResourceDiscovery } from './TrafficControlResourceDiscovery.service.js';
 import { createDefaultTrafficControlPolicies, routePatternMatches } from './TrafficControl.route-policies.js';
@@ -25,7 +25,8 @@ function validatePolicy(policy: TrafficControlPolicy): void {
 }
 
 @Injectable()
-export class TrafficControlPolicyRegistry {
+export class TrafficControlPolicyRegistry implements OnModuleInit {
+  private readonly logger = new Logger(TrafficControlPolicyRegistry.name);
   private policies: readonly TrafficControlPolicy[];
   private version = 1;
   private profile: ReturnType<TrafficControlResourceDiscovery['discover']>;
@@ -33,8 +34,35 @@ export class TrafficControlPolicyRegistry {
     this.profile = resources.discover();
     this.policies = createDefaultTrafficControlPolicies(this.profile);
   }
+  onModuleInit(): void {
+    this.logger.log(JSON.stringify({
+      event: 'traffic_control.ready',
+      ...this.getOperationalSnapshot(),
+    }));
+  }
   getVersion(): number { return this.version; }
   getResourceProfile() { return this.profile; }
+  getOperationalSnapshot() {
+    return Object.freeze({
+      version: this.version,
+      resourceProfile: this.profile,
+      policyCount: this.policies.length,
+      policies: Object.freeze(this.policies.map(policy => Object.freeze({
+        id: policy.id,
+        module: policy.module,
+        operation: policy.operation,
+        method: policy.method ?? '*',
+        route: policy.route ?? '*',
+        enabled: policy.enabled,
+        scope: policy.scope,
+        subject: policy.subject,
+        windows: Object.freeze(policy.windows.map(window => Object.freeze({
+          limit: window.limit,
+          windowMs: window.windowMs,
+        }))),
+      }))),
+    });
+  }
   resolve(moduleName: string, operation: string, method = '*', route = '*'): readonly TrafficControlPolicy[] {
     return this.policies.filter(policy => policy.enabled &&
       (policy.module === moduleName || policy.module === '*') &&

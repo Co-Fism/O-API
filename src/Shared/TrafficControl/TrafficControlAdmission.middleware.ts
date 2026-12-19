@@ -41,7 +41,6 @@ function sendUnavailable(response:Response,reason:TrafficControlFailureReason):v
 }
 export function createTrafficControlAdmissionMiddleware(engine:TrafficControlEngine,telemetry:TrafficControlTelemetry):RequestHandler{
   return(request:Request,response:Response,next:NextFunction):void=>{
-    if(process.env.THROTTLE_DISABLE_FOR_LOADTEST?.toLowerCase()==='true'&&process.env.NODE_ENV!=='production'){next();return;}
     if(request.method.toUpperCase()==='OPTIONS'){next();return;}
     const method=request.method.toUpperCase();
     const route=normalizeTrafficControlPath(request.path);

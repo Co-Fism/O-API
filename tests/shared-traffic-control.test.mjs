@@ -301,6 +301,27 @@ test('route policy catalog distinguishes methods, parameterized paths, and aggre
   const profile = new TrafficControlResourceDiscovery().discover();
   const policies = createDefaultTrafficControlPolicies(profile);
   const registry = new TrafficControlPolicyRegistry();
+  const catchAllPerIp = policies.find(policy => policy.id === 'default-http-per-ip');
+  const catchAllServer = policies.find(policy => policy.id === 'default-http-total-server');
+  assert.deepEqual(catchAllPerIp.windows, [
+    { limit: 10, windowMs: 1_000 },
+    { limit: 100, windowMs: 60_000 },
+    { limit: 1_000, windowMs: 3_600_000 },
+  ], 'the production per-IP catch-all must retain its exact budgets');
+  assert.deepEqual(catchAllServer.windows, [
+    { limit: 100 * profile.capacityFactor, windowMs: 1_000 },
+    { limit: 3_000 * profile.capacityFactor, windowMs: 60_000 },
+  ], 'the production server catch-all must retain its resource-scaled budgets');
+  const addressCreateIp = policies.find(policy => policy.method === 'POST' && policy.route === '/addresses/v2' && policy.subject === 'ip');
+  const addressCreateServer = policies.find(policy => policy.method === 'POST' && policy.route === '/addresses/v2' && policy.subject === 'server');
+  assert.deepEqual(addressCreateIp.windows, [
+    { limit: 1, windowMs: 1_000 },
+    { limit: 8, windowMs: 60_000 },
+  ]);
+  assert.deepEqual(addressCreateServer.windows, [
+    { limit: 5, windowMs: 1_000 },
+    { limit: 150, windowMs: 60_000 },
+  ]);
   assert.equal(routePatternMatches('/addresses/v2/:id', '/addresses/v2/507f1f77bcf86cd799439011'), true);
   assert.equal(routePatternMatches('/addresses/v2/:id', '/addresses/v2/507f1f77bcf86cd799439011/default'), false);
   assert.equal(normalizeTrafficControlPath('/api/v1/addresses/v2/abc'), '/addresses/v2/abc');

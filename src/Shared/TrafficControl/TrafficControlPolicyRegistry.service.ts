@@ -4,12 +4,13 @@ import { TrafficControlResourceDiscovery } from './TrafficControlResourceDiscove
 import { createDefaultTrafficControlPolicies, routePatternMatches } from './TrafficControl.route-policies.js';
 
 function validatePolicy(policy: TrafficControlPolicy): void {
+  const method = policy.method ?? '*', route = policy.route ?? '*';
   if (!/^[a-z0-9][a-z0-9._-]{1,95}$/i.test(policy.id)) throw new Error('Traffic Control policy id is invalid.');
   if (typeof policy.enabled !== 'boolean' ||
       !/^[a-z0-9*][a-z0-9._*-]{0,63}$/i.test(policy.module) ||
       !/^[a-z0-9*][a-z0-9._*-]{0,63}$/i.test(policy.operation) ||
-      !/^(\*|GET|POST|PUT|PATCH|DELETE|HEAD)$/i.test(policy.method) ||
-      typeof policy.route !== 'string' || !/^\/(?:[a-zA-Z0-9:_*-]+\/?)*$/.test(policy.route) ||
+      !/^(\*|GET|POST|PUT|PATCH|DELETE|HEAD)$/i.test(method) ||
+      typeof route !== 'string' || !/^\/(?:[a-zA-Z0-9:_*-]+\/?)*$/.test(route) ||
       !['server', 'global'].includes(policy.scope) || !['actor', 'ip', 'server'].includes(policy.subject) ||
       !Array.isArray(policy.windows) || policy.windows.length === 0 || policy.windows.length > 5) {
     throw new Error('Traffic Control policy is incomplete.');
@@ -34,12 +35,12 @@ export class TrafficControlPolicyRegistry {
   }
   getVersion(): number { return this.version; }
   getResourceProfile() { return this.profile; }
-  resolve(moduleName: string, operation: string, method: string, route: string): readonly TrafficControlPolicy[] {
+  resolve(moduleName: string, operation: string, method = '*', route = '*'): readonly TrafficControlPolicy[] {
     return this.policies.filter(policy => policy.enabled &&
       (policy.module === moduleName || policy.module === '*') &&
       (policy.operation === operation || policy.operation === '*') &&
-      (policy.method === method || policy.method === '*') &&
-      routePatternMatches(policy.route, route));
+      ((policy.method ?? '*') === method || (policy.method ?? '*') === '*') &&
+      routePatternMatches(policy.route ?? '*', route));
   }
   refreshDetectedProfile() {
     const nextProfile = this.resources.discover();
@@ -63,7 +64,8 @@ export class TrafficControlPolicyRegistry {
   }
   private assertValidSnapshot(next: readonly TrafficControlPolicy[]): void {
     if (next.length > 500) throw new Error('Traffic Control supports at most 500 policies per snapshot.');
-    if (!next.some(policy => policy.enabled && policy.module === '*' && policy.operation === '*' && policy.method === '*' && policy.route === '*')) {
+    if (!next.some(policy => policy.enabled && policy.module === '*' && policy.operation === '*' &&
+      (policy.method ?? '*') === '*' && (policy.route ?? '*') === '*')) {
       throw new Error('An enabled catch-all Traffic Control policy is required.');
     }
     const ids = new Set<string>();

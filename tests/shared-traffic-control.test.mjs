@@ -89,6 +89,14 @@ test('policy replacement is versioned, validated and rejects stale updates', () 
     scope: 'server',
     subject: 'actor',
     windows: [{ limit: 3, windowMs: 60_000 }],
+  }, {
+    id: 'fallback-http-v1',
+    module: '*',
+    operation: '*',
+    enabled: true,
+    scope: 'server',
+    subject: 'ip',
+    windows: [{ limit: 10, windowMs: 1_000 }],
   }], 1);
   assert.equal(version, 2);
   assert.equal(registry.resolve('address', 'create')[0].id, 'address-create-v1');

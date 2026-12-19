@@ -27,13 +27,44 @@ Global route quotas use fixed shared values. They are never scaled using each re
 
 At process initialization, read-only discovery checks cgroup v2/v1 CPU quota and memory limit/current usage, with host values as fallback. It also checks free space on known mount paths. It does not access the Docker Socket, mutate container limits, or infer disk IOPS from volume size.
 
-A bounded capacity factor (1..8) scales only the server-local aggregate ceiling. The base per-IP safety guardrail remains fixed, so a large host cannot silently weaken this baseline. The current profile is retained in the private policy registry. A future authorized runtime operation can re-run discovery and atomically replace generated defaults without rebuilding or restarting Docker.
+A bounded capacity factor (1..8) scales only the server-local aggregate ceiling. The base per-IP safety guardrail remains fixed, so a large host cannot silently weaken this baseline. The current profile is retained in the private policy registry. On application startup, the registry emits one structured `traffic_control.ready` log record containing the detected CPU/RAM/disk profile, capacity factor, policy version, and active policy budgets. `getOperationalSnapshot()` exposes the same safe, read-only view to trusted in-process diagnostics; it contains no IPs, actor IDs, tokens, or request samples.
+
+Resource discovery is intentionally startup-only; there is no background polling or automatic runtime re-tuning. To re-detect the current container limits and rebuild generated default policies, run:
+
+```bash
+docker compose restart api
+```
+
+This is the supported reset operation for the current phase: the API process starts again, reads its actual cgroup/mount limits, and reconstructs its in-memory policy snapshot. It does not delete Redis counters or reset their TTL windows. If Docker resource limits or Compose configuration were changed, recreate the container so Docker applies the new limits:
+
+```bash
+docker compose up -d --force-recreate api
+```
+
+Both commands are native Compose operations; no separate CLI container, Docker Socket mount, or host-control daemon is introduced.
+
+## Capacity calibration design
+
+The current capacity factor is a conservative hardware/container heuristic, not a measured RPS promise. CPU and available memory are useful upper-bound signals, but the sustainable request rate also depends on route cost, event-loop delay, MongoDB/Redis latency, connection pools, and downstream services. Disk free space is reported for operations visibility; it is not currently used to increase request quotas.
+
+The next calibration layer should be an explicit, opt-in staging/offline load exercise, never an automatic production stress test:
+
+1. Run representative read, write, authentication, and upload workflows separately against a staging deployment.
+2. Increase concurrency in controlled steps while recording achieved throughput, p50/p95/p99 latency, timeout/5xx rate, event-loop lag, CPU throttling, memory pressure, and MongoDB/Redis latency/pool saturation.
+3. Identify the first saturation knee: the point where latency/error/dependency pressure rises disproportionately as offered load increases.
+4. Set the sustainable budget below that knee with configurable headroom (initial design target: 60–70% of measured knee throughput), and keep per-route budgets constrained by the weakest downstream dependency.
+5. Store the calibration result with environment/container fingerprint, workload profile, measurement time, and tool version. Treat stale or mismatched results as advisory only and fall back to the conservative resource heuristic.
+6. Re-run only when an operator explicitly requests calibration in staging or after a material deployment/resource change.
+
+A measured capacity profile must never raise the global shared per-route budget from one replica's local result. Per-replica total ceilings may use local capacity; shared route budgets need a coordinated deployment-wide policy derived from all relevant replicas and shared dependency limits. Until this calibration pipeline exists and is validated, the existing capacity factor remains provisional.
 
 ## Runtime governance and EventAudit
 
-The registry remains private to TrafficControlModule. There is no public HTTP policy-management endpoint, CLI, or parallel role/permission system. PCC will own authorization for viewing, changing, resetting, and managing policies by actor and scope through replaceable ports.
+The registry remains private to TrafficControlModule. There is no public HTTP policy-management endpoint, no separate CLI binary, and no parallel role/permission system. The native Compose restart/recreate commands above are lifecycle operations, not a policy-management interface.
 
-Externally initiated policy changes must be authorized by PCC and durably recorded through Shared EventAudit before the new immutable snapshot becomes active. This implementation step does not expose a user-facing policy mutation path until that EventAudit/PCC governance boundary is wired; no unaudited policy update is accepted as an operational feature.
+A dedicated future PCC integration boundary is reserved under `src/Modules/PlatformControlCenter/TrafficControl/`. It is intentionally only an architecture seam at this stage: this branch does not contain the user's PCC access-level/role management implementation, and this folder must not invent a duplicate authorization system. PCC will eventually own authorization for viewing, changing, approving, and managing policies by actor and scope through a replaceable adapter.
+
+Externally initiated policy changes must be authorized by PCC and durably recorded through Shared EventAudit before the new immutable snapshot becomes active. Until that governance boundary is implemented, no remote policy mutation endpoint is exposed.
 
 ## Boundaries and failure behavior
 

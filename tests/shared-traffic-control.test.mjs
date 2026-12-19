@@ -266,3 +266,17 @@ test('internal module operations use the same central engine', async () => {
   assert.equal(result, 'created');
   assert.equal(invoked, true);
 });
+
+
+test('Redis Lua script is sent with real line breaks, not escaped newline text', async () => {
+  let receivedScript;
+  const redis = fakeRedis();
+  redis.eval = async script => {
+    receivedScript = script;
+    return [1, 1000];
+  };
+  const store = createEngine(redis).store;
+  await store.consume([{ key: 'counter', limit: 2, windowMs: 1000 }]);
+  assert.match(receivedScript, /\n/);
+  assert.doesNotMatch(receivedScript, /\\n/);
+});

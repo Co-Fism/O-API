@@ -47,10 +47,12 @@ export class TrafficControlHttpGuard implements CanActivate {
     const http = context.switchToHttp();
     const request = http.getRequest<AuthenticatedRequest>();
     const response = http.getResponse<Response>();
+    if (process.env.THROTTLE_DISABLE_FOR_LOADTEST?.toLowerCase() === 'true' && process.env.NODE_ENV !== 'production') return true;
     const rawPath = request.route?.path;
-    const routePath = typeof rawPath === 'string' ? rawPath : request.path;
-    const firstSegment = routePath.split('?')[0]?.split('/').filter(Boolean)[0]?.toLowerCase() ?? 'unknown';
-    const moduleName = ROUTE_MODULES[firstSegment] ?? firstSegment.replace(/s$/, '') || 'unknown';
+    const routePath = [request.baseUrl, typeof rawPath === 'string' ? rawPath : request.path].filter(Boolean).join('/');
+    const segments = routePath.split('?')[0]?.split('/').filter(Boolean).map(segment => segment.toLowerCase()) ?? [];
+    const firstSegment = segments.find(segment => segment !== 'api' && segment !== 'v1' && segment !== 'v2') ?? 'unknown';
+    const moduleName = ROUTE_MODULES[firstSegment] ?? (firstSegment.replace(/s$/, '') || 'unknown');
     const actorId = request.user?.id ?? request.user?.userId ?? request.user?.sub;
     const ip = request.ip ?? request.socket.remoteAddress ?? 'unknown';
 

@@ -31,6 +31,7 @@ const envSchema = z.object({
     AUDIT_CHECKPOINT_WORKER_ID: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$/).optional(),
     THROTTLE_DISABLE_FOR_LOADTEST: booleanFromEnv.default(false),
     TRAFFIC_CONTROL_SERVER_ID: z.string().min(1).max(128).optional(),
+    TRUST_PROXY: z.string().min(1).optional(),
     SENTRY_DSN: z.string().optional(),
     SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).optional(),
     MONGODB_SLOW_QUERY_THRESHOLD_MS: z.coerce.number().int().positive().default(100),

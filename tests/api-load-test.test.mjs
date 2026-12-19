@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parsePaths, percentile, summarizeStage, summarizeContainerMetrics } from '../scripts/api-load-test.mjs';
+import { distributeConcurrency, parseDockerNetworks, aggregateWorkerSamples } from '../scripts/api-load-test-multi-source.mjs';
 
 test('accepts only explicit relative GET paths', () => {
     assert.deepEqual(parsePaths('/api-json,/products'), ['/api-json', '/products']);
@@ -73,3 +74,47 @@ test('summarizes sampled Docker container CPU and memory without inventing missi
     assert.equal(result.memoryPercent.max, 50);
     assert.equal(result.latestMemoryUsage, '225MiB / 1GiB');
 });
+
+test('distributes total concurrency across distinct Docker source workers without losing requests', () => {
+    assert.deepEqual(distributeConcurrency(8, 3), [3, 3, 2]);
+    assert.deepEqual(distributeConcurrency(2, 5), [1, 1]);
+    assert.deepEqual(distributeConcurrency(7, 1), [7]);
+    assert.throws(() => distributeConcurrency(0, 2), /positive integers/i);
+  });
+  
+test('parses only Docker networks with assigned container IP addresses', () => {
+    assert.deepEqual(parseDockerNetworks({
+      'o-api_default': { IPAddress: '172.20.0.2' },
+      'unused': { IPAddress: '' },
+    }), ['o-api_default']);
+    assert.deepEqual(parseDockerNetworks('{"network-a":{"IPAddress":"172.18.0.2"}}'), ['network-a']);
+    assert.throws(() => parseDockerNetworks('[]'), /invalid network/i);
+  });
+
+test('aggregates raw samples from independent source IP workers before calculating percentiles', () => {
+    const result = aggregateWorkerSamples([
+      {
+        sourceId: 1, sourceIp: '172.20.0.10', elapsedMs: 1000,
+        samples: [
+          { path: '/addresses/v2', status: 200, durationMs: 10 },
+          { path: '/addresses/v2', status: 429, durationMs: 20 },
+        ],
+      },
+      {
+        sourceId: 2, sourceIp: '172.20.0.11', elapsedMs: 1100,
+        samples: [
+          { path: '/users/me', status: 200, durationMs: 30 },
+          { path: '/users/me', status: 503, durationMs: 40 },
+        ],
+      },
+    ], 2, ['/addresses/v2', '/users/me']);
+
+    assert.equal(result.requests, 4);
+    assert.equal(result.successfulRequests, 2);
+    assert.equal(result.throttledRequests, 1);
+    assert.equal(result.serverErrorRequests, 1);
+    assert.equal(result.latencyMs.p95, 40);
+    assert.equal(result.pathMetrics[0].successfulRequests, 1);
+    assert.equal(result.pathMetrics[0].throttledRequests, 1);
+    assert.equal(result.pathMetrics[1].serverErrorRequests, 1);
+  });

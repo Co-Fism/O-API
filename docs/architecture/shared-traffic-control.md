@@ -23,7 +23,7 @@ Start the stack with `docker compose up -d --build`; start only the API process 
 3. The engine resolves all applicable policy layers and asks the configured counter-store adapter for one atomic decision.
 4. An allowed request continues to body parsing and the normal Nest lifecycle.
 5. A rejected request receives 429 and `Retry-After`; controller/business code is never invoked.
-6. If the distributed counter store is unavailable or its decision is uncertain, admission fails closed with 503.
+6. If the distributed counter store is unavailable or its decision is uncertain, admission fails closed with 503. The response code distinguishes the bounded cause: `TRAFFIC_CONTROL_REDIS_NOT_READY`, `TRAFFIC_CONTROL_REDIS_COMMAND_FAILED`, `TRAFFIC_CONTROL_REDIS_CONNECTION_LOST`, `TRAFFIC_CONTROL_REDIS_INVALID_RESPONSE`, `TRAFFIC_CONTROL_POLICY_UNAVAILABLE`, `TRAFFIC_CONTROL_ACTOR_IDENTITY_MISSING`, or `TRAFFIC_CONTROL_INTERNAL_ERROR`. Response messages remain generic and never expose Redis errors, keys, IPs, or actor identifiers.
 
 This first stage is deliberately pre-authentication. Actor-specific limits will be added as a separate authenticated stage after the authentication lifecycle is integrated; the pre-auth stage never trusts a client-supplied user ID.
 
@@ -34,7 +34,7 @@ This first stage is deliberately pre-authentication. Actor-specific limits will 
 - Traffic Control has no MongoDB dependency and writes no request records to a relational/document database.
 - Policy snapshots are immutable, validated, versioned in-memory configuration. The mutable registry is private to the TrafficControl module and is not exported to business modules.
 - A future storage adapter can replace Redis without changing the engine or business modules. Distributed quotas require a shared atomic coordination backend; an in-process-only fallback is intentionally forbidden because it would silently split quotas across replicas.
-- Bounded process-local telemetry counters record allow/reject/unavailable totals by a fixed module allowlist. No raw IP, user ID, route parameter, or per-request database write is used.
+- Bounded process-local telemetry counters record allow/reject/unavailable totals by a fixed module allowlist. No raw IP, user ID, route parameter, or per-request database write is used. Failure telemetry also keeps fixed-cardinality counters by the failure reason above; it stores no exception text or request identity.
 
 ## Policy composition
 

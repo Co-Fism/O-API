@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { ServiceUnavailableException, TooManyRequestsException } from '@nestjs/common';
+import { HttpException, HttpStatus, ServiceUnavailableException } from '@nestjs/common';
 import { TrafficControlEngine } from '../src/Shared/TrafficControl/TrafficControlEngine.service.ts';
 import { TrafficControlPolicyRegistry } from '../src/Shared/TrafficControl/TrafficControlPolicyRegistry.service.ts';
 
@@ -45,7 +45,7 @@ test('central default policies allow the configured request budget and reject th
   }
   await assert.rejects(
     () => engine.assertAllowed({ module: 'address', operation: 'create', ip: '192.0.2.10' }),
-    error => error instanceof TooManyRequestsException && error.getStatus() === 429,
+    error => error instanceof HttpException && error.getStatus() === HttpStatus.TOO_MANY_REQUESTS,
   );
 });
 
@@ -60,7 +60,7 @@ test('server-scoped budgets are isolated by server identity', async () => {
     for (let index = 0; index < 10; index += 1) {
       await serverA.assertAllowed({ module: 'address', operation: 'create', ip: '192.0.2.11' });
     }
-    await assert.rejects(() => serverA.assertAllowed({ module: 'address', operation: 'create', ip: '192.0.2.11' }), TooManyRequestsException);
+    await assert.rejects(() => serverA.assertAllowed({ module: 'address', operation: 'create', ip: '192.0.2.11' }), error => error instanceof HttpException && error.getStatus() === HttpStatus.TOO_MANY_REQUESTS);
     await serverB.assertAllowed({ module: 'address', operation: 'create', ip: '192.0.2.11' });
     assert.ok(engine);
   } finally {

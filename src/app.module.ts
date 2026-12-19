@@ -125,14 +125,12 @@ import { TrafficControlModule } from './Shared/TrafficControl/TrafficControl.mod
                     ],
                     censor: '***HIDDEN***',
                 },
-                autoLogging: {
-                    // 429 volume is attacker-controlled; rate-limit events are summarized by StructuredLogService.
-                    ignore: (_req, res) => res.statusCode === 429,
-                },
                 customProps: (_req, _res) => ({
                     context: 'HTTP',
                 }),
                 customLogLevel: (_req, res, err) => {
+                    // pino-http evaluates the response status here; silent prevents per-request 429 log amplification.
+                    if (res.statusCode === 429) return 'silent';
                     if (res.statusCode >= 400 && res.statusCode < 500) return 'warn';
                     if (res.statusCode >= 500 || err) return 'error';
                     return 'info';

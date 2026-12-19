@@ -329,6 +329,17 @@ test('resource profile is bounded and exposes only host/container capacity measu
   assert.ok(['container-cgroup', 'host-fallback'].includes(profile.source));
 });
 
+test('operational snapshot exposes resource profile and active policy budgets without identifiers', () => {
+  const registry = new TrafficControlPolicyRegistry();
+  const snapshot = registry.getOperationalSnapshot();
+  assert.equal(snapshot.version, registry.getVersion());
+  assert.equal(snapshot.policyCount, snapshot.policies.length);
+  assert.ok(snapshot.resourceProfile.cpuCores > 0);
+  assert.ok(snapshot.policies.some(policy => policy.id === 'default-http-total-server'));
+  assert.ok(snapshot.policies.every(policy => Array.isArray(policy.windows) && policy.windows.length > 0));
+  assert.doesNotMatch(JSON.stringify(snapshot), /192\\.0\\.2\\.|actorId|userId|token/i);
+});
+
 
 test('real Redis enforces atomic shared quotas across independent engines and expires counters', async () => {
   const redisUrl = process.env.REDIS_URL || 'redis://127.0.0.1:6379';

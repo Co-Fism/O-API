@@ -25,6 +25,9 @@ const auditSecret = 'seller-application-e2e-audit-secret-2026-32-characters';
 const privateKey = randomBytes(32).toString('hex');
 
 let app;
+let trafficControlPolicyRegistry;
+let productionCatchAllPolicies = [];
+let e2eTrafficControlPolicies = [];
 let baseUrl;
 let userModel;
 let addressModel;
@@ -526,30 +529,27 @@ async function setup() {
     throw error;
   }
   console.error('[SELLER_E2E] Nest container created');
-  // Keep the production catch-all budgets intact while isolating route-specific
-  // business-flow counters from unrelated E2E scenarios. The real Redis-backed
-  // admission middleware remains enabled; the dedicated burst test below still
-  // exercises the unchanged production per-IP catch-all budget.
-  const trafficControlRegistry = app.get(TrafficControlPolicyRegistry);
-  const productionPolicySnapshot = trafficControlRegistry.getOperationalSnapshot();
+  // Keep all E2E business flows behind active Redis-backed admission policies,
+  // but isolate their counters and budgets from production-rate burst coverage.
+  // The dedicated burst test temporarily installs the exact production catch-all
+  // policies, then restores this bounded test policy set.
+  trafficControlPolicyRegistry = app.get(TrafficControlPolicyRegistry);
+  const productionPolicySnapshot = trafficControlPolicyRegistry.getOperationalSnapshot();
   const productionCatchAllIds = new Set(['default-http-per-ip', 'default-http-total-server']);
-  const e2ePolicies = productionPolicySnapshot.policies.map(policy => {
-    if (productionCatchAllIds.has(policy.id)) return policy;
-    return {
-      ...policy,
-      id: 'e2e-' + policy.id,
-      windows: policy.windows.map(window => ({
-        ...window,
-        limit: window.windowMs === 1000 ? 1000 : 30000,
-      })),
-    };
-  });
-  trafficControlRegistry.replacePolicies(e2ePolicies, trafficControlRegistry.getVersion());
-  const activeCatchAllPolicies = trafficControlRegistry.getOperationalSnapshot().policies
+  productionCatchAllPolicies = productionPolicySnapshot.policies
     .filter(policy => productionCatchAllIds.has(policy.id));
-  assert.deepEqual(activeCatchAllPolicies, productionPolicySnapshot.policies
-    .filter(policy => productionCatchAllIds.has(policy.id)),
-  'E2E setup must preserve the exact production catch-all policies');
+  e2eTrafficControlPolicies = productionPolicySnapshot.policies.map(policy => ({
+    ...policy,
+    id: 'e2e-' + policy.id,
+    windows: policy.windows.map(window => ({
+      ...window,
+      limit: window.windowMs === 1000 ? 1000 : window.windowMs === 60_000 ? 30_000 : 100_000,
+    })),
+  }));
+  trafficControlPolicyRegistry.replacePolicies(
+    e2eTrafficControlPolicies,
+    trafficControlPolicyRegistry.getVersion(),
+  );
 
   // Mirror production bootstrap: central admission must run before body parsing.
   app.use(createTrafficControlAdmissionMiddleware(

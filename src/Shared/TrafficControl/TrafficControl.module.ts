@@ -24,6 +24,6 @@ export const TRAFFIC_CONTROL_REDIS_CLIENT = 'TRAFFIC_CONTROL_REDIS_CLIENT';
     {provide:TRAFFIC_CONTROL_POLICY_SOURCE,useExisting:TrafficControlPolicyRegistry},
     TrafficControlTelemetry,TrafficControlEngine,
   ],
-  exports:[TrafficControlEngine,TrafficControlTelemetry,TrafficControlPolicyRegistry,TRAFFIC_CONTROL_REDIS_CLIENT],
+  exports:[TrafficControlEngine,TrafficControlTelemetry,TRAFFIC_CONTROL_REDIS_CLIENT],
 })
 export class TrafficControlModule {}

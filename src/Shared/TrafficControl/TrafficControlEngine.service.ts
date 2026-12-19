@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { hostname } from 'node:os';
-import { HttpException, HttpStatus, Inject, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { HttpException, HttpStatus, Inject, Injectable } from '@nestjs/common';
 import type {
   TrafficControlContext,
   TrafficControlCounter,
@@ -9,7 +9,7 @@ import type {
   TrafficControlCounterStore,
   TrafficControlPolicySource,
 } from './TrafficControl.types.js';
-import { TRAFFIC_CONTROL_COUNTER_STORE, TRAFFIC_CONTROL_POLICY_SOURCE } from './TrafficControl.types.js';
+import { TRAFFIC_CONTROL_COUNTER_STORE, TRAFFIC_CONTROL_POLICY_SOURCE, TrafficControlUnavailableError } from './TrafficControl.types.js';
 
 function digest(value: string): string {
   return createHash('sha256').update(value).digest('hex').slice(0, 32);
@@ -31,7 +31,7 @@ export class TrafficControlEngine {
   async consume(context: TrafficControlContext): Promise<TrafficControlDecision> {
     const policies = this.policies.resolve(context.module, context.operation);
     if (policies.length === 0) {
-      throw new ServiceUnavailableException('Traffic Control has no applicable admission policy.');
+      throw new TrafficControlUnavailableError('policy_missing');
     }
 
     const counters: TrafficControlCounter[] = [];
@@ -79,7 +79,7 @@ export class TrafficControlEngine {
     if (policy.subject === 'server') return 'server';
     if (policy.subject === 'actor') {
       if (!context.actorId) {
-        throw new ServiceUnavailableException('Actor identity is required by the active Traffic Control policy.');
+        throw new TrafficControlUnavailableError('actor_identity_missing');
       }
       return `actor:${digest(context.actorId)}`;
     }

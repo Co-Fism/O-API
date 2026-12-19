@@ -281,6 +281,9 @@ export async function runMultiSourceLoadTest(config) {
       ));
     } finally {
       clearInterval(sampler);
+      while (sampleInFlight || diagnosticInFlight) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
       await Promise.all([sampleApi(), sampleDiagnostics()]);
       sampling = false;
     }

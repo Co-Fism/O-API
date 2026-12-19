@@ -172,6 +172,34 @@ test('Nest body parsing is disabled until after the central admission middleware
   assert.ok(main.indexOf('app.use(json(') < main.indexOf('app.use(urlencoded('));
 });
 
+test('central route classifier assigns EPS and Seller endpoints stable module identities', async () => {
+  const contexts = [];
+  const telemetry = new TrafficControlTelemetry();
+  const middleware = createTrafficControlAdmissionMiddleware({
+    async consume(context) {
+      contexts.push(context);
+      return { allowed: true, retryAfterMs: 0, policyIds: ['global'] };
+    },
+  }, telemetry);
+  const makeResponse = () => ({
+    headersSent: false,
+    setHeader() { return this; },
+    status() { return this; },
+    json() { return this; },
+  });
+  const invoke = async path => {
+    let nextCalled = false;
+    middleware({ path, method: 'GET', ip: '192.0.2.30', socket: { remoteAddress: '192.0.2.30' } }, makeResponse(), () => { nextCalled = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(nextCalled, true);
+  };
+  await invoke('/master-products');
+  await invoke('/master-product-tags');
+  await invoke('/sellers/seller-123/products');
+  assert.deepEqual(contexts.map(context => context.module), ['eps', 'eps', 'seller']);
+  assert.equal(telemetry.snapshot().seller.allowed, 1);
+});
+
 test('Traffic Control is isolated from MongoDB and the shared business Redis module', () => {
   const moduleSource = readFileSync(new URL('../src/Shared/TrafficControl/TrafficControl.module.ts', import.meta.url), 'utf8');
   const redisModule = readFileSync(new URL('../src/Shared/Redis/Redis.module.ts', import.meta.url), 'utf8');

@@ -47,7 +47,7 @@ export class TrafficControlEngine {
     for (const policy of policies) {
       const subject = this.resolveSubject(policy, context);
       const scope = policy.scope === 'server' ? this.serverId : 'global';
-      const identity = digest([scope, policy.module, policy.operation, subject].join(':'));
+      const identity = digest([scope, policy.id, policy.module, policy.operation, subject].join(':'));
       for (const window of policy.windows) {
         keys.push(`oapi:traffic:v1:${identity}:${window.windowMs}`);
         args.push(String(window.limit), String(window.windowMs));
@@ -61,6 +61,9 @@ export class TrafficControlEngine {
     let result: unknown;
     try {
       result = await this.redis.eval(CONSUME_SCRIPT, keys.length, ...keys, ...args);
+      if (this.redis.status !== 'ready') {
+        throw new ServiceUnavailableException('Traffic control is temporarily unavailable.');
+      }
     } catch {
       throw new ServiceUnavailableException('Traffic control is temporarily unavailable.');
     }

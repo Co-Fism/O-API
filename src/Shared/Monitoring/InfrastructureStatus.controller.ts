@@ -107,8 +107,8 @@ export class InfrastructureStatusController {
     @UseGuards(JwtAuthGuard, RolesGuard, InfrastructureMetricsAccessGuard)
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
     @Throttle({
-        short: { limit: 60, ttl: 60_000 },
-        medium: { limit: 600, ttl: 60 * 60_000 },
+        short: { limit: 90, ttl: 60_000 },
+        medium: { limit: 900, ttl: 60 * 60_000 },
         long: { limit: 3000, ttl: 24 * 60 * 60_000 },
     })
     @ApiBearerAuth()

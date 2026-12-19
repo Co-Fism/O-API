@@ -28,3 +28,26 @@ export interface TrafficControlDecision {
   readonly retryAfterMs: number;
   readonly policyIds: readonly string[];
 }
+
+export interface TrafficControlCounter {
+  readonly key: string;
+  readonly limit: number;
+  readonly windowMs: number;
+}
+
+export interface TrafficControlCounterDecision {
+  readonly allowed: boolean;
+  readonly retryAfterMs: number;
+}
+
+export interface TrafficControlCounterStore {
+  consume(counters: readonly TrafficControlCounter[]): Promise<TrafficControlCounterDecision>;
+}
+
+export interface TrafficControlPolicySource {
+  getVersion(): number;
+  resolve(moduleName: string, operation: string): readonly TrafficControlPolicy[];
+}
+
+export const TRAFFIC_CONTROL_COUNTER_STORE = Symbol('TRAFFIC_CONTROL_COUNTER_STORE');
+export const TRAFFIC_CONTROL_POLICY_SOURCE = Symbol('TRAFFIC_CONTROL_POLICY_SOURCE');

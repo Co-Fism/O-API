@@ -3,6 +3,10 @@ import { writeFile, mkdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 export function parsePaths(value) {
     const paths = String(value ?? '').split(',').map((item) => item.trim()).filter(Boolean);
@@ -77,6 +81,40 @@ export function summarizeStage(samples, elapsedMs, concurrency) {
     };
 }
 
+
+async function readDockerContainerMetrics(container) {
+    const { stdout } = await execFileAsync('docker', [
+        'stats', '--no-stream', '--format', '{{.CPUPerc}}|{{.MemPerc}}|{{.MemUsage}}', container,
+    ], { timeout: 5000, windowsHide: true });
+    const [cpuText, memoryText, memoryUsage] = stdout.trim().split('|');
+    const cpuPercent = Number.parseFloat(cpuText?.replace('%', '') ?? '');
+    const memoryPercent = Number.parseFloat(memoryText?.replace('%', '') ?? '');
+    if (!Number.isFinite(cpuPercent) || !Number.isFinite(memoryPercent) || !memoryUsage) {
+        throw new Error(`Docker stats returned an invalid sample for container "${container}"`);
+    }
+    return { cpuPercent, memoryPercent, memoryUsage: memoryUsage.trim(), sampledAt: new Date().toISOString() };
+}
+
+export function summarizeContainerMetrics(samples) {
+    if (!samples.length) return null;
+    const cpu = samples.map((sample) => sample.cpuPercent);
+    const memory = samples.map((sample) => sample.memoryPercent);
+    return {
+        sampleCount: samples.length,
+        cpuPercent: {
+            average: Number((cpu.reduce((sum, value) => sum + value, 0) / cpu.length).toFixed(2)),
+            p95: Number(percentile(cpu, 95).toFixed(2)),
+            max: Number(Math.max(...cpu).toFixed(2)),
+        },
+        memoryPercent: {
+            average: Number((memory.reduce((sum, value) => sum + value, 0) / memory.length).toFixed(2)),
+            p95: Number(percentile(memory, 95).toFixed(2)),
+            max: Number(Math.max(...memory).toFixed(2)),
+        },
+        latestMemoryUsage: samples.at(-1)?.memoryUsage ?? null,
+    };
+}
+
 async function runWorker({ baseUrl, paths, deadline, workerId, timeoutMs, headers, samples }) {
     let requestIndex = 0;
     while (performance.now() < deadline) {
@@ -102,21 +140,57 @@ async function runWorker({ baseUrl, paths, deadline, workerId, timeoutMs, header
 }
 
 export async function runLoadTest(config) {
-    const { baseUrl, paths, stages, durationSeconds, timeoutMs, headers } = config;
+    const { baseUrl, paths, stages, durationSeconds, timeoutMs, headers, dockerContainer, includeRawSamples = false } = config;
     const results = [];
     for (const concurrency of stages) {
         const samples = [];
+        const containerSamples = [];
         const startedAt = performance.now();
         const deadline = startedAt + durationSeconds * 1000;
-        await Promise.all(Array.from({ length: concurrency }, (_, workerId) =>
-            runWorker({ baseUrl, paths, deadline, workerId, timeoutMs, headers, samples })));
+        let sampling = true;
+        let sampleInFlight = false;
+        let samplingError;
+        const sampleContainer = async () => {
+            if (!dockerContainer || sampleInFlight || !sampling) return;
+            sampleInFlight = true;
+            try {
+                containerSamples.push(await readDockerContainerMetrics(dockerContainer));
+            } catch (error) {
+                samplingError ??= error;
+            } finally {
+                sampleInFlight = false;
+            }
+        };
+        if (dockerContainer) await sampleContainer();
+        const sampler = dockerContainer ? setInterval(() => { void sampleContainer(); }, 1000) : null;
+        try {
+            await Promise.all(Array.from({ length: concurrency }, (_, workerId) =>
+                runWorker({ baseUrl, paths, deadline, workerId, timeoutMs, headers, samples })));
+        } finally {
+            sampling = false;
+            if (sampler) clearInterval(sampler);
+            if (dockerContainer) {
+                sampleInFlight = false;
+                containerSamples.push(await readDockerContainerMetrics(dockerContainer));
+            }
+        }
+        if (samplingError) throw new Error('Docker container metrics sampling failed.', { cause: samplingError });
         const elapsedMs = performance.now() - startedAt;
         results.push({
             ...summarizeStage(samples, elapsedMs, concurrency),
+            containerMetrics: summarizeContainerMetrics(containerSamples),
             pathMetrics: paths.map((path) => ({
                 path,
                 ...summarizeStage(samples.filter((sample) => sample.path === path), elapsedMs, concurrency),
             })),
+            ...(includeRawSamples ? {
+                samples: samples.map(sample => ({
+                    path: sample.path,
+                    status: sample.status,
+                    error: sample.error,
+                    durationMs: Number(sample.durationMs.toFixed(3)),
+                })),
+            } : {}),
         });
     }
     return {
@@ -150,6 +224,10 @@ async function main() {
     if (stageValues.some((value, index) => value > maxConcurrency || (index > 0 && value <= stageValues[index - 1]))) {
         throw new Error('STRESS_STAGES must be strictly increasing and not exceed STRESS_MAX_CONCURRENCY');
     }
+    const dockerContainer = process.env.STRESS_DOCKER_CONTAINER?.trim() || undefined;
+    if (dockerContainer && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(dockerContainer)) {
+        throw new Error('STRESS_DOCKER_CONTAINER must be a plain Docker container name or ID');
+    }
     const headers = { accept: 'application/json', 'user-agent': 'O-API-Load-Test/1.0' };
     if (process.env.STRESS_AUTHORIZATION) headers.authorization = process.env.STRESS_AUTHORIZATION;
     const report = await runLoadTest({
@@ -159,6 +237,7 @@ async function main() {
         durationSeconds: parsePositiveInteger(process.env.STRESS_DURATION_SECONDS, 'STRESS_DURATION_SECONDS', 15),
         timeoutMs: parsePositiveInteger(process.env.STRESS_TIMEOUT_MS, 'STRESS_TIMEOUT_MS', 10000),
         headers,
+        dockerContainer,
     });
     const output = JSON.stringify(report, null, 2);
     console.log(output);

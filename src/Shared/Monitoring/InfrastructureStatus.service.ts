@@ -72,6 +72,7 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
     private readonly outageCpuPercent: number;
     private lastExternalCheckAt = 0;
     private readonly eventLoopDelay = monitorEventLoopDelay({ resolution: 20 });
+    private readonly loadTestEventLoopDelay = monitorEventLoopDelay({ resolution: 10 });
     private readonly instanceId = randomUUID();
 
     constructor(
@@ -92,6 +93,7 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
 
     onModuleInit(): void {
         this.eventLoopDelay.enable();
+        this.loadTestEventLoopDelay.enable();
         void this.checkAll();
         this.timer = setInterval(() => void this.checkAll(), this.intervalMs);
         this.timer.unref?.();
@@ -100,6 +102,7 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
     onModuleDestroy(): void {
         if (this.timer) clearInterval(this.timer);
         this.eventLoopDelay.disable();
+        this.loadTestEventLoopDelay.disable();
     }
 
     private classify(usage: number, degraded: number, outage: number): ServiceState {
@@ -164,6 +167,8 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
         const diskAvailable = disk.bavail * disk.bsize;
         const memoryTotal = os.totalmem();
         const memoryFree = os.freemem();
+        const eventLoopLagP95Ms = Number((this.loadTestEventLoopDelay.percentile(95) / 1e6).toFixed(3));
+        this.loadTestEventLoopDelay.reset();
         const usage = process.memoryUsage();
         const container = await this.readContainerMemory();
         const diskUsagePercent = diskTotal > 0 ? (diskTotal - diskAvailable) / diskTotal * 100 : 0;
@@ -406,6 +411,51 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
             status: this.getOverallStatus(),
             updatedAt: this.updatedAt ?? null,
             services: [...this.services.values()],
+        };
+    }
+
+    async getLoadTestSample() {
+        const measure = async (probe: () => Promise<unknown>): Promise<number | null> => {
+            const startedAt = performance.now();
+            try {
+                await probe();
+                return Number((performance.now() - startedAt).toFixed(3));
+            } catch {
+                return null;
+            }
+        };
+
+        const mongoPingLatencyMs = await measure(async () => {
+            const db = this.mongo.db;
+            if (this.mongo.readyState !== 1 || !db) throw new Error('MongoDB is not ready');
+            await db.admin().ping();
+        });
+        const redisPingLatencyMs = await measure(async () => {
+            if (this.redis.status !== 'ready') throw new Error('Redis is not ready');
+            const response = await this.redis.ping();
+            if (response !== 'PONG') throw new Error('Redis returned an invalid ping response');
+        });
+        const eventLoopLagP95Ms = Number((this.loadTestEventLoopDelay.percentile(95) / 1e6).toFixed(3));
+        this.loadTestEventLoopDelay.reset();
+        const usage = process.memoryUsage();
+        const container = await this.readContainerMemory();
+
+        return {
+            sampledAt: new Date().toISOString(),
+            process: {
+                eventLoopLagP95Ms,
+                memoryRssBytes: usage.rss,
+                heapUsedBytes: usage.heapUsed,
+            },
+            container: container ? {
+                memoryLimitBytes: container.memoryLimitBytes,
+                memoryUsedBytes: container.memoryUsedBytes,
+                memoryUsagePercent: container.memoryUsagePercent,
+            } : null,
+            dependencies: {
+                mongoPingLatencyMs,
+                redisPingLatencyMs,
+            },
         };
     }
 

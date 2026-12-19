@@ -99,6 +99,9 @@ PowerShell example:
 $env:STRESS_BASE_URL = "http://localhost:3000"
 $env:STRESS_TEST_PATHS = "/addresses/v2,/users/me,/sellers"
 $env:STRESS_AUTHORIZATION = "Bearer YOUR_TEST_TOKEN"
+# Separate privileged Developer / High-Access Admin token for protected live metrics:
+$env:STRESS_METRICS_AUTHORIZATION = "Bearer YOUR_PRIVILEGED_TEST_TOKEN"
+$env:STRESS_INFRA_STATUS_KEY = "YOUR_INFRA_STATUS_API_KEY"
 $env:STRESS_SOURCE_COUNT = "3"
 $env:STRESS_STAGES = "3,6,9"
 $env:STRESS_MAX_CONCURRENCY = "9"
@@ -110,11 +113,13 @@ $env:STRESS_REPORT_FILE = "artifacts/traffic-control-multi-source-report.json"
 node scripts/api-load-test-multi-source.mjs
 ```
 
-Each stage distributes total concurrency across source containers (for example, concurrency 8 across 3 sources becomes 3, 3, and 2 workers). Workers wait for a shared start time, and the coordinator aggregates raw request samples before calculating combined percentiles. The report lists each worker's verified source IP, request count, per-route metrics, and API-container CPU/memory samples. The actual number of sources in a stage is the smaller of `STRESS_SOURCE_COUNT` and that stage's concurrency.
+Each stage distributes total concurrency across source containers (for example, concurrency 8 across 3 sources becomes 3, 3, and 2 workers). Workers wait for a shared start time, and the coordinator aggregates raw request samples before calculating combined percentiles. The report lists each worker's verified source IP, request count, per-route metrics, and API-container CPU/memory samples. API CPU is normalized against the effective CPU capacity reported by Docker; raw Docker CPU percentage remains available in the nested CPU summary. The actual number of sources in a stage is the smaller of `STRESS_SOURCE_COUNT` and that stage's concurrency.
+
+When both `STRESS_METRICS_AUTHORIZATION` and `STRESS_INFRA_STATUS_KEY` are supplied, the coordinator samples the protected `GET /status/metrics/load-test-sample` endpoint during the stage. This endpoint requires a Developer or High-Access Admin/Owner account plus the `INFRA_STATUS_API_KEY`; it returns API-process event-loop lag P95 and MongoDB/Redis ping round-trip measurements. The coordinator computes stage P95 values from those samples. These are dependency ping probes, not per-command MongoDB/Redis profiler percentiles. Keep both credentials out of source control and reports. If the protected probe cannot be accessed, the runner fails rather than silently presenting an incomplete sample.
 
 The runner does not set `THROTTLE_DISABLE_FOR_LOADTEST`, does not disable Shared Traffic Control, and does not change policy budgets. It is expected that per-route aggregate or total-server quotas may still produce 429 responses even when source IPs differ. That is a valid policy result, not evidence of backend saturation.
 
-**Calibration is intentionally blocked in this first multi-source iteration.** Event-loop lag P95, MongoDB command P95, and Redis command P95 are emitted as unavailable rather than fabricated. The report includes explicit `calibrationBlockers`; do not use its RPS as a capacity recommendation until those stage-aligned measurements are implemented and populated.
+Each stage includes a `calibrationSample` only when all required measurements are present, there are at least three diagnostic samples, non-throttle errors are at most 1%, and Traffic Control throttling is at most 1%. It uses successful RPS, API-container CPU normalized to effective CPU capacity, memory utilization, event-loop lag P95, and MongoDB/Redis ping P95. The report includes explicit `calibrationBlockers` whenever any requirement is unmet. Three valid stages are still required by the offline analyzer. A 429-limited stage is deliberately excluded from backend capacity calibration even though it remains useful for evaluating Traffic Control policy behavior.
 
 ## Capacity calibration boundary
 

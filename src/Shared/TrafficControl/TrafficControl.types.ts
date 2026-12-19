@@ -51,3 +51,21 @@ export interface TrafficControlPolicySource {
 
 export const TRAFFIC_CONTROL_COUNTER_STORE = Symbol('TRAFFIC_CONTROL_COUNTER_STORE');
 export const TRAFFIC_CONTROL_POLICY_SOURCE = Symbol('TRAFFIC_CONTROL_POLICY_SOURCE');
+
+
+export type TrafficControlFailureReason =
+  | 'redis_not_ready'
+  | 'redis_command_failed'
+  | 'redis_connection_lost'
+  | 'redis_invalid_response'
+  | 'policy_missing'
+  | 'actor_identity_missing'
+  | 'unexpected';
+
+/** Safe, bounded failure classification; never carries Redis command details or identifiers. */
+export class TrafficControlUnavailableError extends Error {
+  constructor(readonly reason: TrafficControlFailureReason) {
+    super('Traffic Control cannot make a reliable admission decision.');
+    this.name = 'TrafficControlUnavailableError';
+  }
+}

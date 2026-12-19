@@ -410,6 +410,7 @@ test('real Redis enforces atomic shared quotas across independent engines and ex
 test('offline capacity calibration finds the first saturation knee and keeps headroom', () => {
   const baseline = {
     errorRate: 0,
+    throttledRate: 0,
     cpuUtilizationPercent: 45,
     memoryUtilizationPercent: 50,
     eventLoopLagP95Ms: 8,
@@ -432,6 +433,7 @@ test('offline capacity calibration finds the first saturation knee and keeps hea
 test('offline capacity calibration never invents a recommendation without an observed saturation knee', () => {
   const baseline = {
     errorRate: 0,
+    throttledRate: 0,
     cpuUtilizationPercent: 40,
     memoryUtilizationPercent: 45,
     eventLoopLagP95Ms: 5,
@@ -451,6 +453,7 @@ test('offline capacity calibration never invents a recommendation without an obs
 test('offline capacity calibration rejects unordered samples and unsafe headroom', () => {
   const baseline = {
     errorRate: 0,
+    throttledRate: 0,
     cpuUtilizationPercent: 40,
     memoryUtilizationPercent: 45,
     eventLoopLagP95Ms: 5,
@@ -485,4 +488,26 @@ test('startup signature reports detected resources and only marks healthy after 
   assert.equal(formatTrafficControlStartupCode(profile, true, 13), '16C8GBM30GBD-NETNA-R1-P13-OK');
   assert.equal(formatTrafficControlStartupCode(profile, false, 13), '16C8GBM30GBD-NETNA-R0-P13-DEGRADED');
   assert.equal(formatTrafficControlStartupCode(profile, true, 0), '16C8GBM30GBD-NETNA-R1-P0-DEGRADED');
+});
+
+
+test('capacity calibration treats Traffic Control 429 responses as policy saturation, not server throughput', () => {
+  const baseline = {
+    errorRate: 0,
+    throttledRate: 0,
+    cpuUtilizationPercent: 40,
+    memoryUtilizationPercent: 45,
+    eventLoopLagP95Ms: 5,
+    mongoP95LatencyMs: 15,
+    redisP95LatencyMs: 3,
+  };
+  const result = analyzeTrafficControlCapacity([
+    { ...baseline, concurrency: 5, throughputRps: 45, p95LatencyMs: 40 },
+    { ...baseline, throttledRate: 0.12, concurrency: 10, throughputRps: 90, p95LatencyMs: 55 },
+    { ...baseline, throttledRate: 0.2, concurrency: 20, throughputRps: 150, p95LatencyMs: 70 },
+  ]);
+  assert.equal(result.status, 'saturation-observed');
+  assert.equal(result.saturationConcurrency, 10);
+  assert.equal(result.sustainableThroughputRps, 45);
+  assert.deepEqual(result.limitingSignals, ['maxThrottledRate']);
 });

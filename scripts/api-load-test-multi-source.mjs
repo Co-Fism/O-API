@@ -182,9 +182,9 @@ export async function runMultiSourceLoadTest(config) {
         }),
       ));
     } finally {
-      sampling = false;
       clearInterval(sampler);
       await sampleApi();
+      sampling = false;
     }
     if (samplingError) throw new Error('API container metrics sampling failed', { cause: samplingError });
     const sourceIps = workerResults.map(worker => worker.sourceIp);

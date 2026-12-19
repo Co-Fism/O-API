@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import type { TrafficControlPolicy } from './TrafficControl.types.js';
 import { TrafficControlResourceDiscovery } from './TrafficControlResourceDiscovery.service.js';
 import { createDefaultTrafficControlPolicies, routePatternMatches } from './TrafficControl.route-policies.js';
@@ -30,7 +30,10 @@ export class TrafficControlPolicyRegistry implements OnModuleInit {
   private policies: readonly TrafficControlPolicy[];
   private version = 1;
   private profile: ReturnType<TrafficControlResourceDiscovery['discover']>;
-  constructor(private readonly resources = new TrafficControlResourceDiscovery()) {
+  constructor(
+    @Inject(TrafficControlResourceDiscovery)
+    private readonly resources: TrafficControlResourceDiscovery = new TrafficControlResourceDiscovery(),
+  ) {
     this.profile = resources.discover();
     this.policies = createDefaultTrafficControlPolicies(this.profile);
   }

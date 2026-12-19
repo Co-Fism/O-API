@@ -22,6 +22,6 @@ import { TRAFFIC_CONTROL_COUNTER_STORE, TRAFFIC_CONTROL_POLICY_SOURCE } from './
     {provide:TRAFFIC_CONTROL_POLICY_SOURCE,useExisting:TrafficControlPolicyRegistry},
     TrafficControlTelemetry,TrafficControlEngine,
   ],
-  exports:[TrafficControlEngine,TrafficControlTelemetry,TrafficControlPolicyRegistry],
+  exports:[TrafficControlEngine,TrafficControlTelemetry],
 })
 export class TrafficControlModule {}

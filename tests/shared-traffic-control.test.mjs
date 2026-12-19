@@ -10,6 +10,7 @@ import { TrafficControlEngine } from '../src/Shared/TrafficControl/TrafficContro
 import { TrafficControlPolicyRegistry } from '../src/Shared/TrafficControl/TrafficControlPolicyRegistry.service.ts';
 import { TrafficControlRedisCounterStore } from '../src/Shared/TrafficControl/TrafficControlRedisCounterStore.service.ts';
 import { TrafficControlTelemetry } from '../src/Shared/TrafficControl/TrafficControlTelemetry.service.ts';
+import { formatTrafficControlStartupCode } from '../src/Shared/TrafficControl/TrafficControlResourceDiscovery.service.ts';
 import { createTrafficControlAdmissionMiddleware } from '../src/Shared/TrafficControl/TrafficControlAdmission.middleware.ts';
 
 function fakeRedis() {
@@ -456,4 +457,20 @@ test('offline capacity calibration rejects unordered samples and unsafe headroom
     { ...baseline, concurrency: 20 },
     { ...baseline, concurrency: 30 },
   ], { headroomFactor: 1 }), /headroom/i);
+});
+
+
+test('startup signature reports detected resources and only marks healthy after Redis and policies pass', () => {
+  const profile = {
+    cpuCores: 16,
+    memoryLimitBytes: 8 * 1024 ** 3,
+    memoryAvailableBytes: 6 * 1024 ** 3,
+    diskAvailableBytes: 30 * 1024 ** 3,
+    capacityFactor: 3,
+    detectedAt: '2026-12-19T00:00:00.000Z',
+    source: 'container-cgroup',
+  };
+  assert.equal(formatTrafficControlStartupCode(profile, true, 13), '16C8GBM30GBD-NETNA-R1-P13-OK');
+  assert.equal(formatTrafficControlStartupCode(profile, false, 13), '16C8GBM30GBD-NETNA-R0-P13-DEGRADED');
+  assert.equal(formatTrafficControlStartupCode(profile, true, 0), '16C8GBM30GBD-NETNA-R1-P0-DEGRADED');
 });

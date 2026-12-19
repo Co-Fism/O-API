@@ -182,7 +182,7 @@ async function runWorker({ image, network, mount, config, workerId }) {
   } catch {
     throw new Error(`Worker ${workerId} returned invalid JSON`);
   }
-  if (result.sourceId !== workerId || !result.sourceIp || !Array.isArray(result.samples)) {
+  if (result.sourceId !== workerId || !result.sourceIp || !Number.isFinite(result.startSkewMs) || !Array.isArray(result.samples)) {
     throw new Error(`Worker ${workerId} did not report a verifiable source IP and samples`);
   }
   return result;
@@ -306,6 +306,7 @@ export async function runMultiSourceLoadTest(config) {
     if (!diagnostics || diagnostics.mongoSampleCount < 3) calibrationBlockers.push('At least three MongoDB ping latency samples are required.');
     if (!diagnostics || diagnostics.redisSampleCount < 3) calibrationBlockers.push('At least three Redis ping latency samples are required.');
     if (!containerMetrics || containerMetrics.sampleCount < 3) calibrationBlockers.push('At least three API-container resource samples are required.');
+    if (Math.max(...workerResults.map(worker => Math.abs(worker.startSkewMs))) > 500) calibrationBlockers.push('Docker source workers did not start within 500ms of the shared stage barrier.');
     if (aggregate.throttledRate > 0.01) calibrationBlockers.push('Traffic Control throttling exceeded 1%; this stage is policy-limited, not a backend capacity sample.');
     if (aggregate.errorRate > 0.01) calibrationBlockers.push('Non-throttle error rate exceeded 1%; this stage is not a sustainable-capacity sample.');
     const calibrationReady = calibrationBlockers.length === 0;
@@ -328,6 +329,7 @@ export async function runMultiSourceLoadTest(config) {
         sourceId: worker.sourceId,
         sourceIp: worker.sourceIp,
         concurrency: worker.concurrency,
+        startSkewMs: worker.startSkewMs,
         requests: worker.samples.length,
       })),
       containerMetrics,

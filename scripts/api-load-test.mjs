@@ -95,7 +95,7 @@ async function readDockerContainerMetrics(container) {
     return { cpuPercent, memoryPercent, memoryUsage: memoryUsage.trim(), sampledAt: new Date().toISOString() };
 }
 
-function summarizeContainerMetrics(samples) {
+export function summarizeContainerMetrics(samples) {
     if (!samples.length) return null;
     const cpu = samples.map((sample) => sample.cpuPercent);
     const memory = samples.map((sample) => sample.memoryPercent);
@@ -149,11 +149,14 @@ export async function runLoadTest(config) {
         const deadline = startedAt + durationSeconds * 1000;
         let sampling = true;
         let sampleInFlight = false;
+        let samplingError;
         const sampleContainer = async () => {
             if (!dockerContainer || sampleInFlight || !sampling) return;
             sampleInFlight = true;
             try {
                 containerSamples.push(await readDockerContainerMetrics(dockerContainer));
+            } catch (error) {
+                samplingError ??= error;
             } finally {
                 sampleInFlight = false;
             }
@@ -171,6 +174,7 @@ export async function runLoadTest(config) {
                 containerSamples.push(await readDockerContainerMetrics(dockerContainer));
             }
         }
+        if (samplingError) throw new Error('Docker container metrics sampling failed.', { cause: samplingError });
         const elapsedMs = performance.now() - startedAt;
         results.push({
             ...summarizeStage(samples, elapsedMs, concurrency),

@@ -1,5 +1,5 @@
 import { Global, Module } from '@nestjs/common';
-import Redis from 'ioredis';
+import { Redis } from 'ioredis';
 import { TrafficControlEngine } from './TrafficControlEngine.service.js';
 import { TrafficControlPolicyRegistry } from './TrafficControlPolicyRegistry.service.js';
 import { TrafficControlRedisCounterStore } from './TrafficControlRedisCounterStore.service.js';

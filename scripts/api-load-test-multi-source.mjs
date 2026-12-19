@@ -319,7 +319,8 @@ export async function runMultiSourceLoadTest(config) {
     if (!containerMetrics || containerMetrics.sampleCount < 3) calibrationBlockers.push('At least three API-container resource samples are required.');
     if (containerMetrics && (containerMetrics.cpuUtilizationPercent > 100 || containerMetrics.memoryPercent.average > 100)) calibrationBlockers.push('Normalized API CPU or memory utilization is outside the valid 0-100% calibration range.');
     if (aggregate.successfulRequests === 0) calibrationBlockers.push('No successful 2xx requests were observed in this stage.');
-    if (Math.max(...workerResults.map(worker => Math.abs(worker.startSkewMs))) > 500) calibrationBlockers.push('Docker source workers did not start within 500ms of the shared stage barrier.');
+    const workerStartSkews = workerResults.map(worker => worker.startSkewMs);
+    if (Math.max(...workerStartSkews) - Math.min(...workerStartSkews) > 500 || Math.max(...workerStartSkews.map(Math.abs)) > 500) calibrationBlockers.push('Docker source workers did not start within a 500ms shared-stage synchronization window.');
     if (aggregate.throttledRate > 0.01) calibrationBlockers.push('Traffic Control throttling exceeded 1%; this stage is policy-limited, not a backend capacity sample.');
     if (aggregate.errorRate > 0.01) calibrationBlockers.push('Non-throttle error rate exceeded 1%; this stage is not a sustainable-capacity sample.');
     const calibrationReady = calibrationBlockers.length === 0;

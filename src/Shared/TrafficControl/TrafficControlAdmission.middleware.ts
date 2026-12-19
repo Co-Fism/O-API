@@ -1,6 +1,7 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { TrafficControlEngine } from './TrafficControlEngine.service.js';
 import { TrafficControlTelemetry } from './TrafficControlTelemetry.service.js';
+import { TrafficControlUnavailableError, type TrafficControlFailureReason } from './TrafficControl.types.js';
 
 const ROUTE_MODULES: Readonly<Record<string, string>> = {
   addresses: 'address', address: 'address',
@@ -36,12 +37,22 @@ function classifyOperation(method: string): string {
   }
 }
 
-function sendUnavailable(response: Response): void {
+const FAILURE_CODES: Readonly<Record<TrafficControlFailureReason, string>> = {
+  redis_not_ready: 'TRAFFIC_CONTROL_REDIS_NOT_READY',
+  redis_command_failed: 'TRAFFIC_CONTROL_REDIS_COMMAND_FAILED',
+  redis_connection_lost: 'TRAFFIC_CONTROL_REDIS_CONNECTION_LOST',
+  redis_invalid_response: 'TRAFFIC_CONTROL_REDIS_INVALID_RESPONSE',
+  policy_missing: 'TRAFFIC_CONTROL_POLICY_UNAVAILABLE',
+  actor_identity_missing: 'TRAFFIC_CONTROL_ACTOR_IDENTITY_MISSING',
+  unexpected: 'TRAFFIC_CONTROL_INTERNAL_ERROR',
+};
+
+function sendUnavailable(response: Response, reason: TrafficControlFailureReason): void {
   if (response.headersSent) return;
   response.setHeader('Cache-Control', 'no-store');
   response.status(503).json({
     statusCode: 503,
-    code: 'TRAFFIC_CONTROL_UNAVAILABLE',
+    code: FAILURE_CODES[reason],
     message: 'Request admission is temporarily unavailable.',
   });
 }
@@ -88,9 +99,13 @@ export function createTrafficControlAdmissionMiddleware(
 
       telemetry.record(moduleName, 'allowed');
       next();
-    }).catch(() => {
+    }).catch(error => {
+      const reason: TrafficControlFailureReason = error instanceof TrafficControlUnavailableError
+        ? error.reason
+        : 'unexpected';
       telemetry.record(moduleName, 'unavailable');
-      sendUnavailable(response);
+      telemetry.recordFailure(reason);
+      sendUnavailable(response, reason);
     });
   };
 }

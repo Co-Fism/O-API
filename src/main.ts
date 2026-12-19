@@ -14,10 +14,13 @@ import { AppModule } from './app.module.js';
 import { DomainExceptionFilter } from './Shared/Filters/DomainException.filter.js';
 import { setupMongoPerformanceMonitoring } from './Shared/Monitoring/MongoPerformance.monitor.js';
 import { StructuredLogService } from './Shared/Monitoring/StructuredLog.service.js';
+import { TrafficControlEngine } from './Shared/TrafficControl/TrafficControlEngine.service.js';
+import { TrafficControlTelemetry } from './Shared/TrafficControl/TrafficControlTelemetry.service.js';
+import { createTrafficControlAdmissionMiddleware } from './Shared/TrafficControl/TrafficControlAdmission.middleware.js';
 
 async function bootstrap() {
     // app
-    const app = await NestFactory.create<NestExpressApplication>(AppModule);
+    // Disable Nest's implicit body parser so the central admission gate runs first.\n    const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false });
 
     // config
     const configService = app.get(ConfigService);

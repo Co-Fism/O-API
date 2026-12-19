@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import Redis from 'ioredis';
 import { HttpException, HttpStatus } from '@nestjs/common';
 import { TrafficControlUnavailableError } from '../src/Shared/TrafficControl/TrafficControl.types.ts';
 import { TrafficControlEngine } from '../src/Shared/TrafficControl/TrafficControlEngine.service.ts';
@@ -209,15 +211,16 @@ test('central middleware fails closed with 503 when admission storage is unavail
   assert.equal(telemetry.snapshot().order.unavailable, 1);
 });
 
-test('Nest body parsing is disabled until after the central admission middleware', () => {
+test('CORS and Helmet run before admission while body parsing stays behind it', () => {
   const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
   assert.match(main, /bodyParser:\s*false/);
-  assert.ok(main.indexOf('app.use(createTrafficControlAdmissionMiddleware(') >= 0);
+  assert.ok(main.indexOf('app.use(helmet(') < main.indexOf('app.use(createTrafficControlAdmissionMiddleware('));
+  assert.ok(main.indexOf('app.enableCors(') < main.indexOf('app.use(createTrafficControlAdmissionMiddleware('));
   assert.ok(main.indexOf('app.use(createTrafficControlAdmissionMiddleware(') < main.indexOf('app.use(json('));
   assert.ok(main.indexOf('app.use(json(') < main.indexOf('app.use(urlencoded('));
 });
 
-test('central route classifier assigns EPS and Seller endpoints stable module identities', async () => {
+test('central route classifier gives dedicated identities only to Address, User and Seller routes', async () => {
   const contexts = [];
   const telemetry = new TrafficControlTelemetry();
   const middleware = createTrafficControlAdmissionMiddleware({
@@ -241,8 +244,11 @@ test('central route classifier assigns EPS and Seller endpoints stable module id
   await invoke('/master-products');
   await invoke('/master-product-tags');
   await invoke('/sellers/seller-123/products');
-  assert.deepEqual(contexts.map(context => context.module), ['eps', 'eps', 'seller']);
-  assert.equal(telemetry.snapshot().seller.allowed, 1);
+  await invoke('/users/me/seller-applications');
+  await invoke('/users/me');
+  await invoke('/addresses/v2');
+  assert.deepEqual(contexts.map(context => context.module), ['other', 'other', 'seller', 'seller', 'user', 'address']);
+  assert.equal(telemetry.snapshot().seller.allowed, 2);
 });
 
 test('Traffic Control is isolated from MongoDB and the shared business Redis module', () => {
@@ -298,6 +304,18 @@ test('route policy catalog distinguishes methods, parameterized paths, and aggre
   assert.equal(userRead.length, 2);
   assert.ok(addressCreate.find(policy => policy.subject === 'server').windows[0].limit <
     userRead.find(policy => policy.subject === 'server').windows[0].limit);
+  const routeModules = new Set(policies.filter(policy => policy.route !== '*').map(policy => policy.module));
+  assert.deepEqual([...routeModules].sort(), ['address', 'seller', 'user']);
+  const sellerApplication = registry.resolve('seller', 'create', 'POST', '/users/me/seller-applications');
+  assert.ok(sellerApplication.some(policy => policy.id.includes('seller-applications')));
+  const unsupported = registry.resolve('other', 'read', 'GET', '/master-products');
+  assert.deepEqual(unsupported.map(policy => policy.id).sort(), ['default-http-per-ip', 'default-http-total-server']);
+  const small = createDefaultTrafficControlPolicies({ ...profile, capacityFactor: 1 });
+  const large = createDefaultTrafficControlPolicies({ ...profile, capacityFactor: 8 });
+  const globalBudget = list => list.find(policy => policy.id === 'route-post-addresses-v2-aggregate').windows[0].limit;
+  assert.equal(globalBudget(small), globalBudget(large));
+  assert.ok(large.find(policy => policy.id === 'default-http-total-server').windows[0].limit >
+    small.find(policy => policy.id === 'default-http-total-server').windows[0].limit);
   assert.ok(registry.getResourceProfile().capacityFactor >= 1);
 });
 
@@ -309,4 +327,56 @@ test('resource profile is bounded and exposes only host/container capacity measu
   assert.ok(profile.diskAvailableBytes >= 0);
   assert.ok(profile.capacityFactor >= 1 && profile.capacityFactor <= 8);
   assert.ok(['container-cgroup', 'host-fallback'].includes(profile.source));
+});
+
+
+test('real Redis enforces atomic shared quotas across independent engines and expires counters', async () => {
+  const redisUrl = process.env.REDIS_URL || 'redis://127.0.0.1:6379';
+  const redisA = new Redis(redisUrl, { lazyConnect: true, maxRetriesPerRequest: 1, enableOfflineQueue: false });
+  const redisB = new Redis(redisUrl, { lazyConnect: true, maxRetriesPerRequest: 1, enableOfflineQueue: false });
+  const originalServerId = process.env.TRAFFIC_CONTROL_SERVER_ID;
+  try {
+    await Promise.all([redisA.connect(), redisB.connect()]);
+    const sharedPolicyId = `integration-shared-${randomUUID().replaceAll('-', '')}`;
+    const sharedPolicy = {
+      id: sharedPolicyId, module: 'integration', operation: 'read', method: 'GET',
+      route: '/traffic-control-integration', enabled: true, scope: 'global', subject: 'ip',
+      windows: [{ limit: 7, windowMs: 400 }],
+    };
+    const source = { resolve: () => [sharedPolicy] };
+    const engineA = new TrafficControlEngine(new TrafficControlRedisCounterStore(redisA), source);
+    const engineB = new TrafficControlEngine(new TrafficControlRedisCounterStore(redisB), source);
+    const context = {
+      module: 'integration', operation: 'read', method: 'GET',
+      route: '/traffic-control-integration', ip: '198.51.100.77',
+    };
+    const decisions = await Promise.all(Array.from({ length: 40 }, (_, index) =>
+      (index % 2 === 0 ? engineA : engineB).consume(context)));
+    assert.equal(decisions.filter(decision => decision.allowed).length, 7,
+      'concurrent requests across two Redis clients must share one atomic quota');
+    await new Promise(resolve => setTimeout(resolve, 450));
+    assert.equal((await engineB.consume(context)).allowed, true,
+      'the Redis counter must become available again after its actual TTL expires');
+
+    const serverPolicy = {
+      ...sharedPolicy,
+      id: `integration-server-${randomUUID().replaceAll('-', '')}`,
+      scope: 'server',
+      subject: 'server',
+      windows: [{ limit: 1, windowMs: 1_000 }],
+    };
+    const serverSource = { resolve: () => [serverPolicy] };
+    process.env.TRAFFIC_CONTROL_SERVER_ID = 'integration-server-a';
+    const serverA = new TrafficControlEngine(new TrafficControlRedisCounterStore(redisA), serverSource);
+    process.env.TRAFFIC_CONTROL_SERVER_ID = 'integration-server-b';
+    const serverB = new TrafficControlEngine(new TrafficControlRedisCounterStore(redisB), serverSource);
+    assert.equal((await serverA.consume(context)).allowed, true);
+    assert.equal((await serverA.consume(context)).allowed, false);
+    assert.equal((await serverB.consume(context)).allowed, true,
+      'server-scoped quotas must remain independent across server identities');
+  } finally {
+    if (originalServerId === undefined) delete process.env.TRAFFIC_CONTROL_SERVER_ID;
+    else process.env.TRAFFIC_CONTROL_SERVER_ID = originalServerId;
+    await Promise.allSettled([redisA.quit(), redisB.quit()]);
+  }
 });

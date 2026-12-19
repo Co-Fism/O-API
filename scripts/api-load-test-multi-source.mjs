@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { performance } from 'node:perf_hooks';
+import { isIP } from 'node:net';
 import {
   parsePaths,
   summarizeStage,
@@ -49,6 +49,17 @@ export function parseDockerNetworks(value) {
     throw new Error('Docker returned an invalid network attachment map');
   }
   return Object.keys(parsed).filter(name => parsed[name]?.IPAddress);
+}
+
+export function verifyUniqueSourceIps(workerResults) {
+  const sourceIps = workerResults.map(worker => worker.sourceIp);
+  if (sourceIps.some(address => typeof address !== 'string' || isIP(address) !== 4)) {
+    throw new Error('Every Docker worker must report a valid IPv4 source address');
+  }
+  if (new Set(sourceIps).size !== sourceIps.length) {
+    throw new Error('Docker workers did not receive unique source IP addresses; refusing to label this a multi-source test');
+  }
+  return sourceIps;
 }
 
 export function aggregateWorkerSamples(workerResults, totalConcurrency, paths) {
@@ -187,10 +198,7 @@ export async function runMultiSourceLoadTest(config) {
       sampling = false;
     }
     if (samplingError) throw new Error('API container metrics sampling failed', { cause: samplingError });
-    const sourceIps = workerResults.map(worker => worker.sourceIp);
-    if (new Set(sourceIps).size !== sourceIps.length) {
-      throw new Error('Docker workers did not receive unique source IP addresses; refusing to label this a multi-source test');
-    }
+    const sourceIps = verifyUniqueSourceIps(workerResults);
     const aggregate = aggregateWorkerSamples(workerResults, totalConcurrency, paths);
     results.push({
       ...aggregate,

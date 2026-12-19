@@ -43,14 +43,30 @@ async function bootstrap() {
     // logger
     app.useLogger(app.get(Logger));
 
-    // Central admission is the first Express middleware. It rejects abusive
-    // traffic before parsing bodies, validation, authentication, or controller work.
+    // Apply security and CORS headers before admission so 429/503 responses
+    // remain readable by browser clients. Admission still precedes body parsing.
+    app.use(helmet({
+        contentSecurityPolicy: nodeEnv === 'production',
+        crossOriginEmbedderPolicy: false,
+    }));
+
+    app.enableCors({
+        origin: nodeEnv === 'production'
+            ? ['https://myshop.com', 'https://www.myshop.com']
+            : '*',
+        credentials: true,
+        methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+        exposedHeaders: ['X-Request-Id', 'X-Trace-Id', 'ETag'],
+    });
+
+    // Central admission runs before body parsing, validation, authentication,
+    // or controller work, while CORS/Helmet headers are already in place.
     app.use(createTrafficControlAdmissionMiddleware(
         app.get(TrafficControlEngine),
         app.get(TrafficControlTelemetry),
     ));
 
-    // body
+    // Body parsing intentionally stays behind the admission gate.
     app.use(json({ limit: '10mb' }));
     app.use(urlencoded({ extended: true, limit: '10mb' }));
 
@@ -71,21 +87,6 @@ async function bootstrap() {
         prefix: '/',
     });
 
-    // helmet
-    app.use(helmet({
-        contentSecurityPolicy: nodeEnv === 'production',
-        crossOriginEmbedderPolicy: false,
-    }));
-
-    // cors
-    app.enableCors({
-        origin: nodeEnv === 'production'
-            ? ['https://myshop.com', 'https://www.myshop.com']
-            : '*',
-        credentials: true,
-        methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-        exposedHeaders: ['X-Request-Id', 'X-Trace-Id', 'ETag'],
-    });
     //sentry
     const httpAdapterHost = app.get(HttpAdapterHost);
     const structuredLogs = app.get(StructuredLogService);

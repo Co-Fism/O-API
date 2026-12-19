@@ -169,7 +169,7 @@ function dockerTargetUrl(input, apiHost) {
 async function runWorker({ image, network, mount, config, workerId }) {
   const encoded = Buffer.from(JSON.stringify(config), 'utf8').toString('base64');
   const args = [
-    'run', '--rm', '--network', network,
+    'run', '--rm', '--network', network, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
     '--mount', `type=bind,source=${mount},target=/runner,readonly`,
     '--env', `STRESS_WORKER_CONFIG_B64=${encoded}`,
   ];
@@ -203,7 +203,7 @@ export async function runMultiSourceLoadTest(config) {
 
   for (const totalConcurrency of stages) {
     const allocations = distributeConcurrency(totalConcurrency, sourceCount);
-    const startAtEpochMs = Date.now() + 5000;
+    const startAtEpochMs = Date.now() + 10000;
     const apiSamples = [];
     const diagnosticSamples = [];
     let sampleInFlight = false;
@@ -255,8 +255,8 @@ export async function runMultiSourceLoadTest(config) {
         diagnosticInFlight = false;
       }
     };
-    await Promise.all([sampleApi(), sampleDiagnostics()]);
     const sampler = setInterval(() => {
+      if (Date.now() < startAtEpochMs) return;
       void sampleApi();
       void sampleDiagnostics();
     }, 1000);

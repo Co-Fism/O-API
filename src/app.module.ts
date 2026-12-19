@@ -125,6 +125,10 @@ import { TrafficControlModule } from './Shared/TrafficControl/TrafficControl.mod
                     ],
                     censor: '***HIDDEN***',
                 },
+                autoLogging: {
+                    // 429 volume is attacker-controlled; rate-limit events are summarized by StructuredLogService.
+                    ignore: (_req, res) => res.statusCode === 429,
+                },
                 customProps: (_req, _res) => ({
                     context: 'HTTP',
                 }),

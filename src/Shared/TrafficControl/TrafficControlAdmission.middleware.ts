@@ -39,7 +39,7 @@ function sendUnavailable(response:Response,reason:TrafficControlFailureReason):v
   response.setHeader('Cache-Control','no-store');
   response.status(503).json({statusCode:503,code:FAILURE_CODES[reason],message:'Request admission is temporarily unavailable.'});
 }
-export function createTrafficControlAdmissionMiddleware(engine:TrafficControlEngine,telemetry:TrafficControlTelemetry):RequestHandler{
+export function createTrafficControlAdmissionMiddleware(engine:TrafficControlEngine,telemetry:TrafficControlTelemetry,onRejected?:()=>void):RequestHandler{
   return(request:Request,response:Response,next:NextFunction):void=>{
     if(request.method.toUpperCase()==='OPTIONS'){next();return;}
     const method=request.method.toUpperCase();
@@ -50,6 +50,7 @@ export function createTrafficControlAdmissionMiddleware(engine:TrafficControlEng
       if(!decision.allowed){
         telemetry.record(moduleName,'rejected');
         telemetry.recordPolicyRejection(decision.rejectedPolicyId);
+        onRejected?.();
         const retryAfterSeconds=Math.max(1,Math.ceil(decision.retryAfterMs/1000));
         response.setHeader('Retry-After',String(retryAfterSeconds));
         response.setHeader('Cache-Control','no-store');

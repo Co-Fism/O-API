@@ -124,3 +124,9 @@ test('throttle events aggregate without per-request console or file writes', asy
     assert.equal(Object.hasOwn(persisted[0], 'route'), false);
     assert.equal(Object.hasOwn(persisted[0], 'ip'), false);
 });
+
+
+test('Pino HTTP auto-logging excludes 429 because rate-limit events use bounded aggregation', () => {
+    const source = readFileSync(new URL('../src/app.module.ts', import.meta.url), 'utf8');
+    assert.match(source, /autoLogging:\s*\{\s*\/\/[^\n]*\n\s*ignore:\s*\(_req,\s*res\)\s*=>\s*res\.statusCode\s*===\s*429/s);
+});

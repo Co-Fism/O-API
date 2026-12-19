@@ -46,6 +46,7 @@ async function bootstrap() {
 
     // logger
     app.useLogger(app.get(Logger));
+    const structuredLogs = app.get(StructuredLogService);
 
     // Apply security and CORS headers before admission so 429/503 responses
     // remain readable by browser clients. Admission still precedes body parsing.
@@ -68,6 +69,7 @@ async function bootstrap() {
     app.use(createTrafficControlAdmissionMiddleware(
         app.get(TrafficControlEngine),
         app.get(TrafficControlTelemetry),
+        () => { void structuredLogs.record('throttle', 'warn', 'http.throttled'); },
     ));
 
     // Body parsing intentionally stays behind the admission gate.
@@ -91,7 +93,6 @@ async function bootstrap() {
 
     // sentry and exception filters
     const httpAdapterHost = app.get(HttpAdapterHost);
-    const structuredLogs = app.get(StructuredLogService);
     app.useGlobalFilters(new SentryExceptionFilter(httpAdapterHost, structuredLogs));
     app.useGlobalFilters(new DomainExceptionFilter(structuredLogs));
 

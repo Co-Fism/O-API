@@ -35,7 +35,7 @@ Files are written to `logs/` at the process working directory. The directory is 
 
 ## Classification rules
 
-- A response status alone does not make an event a throttle event. Only `ThrottlerException` contributes to `throttle-spam.jsonl`; unrelated 429 and 409 errors remain client errors. Throttle events are aggregated in one bounded in-memory counter and flushed at most once per 30-second window. Per-request route, IP, request ID, and other attacker-controlled fields are not written. The central Shared Traffic Control middleware uses bounded in-memory counters and does not persist individual 429 records.
+- A 429 response is excluded from Pino's per-request HTTP auto-logging and contributes to one bounded in-memory throttle counter, flushed at most once per 30-second window. Both central Traffic Control rejections and 429 exceptions are aggregated into `throttle-spam.jsonl`; unrelated 409 and other 4xx errors remain ordinary client errors. Per-request route, IP, request ID, and other attacker-controlled fields are not written.
 - Database change logs contain successful write-command metadata, not query documents or data values.
 - Slow-operation statistics group by database and MongoDB command name. The summary ranks operations by cumulative time and by their highest individual duration.
 - Request correlation uses server-generated request and trace IDs where available.

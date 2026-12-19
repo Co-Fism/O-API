@@ -170,9 +170,10 @@ test('invalid policy scope and subject values are rejected', () => {
 
 test('central middleware returns 429 without invoking the downstream pipeline', async () => {
   const telemetry = new TrafficControlTelemetry();
+  let aggregatedRejections = 0;
   const middleware = createTrafficControlAdmissionMiddleware({
     async consume() { return { allowed: false, retryAfterMs: 2500, policyIds: ['global'], rejectedPolicyId: 'global' }; },
-  }, telemetry);
+  }, telemetry, () => { aggregatedRejections += 1; });
   let nextCalled = false;
   const response = {
     headersSent: false,
@@ -190,6 +191,7 @@ test('central middleware returns 429 without invoking the downstream pipeline', 
   assert.equal(nextCalled, false);
   assert.equal(telemetry.snapshot().address.rejected, 1);
   assert.deepEqual(telemetry.policyRejectionSnapshot(), { global: 1 });
+  assert.equal(aggregatedRejections, 1, '429 must be sent to the aggregate logger exactly once');
 });
 
 test('central middleware fails closed with 503 when admission storage is unavailable', async () => {

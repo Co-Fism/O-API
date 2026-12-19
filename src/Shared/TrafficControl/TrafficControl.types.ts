@@ -11,9 +11,9 @@ export interface TrafficControlContext {
   readonly module: string; readonly operation: string; readonly method?: string; readonly route?: string;
   readonly actorId?: string; readonly ip?: string;
 }
-export interface TrafficControlDecision { readonly allowed: boolean; readonly retryAfterMs: number; readonly policyIds: readonly string[]; }
+export interface TrafficControlDecision { readonly allowed: boolean; readonly retryAfterMs: number; readonly policyIds: readonly string[]; readonly rejectedPolicyId?: string; }
 export interface TrafficControlCounter { readonly key: string; readonly limit: number; readonly windowMs: number; }
-export interface TrafficControlCounterDecision { readonly allowed: boolean; readonly retryAfterMs: number; }
+export interface TrafficControlCounterDecision { readonly allowed: boolean; readonly retryAfterMs: number; readonly rejectedCounterIndex?: number; }
 export interface TrafficControlCounterStore { consume(counters: readonly TrafficControlCounter[]): Promise<TrafficControlCounterDecision>; }
 export interface TrafficControlPolicySource {
   getVersion(): number;

@@ -16,16 +16,30 @@ export class TrafficControlEngine {
     const policies = this.policies.resolve(context.module, context.operation, method, route);
     if (!policies.length) throw new TrafficControlUnavailableError('policy_missing');
     const counters: TrafficControlCounter[] = [];
+    const counterPolicyIds: string[] = [];
     for (const policy of policies) {
       const subject = this.resolveSubject(policy, context);
       const scope = policy.scope === 'server' ? this.serverId : 'global';
       const identity = digest([scope, policy.id, policy.module, policy.operation, policy.method ?? '*', policy.route ?? '*', subject].join(':'));
-      for (const window of policy.windows) counters.push({
-        key: `oapi:traffic:v1:${identity}:${window.windowMs}`, limit: window.limit, windowMs: window.windowMs,
-      });
+      for (const window of policy.windows) {
+        counters.push({
+          key: `oapi:traffic:v1:${identity}:${window.windowMs}`,
+          limit: window.limit,
+          windowMs: window.windowMs,
+        });
+        counterPolicyIds.push(policy.id);
+      }
     }
     const decision = await this.counters.consume(counters);
-    return { allowed: decision.allowed, retryAfterMs: decision.retryAfterMs, policyIds: policies.map(policy => policy.id) };
+    const rejectedPolicyId = decision.rejectedCounterIndex === undefined
+      ? undefined
+      : counterPolicyIds[decision.rejectedCounterIndex];
+    return {
+      allowed: decision.allowed,
+      retryAfterMs: decision.retryAfterMs,
+      policyIds: policies.map(policy => policy.id),
+      ...(rejectedPolicyId ? { rejectedPolicyId } : {}),
+    };
   }
   async assertAllowed(context: TrafficControlContext): Promise<void> {
     const decision = await this.consume(context);

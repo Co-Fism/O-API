@@ -49,6 +49,7 @@ export function createTrafficControlAdmissionMiddleware(engine:TrafficControlEng
     void engine.consume(context).then(decision=>{
       if(!decision.allowed){
         telemetry.record(moduleName,'rejected');
+        telemetry.recordPolicyRejection(decision.rejectedPolicyId);
         const retryAfterSeconds=Math.max(1,Math.ceil(decision.retryAfterMs/1000));
         response.setHeader('Retry-After',String(retryAfterSeconds));
         response.setHeader('Cache-Control','no-store');

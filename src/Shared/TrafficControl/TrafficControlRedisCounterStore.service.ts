@@ -10,7 +10,7 @@ const CONSUME_SCRIPT = [
   '  if current >= limit then',
   '    local ttl = redis.call("PTTL", KEYS[i])',
   '    if ttl < 0 then ttl = tonumber(ARGV[(i - 1) * 2 + 2]) end',
-  '    return {0, ttl}',
+  '    return {0, ttl, i - 1}',
   '  end',
   'end',
   'local retry = 0',
@@ -55,10 +55,16 @@ export class TrafficControlRedisCounterStore implements TrafficControlCounterSto
         ![0, 1].includes(Number(result[0])) || !Number.isFinite(Number(result[1]))) {
       throw new TrafficControlUnavailableError('redis_invalid_response');
     }
-
+    const allowed = Number(result[0]) === 1;
+    const rejectedCounterIndex = result[2] === undefined ? undefined : Number(result[2]);
+    if (!allowed && (!Number.isSafeInteger(rejectedCounterIndex) ||
+        (rejectedCounterIndex as number) < 0 || (rejectedCounterIndex as number) >= keys.length)) {
+      throw new TrafficControlUnavailableError('redis_invalid_response');
+    }
     return {
-      allowed: Number(result[0]) === 1,
+      allowed,
       retryAfterMs: Math.max(0, Number(result[1])),
+      ...(!allowed ? { rejectedCounterIndex: rejectedCounterIndex as number } : {}),
     };
   }
 }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parsePaths, percentile, summarizeStage, summarizeContainerMetrics } from '../scripts/api-load-test.mjs';
-import { distributeConcurrency, parseDockerNetworks, aggregateWorkerSamples, verifyUniqueSourceIps, parseDockerCpuCapacity, summarizeDiagnosticSamples } from '../scripts/api-load-test-multi-source.mjs';
+import { distributeConcurrency, parseStageCooldownMs, parseDockerNetworks, aggregateWorkerSamples, verifyUniqueSourceIps, parseDockerCpuCapacity, summarizeDiagnosticSamples } from '../scripts/api-load-test-multi-source.mjs';
 import { readFileSync } from 'node:fs';
 
 test('accepts only explicit relative GET paths', () => {
@@ -167,3 +167,13 @@ test('live load-test metrics endpoint is protected by privileged role, JWT guard
     assert.match(endpoint, /this\.assertInfraStatusKey\(suppliedKey\)/);
     assert.match(endpoint, /this\.status\.getLoadTestSample\(\)/);
   });
+
+
+test('multi-source runner defaults to a minute-window cooldown and validates overrides', () => {
+    assert.equal(parseStageCooldownMs(undefined), 65_000);
+    assert.equal(parseStageCooldownMs('0'), 0);
+    assert.equal(parseStageCooldownMs('120000'), 120_000);
+    assert.throws(() => parseStageCooldownMs('-1'), /between 0 and 300000/i);
+    assert.throws(() => parseStageCooldownMs('300001'), /between 0 and 300000/i);
+    assert.throws(() => parseStageCooldownMs('1.5'), /between 0 and 300000/i);
+});

@@ -78,7 +78,7 @@ Externally initiated policy changes must be authorized by PCC and durably record
 - Redis uses a dedicated connection; Traffic Control has no MongoDB or broad Redis-module dependency.
 - Resource discovery is read-only and separate from enforcement.
 - Redis outage or uncertain counter decision returns 503; no local-memory fallback.
-- Exhausted policy returns 429 with `Retry-After`.
+- Exhausted policy returns 429 with `Retry-After`. Redis returns the zero-based index of the first exhausted counter; the engine maps it to the exact policy ID and records a bounded, fixed-cardinality rejection counter. The middleware does not persist or emit one log per rejected request.
 - Raw IPs, actor IDs, query strings, and route parameter values are not stored in Redis keys.
 - Trust only explicitly configured ingress proxy hops.
 - Application admission cannot prevent upstream bandwidth saturation; CDN/WAF/edge filtering remains necessary for volumetric DDoS.
@@ -109,3 +109,8 @@ Use a dedicated test identity and supply `STRESS_AUTHORIZATION` only when the se
 The runner now supplies measured HTTP throughput, non-throttle error rate, route-level latency, and API-container CPU/memory utilization. The offline analyzer in `TrafficControlCapacityCalibration.ts` additionally requires event-loop lag and MongoDB/Redis P95 latency. Those dependency/runtime signals must be collected from the corresponding monitoring instrumentation for the same time window; do not fill missing values with zero or copy host averages. Until all signals are available, the report is diagnostic only and must not be used to publish a new capacity recommendation.
 
 For each workload class, increase concurrency in controlled stages until a saturation signal appears. Feed the ordered samples into `analyzeTrafficControlCapacity`. It uses the last known sustainable stage before the first saturation stage and applies a 65% headroom factor by default. If saturation is not observed, or the first stage is already saturated, it returns no recommendation. Calibration is offline and advisory: it never changes the active Redis policies. A human-approved, deployment-wide policy update remains a future governance action after PCC is integrated.
+
+
+### Multi-source runner stage isolation
+
+The Docker multi-source runner waits 65 seconds between stages by default so the fixed 60-second Redis windows naturally expire. It never deletes or flushes counters from the operational Redis instance. Override with `STRESS_STAGE_COOLDOWN_MS` only when the operator understands the active policy windows. The runner caps one execution at nine stages to avoid exhausting the default per-IP hourly safety budget (1,000 allowed requests per source IP). Repeated runs can still consume that hourly allowance; use a quiet local test environment and allow the hourly window to expire before repeating a full run. Each stage reports its cooldown duration.

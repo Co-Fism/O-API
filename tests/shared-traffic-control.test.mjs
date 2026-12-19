@@ -27,7 +27,7 @@ function fakeRedis() {
         const key = keys[index];
         const limit = Number(params[index * 2]);
         const current = values.get(key) ?? 0;
-        if (current >= limit) return [0, expiries.get(key) ?? Number(params[index * 2 + 1])];
+        if (current >= limit) return [0, expiries.get(key) ?? Number(params[index * 2 + 1]), index];
       }
       let retry = 0;
       for (let index = 0; index < keys.length; index += 1) {
@@ -171,7 +171,7 @@ test('invalid policy scope and subject values are rejected', () => {
 test('central middleware returns 429 without invoking the downstream pipeline', async () => {
   const telemetry = new TrafficControlTelemetry();
   const middleware = createTrafficControlAdmissionMiddleware({
-    async consume() { return { allowed: false, retryAfterMs: 2500, policyIds: ['global'] }; },
+    async consume() { return { allowed: false, retryAfterMs: 2500, policyIds: ['global'], rejectedPolicyId: 'global' }; },
   }, telemetry);
   let nextCalled = false;
   const response = {
@@ -189,6 +189,7 @@ test('central middleware returns 429 without invoking the downstream pipeline', 
   assert.equal(response.headers['Retry-After'], '3');
   assert.equal(nextCalled, false);
   assert.equal(telemetry.snapshot().address.rejected, 1);
+  assert.deepEqual(telemetry.policyRejectionSnapshot(), { global: 1 });
 });
 
 test('central middleware fails closed with 503 when admission storage is unavailable', async () => {
@@ -545,4 +546,40 @@ test('local Nest throttler load-test bypass never bypasses central Traffic Contr
     if (previousEnvironment === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = previousEnvironment;
   }
+});
+
+
+test('Redis rejection returns the zero-based index of the first exhausted counter', async () => {
+  const redis = fakeRedis();
+  redis.eval = async () => [0, 1500, 1];
+  const decision = await createEngine(redis).store.consume([
+    { key: 'first-policy', limit: 1, windowMs: 1000 },
+    { key: 'second-policy', limit: 2, windowMs: 60000 },
+  ]);
+  assert.equal(decision.allowed, false);
+  assert.equal(decision.retryAfterMs, 1500);
+  assert.equal(decision.rejectedCounterIndex, 1);
+});
+
+test('engine maps a rejected counter index to its policy ID', async () => {
+  const source = {
+    getVersion: () => 1,
+    resolve: () => [
+      { id: 'catchall-ip', module: '*', operation: '*', method: '*', route: '*', enabled: true, scope: 'server', subject: 'ip', windows: [{ limit: 1, windowMs: 1000 }] },
+      { id: 'route-read-ip', module: 'address', operation: 'read', method: 'GET', route: '/addresses/v2', enabled: true, scope: 'global', subject: 'ip', windows: [{ limit: 1, windowMs: 1000 }] },
+    ],
+  };
+  const engine = new TrafficControlEngine({
+    async consume() { return { allowed: false, retryAfterMs: 1000, rejectedCounterIndex: 1 }; },
+  }, source);
+  const decision = await engine.consume({ module: 'address', operation: 'read', method: 'GET', route: '/addresses/v2', ip: '192.0.2.77' });
+  assert.equal(decision.rejectedPolicyId, 'route-read-ip');
+});
+
+test('policy rejection telemetry validates IDs and caps its cardinality', () => {
+  const telemetry = new TrafficControlTelemetry();
+  telemetry.recordPolicyRejection('route-get-addresses-v2-ip');
+  telemetry.recordPolicyRejection('route-get-addresses-v2-ip');
+  telemetry.recordPolicyRejection('../attacker-controlled');
+  assert.deepEqual(telemetry.policyRejectionSnapshot(), { 'route-get-addresses-v2-ip': 2 });
 });

@@ -16,7 +16,7 @@ Files are written to `logs/` at the process working directory. The directory is 
 | `security-events.jsonl` | OTP verification failures and account/security actions |
 | `server-errors.jsonl` | Unexpected server-side exceptions (5xx and unhandled errors) |
 | `client-errors.jsonl` | Client/domain errors (4xx) |
-| `throttle-spam.jsonl` | Actual Nest throttler exceptions (429) only |
+| `throttle-spam.jsonl` | Aggregated Nest throttler exceptions (429); at most one summary record per 30-second window per API process |
 | `business-events.jsonl` | Order and payment lifecycle events |
 | `background-jobs.jsonl` | Scheduled/background job outcomes |
 | `external-services.jsonl` | Email, SMS, and payment-provider failures |
@@ -35,7 +35,7 @@ Files are written to `logs/` at the process working directory. The directory is 
 
 ## Classification rules
 
-- A response status alone does not make an event a throttle event. Only `ThrottlerException` is written to `throttle-spam.jsonl`; unrelated 429 and 409 errors remain client errors.
+- A response status alone does not make an event a throttle event. Only `ThrottlerException` contributes to `throttle-spam.jsonl`; unrelated 429 and 409 errors remain client errors. Throttle events are aggregated in one bounded in-memory counter and flushed at most once per 30-second window. Per-request route, IP, request ID, and other attacker-controlled fields are not written. The central Shared Traffic Control middleware uses bounded in-memory counters and does not persist individual 429 records.
 - Database change logs contain successful write-command metadata, not query documents or data values.
 - Slow-operation statistics group by database and MongoDB command name. The summary ranks operations by cumulative time and by their highest individual duration.
 - Request correlation uses server-generated request and trace IDs where available.

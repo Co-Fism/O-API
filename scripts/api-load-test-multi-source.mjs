@@ -34,6 +34,15 @@ function parsePositiveInteger(value, name, fallback) {
   return parsed;
 }
 
+export function parseStageCooldownMs(value) {
+  if (value === undefined || value === '') return 65_000;
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > 300_000) {
+    throw new Error('STRESS_STAGE_COOLDOWN_MS must be an integer between 0 and 300000');
+  }
+  return parsed;
+}
+
 export function distributeConcurrency(totalConcurrency, sourceCount) {
   if (!Number.isSafeInteger(totalConcurrency) || totalConcurrency < 1 ||
       !Number.isSafeInteger(sourceCount) || sourceCount < 1) {
@@ -191,7 +200,7 @@ async function runWorker({ image, network, mount, config, workerId }) {
 export async function runMultiSourceLoadTest(config) {
   const {
     baseUrl, paths, stages, durationSeconds, timeoutMs,
-    sourceCount, apiContainer, workerImage, requestedNetwork, apiHost,
+    sourceCount, apiContainer, workerImage, requestedNetwork, apiHost, stageCooldownMs = 65_000,
     metricsAuthorization, infraStatusKey,
   } = config;
   const network = await resolveNetwork(apiContainer, requestedNetwork);
@@ -212,6 +221,8 @@ export async function runMultiSourceLoadTest(config) {
   const results = [];
 
   for (const totalConcurrency of stages) {
+    const cooldownBeforeStageMs = results.length > 0 ? stageCooldownMs : 0;
+    if (cooldownBeforeStageMs > 0) await new Promise(resolve => setTimeout(resolve, cooldownBeforeStageMs));
     const allocations = distributeConcurrency(totalConcurrency, sourceCount);
     const startAtEpochMs = Date.now() + 10000;
     const apiSamples = [];
@@ -338,6 +349,7 @@ export async function runMultiSourceLoadTest(config) {
     } : null;
     results.push({
       ...aggregate,
+      cooldownBeforeStageMs,
       sourceCount: workerResults.length,
       sources: workerResults.map(worker => ({
         sourceId: worker.sourceId,
@@ -374,6 +386,7 @@ export async function runMultiSourceLoadTest(config) {
     workerImage,
     requestedSourceCount: sourceCount,
     durationSecondsPerStage: durationSeconds,
+    stageCooldownMs,
     timeoutMs,
     stages: results,
     generatedAt: new Date().toISOString(),
@@ -396,6 +409,8 @@ async function main() {
   }
   const sourceCount = parsePositiveInteger(process.env.STRESS_SOURCE_COUNT, 'STRESS_SOURCE_COUNT', 3);
   if (sourceCount > 16) throw new Error('STRESS_SOURCE_COUNT cannot exceed 16');
+  if (stages.length > 9) throw new Error('STRESS_STAGES cannot contain more than 9 stages per run; the per-IP hourly safety budget must remain available.');
+  const stageCooldownMs = parseStageCooldownMs(process.env.STRESS_STAGE_COOLDOWN_MS);
   const paths = parsePaths(process.env.STRESS_TEST_PATHS);
   const report = await runMultiSourceLoadTest({
     baseUrl: parsed.toString(),
@@ -404,6 +419,7 @@ async function main() {
     durationSeconds: parsePositiveInteger(process.env.STRESS_DURATION_SECONDS, 'STRESS_DURATION_SECONDS', 15),
     timeoutMs: parsePositiveInteger(process.env.STRESS_TIMEOUT_MS, 'STRESS_TIMEOUT_MS', 10000),
     sourceCount,
+    stageCooldownMs,
     apiContainer: process.env.STRESS_DOCKER_API_CONTAINER?.trim() || 'shop-api',
     workerImage: process.env.STRESS_DOCKER_WORKER_IMAGE?.trim() || 'node:22-slim',
     requestedNetwork: process.env.STRESS_DOCKER_NETWORK?.trim() || undefined,

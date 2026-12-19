@@ -101,3 +101,26 @@ test('Address and User identity canaries are redacted from console and persisted
     assert.equal(emitted[0].record.recipient, '[REDACTED]');
     assert.equal(emitted[0].record.address, '[REDACTED]');
 });
+
+
+test('throttle events aggregate without per-request console or file writes', async () => {
+    const { service, emitted, persisted } = createService();
+    await Promise.all(Array.from({ length: 2500 }, () =>
+        service.record('throttle', 'warn', 'http.throttled', {
+            requestId: 'must-not-be-persisted',
+            route: '/attacker-controlled-path',
+            ip: '192.0.2.99',
+        }, 'Request rate limit exceeded'),
+    ));
+    assert.equal(emitted.length, 0);
+    assert.equal(persisted.length, 0);
+    await service.flushThrottleAggregate();
+    assert.equal(emitted.length, 1);
+    assert.equal(persisted.length, 1);
+    assert.equal(persisted[0].event, 'http.throttle_aggregate');
+    assert.equal(persisted[0].count, 2500);
+    assert.equal(persisted[0].category, 'THROTTLE');
+    assert.equal(Object.hasOwn(persisted[0], 'requestId'), false);
+    assert.equal(Object.hasOwn(persisted[0], 'route'), false);
+    assert.equal(Object.hasOwn(persisted[0], 'ip'), false);
+});

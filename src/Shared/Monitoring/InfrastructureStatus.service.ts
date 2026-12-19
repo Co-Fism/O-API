@@ -435,6 +435,8 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
             const response = await this.redis.ping();
             if (response !== 'PONG') throw new Error('Redis returned an invalid ping response');
         });
+        const eventLoopLagP95Ms = Number((this.loadTestEventLoopDelay.percentile(95) / 1e6).toFixed(3));
+        this.loadTestEventLoopDelay.reset();
         const usage = process.memoryUsage();
         const container = await this.readContainerMemory();
 

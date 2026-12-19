@@ -167,7 +167,8 @@ test('central middleware fails closed with 503 when admission storage is unavail
 test('Nest body parsing is disabled until after the central admission middleware', () => {
   const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
   assert.match(main, /bodyParser:\s*false/);
-  assert.ok(main.indexOf('app.use(createTrafficControlAdmissionMiddleware(') >= 0);\n  assert.ok(main.indexOf('app.use(createTrafficControlAdmissionMiddleware(') < main.indexOf('app.use(json('));
+  assert.ok(main.indexOf('app.use(createTrafficControlAdmissionMiddleware(') >= 0);
+  assert.ok(main.indexOf('app.use(createTrafficControlAdmissionMiddleware(') < main.indexOf('app.use(json('));
   assert.ok(main.indexOf('app.use(json(') < main.indexOf('app.use(urlencoded('));
 });
 

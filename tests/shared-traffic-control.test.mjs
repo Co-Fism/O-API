@@ -511,3 +511,38 @@ test('capacity calibration treats Traffic Control 429 responses as policy satura
   assert.equal(result.sustainableThroughputRps, 45);
   assert.deepEqual(result.limitingSignals, ['maxThrottledRate']);
 });
+
+test('local Nest throttler load-test bypass never bypasses central Traffic Control admission', async () => {
+  const previousFlag = process.env.THROTTLE_DISABLE_FOR_LOADTEST;
+  const previousEnvironment = process.env.NODE_ENV;
+  process.env.THROTTLE_DISABLE_FOR_LOADTEST = 'true';
+  process.env.NODE_ENV = 'development';
+  try {
+    let consumed = false;
+    const telemetry = new TrafficControlTelemetry();
+    const middleware = createTrafficControlAdmissionMiddleware({
+      async consume() {
+        consumed = true;
+        return { allowed: false, retryAfterMs: 1000, policyIds: ['catch-all'] };
+      },
+    }, telemetry);
+    const response = {
+      headersSent: false,
+      statusCode: 0,
+      setHeader() { return this; },
+      status(code) { this.statusCode = code; return this; },
+      json() { this.headersSent = true; return this; },
+    };
+    middleware({ path: '/addresses/v2', method: 'GET', ip: '192.0.2.31', socket: { remoteAddress: '192.0.2.31' } }, response, () => {
+      assert.fail('central admission must not be bypassed by the Nest throttler test flag');
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(consumed, true);
+    assert.equal(response.statusCode, 429);
+  } finally {
+    if (previousFlag === undefined) delete process.env.THROTTLE_DISABLE_FOR_LOADTEST;
+    else process.env.THROTTLE_DISABLE_FOR_LOADTEST = previousFlag;
+    if (previousEnvironment === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousEnvironment;
+  }
+});

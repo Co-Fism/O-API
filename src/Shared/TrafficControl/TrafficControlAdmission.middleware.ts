@@ -56,7 +56,13 @@ export function createTrafficControlAdmissionMiddleware(
       return;
     }
 
-    // CORS preflight is transport negotiation, not a business/API operation.\n    if (request.method.toUpperCase() === 'OPTIONS') {\n      next();\n      return;\n    }\n\n    const moduleName = classifyModule(request.path);
+    // CORS preflight is transport negotiation, not a business/API operation.
+    if (request.method.toUpperCase() === 'OPTIONS') {
+      next();
+      return;
+    }
+
+    const moduleName = classifyModule(request.path);
     const context = {
       module: moduleName,
       operation: classifyOperation(request.method),

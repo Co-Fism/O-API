@@ -172,6 +172,17 @@ test('Nest body parsing is disabled until after the central admission middleware
   assert.ok(main.indexOf('app.use(json(') < main.indexOf('app.use(urlencoded('));
 });
 
+test('Traffic Control is isolated from MongoDB and the shared business Redis module', () => {
+  const moduleSource = readFileSync(new URL('../src/Shared/TrafficControl/TrafficControl.module.ts', import.meta.url), 'utf8');
+  const redisModule = readFileSync(new URL('../src/Shared/Redis/Redis.module.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(moduleSource, /MongooseModule|MongoRepository|RedisModule/);
+  assert.match(moduleSource, /TrafficControlRedisCounterStore/);
+  assert.match(moduleSource, /TRAFFIC_CONTROL_POLICY_SOURCE/);
+  assert.doesNotMatch(moduleSource, /APP_GUARD|TrafficControlHttpGuard/);
+  assert.doesNotMatch(redisModule, /TRAFFIC_CONTROL_REDIS_CLIENT/);
+  assert.doesNotMatch(moduleSource, /exports:\s*\[[^\]]*TrafficControlPolicyRegistry/);
+});
+
 test('internal module operations use the same central engine', async () => {
   let invoked = false;
   const { engine } = createEngine();

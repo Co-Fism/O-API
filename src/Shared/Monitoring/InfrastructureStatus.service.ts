@@ -72,6 +72,7 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
     private readonly outageCpuPercent: number;
     private lastExternalCheckAt = 0;
     private readonly eventLoopDelay = monitorEventLoopDelay({ resolution: 20 });
+    private readonly loadTestEventLoopDelay = monitorEventLoopDelay({ resolution: 10 });
     private readonly instanceId = randomUUID();
 
     constructor(
@@ -92,6 +93,7 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
 
     onModuleInit(): void {
         this.eventLoopDelay.enable();
+        this.loadTestEventLoopDelay.enable();
         void this.checkAll();
         this.timer = setInterval(() => void this.checkAll(), this.intervalMs);
         this.timer.unref?.();
@@ -100,6 +102,7 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
     onModuleDestroy(): void {
         if (this.timer) clearInterval(this.timer);
         this.eventLoopDelay.disable();
+        this.loadTestEventLoopDelay.disable();
     }
 
     private classify(usage: number, degraded: number, outage: number): ServiceState {
@@ -164,6 +167,8 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
         const diskAvailable = disk.bavail * disk.bsize;
         const memoryTotal = os.totalmem();
         const memoryFree = os.freemem();
+        const eventLoopLagP95Ms = Number((this.loadTestEventLoopDelay.percentile(95) / 1e6).toFixed(3));
+        this.loadTestEventLoopDelay.reset();
         const usage = process.memoryUsage();
         const container = await this.readContainerMemory();
         const diskUsagePercent = diskTotal > 0 ? (diskTotal - diskAvailable) / diskTotal * 100 : 0;
@@ -436,7 +441,7 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
         return {
             sampledAt: new Date().toISOString(),
             process: {
-                eventLoopLagP95Ms: Number((this.eventLoopDelay.percentile(95) / 1e6).toFixed(3)),
+                eventLoopLagP95Ms,
                 memoryRssBytes: usage.rss,
                 heapUsedBytes: usage.heapUsed,
             },

@@ -64,7 +64,7 @@ export function verifyUniqueSourceIps(workerResults) {
   return sourceIps;
 }
 
-export function parseDockerCpuCapacity(hostConfig, fallbackCores = os.cpus().length) {
+export function parseDockerCpuCapacity(hostConfig, fallbackCores = os.availableParallelism()) {
   const nanoCpus = Number(hostConfig?.NanoCpus);
   if (Number.isFinite(nanoCpus) && nanoCpus > 0) return nanoCpus / 1e9;
   const quota = Number(hostConfig?.CpuQuota);
@@ -197,7 +197,17 @@ export async function runMultiSourceLoadTest(config) {
   const network = await resolveNetwork(apiContainer, requestedNetwork);
   await docker(['image', 'inspect', workerImage], { timeout: 15000 });
   const hostConfig = JSON.parse(await docker(['inspect', '--format', '{{json .HostConfig}}', apiContainer]));
-  const cpuCapacityCores = parseDockerCpuCapacity(hostConfig);
+  const containerAvailableCores = Number(await docker([
+    'exec', apiContainer, 'node', '-e',
+    'process.stdout.write(String(require("node:os").availableParallelism()))',
+  ]));
+  const cpuCapacityCores = parseDockerCpuCapacity(hostConfig, containerAvailableCores);
+  const cpuCapacitySource = Number(hostConfig?.NanoCpus) > 0 ||
+    (Number(hostConfig?.CpuQuota) > 0 && Number(hostConfig?.CpuPeriod) > 0) ||
+    Boolean(String(hostConfig?.CpusetCpus ?? '').trim()) ||
+    Number(hostConfig?.CpuCount) > 0
+      ? 'docker-host-config'
+      : 'api-container-availableParallelism';
   const mount = scriptsDirectory.replace(/\\/g, '/');
   const results = [];
 
@@ -295,6 +305,7 @@ export async function runMultiSourceLoadTest(config) {
     const containerMetrics = rawContainerMetrics ? {
       ...rawContainerMetrics,
       cpuCapacityCores,
+      cpuCapacitySource,
       cpuUtilizationPercent: Number((rawContainerMetrics.cpuPercent.average / cpuCapacityCores).toFixed(2)),
       cpuP95UtilizationPercent: Number((rawContainerMetrics.cpuPercent.p95 / cpuCapacityCores).toFixed(2)),
       cpuMaxUtilizationPercent: Number((rawContainerMetrics.cpuPercent.max / cpuCapacityCores).toFixed(2)),

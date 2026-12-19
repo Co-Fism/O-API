@@ -30,6 +30,8 @@ on:
       - feature/address-legacy-retirement-v5
       - fix/ci-main-full-matrix
       - feature/address-operational-hardening-v1
+      - feature/address-phase8-backup-load-operations-v1
+      - feature/shared-traffic-control-central-v1
   pull_request:
     branches:
       # Keep stacked Address migration PR bases covered by the same full CI.
@@ -44,6 +46,7 @@ on:
       - feature/address-canonical-id-migration-v2
       - feature/address-migration-reconciliation-v3
       - feature/address-controlled-cutover-v4
+      - feature/address-phase8-backup-load-operations-v1
   workflow_dispatch:
 
 jobs:
@@ -150,6 +153,10 @@ jobs:
       - name: Build project
         timeout-minutes: 8
         run: pnpm run build
+
+      - name: Test centralized Shared Traffic Control policies and Redis admission
+        timeout-minutes: 2
+        run: pnpm run test:shared-traffic-control
 
       - name: Test Address domain foundation
         timeout-minutes: 2

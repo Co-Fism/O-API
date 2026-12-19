@@ -107,6 +107,9 @@ export function analyzeTrafficControlCapacity(
   }
 
   const knee = samples[kneeIndex];
+  if (!knee) {
+    throw new Error('Traffic Control calibration could not resolve the detected saturation sample.');
+  }
   const sustainable = kneeIndex > 0 ? samples[kneeIndex - 1] : undefined;
   const limitingSignals = signalNames.filter(signal => sampleSignals[signal](knee));
   return Object.freeze({

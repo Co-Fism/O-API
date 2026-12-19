@@ -72,9 +72,9 @@ export class StructuredLogService implements OnModuleDestroy {
     private readonly maxFileSizeBytes = 10 * 1024 * 1024;
     private readonly rotatedFileCount = 3;
     private readonly throttleFlushIntervalMs = 30_000;
-    private throttleAggregate?: { count: number; firstAt: string; lastAt: string };
-    private throttleFlushTimer?: ReturnType<typeof setTimeout>;
-    private throttleFlushInFlight?: Promise<void>;
+    private throttleAggregate: { count: number; firstAt: string; lastAt: string } | undefined;
+    private throttleFlushTimer: ReturnType<typeof setTimeout> | undefined;
+    private throttleFlushInFlight: Promise<void> | undefined;
     private throttleShutdown = false;
 
     constructor(

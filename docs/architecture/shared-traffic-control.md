@@ -27,7 +27,13 @@ Global route quotas use fixed shared values. They are never scaled using each re
 
 At process initialization, read-only discovery checks cgroup v2/v1 CPU quota and memory limit/current usage, with host values as fallback. It also checks free space on known mount paths. It does not access the Docker Socket, mutate container limits, or infer disk IOPS from volume size.
 
-A bounded capacity factor (1..8) scales only the server-local aggregate ceiling. The base per-IP safety guardrail remains fixed, so a large host cannot silently weaken this baseline. The current profile is retained in the private policy registry. On application startup, the registry emits one structured `traffic_control.ready` log record containing the detected CPU/RAM/disk profile, capacity factor, policy version, and active policy budgets. `getOperationalSnapshot()` exposes the same safe, read-only view to trusted in-process diagnostics; it contains no IPs, actor IDs, tokens, or request samples.
+A bounded capacity factor (1..8) scales only the server-local aggregate ceiling. The base per-IP safety guardrail remains fixed, so a large host cannot silently weaken this baseline. The current profile is retained in the private policy registry. On application startup, the registry emits one structured `traffic_control.ready` log record containing the detected CPU/RAM/disk profile, capacity factor, policy version, and active policy budgets. `getOperationalSnapshot()` exposes the same safe, read-only view to trusted in-process diagnostics; it contains no IPs, actor IDs, tokens, or request samples. To inspect the latest startup snapshot from Windows PowerShell:
+
+```powershell
+docker compose logs api --since=5m | Select-String 'traffic_control.ready'
+```
+
+The same command works from a shell by replacing `Select-String` with `grep`.
 
 Resource discovery is intentionally startup-only; there is no background polling or automatic runtime re-tuning. To re-detect the current container limits and rebuild generated default policies, run:
 

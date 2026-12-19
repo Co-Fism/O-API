@@ -4,10 +4,12 @@ import { promisify } from 'node:util';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isIP } from 'node:net';
+import os from 'node:os';
 import {
   parsePaths,
   summarizeStage,
   summarizeContainerMetrics,
+  percentile,
 } from './api-load-test.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -60,6 +62,49 @@ export function verifyUniqueSourceIps(workerResults) {
     throw new Error('Docker workers did not receive unique source IP addresses; refusing to label this a multi-source test');
   }
   return sourceIps;
+}
+
+export function parseDockerCpuCapacity(hostConfig, fallbackCores = os.cpus().length) {
+  const nanoCpus = Number(hostConfig?.NanoCpus);
+  if (Number.isFinite(nanoCpus) && nanoCpus > 0) return nanoCpus / 1e9;
+  const quota = Number(hostConfig?.CpuQuota);
+  const period = Number(hostConfig?.CpuPeriod);
+  if (Number.isFinite(quota) && quota > 0 && Number.isFinite(period) && period > 0) return quota / period;
+  const cpuset = String(hostConfig?.CpusetCpus ?? '').trim();
+  if (cpuset) {
+    let count = 0;
+    for (const token of cpuset.split(',')) {
+      const match = /^(\d+)(?:-(\d+))?$/.exec(token.trim());
+      if (!match) throw new Error('Docker returned an invalid CpusetCpus value');
+      const first = Number(match[1]);
+      const last = Number(match[2] ?? match[1]);
+      if (last < first || last - first > 4096) throw new Error('Docker returned an unsafe CpusetCpus range');
+      count += last - first + 1;
+    }
+    if (count > 0) return count;
+  }
+  const cpuCount = Number(hostConfig?.CpuCount);
+  if (Number.isFinite(cpuCount) && cpuCount > 0) return cpuCount;
+  if (!Number.isFinite(fallbackCores) || fallbackCores <= 0) {
+    throw new Error('Unable to determine effective API container CPU capacity');
+  }
+  return fallbackCores;
+}
+
+export function summarizeDiagnosticSamples(samples) {
+  if (!samples.length) return null;
+  const eventLoop = samples.map(sample => sample.eventLoopLagP95Ms).filter(Number.isFinite);
+  const mongo = samples.map(sample => sample.mongoPingLatencyMs).filter(Number.isFinite);
+  const redis = samples.map(sample => sample.redisPingLatencyMs).filter(Number.isFinite);
+  return {
+    sampleCount: samples.length,
+    eventLoopSampleCount: eventLoop.length,
+    mongoSampleCount: mongo.length,
+    redisSampleCount: redis.length,
+    eventLoopLagP95Ms: eventLoop.length ? Number(percentile(eventLoop, 95).toFixed(3)) : null,
+    mongoPingLatencyP95Ms: mongo.length ? Number(percentile(mongo, 95).toFixed(3)) : null,
+    redisPingLatencyP95Ms: redis.length ? Number(percentile(redis, 95).toFixed(3)) : null,
+  };
 }
 
 export function aggregateWorkerSamples(workerResults, totalConcurrency, paths) {
@@ -147,9 +192,12 @@ export async function runMultiSourceLoadTest(config) {
   const {
     baseUrl, paths, stages, durationSeconds, timeoutMs,
     sourceCount, apiContainer, workerImage, requestedNetwork, apiHost,
+    metricsAuthorization, infraStatusKey,
   } = config;
   const network = await resolveNetwork(apiContainer, requestedNetwork);
   await docker(['image', 'inspect', workerImage], { timeout: 15000 });
+  const hostConfig = JSON.parse(await docker(['inspect', '--format', '{{json .HostConfig}}', apiContainer]));
+  const cpuCapacityCores = parseDockerCpuCapacity(hostConfig);
   const mount = scriptsDirectory.replace(/\\/g, '/');
   const results = [];
 
@@ -157,8 +205,11 @@ export async function runMultiSourceLoadTest(config) {
     const allocations = distributeConcurrency(totalConcurrency, sourceCount);
     const startAtEpochMs = Date.now() + 5000;
     const apiSamples = [];
+    const diagnosticSamples = [];
     let sampleInFlight = false;
+    let diagnosticInFlight = false;
     let samplingError;
+    let diagnosticError;
     let sampling = true;
     const sampleApi = async () => {
       if (!sampling || sampleInFlight) return;
@@ -171,8 +222,44 @@ export async function runMultiSourceLoadTest(config) {
         sampleInFlight = false;
       }
     };
-    await sampleApi();
-    const sampler = setInterval(() => { void sampleApi(); }, 1000);
+    const diagnosticsEnabled = Boolean(metricsAuthorization && infraStatusKey);
+    const sampleDiagnostics = async () => {
+      if (!diagnosticsEnabled || !sampling || diagnosticInFlight) return;
+      diagnosticInFlight = true;
+      try {
+        const response = await fetch(new URL('/status/metrics/load-test-sample', baseUrl), {
+          method: 'GET',
+          headers: {
+            accept: 'application/json',
+            authorization: metricsAuthorization,
+            'x-infra-status-key': infraStatusKey,
+            'user-agent': 'O-API-Load-Test-Metrics/1.0',
+          },
+          signal: AbortSignal.timeout(5000),
+          redirect: 'manual',
+        });
+        if (!response.ok) throw new Error(`Protected metrics endpoint returned HTTP ${response.status}`);
+        const sample = await response.json();
+        if (!sample?.process || !sample?.dependencies) {
+          throw new Error('Protected metrics endpoint returned an invalid diagnostic sample');
+        }
+        diagnosticSamples.push({
+          eventLoopLagP95Ms: Number(sample.process.eventLoopLagP95Ms),
+          mongoPingLatencyMs: sample.dependencies.mongoPingLatencyMs === null ? null : Number(sample.dependencies.mongoPingLatencyMs),
+          redisPingLatencyMs: sample.dependencies.redisPingLatencyMs === null ? null : Number(sample.dependencies.redisPingLatencyMs),
+          sampledAt: sample.sampledAt,
+        });
+      } catch (error) {
+        diagnosticError ??= error;
+      } finally {
+        diagnosticInFlight = false;
+      }
+    };
+    await Promise.all([sampleApi(), sampleDiagnostics()]);
+    const sampler = setInterval(() => {
+      void sampleApi();
+      void sampleDiagnostics();
+    }, 1000);
     let workerResults;
     try {
       workerResults = await Promise.all(allocations.map((concurrency, index) =>
@@ -194,12 +281,43 @@ export async function runMultiSourceLoadTest(config) {
       ));
     } finally {
       clearInterval(sampler);
-      await sampleApi();
+      await Promise.all([sampleApi(), sampleDiagnostics()]);
       sampling = false;
     }
     if (samplingError) throw new Error('API container metrics sampling failed', { cause: samplingError });
+    if (diagnosticError) throw new Error('Protected API diagnostics sampling failed', { cause: diagnosticError });
     const sourceIps = verifyUniqueSourceIps(workerResults);
     const aggregate = aggregateWorkerSamples(workerResults, totalConcurrency, paths);
+    const rawContainerMetrics = summarizeContainerMetrics(apiSamples);
+    const containerMetrics = rawContainerMetrics ? {
+      ...rawContainerMetrics,
+      cpuCapacityCores,
+      cpuUtilizationPercent: Number((rawContainerMetrics.cpuPercent.average / cpuCapacityCores).toFixed(2)),
+      cpuP95UtilizationPercent: Number((rawContainerMetrics.cpuPercent.p95 / cpuCapacityCores).toFixed(2)),
+      cpuMaxUtilizationPercent: Number((rawContainerMetrics.cpuPercent.max / cpuCapacityCores).toFixed(2)),
+    } : null;
+    const diagnostics = summarizeDiagnosticSamples(diagnosticSamples);
+    const calibrationBlockers = [];
+    if (!diagnosticsEnabled) calibrationBlockers.push('Set STRESS_METRICS_AUTHORIZATION and STRESS_INFRA_STATUS_KEY to collect protected API-process and dependency probes.');
+    if (!diagnostics || diagnostics.eventLoopSampleCount < 3) calibrationBlockers.push('At least three stage-aligned event-loop lag samples are required.');
+    if (!diagnostics || diagnostics.mongoSampleCount < 3) calibrationBlockers.push('At least three MongoDB ping latency samples are required.');
+    if (!diagnostics || diagnostics.redisSampleCount < 3) calibrationBlockers.push('At least three Redis ping latency samples are required.');
+    if (!containerMetrics || containerMetrics.sampleCount < 3) calibrationBlockers.push('At least three API-container resource samples are required.');
+    if (aggregate.throttledRate > 0.01) calibrationBlockers.push('Traffic Control throttling exceeded 1%; this stage is policy-limited, not a backend capacity sample.');
+    if (aggregate.errorRate > 0.01) calibrationBlockers.push('Non-throttle error rate exceeded 1%; this stage is not a sustainable-capacity sample.');
+    const calibrationReady = calibrationBlockers.length === 0;
+    const calibrationSample = calibrationReady ? {
+      concurrency: totalConcurrency,
+      throughputRps: aggregate.successfulRps,
+      p95LatencyMs: aggregate.latencyMs.p95,
+      errorRate: aggregate.errorRate,
+      throttledRate: aggregate.throttledRate,
+      cpuUtilizationPercent: containerMetrics.cpuUtilizationPercent,
+      memoryUtilizationPercent: containerMetrics.memoryPercent.average,
+      eventLoopLagP95Ms: diagnostics.eventLoopLagP95Ms,
+      mongoP95LatencyMs: diagnostics.mongoPingLatencyP95Ms,
+      redisP95LatencyMs: diagnostics.redisPingLatencyP95Ms,
+    } : null;
     results.push({
       ...aggregate,
       sourceCount: workerResults.length,
@@ -209,15 +327,21 @@ export async function runMultiSourceLoadTest(config) {
         concurrency: worker.concurrency,
         requests: worker.samples.length,
       })),
-      containerMetrics: summarizeContainerMetrics(apiSamples),
-      dependencyMetrics: null,
-      eventLoopMetrics: null,
-      calibrationReady: false,
-      calibrationBlockers: [
-        'Event-loop lag P95 is not yet collected per stage.',
-        'MongoDB command P95 is not yet collected per stage.',
-        'Redis command P95 is not yet collected per stage.',
-      ],
+      containerMetrics,
+      eventLoopMetrics: diagnostics ? {
+        sampleCount: diagnostics.eventLoopSampleCount,
+        lagP95Ms: diagnostics.eventLoopLagP95Ms,
+      } : null,
+      dependencyMetrics: diagnostics ? {
+        sampleCount: diagnostics.sampleCount,
+        mongoPingLatencyP95Ms: diagnostics.mongoPingLatencyP95Ms,
+        mongoSampleCount: diagnostics.mongoSampleCount,
+        redisPingLatencyP95Ms: diagnostics.redisPingLatencyP95Ms,
+        redisSampleCount: diagnostics.redisSampleCount,
+      } : null,
+      calibrationReady,
+      calibrationSample,
+      calibrationBlockers,
     });
   }
 
@@ -265,6 +389,8 @@ async function main() {
     workerImage: process.env.STRESS_DOCKER_WORKER_IMAGE?.trim() || 'node:22-slim',
     requestedNetwork: process.env.STRESS_DOCKER_NETWORK?.trim() || undefined,
     apiHost: process.env.STRESS_DOCKER_API_HOST?.trim() || 'api',
+    metricsAuthorization: process.env.STRESS_METRICS_AUTHORIZATION?.trim() || undefined,
+    infraStatusKey: process.env.STRESS_INFRA_STATUS_KEY || undefined,
   });
   const output = JSON.stringify(report, null, 2);
   console.log(output);

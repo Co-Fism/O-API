@@ -21,7 +21,7 @@ function readLimit(path: string): number | undefined {
   } catch { return undefined; }
 }
 
-function readMemory(): { limit?: number; current?: number } {
+function readMemory(): { limit?: number; current?: number | undefined } {
   const limit = readLimit('/sys/fs/cgroup/memory.max');
   const current = readLimit('/sys/fs/cgroup/memory.current');
   if (limit !== undefined) return { limit, current };

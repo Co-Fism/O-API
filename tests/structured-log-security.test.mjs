@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { StructuredLogService } from '../src/Shared/Monitoring/StructuredLog.service.ts';
 
 function createService() {
@@ -128,5 +129,5 @@ test('throttle events aggregate without per-request console or file writes', asy
 
 test('Pino HTTP auto-logging excludes 429 because rate-limit events use bounded aggregation', () => {
     const source = readFileSync(new URL('../src/app.module.ts', import.meta.url), 'utf8');
-    assert.match(source, /autoLogging:\s*\{\s*\/\/[^\n]*\n\s*ignore:\s*\(_req,\s*res\)\s*=>\s*res\.statusCode\s*===\s*429/s);
+    assert.match(source, /customLogLevel:\s*\(_req,\s*res,\s*err\)\s*=>\s*\{[\s\S]*?if\s*\(res\.statusCode\s*===\s*429\)\s*return\s*'silent'/);
 });

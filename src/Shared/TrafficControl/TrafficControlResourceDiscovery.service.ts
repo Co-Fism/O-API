@@ -12,6 +12,23 @@ export interface TrafficControlResourceProfile {
   readonly source: 'container-cgroup' | 'host-fallback';
 }
 
+const GIB = 1024 ** 3;
+function wholeGiB(bytes: number): string { return String(Math.floor(Math.max(0, bytes) / GIB)); }
+
+/** Compact startup signature. Network capacity is deliberately N/A until measured by a trusted source. */
+export function formatTrafficControlStartupCode(
+  profile: TrafficControlResourceProfile,
+  redisHealthy: boolean,
+  policyCount: number,
+): string {
+  const cpu = Number.isInteger(profile.cpuCores) ? String(profile.cpuCores) : profile.cpuCores.toFixed(1);
+  const resources = `${cpu}C${wholeGiB(profile.memoryLimitBytes)}GBM${wholeGiB(profile.diskAvailableBytes)}GBD`;
+  const redis = redisHealthy ? 'R1' : 'R0';
+  const policies = Number.isSafeInteger(policyCount) && policyCount > 0 ? `P${policyCount}` : 'P0';
+  const healthy = redisHealthy && policyCount > 0;
+  return `${resources}-NETNA-${redis}-${policies}-${healthy ? 'OK' : 'DEGRADED'}`;
+}
+
 function readLimit(path: string): number | undefined {
   try {
     const value = readFileSync(path, 'utf8').trim();
@@ -33,7 +50,7 @@ function readMemory(): { limit?: number; current?: number | undefined } {
 
 function readCpuQuota(): number | undefined {
   try {
-    const [quotaText, periodText] = readFileSync('/sys/fs/cgroup/cpu.max', 'utf8').trim().split(/\s+/);
+    const [quotaText, periodText] = readFileSync('/sys/fs/cgroup/cpu.max', 'utf8').trim().split(/\\s+/);
     const quota = Number(quotaText), period = Number(periodText);
     if (quotaText !== 'max' && quota > 0 && period > 0) return Math.max(0.1, quota / period);
   } catch { /* cgroup v2 unavailable */ }
@@ -72,7 +89,7 @@ export class TrafficControlResourceDiscovery {
       freemem(),
     ));
     const cpuFactor = Math.floor(cpuCores / 2);
-    const memoryFactor = Math.floor(memoryAvailableBytes / (2 * 1024 ** 3));
+    const memoryFactor = Math.floor(memoryAvailableBytes / (2 * GIB));
     const capacityFactor = Math.max(1, Math.min(8, cpuFactor, memoryFactor || 1));
     return Object.freeze({
       cpuCores: Number(cpuCores.toFixed(2)),

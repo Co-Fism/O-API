@@ -208,7 +208,7 @@ test('central middleware fails closed with 503 when admission storage is unavail
   assert.equal(response.statusCode, 503);
   assert.equal(response.body.code, 'TRAFFIC_CONTROL_REDIS_COMMAND_FAILED');
   assert.equal(telemetry.failureSnapshot().redis_command_failed, 1);
-  assert.equal(telemetry.snapshot().order.unavailable, 1);
+  assert.equal(telemetry.snapshot().other.unavailable, 1);
 });
 
 test('CORS and Helmet run before admission while body parsing stays behind it', () => {

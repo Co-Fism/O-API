@@ -5,18 +5,22 @@ import { TrafficControlUnavailableError, type TrafficControlFailureReason } from
 import { normalizeTrafficControlPath } from './TrafficControl.route-policies.js';
 
 const ROUTE_MODULES: Readonly<Record<string, string>> = {
-  addresses:'address', address:'address', users:'user', user:'user',
-  products:'product', product:'product', categories:'category', category:'category',
-  carts:'cart', cart:'cart', orders:'order', order:'order',
-  payments:'payment', payment:'payment', reviews:'review', review:'review',
-  wallets:'wallet', wallet:'wallet', auth:'auth', notifications:'notification',
-  notification:'notification', support:'support', status:'system', monitoring:'monitoring',
-  'master-products':'eps', 'master-product-tags':'eps', sellers:'seller', seller:'seller',
-  eps:'eps', 'enterprise-product-system':'eps',
+  addresses: 'address',
+  address: 'address',
+  users: 'user',
+  user: 'user',
+  sellers: 'seller',
+  seller: 'seller',
 };
-function classifyModule(route:string):string {
-  const first=route.split('/').filter(Boolean)[0]?.toLowerCase();
-  return first ? ROUTE_MODULES[first] ?? 'other' : 'other';
+
+function classifyModule(route: string): string {
+  const segments = route.split('/').filter(Boolean).map(segment => segment.toLowerCase());
+  if (segments[0] === 'users' &&
+      ((segments[1] === 'me' && (segments[2] === 'seller-applications' || segments[2] === 'seller-activation')) ||
+       (segments[1] === 'admin' && segments[2] === 'seller-applications'))) {
+    return 'seller';
+  }
+  return segments[0] ? ROUTE_MODULES[segments[0]] ?? 'other' : 'other';
 }
 function classifyOperation(method:string):string {
   switch(method){case 'POST':return 'create';case 'PUT':case 'PATCH':return 'update';case 'DELETE':return 'delete';default:return 'read';}

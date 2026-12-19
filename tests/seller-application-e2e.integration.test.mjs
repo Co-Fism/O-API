@@ -538,9 +538,11 @@ async function setup() {
   const productionCatchAllIds = new Set(['default-http-per-ip', 'default-http-total-server']);
   productionCatchAllPolicies = productionPolicySnapshot.policies
     .filter(policy => productionCatchAllIds.has(policy.id));
-  e2eTrafficControlPolicies = productionPolicySnapshot.policies.map(policy => ({
+  e2eTrafficControlPolicies = productionPolicySnapshot.policies.map((policy, index) => ({
     ...policy,
-    id: 'e2e-' + policy.id,
+    // Keep readable IDs when they fit the registry's 96-character contract.
+    // Long route-derived IDs use a deterministic compact test-only identifier.
+    id: 'e2e-' + (policy.id.length <= 92 ? policy.id : 'p-' + index),
     windows: policy.windows.map(window => ({
       ...window,
       limit: window.windowMs === 1000 ? 1000 : window.windowMs === 60_000 ? 30_000 : 100_000,

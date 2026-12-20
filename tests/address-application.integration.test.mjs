@@ -701,13 +701,24 @@ test('owner cannot delete another account address even with a valid aggregate ve
 });
 
 
-test('country changes cannot retain a postal code validated under the previous country policy', async () => {
-  const created = await service.create(owners[3], {
+test('country changes require a new postal code when the destination policy makes it mandatory', async () => {
+  const requiredIranPolicy = new AddressCountryPolicyRegistry([
+    configuredTestPolicy('IR', { postalRequired: true }),
+    configuredTestPolicy('DE'),
+  ], 'DE');
+  const requiredIranService = new AddressAggregateApplicationService(
+    repository,
+    unitOfWork,
+    fakeUserService('+989121234567'),
+    audit,
+    requiredIranPolicy,
+  );
+  const created = await requiredIranService.create(owners[3], {
     ...dto('Country Switch'),
     postalCode: '20095',
   }, context(owners[3]));
   await assert.rejects(
-    service.update(owners[3], created.id, {
+    requiredIranService.update(owners[3], created.id, {
       expectedVersion: created.version,
       location: {
         countryCode: 'IR',
@@ -716,7 +727,7 @@ test('country changes cannot retain a postal code validated under the previous c
       },
     }, context(owners[3])),
   );
-  const unchanged = await service.get(owners[3], created.id);
+  const unchanged = await requiredIranService.get(owners[3], created.id);
   assert.equal(unchanged.location.countryCode, 'DE');
   assert.equal(unchanged.postalCode, '20095');
   assert.equal(unchanged.version, created.version);

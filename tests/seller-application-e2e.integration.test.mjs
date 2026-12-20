@@ -2310,10 +2310,23 @@ test('E2E Address MongoDB outage returns a recoverable outcome and same-key retr
     });
     await expectStatus(unavailable, 503);
     const failure = await unavailable.json();
+    // PCC's JWT guard is an earlier security boundary than Address. If the
+    // shared Mongo proxy is unavailable, PCC may deny the request before the
+    // Address application service is reached; that fail-closed 503 is valid.
+    const addressUnavailable = [
+      'ADDRESS_CREATE_OUTCOME_INDETERMINATE',
+      'ADDRESS_PERSISTENCE_UNAVAILABLE',
+      'SERVICE_UNAVAILABLE',
+    ].includes(failure.code);
+    const pccUnavailable = failure.statusCode === 503
+      && typeof failure.message === 'string'
+      && failure.message === 'PCC account-control service is unavailable';
     assert.ok(
-      ['ADDRESS_CREATE_OUTCOME_INDETERMINATE', 'ADDRESS_PERSISTENCE_UNAVAILABLE', 'SERVICE_UNAVAILABLE'].includes(failure.code),
-      'MongoDB outage must return a sanitized retryable service-unavailable outcome',
+      addressUnavailable || pccUnavailable,
+      'MongoDB outage must fail closed at PCC or return a sanitized retryable Address outcome',
     );
+    assert.equal(Object.hasOwn(failure, 'stack'), false, 'outage response must not expose a stack');
+    assert.equal(Object.hasOwn(failure, 'cause'), false, 'outage response must not expose an internal cause');
   } finally {
     setMongoProxyAvailable(true);
     resumeMongoCronJobs3();

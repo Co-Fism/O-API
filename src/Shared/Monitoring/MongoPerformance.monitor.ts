@@ -10,7 +10,15 @@ type MongoCommandFailure = {
     codeName?: unknown;
 };
 
+type MongoCommandStartedEvent = {
+    requestId: number;
+    commandName: string;
+    databaseName?: string;
+    command?: Record<string, unknown>;
+};
+
 type MongoCommandEvent = {
+    requestId: number;
     commandName: string;
     duration: number;
     databaseName?: string;
@@ -65,6 +73,7 @@ export function setupMongoPerformanceMonitoring(
     const logs = app.get(StructuredLogService);
     const client = connection.getClient();
     const pendingStartupEvents: Array<() => void> = [];
+    const pendingIndexCommands = new Map<number, { collection?: string; indexNames?: string; indexCount?: number }>();
     let activated = false;
     let droppedStartupEvents = 0;
 
@@ -80,7 +89,29 @@ export function setupMongoPerformanceMonitoring(
         }
     };
 
+    client.on('commandStarted', (event: MongoCommandStartedEvent) => {
+        if (event.commandName !== 'createIndexes' || !Number.isSafeInteger(event.requestId)) return;
+        const collection = typeof event.command?.createIndexes === 'string'
+            ? event.command.createIndexes.slice(0, 120)
+            : undefined;
+        const indexes = Array.isArray(event.command?.indexes) ? event.command.indexes : [];
+        const indexNames = indexes
+            .map(index => index && typeof index === 'object' && 'name' in index ? index.name : undefined)
+            .filter((name): name is string => typeof name === 'string' && /^[A-Za-z0-9_.-]{1,120}$/.test(name))
+            .slice(0, 32);
+        if (pendingIndexCommands.size >= 128) {
+            const oldestRequestId = pendingIndexCommands.keys().next().value;
+            if (oldestRequestId !== undefined) pendingIndexCommands.delete(oldestRequestId);
+        }
+        pendingIndexCommands.set(event.requestId, {
+            ...(collection ? { collection } : {}),
+            ...(indexNames.length ? { indexNames: indexNames.join(',') } : {}),
+            indexCount: indexes.length,
+        });
+    });
+
     client.on('commandSucceeded', (event: MongoCommandEvent) => {
+        if (event.commandName === 'createIndexes') pendingIndexCommands.delete(event.requestId);
         if (WRITE_COMMANDS.has(event.commandName)) {
             record(() => {
                 void logs.record('database', 'info', 'database.write_succeeded', {
@@ -100,11 +131,16 @@ export function setupMongoPerformanceMonitoring(
 
     client.on('commandFailed', (event: MongoCommandEvent) => {
         const failure = safeFailureMetadata(event.failure);
+        const indexCommand = event.commandName === 'createIndexes'
+            ? pendingIndexCommands.get(event.requestId)
+            : undefined;
+        pendingIndexCommands.delete(event.requestId);
         record(() => {
             void logs.record('databaseError', 'error', 'database.operation_failed', {
                 database: event.databaseName,
                 command: event.commandName,
                 durationMs: event.duration,
+                ...(indexCommand ?? {}),
                 ...failure,
             }, 'Database operation failed');
         });

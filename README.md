@@ -41,6 +41,16 @@ The mandatory security baseline applies to every level and cannot be disabled or
 - [EPCC — Enterprise level](src/Modules/PlatformControlCenter/EPCC.md)
 - [PCC Roadmap — architecture and mission plan](src/Modules/PlatformControlCenter/PCC-Roadmap.md)
 
+## Planned architecture — Module Gateways & Integration
+
+After the initial PCC foundation has been built and stabilized, O-API plans to introduce a reusable **Module Gateway & Integration Architecture**. Each module may expose a lightweight dedicated Gateway with explicit request/response contracts, while modules retain ownership of their domain logic and data. PCC remains the policy authority and modules can use the relevant PCC contracts directly.
+
+The specialized **E-Commerce Gateway** is intended only for composite commerce workflows that genuinely coordinate multiple modules. It is not a mandatory path for every request: simple one-to-one integrations should use the destination module's dedicated Gateway, and asynchronous facts should use the shared event infrastructure. The goal is to make modules easier to reuse in other backend projects and to transfer/adapt capabilities with minimal changes, without creating unnecessary routing layers or duplicate business logic.
+
+**Status: planned architecture, not implemented.** Gateway implementation is deliberately sequenced after initial PCC construction and stabilization. AI-assisted analysis, module composition, and deployment into other backend projects are a longer-term direction; no CLI or automated deployment agent is currently claimed.
+
+See [Module Gateway & Integration Architecture](docs/architecture/module-gateway-and-integration-architecture.md) for ownership boundaries, communication modes, security, request/response contracts, event aggregation, reliability, and the future AI-assisted deployment vision.
+
 ## Planned backend standards and package composition
 
 O-API's future product model is based on five independently selectable backend standards: **PCC** (Platform Control Center), **SA** (Seller Apps), **O-AI** (optional dedicated AI), **O-BOTS** (Bots), and **MP** (Master Product). PCC, SA, O-BOTS, and MP are intended to have **N (Normal), B (Better), and E (Enterprise)** levels. O-AI is optional and uses **NO-AI**, **BO-AI**, and **EO-AI** for its enabled levels, plus **DO-AI** when AI is disabled.
@@ -216,6 +226,7 @@ Use only scripts present in `package.json`. Some integration tests require Docke
 
 - [Architecture and repository map](Structure.md)
 - [Backend standards and package composition](docs/architecture/o-api-backend-standards.md)
+- [Module Gateway & Integration Architecture — planned after initial PCC stabilization](docs/architecture/module-gateway-and-integration-architecture.md)
 - [SaaS direction and implementation boundaries](docs/saas-platform-overview.md)
 - [Seller Application](src/Modules/User/SellerApplication/README.md)
 - [Enterprise Product System](src/Modules/EnterpriseProductSystem/README.md)

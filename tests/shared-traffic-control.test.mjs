@@ -364,6 +364,27 @@ test('route policy catalog distinguishes methods, parameterized paths, and aggre
 });
 
 
+test('every implemented Address v2 endpoint has both dedicated IP and aggregate policies', () => {
+  const policies = createDefaultTrafficControlPolicies(new TrafficControlResourceDiscovery().discover());
+  const expectedRoutes = [
+    ['POST', '/addresses/v2', 'create'],
+    ['GET', '/addresses/v2', 'read'],
+    ['GET', '/addresses/v2/default', 'read'],
+    ['GET', '/addresses/v2/:id', 'read'],
+    ['PATCH', '/addresses/v2/:id', 'update'],
+    ['POST', '/addresses/v2/:id/default', 'update'],
+    ['DELETE', '/addresses/v2/:id', 'delete'],
+  ];
+  for (const [method, route, operation] of expectedRoutes) {
+    const matches = policies.filter(policy =>
+      policy.module === 'address' && policy.method === method &&
+      policy.route === route && policy.operation === operation,
+    );
+    assert.equal(matches.length, 2, method + ' ' + route + ' must have exactly two dedicated policies');
+    assert.deepEqual(matches.map(policy => policy.subject).sort(), ['ip', 'server']);
+  }
+});
+
 test('CPU set discovery parses sparse ranges and rejects malformed or unsafe values', () => {
   assert.equal(parseCpuSet('0-3,6,8-9'), 7);
   assert.equal(parseCpuSet('2,2,3'), 2);

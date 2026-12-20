@@ -1,7 +1,8 @@
+import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { rootCertificates } from 'node:tls';
-import Redis, { type Redis as RedisClient, type RedisOptions } from 'ioredis';
+import type { Redis as RedisClient, RedisOptions } from 'ioredis';
 
 export type RedisConnectionProfile = 'standard' | 'critical';
 export interface RedisClientPolicy {
@@ -119,5 +120,8 @@ export function buildRedisConnectionConfig(env: NodeJS.ProcessEnv = process.env,
 /** Creates a Redis client without exposing credentials in application logs. */
 export function createRedisClient(policy: RedisClientPolicy = {}, env: NodeJS.ProcessEnv = process.env): RedisClient {
   const config = buildRedisConnectionConfig(env, policy);
-  return new Redis.default(config.options);
+  // ioredis v6 publishes a CommonJS runtime entry. Resolve that runtime export explicitly
+  // instead of relying on TypeScript 7's NodeNext synthetic default-import interop.
+  const RedisConstructor = createRequire(import.meta.url)('ioredis') as new (options: RedisOptions) => RedisClient;
+  return new RedisConstructor(config.options);
 }

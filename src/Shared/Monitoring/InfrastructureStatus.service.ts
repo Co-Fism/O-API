@@ -494,7 +494,14 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
         return {
             status: this.getOverallStatus(),
             updatedAt: this.updatedAt ?? null,
-            services: [...this.services.values()],
+            // The public status endpoint exposes service health, not internal SMTP
+            // diagnostics or provider/authentication failure details.
+            services: [...this.services.values()].map((service) => {
+                if (service.name !== 'smtp' || service.status === 'operational'
+                    || service.status === 'not_configured') return service;
+                const { smtpDiagnostics: _smtpDiagnostics, ...publicService } = service;
+                return { ...publicService, message: 'SMTP health check failed' };
+            }),
         };
     }
 

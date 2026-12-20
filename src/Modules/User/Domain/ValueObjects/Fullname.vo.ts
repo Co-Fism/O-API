@@ -1,8 +1,8 @@
 import { InvalidFullnameException, FullnameErrorReason } from "../Exceptions/Fullname.exception.js";
 class Fullname {
     private static readonly MIN_LENGTH = 3;
-    private static readonly MAX_LENGTH = 30;
-    private static readonly VALID_REGEX = /^[a-zA-Z\u0600-\u06FF\u200C\s]+$/;
+    private static readonly MAX_LENGTH = 100;
+    private static readonly VALID_REGEX = /^[\p{L}\p{M}\u200C\s.'’\-]+$/u;
     
     private constructor(private readonly value: string) { }
     static create(value: string): Fullname {

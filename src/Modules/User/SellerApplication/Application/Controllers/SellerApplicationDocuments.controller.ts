@@ -25,7 +25,6 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import { Throttle } from '@nestjs/throttler';
 import { Response } from 'express';
 import { memoryStorage } from 'multer';
 import { JwtAuthGuard } from '../../../../../Shared/Guards/JwtAuth.guard.js';
@@ -57,7 +56,6 @@ export class SellerApplicationDocumentsController {
 
   @Post('me/seller-applications/:applicationId/documents')
   @Roles(UserRole.USER, UserRole.CUSTOMER)
-  @Throttle({ short: { limit: 5, ttl: 60000 } })
   @ApiConsumes('multipart/form-data')
   @ApiOperation({
     summary: 'بارگذاری مدرک خصوصی درخواست فروشندگی',
@@ -199,7 +197,6 @@ export class SellerApplicationDocumentsController {
 
   @Patch('me/seller-applications/:applicationId/documents/:documentId/preview')
   @Roles(UserRole.USER, UserRole.CUSTOMER)
-  @Throttle({ short: { limit: 3, ttl: 60000 } })
   @ApiOperation({
     summary: 'بازگرداندن مدرک ارسال‌شده به پیش‌نمایش برای ویرایش',
     description: 'فقط مالک درخواست می‌تواند مدرک سالم و اسکن‌شده‌ای را که قبلاً ارسال شده به PREVIEW برگرداند. اگر درخواست در صف بررسی یا در حال بررسی باشد، به CHANGES_REQUESTED منتقل و تخصیص بازبین آزاد می‌شود؛ سابقه ارسال و بررسی در Audit باقی می‌ماند. نسخه رمزگذاری‌شده فعلی حفظ می‌شود و بارگذاری نسخه جدید، آن را از طریق outbox پاک‌سازی می‌کند.',

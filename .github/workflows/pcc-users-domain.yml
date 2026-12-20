@@ -13,6 +13,8 @@ on:
       - SuperFauther/UPCC-System
     paths:
       - 'src/Modules/PlatformControlCenter/Users/PCCUsers/**'
+      - 'src/Modules/User/**'
+      - 'src/Modules/Auth/**'
       - 'src/Shared/**'
       - 'tests/pcc-users-outbox*.test.mjs'
       - 'tests/pcc-users-standard-catalog*.test.mjs'
@@ -32,6 +34,8 @@ on:
       - SuperFauther/UPCC-System
     paths:
       - 'src/Modules/PlatformControlCenter/Users/PCCUsers/**'
+      - 'src/Modules/User/**'
+      - 'src/Modules/Auth/**'
       - 'src/Shared/**'
       - 'tests/pcc-users-outbox*.test.mjs'
       - 'tests/pcc-users-standard-catalog*.test.mjs'

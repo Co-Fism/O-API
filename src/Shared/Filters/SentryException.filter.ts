@@ -2,7 +2,6 @@ import { ArgumentsHost, Catch, HttpException } from '@nestjs/common';
 import { BaseExceptionFilter, HttpAdapterHost } from '@nestjs/core';
 import type { Request } from 'express';
 import * as Sentry from '@sentry/nestjs';
-import { ThrottlerException } from '@nestjs/throttler';
 import { StructuredLogService } from '../Monitoring/StructuredLog.service.js';
 
 /**
@@ -82,7 +81,7 @@ class SentryExceptionFilter extends BaseExceptionFilter {
                 exceptionType: exception instanceof Error ? exception.name : 'UnknownException',
             };
 
-            if (exception instanceof ThrottlerException) {
+            if (status === 429) {
                 void this.logs.record('throttle', 'warn', 'http.throttled', safeContext, 'Request rate limit exceeded');
             } else if (status >= 500) {
                 void this.logs.record('serverError', 'error', 'http.server_error', safeContext, 'Unhandled server exception');

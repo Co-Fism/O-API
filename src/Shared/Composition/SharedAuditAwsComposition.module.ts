@@ -1,10 +1,14 @@
-import { DynamicModule, Inject, Injectable, Logger, Module, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { DynamicModule, Global, Inject, Injectable, Logger, Module, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { hostname } from 'node:os';
 import { AwsModule, type AwsModuleOptions, AwsKmsService, AwsS3Service } from '../Aws/index.js';
 import { createAwsKmsAuditCryptoProvider, createAwsS3AuditCheckpointAdapters } from '../EventAudit/index.js';
 import { SharedAuditModule } from '../EventAudit/SharedAudit.module.js';
 import { AuditCheckpointDeliveryWorker } from '../EventAudit/Operations/AuditCheckpointDeliveryWorker.js';
 import { MongoAuditCheckpointOutbox } from '../EventAudit/Persistence/MongoAuditCheckpointOutbox.js';
+import { MongoAppendOnlyAuditStore } from '../EventAudit/Persistence/MongoAppendOnlyAuditStore.js';
+import { MongoDomainEventOutboxStore } from '../EventAudit/Persistence/MongoDomainEventOutboxStore.js';
+import { DomainEventSchemaRegistry } from '../EventAudit/Registry/DomainEventSchemaRegistry.js';
+import { TransactionalEventAuditAppender } from '../EventAudit/Operations/TransactionalEventAuditAppender.js';
 
 export interface SharedAuditAwsCompositionOptions {
   aws: AwsModuleOptions;
@@ -101,6 +105,7 @@ class AuditCheckpointWorkerLifecycle implements OnModuleInit, OnModuleDestroy {
  * Application composition boundary: AWS is registered once and only its service
  * facades are passed into EventAudit. EventAudit does not depend on this module.
  */
+@Global()
 @Module({})
 export class SharedAuditAwsCompositionModule {
   static register(options: SharedAuditAwsCompositionOptions): DynamicModule {
@@ -143,8 +148,27 @@ export class SharedAuditAwsCompositionModule {
     return {
       module: SharedAuditAwsCompositionModule,
       imports: [auditModule],
-      providers: [AuditCheckpointWorkerLifecycle],
-      exports: [AuditCheckpointWorkerLifecycle],
+      providers: [
+        AuditCheckpointWorkerLifecycle,
+        DomainEventSchemaRegistry,
+        MongoDomainEventOutboxStore,
+        {
+          provide: TransactionalEventAuditAppender,
+          useFactory: (
+            registry: DomainEventSchemaRegistry,
+            outbox: MongoDomainEventOutboxStore,
+            audit: MongoAppendOnlyAuditStore,
+          ) => new TransactionalEventAuditAppender(registry, outbox, audit),
+          inject: [DomainEventSchemaRegistry, MongoDomainEventOutboxStore, MongoAppendOnlyAuditStore],
+        },
+      ],
+      exports: [
+        AuditCheckpointWorkerLifecycle,
+        DomainEventSchemaRegistry,
+        MongoDomainEventOutboxStore,
+        TransactionalEventAuditAppender,
+        SharedAuditModule,
+      ],
     };
   }
 

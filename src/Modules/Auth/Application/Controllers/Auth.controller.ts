@@ -1,6 +1,5 @@
 import { Body, Controller, Post, Inject, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
-import { Throttle } from '@nestjs/throttler';
 import { AuthService } from '../Services/Auth.service.js';
 import { RequestOtpDto } from '../Dtos/RequestOtp.dto.js';
 import { VerifyOtpDto } from '../Dtos/VerifyOtp.dto.js';
@@ -32,7 +31,6 @@ export class AuthController {
     // otp
     @ApiTags('Auth - OTP')
     @ApiOperation({ summary: 'Request login OTP', description: 'Sends a six-digit one-time code to the supplied email address or phone number. The response includes a requestId that must be sent to the verification endpoint. Example identifier: ali@example.com or 09123456789.' })
-    @Throttle({ short: { limit: 3, ttl: 60000 } })
     @Post('otp/request')
     async requestOtp(@Body() dto: RequestOtpDto) {
         return this.authService.requestOtp(dto.identifier);
@@ -41,7 +39,6 @@ export class AuthController {
     // verify
     @ApiTags('Auth - OTP')
     @ApiOperation({ summary: 'Verify OTP and authenticate', description: 'Verifies the code using the requestId returned by the OTP request endpoint. Depending on the account security policy, the response either contains an access token or a challengeId that must be completed with password login.' })
-    @Throttle({ short: { limit: 5, ttl: 60000 } })
     @Post('otp/verify')
     async verifyOtp(@Body() dto: VerifyOtpDto) {
         return this.authService.verifyOtp(dto.identifier, dto.code, dto.requestId);

@@ -11,6 +11,8 @@ const ROUTE_MODULES: Readonly<Record<string, string>> = {
   user: 'user',
   sellers: 'seller',
   seller: 'seller',
+  auth: 'auth',
+  status: 'status',
 };
 
 function classifyModule(route: string): string {

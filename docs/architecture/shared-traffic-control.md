@@ -128,3 +128,7 @@ For each workload class, increase concurrency in controlled stages until a satur
 ### Multi-source runner stage isolation
 
 The Docker multi-source runner waits 65 seconds between stages by default so the fixed 60-second Redis windows naturally expire. It never deletes or flushes counters from the operational Redis instance. Override with `STRESS_STAGE_COOLDOWN_MS` only when the operator understands the active policy windows. The runner caps one execution at nine stages to avoid exhausting the default per-IP hourly safety budget (1,000 allowed requests per source IP). Repeated runs can still consume that hourly allowance; use a quiet local test environment and allow the hourly window to expire before repeating a full run. Each stage reports its cooldown duration.
+
+## Single admission authority
+
+Shared Traffic Control replaces the former NestJS throttler as the single HTTP rate-limit authority. Former per-controller throttling budgets have been migrated into the versioned route-policy catalog; controllers do not carry a second, inactive `@Throttle` configuration. The global catch-all remains active for routes without a dedicated policy.

@@ -13,22 +13,9 @@ This runner sends **GET requests only** to explicitly approved routes. It does n
 
 ## Local Docker load-test mode
 
-For a capacity test against your own local Docker stack, you may explicitly disable the global NestJS throttler:
+Shared Traffic Control is the single request-admission and rate-limit system. There is no separate NestJS throttler to disable and no environment-variable bypass. Keep the central policies enabled during every load test; select low-risk read-only routes, start with conservative concurrency, and allow the configured Redis windows to expire between stages.
 
-```dotenv
-NODE_ENV=development
-THROTTLE_DISABLE_FOR_LOADTEST=true
-```
-
-Add those two settings to your local, untracked `.env` file, then recreate the API container so it reloads the environment:
-
-```powershell
-docker compose up -d --force-recreate api
-```
-
-Verify the API is healthy, then run the staged load runner. When testing is finished, set `THROTTLE_DISABLE_FOR_LOADTEST=false` (or remove the setting) and recreate the API container again.
-
-**Hard safety rule:** environment validation rejects `THROTTLE_DISABLE_FOR_LOADTEST=true` when `NODE_ENV=production`, so the API will refuse to start rather than run without throttling. The flag defaults to false. Do not enable it in staging or production. Disabling throttling removes an important abuse/DoS protection; keep the test local and use conservative concurrency.
+No environment change or API recreation is required for the load-test mode. The runner must not flush Redis counters or alter active policy budgets.
 
 ## Run locally
 
@@ -78,7 +65,7 @@ node scripts/api-load-test.mjs
 
 Use a dedicated test identity and set `STRESS_AUTHORIZATION` only if the chosen routes require authentication. Confirm each route is safe to read with the current local dataset. Start with low concurrency, inspect the JSON report, and only then increase the stages. HTTP 429 responses are expected evidence that a Traffic Control budget was enforced; they are reported separately from service errors.
 
-The central Traffic Control admission middleware remains enabled during this test. `THROTTLE_DISABLE_FOR_LOADTEST` bypasses only the separate Nest throttler; it does not bypass Traffic Control. Do not disable the system being measured.
+Central Traffic Control admission remains enabled throughout the test. It is the only active HTTP rate-limit layer; do not disable it or change its policies to make a load-test result look better.
 
 
 ## Multi-source Docker mode
@@ -119,7 +106,7 @@ Before running with diagnostic sampling, set `INFRA_STATUS_API_KEY` in the API c
 
 When both `STRESS_METRICS_AUTHORIZATION` and `STRESS_INFRA_STATUS_KEY` are supplied, the coordinator samples the protected `GET /status/metrics/load-test-sample` endpoint during the stage. This endpoint requires a Developer or High-Access Admin/Owner account plus the `INFRA_STATUS_API_KEY`; it returns API-process event-loop lag P95 and MongoDB/Redis ping round-trip measurements. The coordinator computes stage P95 values from those samples. These are dependency ping probes, not per-command MongoDB/Redis profiler percentiles. Keep both credentials out of source control and reports. If the protected probe cannot be accessed, the runner fails rather than silently presenting an incomplete sample.
 
-The runner does not set `THROTTLE_DISABLE_FOR_LOADTEST`, does not disable Shared Traffic Control, and does not change policy budgets. For a full-stack test of both NestJS throttling and Shared Traffic Control, make sure the API container's `.env` has `THROTTLE_DISABLE_FOR_LOADTEST=false` (or omit it). If it is true, only the separate NestJS throttler is bypassed; Shared Traffic Control admission remains enabled. It is expected that per-route aggregate or total-server quotas may still produce 429 responses even when source IPs differ. That is a valid policy result, not evidence of backend saturation.
+The runner does not disable Shared Traffic Control and does not change policy budgets. Per-route aggregate or total-server quotas may still produce 429 responses even when source IPs differ. That is a valid policy result, not evidence of backend saturation.
 
 Each stage includes a `calibrationSample` only when all required measurements are present, there are at least three diagnostic samples, non-throttle errors are at most 1%, and Traffic Control throttling is at most 1%. It uses successful RPS, API-container CPU normalized to effective CPU capacity, memory utilization, event-loop lag P95, and MongoDB/Redis ping P95. The report includes explicit `calibrationBlockers` whenever any requirement is unmet. Three valid stages are still required by the offline analyzer. A 429-limited stage is deliberately excluded from backend capacity calibration even though it remains useful for evaluating Traffic Control policy behavior.
 

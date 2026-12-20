@@ -1,7 +1,6 @@
 import { Controller, Get, Headers, NotFoundException, Query, BadRequestException, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
-import { Throttle } from '@nestjs/throttler';
 import { timingSafeEqual } from 'node:crypto';
 import { InfrastructureStatusService } from './InfrastructureStatus.service.js';
 import { StructuredLogService } from './StructuredLog.service.js';
@@ -32,10 +31,6 @@ export class InfrastructureStatusController {
     }
 
     @Get()
-    @Throttle({
-        short: { limit: 3, ttl: 60_000 },
-        medium: { limit: 10, ttl: 60 * 60_000 }
-    })
     @ApiOperation({ summary: 'Get current infrastructure and API service status' })
     getStatus() {
         return this.status.getStatus();
@@ -44,11 +39,6 @@ export class InfrastructureStatusController {
     @Get('metrics/history')
     @UseGuards(JwtAuthGuard, RolesGuard, InfrastructureMetricsAccessGuard)
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
-    @Throttle({
-        short: { limit: 2, ttl: 60_000 },
-        medium: { limit: 3, ttl: 60 * 60_000 },
-        long: { limit: 10, ttl: 24 * 60 * 60_000 },
-    })
     @ApiBearerAuth()
     @ApiOperation({
         summary: 'Read compact, verified infrastructure monitoring history',
@@ -106,11 +96,6 @@ export class InfrastructureStatusController {
     @Get('metrics/load-test-sample')
     @UseGuards(JwtAuthGuard, RolesGuard, InfrastructureMetricsAccessGuard)
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
-    @Throttle({
-        short: { limit: 90, ttl: 60_000 },
-        medium: { limit: 900, ttl: 60 * 60_000 },
-        long: { limit: 3000, ttl: 24 * 60 * 60_000 },
-    })
     @ApiBearerAuth()
     @ApiHeader({ name: 'x-infra-status-key', required: true })
     @ApiOperation({
@@ -123,10 +108,6 @@ export class InfrastructureStatusController {
     }
 
     @Get('metrics')
-    @Throttle({
-        short: { limit: 5, ttl: 60_000 },
-        medium: { limit: 10, ttl: 60 * 60_000 }
-    })
     @UseGuards(JwtAuthGuard, RolesGuard, InfrastructureMetricsAccessGuard)
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
     @ApiBearerAuth()

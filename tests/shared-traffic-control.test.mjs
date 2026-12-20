@@ -253,13 +253,17 @@ test('central route classifier gives dedicated identities only to Address, User 
   await invoke('/Addresses/V2/507F1F77BCF86CD799439011/Default', 'POST');
   await invoke('/addresses/v2', 'HEAD');
   await invoke('/addresses/v2', 'OPTIONS');
-  assert.deepEqual(contexts.map(context => context.module), ['other', 'other', 'seller', 'seller', 'user', 'address', 'address', 'address', 'address']);
+  await invoke('/auth/otp/request', 'POST');
+  await invoke('/status', 'GET');
+  assert.deepEqual(contexts.map(context => context.module), ['other', 'other', 'seller', 'seller', 'user', 'address', 'address', 'address', 'address', 'auth', 'status']);
   assert.equal(contexts[6].operation, 'update');
   assert.equal(contexts[6].route, '/addresses/v2/507f1f77bcf86cd799439011/default');
   assert.equal(contexts[7].method, 'GET', 'HEAD must share the GET route budget used by Express');
   assert.equal(contexts[7].operation, 'read');
   assert.equal(contexts[8].method, 'OPTIONS', 'non-preflight OPTIONS reaching admission must not bypass rate limits');
   assert.equal(contexts[8].operation, 'read');
+  assert.equal(contexts[9].module, 'auth');
+  assert.equal(contexts[10].module, 'status');
   assert.equal(telemetry.snapshot().seller.allowed, 2);
 });
 
@@ -390,6 +394,74 @@ test('every implemented Address v2 endpoint has both dedicated IP and aggregate 
     );
     assert.equal(matches.length, 2, method + ' ' + route + ' must have exactly two dedicated policies');
     assert.deepEqual(matches.map(policy => policy.subject).sort(), ['ip', 'server']);
+  }
+});
+
+test('central policies preserve all former Auth, User, Seller and Monitoring throttle budgets', () => {
+  const policies = createDefaultTrafficControlPolicies(new TrafficControlResourceDiscovery().discover());
+  const expected = [
+    ['auth', 'POST', '/auth/otp/request', 'create', 3],
+    ['auth', 'POST', '/auth/otp/verify', 'create', 5],
+    ['user', 'GET', '/users/me', 'read', 20],
+    ['user', 'POST', '/users/register-customer', 'create', 5],
+    ['user', 'POST', '/users/login/email-password', 'create', 5],
+    ['user', 'POST', '/users/login/phone-password', 'create', 5],
+    ['user', 'POST', '/users/login/username-password', 'create', 5],
+    ['user', 'POST', '/users/login/check-identifier', 'create', 5],
+    ['user', 'PATCH', '/users/admin/:id/promote', 'update', 5],
+    ['user', 'PATCH', '/users/me', 'update', 10],
+    ['user', 'PATCH', '/users/me/full-name', 'update', 5],
+    ['user', 'POST', '/users/me/email/verification/otp', 'create', 3],
+    ['user', 'PATCH', '/users/me/email', 'update', 5],
+    ['user', 'POST', '/users/me/password/otp', 'create', 3],
+    ['user', 'PUT', '/users/me/password', 'update', 5],
+    ['user', 'DELETE', '/users/admin/:id/password', 'delete', 5],
+    ['user', 'PATCH', '/users/me/password', 'update', 5],
+    ['user', 'PATCH', '/users/:id/status', 'update', 10],
+    ['user', 'PATCH', '/users/admin/:id/block', 'update', 10],
+    ['user', 'PATCH', '/users/admin/:id/level', 'update', 5],
+    ['user', 'PATCH', '/users/admin/:id/unblock', 'update', 10],
+    ['user', 'PATCH', '/users/admin/:id/role', 'update', 10],
+    ['seller', 'POST', '/users/me/seller-applications', 'create', 5],
+    ['seller', 'DELETE', '/users/me/seller-applications/:applicationId', 'delete', 2],
+    ['seller', 'POST', '/users/me/seller-applications/:applicationId/contact-otp', 'create', 3],
+    ['seller', 'POST', '/users/me/seller-applications/:applicationId/submit', 'create', 3],
+    ['seller', 'POST', '/users/me/seller-activation/request-otp', 'create', 3],
+    ['seller', 'POST', '/users/me/seller-activation/complete', 'create', 3],
+    ['seller', 'GET', '/users/admin/seller-applications/reviewers', 'read', 20],
+    ['seller', 'GET', '/users/admin/seller-applications/queue', 'read', 30],
+    ['seller', 'GET', '/users/admin/seller-applications/reviewer-performance', 'read', 10],
+    ['seller', 'GET', '/users/admin/seller-applications/alerts', 'read', 20],
+    ['seller', 'POST', '/users/admin/seller-applications/:applicationId/assign', 'create', 10],
+    ['seller', 'POST', '/users/admin/seller-applications/:applicationId/events/:eventId/replay', 'create', 3],
+    ['seller', 'GET', '/users/admin/seller-applications/:applicationId/history', 'read', 20],
+    ['seller', 'POST', '/users/me/seller-applications/:applicationId/documents', 'create', 5],
+    ['seller', 'PATCH', '/users/me/seller-applications/:applicationId/documents/:documentId/preview', 'update', 3],
+    ['status', 'GET', '/status', 'read', 3, 10],
+    ['status', 'GET', '/status/metrics/history', 'read', 2, 3, 10],
+    ['status', 'GET', '/status/metrics/load-test-sample', 'read', 90, 900, 3000],
+    ['status', 'GET', '/status/metrics', 'read', 5, 10],
+  ];
+  for (const [moduleName, method, route, operation, perMinute, perHour, perDay] of expected) {
+    const perIp = policies.find(policy =>
+      policy.module === moduleName && policy.method === method && policy.route === route &&
+      policy.operation === operation && policy.subject === 'ip',
+    );
+    assert.ok(perIp, method + ' ' + route + ' is missing its per-IP policy');
+    assert.equal(perIp.windows.find(window => window.windowMs === 60_000)?.limit, perMinute,
+      method + ' ' + route + ' must preserve its former per-minute limit');
+    if (perHour !== undefined) {
+      assert.equal(perIp.windows.find(window => window.windowMs === 3_600_000)?.limit, perHour,
+        method + ' ' + route + ' must preserve its former hourly limit');
+    }
+    if (perDay !== undefined) {
+      assert.equal(perIp.windows.find(window => window.windowMs === 86_400_000)?.limit, perDay,
+        method + ' ' + route + ' must preserve its former daily limit');
+    }
+    assert.ok(policies.some(policy =>
+      policy.module === moduleName && policy.method === method && policy.route === route &&
+      policy.operation === operation && policy.subject === 'server',
+    ), method + ' ' + route + ' is missing its aggregate policy');
   }
 });
 
@@ -591,7 +663,7 @@ test('capacity calibration treats Traffic Control 429 responses as policy satura
   assert.deepEqual(result.limitingSignals, ['maxThrottledRate']);
 });
 
-test('local Nest throttler load-test bypass never bypasses central Traffic Control admission', async () => {
+test('legacy Nest throttler bypass flag cannot bypass central Traffic Control admission', async () => {
   const previousFlag = process.env.THROTTLE_DISABLE_FOR_LOADTEST;
   const previousEnvironment = process.env.NODE_ENV;
   process.env.THROTTLE_DISABLE_FOR_LOADTEST = 'true';

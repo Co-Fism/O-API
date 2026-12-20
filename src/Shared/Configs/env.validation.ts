@@ -29,7 +29,6 @@ const envSchema = z.object({
     AUDIT_AWS_S3_RETENTION_DAYS: z.coerce.number().int().min(1).max(36500).default(3650),
     AUDIT_AWS_S3_PREFIX: z.string().min(1).max(151).default('audit-checkpoints/v1'),
     AUDIT_CHECKPOINT_WORKER_ID: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$/).optional(),
-    THROTTLE_DISABLE_FOR_LOADTEST: booleanFromEnv.default(false),
     TRAFFIC_CONTROL_SERVER_ID: z.string().min(1).max(128).optional(),
     TRUST_PROXY: z.string().min(1).optional(),
     SENTRY_DSN: z.string().optional(),
@@ -116,14 +115,6 @@ const envSchema = z.object({
         if (aiUrl && aiUrl.protocol !== 'https:') {
             ctx.addIssue({ code: 'custom', path: ['MI_AI_BASE_URL'], message: 'MI_AI_BASE_URL must use HTTPS in production.' });
         }
-    }
-
-    if (config.NODE_ENV === 'production' && config.THROTTLE_DISABLE_FOR_LOADTEST) {
-        ctx.addIssue({
-            code: 'custom',
-            path: ['THROTTLE_DISABLE_FOR_LOADTEST'],
-            message: 'THROTTLE_DISABLE_FOR_LOADTEST cannot be enabled in production.',
-        });
     }
 
     for (const [degradedKey, outageKey] of [

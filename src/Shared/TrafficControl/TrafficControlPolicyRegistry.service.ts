@@ -95,6 +95,12 @@ export class TrafficControlPolicyRegistry implements OnModuleInit {
   }
   private assertValidSnapshot(next: readonly TrafficControlPolicy[]): void {
     if (next.length > 500) throw new Error('Traffic Control supports at most 500 policies per snapshot.');
+    const ids = new Set<string>();
+    for (const policy of next) {
+      validatePolicy(policy);
+      if (ids.has(policy.id)) throw new Error('Traffic Control policy ids must be unique.');
+      ids.add(policy.id);
+    }
     const hasServerCatchAll = (subject: 'ip' | 'server') => next.some(policy =>
       policy.enabled && policy.module === '*' && policy.operation === '*' &&
       (policy.method ?? '*') === '*' && (policy.route ?? '*') === '*' &&
@@ -102,12 +108,6 @@ export class TrafficControlPolicyRegistry implements OnModuleInit {
     );
     if (!hasServerCatchAll('ip') || !hasServerCatchAll('server')) {
       throw new Error('Enabled server-scoped per-IP and aggregate catch-all policies are required.');
-    }
-    const ids = new Set<string>();
-    for (const policy of next) {
-      validatePolicy(policy);
-      if (ids.has(policy.id)) throw new Error('Traffic Control policy ids must be unique.');
-      ids.add(policy.id);
     }
   }
 }

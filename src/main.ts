@@ -25,11 +25,20 @@ import { TRAFFIC_CONTROL_REDIS_CLIENT } from './Shared/TrafficControl/TrafficCon
 async function bootstrap() {
     // app
     // Disable Nest's implicit body parser so the central admission gate runs first.
-    const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false });
+    const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+        bodyParser: false,
+        // Buffer Nest startup messages until Pino is installed so route mapping
+        // and application lifecycle logs use one consistent logger from startup.
+        bufferLogs: true,
+    });
+    app.useLogger(app.get(Logger));
 
     // config
     const configService = app.get(ConfigService);
-    setupMongoPerformanceMonitoring(app, configService.get<number>('MONGODB_SLOW_QUERY_THRESHOLD_MS') ?? 100);
+    const mongoMonitoring = setupMongoPerformanceMonitoring(
+        app,
+        configService.get<number>('MONGODB_SLOW_QUERY_THRESHOLD_MS') ?? 100,
+    );
     
     // port
     const port = configService.get<number>('PORT') || 3000;
@@ -45,7 +54,6 @@ async function bootstrap() {
     }
 
     // logger
-    app.useLogger(app.get(Logger));
     const structuredLogs = app.get(StructuredLogService);
 
     // Apply security and CORS headers before admission so 429/503 responses
@@ -134,8 +142,10 @@ async function bootstrap() {
 
     SwaggerModule.setup('api', app, document);
 
-    // Start HTTP first, then report actual Redis connectivity and policy readiness.
+    // Start HTTP first. Route mapping is complete when listen resolves; now
+    // release queued Mongo observations so their Pino records always follow routes.
     await app.listen(port);
+    mongoMonitoring.activate();
     console.log(`Application is running on: http://localhost:${port}`);
 
     const registry = app.get(TrafficControlPolicyRegistry);

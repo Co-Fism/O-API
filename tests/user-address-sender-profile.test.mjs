@@ -302,19 +302,25 @@ test('token validation fails closed with Service Unavailable when Redis session 
 
 test('global token revocation propagates Redis failure and never reports revocation success', async () => {
   const service = new TokenRevocationService({
-    async incr() { throw new Error('REDIS_TOKEN_VERSION_WRITE_FAILED'); },
+    async eval() { throw new Error('REDIS_TOKEN_VERSION_WRITE_FAILED'); },
   });
-  await assert.rejects(service.revokeAllUserTokens(USER_ID), /REDIS_TOKEN_VERSION_WRITE_FAILED/);
+  await assert.rejects(
+    service.revokeAllUserTokens(USER_ID),
+    error => error.getStatus?.() === 503 && /REDIS_TOKEN_VERSION_WRITE_FAILED/.test(error.message),
+  );
 });
 
 test('global token revocation reports indeterminate Redis timeout as an error even if the increment may have committed', async () => {
   let version = 4;
   const service = new TokenRevocationService({
-    async incr() {
+    async eval() {
       version += 1;
       throw new Error('REDIS_TOKEN_VERSION_REPLY_LOST');
     },
   });
-  await assert.rejects(service.revokeAllUserTokens(USER_ID), /REDIS_TOKEN_VERSION_REPLY_LOST/);
+  await assert.rejects(
+    service.revokeAllUserTokens(USER_ID),
+    error => error.getStatus?.() === 503 && /REDIS_TOKEN_VERSION_REPLY_LOST/.test(error.message),
+  );
   assert.equal(version, 5, 'the simulated server-side mutation may have committed despite the lost reply');
 });

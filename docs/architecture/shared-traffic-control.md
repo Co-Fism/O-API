@@ -120,7 +120,7 @@ $env:STRESS_REPORT_FILE = "artifacts/traffic-control-load-report.json"
 node scripts/api-load-test.mjs
 ```
 
-Use a dedicated test identity and supply `STRESS_AUTHORIZATION` only when the selected routes require authentication. Select only routes that are safe to read in the current local dataset. Start with low concurrency and inspect the report before increasing it. The central Traffic Control admission middleware remains enabled during this test. `THROTTLE_DISABLE_FOR_LOADTEST` affects only the separate Nest throttler and does not disable Traffic Control; do not use it to bypass the system being measured.
+Use a dedicated test identity and supply `STRESS_AUTHORIZATION` only when the selected routes require authentication. Select only routes that are safe to read in the current local dataset. Start with low concurrency and inspect the report before increasing it. The central Traffic Control admission middleware remains enabled during this test. There is no load-test bypass for the admission system: the same central policies and Redis counters remain active, so choose a quiet test environment and account for the configured quota windows.
 
 The runner now supplies measured HTTP throughput, non-throttle error rate, route-level latency, and API-container CPU/memory utilization. The offline analyzer in `TrafficControlCapacityCalibration.ts` additionally requires event-loop lag and MongoDB/Redis P95 latency. Those dependency/runtime signals must be collected from the corresponding monitoring instrumentation for the same time window; do not fill missing values with zero or copy host averages. Until all signals are available, the report is diagnostic only and must not be used to publish a new capacity recommendation.
 

@@ -14,7 +14,7 @@ test('a single SMTP timeout is degraded, not a major outage', () => {
     assert.deepEqual(failure.diagnostics, {
         category: 'timeout_or_network',
         consecutiveFailures: 1,
-        code: 'ETIMEDOUT',
+        smtpErrorCode: 'ETIMEDOUT',
         command: 'CONN',
     });
     assert.equal(JSON.stringify(failure).includes('do-not-log'), false);
@@ -66,7 +66,7 @@ test('unknown failures retain only bounded metadata and never expose provider er
 
     assert.equal(failure.status, 'degraded_performance');
     assert.equal(failure.diagnostics.category, 'unknown');
-    assert.equal(failure.diagnostics.code, undefined);
+    assert.equal(failure.diagnostics.smtpErrorCode, undefined);
     assert.equal(failure.diagnostics.command, undefined);
     assert.equal(failure.diagnostics.responseCode, undefined);
     assert.equal(JSON.stringify(failure).includes('private SMTP response'), false);

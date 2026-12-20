@@ -1831,7 +1831,10 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
     const resumeMongoCronJobs2 = await pauseMongoDependentCronJobs();
     setMongoProxyAvailable(false);
     try {
-      await assert.rejects(() => runDispatcher());
+      await assert.rejects(() => runDispatcher(), /MongoServerSelectionError|MongoNetworkError|MongoNotConnectedError/);
+      // The scheduler boundary must contain transient Mongo connectivity errors,
+      // while the direct dispatcher remains observable to callers and tests.
+      await sellerApplicationService.dispatchDomainEventOutboxScheduled();
     } finally {
       setMongoProxyAvailable(true);
       resumeMongoCronJobs2();

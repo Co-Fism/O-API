@@ -251,9 +251,15 @@ test('central route classifier gives dedicated identities only to Address, User 
   await invoke('/users/me');
   await invoke('/addresses/v2');
   await invoke('/Addresses/V2/507F1F77BCF86CD799439011/Default', 'POST');
-  assert.deepEqual(contexts.map(context => context.module), ['other', 'other', 'seller', 'seller', 'user', 'address', 'address']);
-  assert.equal(contexts.at(-1).operation, 'update');
-  assert.equal(contexts.at(-1).route, '/addresses/v2/507f1f77bcf86cd799439011/default');
+  await invoke('/addresses/v2', 'HEAD');
+  await invoke('/addresses/v2', 'OPTIONS');
+  assert.deepEqual(contexts.map(context => context.module), ['other', 'other', 'seller', 'seller', 'user', 'address', 'address', 'address', 'address']);
+  assert.equal(contexts[6].operation, 'update');
+  assert.equal(contexts[6].route, '/addresses/v2/507f1f77bcf86cd799439011/default');
+  assert.equal(contexts[7].method, 'GET', 'HEAD must share the GET route budget used by Express');
+  assert.equal(contexts[7].operation, 'read');
+  assert.equal(contexts[8].method, 'OPTIONS', 'non-preflight OPTIONS reaching admission must not bypass rate limits');
+  assert.equal(contexts[8].operation, 'read');
   assert.equal(telemetry.snapshot().seller.allowed, 2);
 });
 

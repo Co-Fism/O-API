@@ -49,8 +49,11 @@ function sendUnavailable(response:Response,reason:TrafficControlFailureReason):v
 }
 export function createTrafficControlAdmissionMiddleware(engine:TrafficControlEngine,telemetry:TrafficControlTelemetry,onRejected?:()=>void):RequestHandler{
   return(request:Request,response:Response,next:NextFunction):void=>{
-    if(request.method.toUpperCase()==='OPTIONS'){next();return;}
-    const method=request.method.toUpperCase();
+    // Express serves HEAD through matching GET handlers. Charge it against
+    // the same route policy; only genuine CORS preflights are answered earlier
+    // by the CORS middleware registered before this admission layer.
+    const requestMethod = request.method.toUpperCase();
+    const method = requestMethod === 'HEAD' ? 'GET' : requestMethod;
     const route=normalizeTrafficControlPath(request.path);
     const moduleName=classifyModule(route);
     const context={module:moduleName,operation: classifyOperation(method, route),method,route,ip:request.ip||request.socket.remoteAddress||'unknown'};

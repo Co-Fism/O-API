@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifySmtpProbeFailure } from '../src/Shared/Monitoring/InfrastructureStatus.service.ts';
+import { classifySmtpProbeFailure, InfrastructureStatusService } from '../src/Shared/Monitoring/InfrastructureStatus.service.ts';
 
 test('a single SMTP timeout is degraded, not a major outage', () => {
     const failure = classifySmtpProbeFailure({
@@ -71,4 +71,30 @@ test('unknown failures retain only bounded metadata and never expose provider er
     assert.equal(failure.diagnostics.responseCode, undefined);
     assert.equal(JSON.stringify(failure).includes('private SMTP response'), false);
     assert.equal(JSON.stringify(failure).includes('user@example.invalid'), false);
+});
+
+test('public status hides SMTP diagnostic details while retaining a generic health state', () => {
+    const service = Object.create(InfrastructureStatusService.prototype);
+    service.services = new Map([['smtp', {
+        name: 'smtp',
+        status: 'degraded_performance',
+        checkedAt: new Date().toISOString(),
+        latencyMs: 10003,
+        message: 'SMTP authentication failed; verify provider credentials and account access',
+        smtpDiagnostics: {
+            category: 'authentication',
+            consecutiveFailures: 1,
+            smtpErrorCode: 'EAUTH',
+            command: 'AUTH PLAIN',
+            responseCode: 535,
+        },
+    }]]);
+    service.updatedAt = new Date().toISOString();
+
+    const result = service.getStatus();
+    assert.equal(result.status, 'degraded_performance');
+    assert.equal(result.services[0].message, 'SMTP health check failed');
+    assert.equal('smtpDiagnostics' in result.services[0], false);
+    assert.equal(JSON.stringify(result).includes('EAUTH'), false);
+    assert.equal(JSON.stringify(result).includes('AUTH PLAIN'), false);
 });

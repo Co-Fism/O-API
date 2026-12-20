@@ -499,7 +499,8 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
             services: [...this.services.values()].map((service) => {
                 if (service.name !== 'smtp' || service.status === 'operational'
                     || service.status === 'not_configured') return service;
-                const { smtpDiagnostics: _smtpDiagnostics, ...publicService } = service;
+                const publicService = { ...service };
+                delete publicService.smtpDiagnostics;
                 return { ...publicService, message: 'SMTP health check failed' };
             }),
         };

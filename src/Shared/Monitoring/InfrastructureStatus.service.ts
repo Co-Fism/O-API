@@ -29,7 +29,7 @@ export type SmtpProbeFailure = {
     diagnostics: {
         category: SmtpFailureCategory;
         consecutiveFailures: number;
-        code?: string;
+        smtpErrorCode?: string;
         command?: string;
         responseCode?: number;
     };
@@ -85,7 +85,7 @@ export function classifySmtpProbeFailure(error: unknown, consecutiveFailures: nu
         diagnostics: {
             category,
             consecutiveFailures: failures,
-            ...(code ? { code } : {}),
+            ...(code ? { smtpErrorCode: code } : {}),
             ...(command ? { command } : {}),
             ...(responseCode ? { responseCode } : {}),
         },

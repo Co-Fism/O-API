@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { rootCertificates } from 'node:tls';
-import RedisModule, { type Redis as RedisClient, type RedisOptions } from 'ioredis';
+import { default as Redis, type Redis as RedisClient, type RedisOptions } from 'ioredis';
 
 export type RedisConnectionProfile = 'standard' | 'critical';
 export interface RedisClientPolicy {
@@ -119,5 +119,5 @@ export function buildRedisConnectionConfig(env: NodeJS.ProcessEnv = process.env,
 /** Creates a Redis client without exposing credentials in application logs. */
 export function createRedisClient(policy: RedisClientPolicy = {}, env: NodeJS.ProcessEnv = process.env): RedisClient {
   const config = buildRedisConnectionConfig(env, policy);
-  return new RedisModule.default(config.options);
+  return new Redis(config.options);
 }

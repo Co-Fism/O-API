@@ -47,7 +47,7 @@ export function classifySmtpProbeFailure(error: unknown, consecutiveFailures: nu
     const rawCode = typeof candidate.code === 'string' ? candidate.code.toUpperCase() : undefined;
     const code = rawCode && /^[A-Z0-9_]{1,32}$/.test(rawCode) ? rawCode : undefined;
     const rawCommand = typeof candidate.command === 'string' ? candidate.command.toUpperCase() : undefined;
-    const command = rawCommand && /^[A-Z][A-Z0-9_-]{0,15}$/.test(rawCommand) ? rawCommand : undefined;
+    const command = rawCommand && /^[A-Z][A-Z0-9_-]{0,15}(?: [A-Z0-9_-]{1,16})?$/.test(rawCommand) ? rawCommand : undefined;
     const responseCode = typeof candidate.responseCode === 'number'
         && Number.isInteger(candidate.responseCode)
         && candidate.responseCode >= 400 && candidate.responseCode <= 599

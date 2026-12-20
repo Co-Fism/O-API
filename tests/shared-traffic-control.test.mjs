@@ -130,42 +130,41 @@ test('missing policies and missing actor identity are classified independently',
   );
 });
 
-test('policy replacement composes global protection with a future module-specific policy', () => {
+test('policy replacement preserves both server-scoped catch-all guardrails and optimistic versioning', () => {
   const registry = new TrafficControlPolicyRegistry();
-  const version = registry.replacePolicies([{
-    id: 'address-create-v1',
+  const defaults = createDefaultTrafficControlPolicies(registry.getResourceProfile());
+  const version = registry.replacePolicies([...defaults, {
+    id: 'address-create-extension-v1',
     module: 'address',
     operation: 'create',
     enabled: true,
     scope: 'server',
     subject: 'ip',
     windows: [{ limit: 3, windowMs: 60_000 }],
-  }, {
-    id: 'fallback-http-v1',
-    module: '*',
-    operation: '*',
-    enabled: true,
-    scope: 'server',
-    subject: 'ip',
-    windows: [{ limit: 10, windowMs: 1_000 }],
   }], 1);
   assert.equal(version, 2);
-  assert.deepEqual(
-    registry.resolve('address', 'create').map(policy => policy.id).sort(),
-    ['address-create-v1', 'fallback-http-v1'],
-  );
+  const resolved = registry.resolve('address', 'create');
+  assert.ok(resolved.some(policy => policy.id === 'default-http-per-ip'));
+  assert.ok(resolved.some(policy => policy.id === 'default-http-total-server'));
+  assert.ok(resolved.some(policy => policy.id === 'address-create-extension-v1'));
   assert.throws(() => registry.replacePolicies([], 1), /version conflict/i);
-  assert.throws(() => registry.replacePolicies([{
-    id: 'address-only-v1', module: 'address', operation: 'create', enabled: true,
-    scope: 'server', subject: 'ip', windows: [{ limit: 3, windowMs: 60_000 }],
-  }], 2), /catch-all/i);
+  assert.throws(() => registry.replacePolicies(
+    defaults.filter(policy => policy.id !== 'default-http-total-server'), 2,
+  ), /catch-all/i);
+  assert.throws(() => registry.replacePolicies(
+    defaults.filter(policy => policy.id !== 'default-http-per-ip'), 2,
+  ), /catch-all/i);
 });
 
-test('invalid policy scope and subject values are rejected', () => {
+test('invalid policy scope and subject values are rejected without weakening catch-all requirements', () => {
   const registry = new TrafficControlPolicyRegistry();
-  const catchAll = { id: 'fallback-v1', module: '*', operation: '*', enabled: true, scope: 'server', subject: 'ip', windows: [{ limit: 10, windowMs: 1_000 }] };
-  assert.throws(() => registry.replacePolicies([{ ...catchAll, scope: 'local' }], 1), /incomplete/i);
-  assert.throws(() => registry.replacePolicies([{ ...catchAll, subject: 'tenant' }], 1), /incomplete/i);
+  const defaults = createDefaultTrafficControlPolicies(registry.getResourceProfile());
+  const invalidScope = defaults.map(policy => policy.id === 'default-http-per-ip'
+    ? { ...policy, scope: 'local' } : policy);
+  const invalidSubject = defaults.map(policy => policy.id === 'default-http-per-ip'
+    ? { ...policy, subject: 'tenant' } : policy);
+  assert.throws(() => registry.replacePolicies(invalidScope, 1), /incomplete/i);
+  assert.throws(() => registry.replacePolicies(invalidSubject, 1), /incomplete/i);
 });
 
 test('central middleware returns 429 without invoking the downstream pipeline', async () => {
@@ -239,9 +238,9 @@ test('central route classifier gives dedicated identities only to Address, User 
     status() { return this; },
     json() { return this; },
   });
-  const invoke = async path => {
+  const invoke = async (path, method = 'GET') => {
     let nextCalled = false;
-    middleware({ path, method: 'GET', ip: '192.0.2.30', socket: { remoteAddress: '192.0.2.30' } }, makeResponse(), () => { nextCalled = true; });
+    middleware({ path, method, ip: '192.0.2.30', socket: { remoteAddress: '192.0.2.30' } }, makeResponse(), () => { nextCalled = true; });
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(nextCalled, true);
   };
@@ -251,8 +250,19 @@ test('central route classifier gives dedicated identities only to Address, User 
   await invoke('/users/me/seller-applications');
   await invoke('/users/me');
   await invoke('/addresses/v2');
-  assert.deepEqual(contexts.map(context => context.module), ['other', 'other', 'seller', 'seller', 'user', 'address']);
+  await invoke('/Addresses/V2/507F1F77BCF86CD799439011/Default', 'POST');
+  assert.deepEqual(contexts.map(context => context.module), ['other', 'other', 'seller', 'seller', 'user', 'address', 'address']);
+  assert.equal(contexts.at(-1).operation, 'update');
+  assert.equal(contexts.at(-1).route, '/addresses/v2/507f1f77bcf86cd799439011/default');
   assert.equal(telemetry.snapshot().seller.allowed, 2);
+});
+
+test('PCC governance contracts are explicit and do not duplicate user roles or permissions', () => {
+  const source = readFileSync(new URL('../src/Shared/TrafficControl/TrafficControl.types.ts', import.meta.url), 'utf8');
+  assert.match(source, /interface TrafficControlPolicyManagementPort/);
+  assert.match(source, /interface TrafficControlPolicyAuthorizationPort/);
+  assert.match(source, /TrafficControlGovernanceAction/);
+  assert.doesNotMatch(source, /enum (?:UserRole|AdminLevel)|interface (?:Role|Permission)/);
 });
 
 test('Traffic Control is isolated from MongoDB and the shared business Redis module', () => {
@@ -324,7 +334,13 @@ test('route policy catalog distinguishes methods, parameterized paths, and aggre
   ]);
   assert.equal(routePatternMatches('/addresses/v2/:id', '/addresses/v2/507f1f77bcf86cd799439011'), true);
   assert.equal(routePatternMatches('/addresses/v2/:id', '/addresses/v2/507f1f77bcf86cd799439011/default'), false);
-  assert.equal(normalizeTrafficControlPath('/api/v1/addresses/v2/abc'), '/addresses/v2/abc');
+  assert.equal(routePatternMatches('/addresses/v2/default', '/Addresses/V2/Default'), true);
+  assert.equal(normalizeTrafficControlPath('/api/v1/ADDRESSES/V2/ABC'), '/addresses/v2/abc');
+  const addressDefaultPolicies = registry.resolve(
+    'address', 'update', 'POST', '/addresses/v2/507f1f77bcf86cd799439011/default',
+  );
+  assert.ok(addressDefaultPolicies.some(policy => policy.id === 'route-post--addresses-v2-id-default-ip'));
+  assert.ok(addressDefaultPolicies.some(policy => policy.id === 'route-post--addresses-v2-id-default-aggregate'));
   const addressCreate = policies.filter(policy => policy.method === 'POST' && policy.route === '/addresses/v2');
   assert.equal(addressCreate.length, 2);
   assert.deepEqual(addressCreate.map(policy => policy.subject).sort(), ['ip', 'server']);

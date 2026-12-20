@@ -357,6 +357,14 @@ export class AddressAggregateApplicationService {
           }
         }
 
+        // A postal code belongs to its country. Never carry the previous
+        // country's value into a new country, even if it matches the destination
+        // format; a required destination code must be supplied again.
+        if (requestedCountryCode !== aggregate.getLocation().getCountryCode() &&
+            dto.postalCode === undefined && aggregate.getPostalCode() !== undefined) {
+          postalCodeUpdate = null;
+        }
+
         const policyLocation = location ?? aggregate.getLocation();
         const policyDetails = details ?? aggregate.getDetails();
         let policyPostalCode: CountryPostalCode | undefined;

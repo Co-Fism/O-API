@@ -118,12 +118,15 @@ export function routePatternMatches(pattern: string, route: string): boolean {
   if (pattern === '*') return true;
   const expected = pattern.split('/').filter(Boolean);
   const actual = route.split('/').filter(Boolean);
-  return expected.length === actual.length && expected.every((part, index) => part.startsWith(':') || part === actual[index]);
+  return expected.length === actual.length && expected.every((part, index) =>
+    part.startsWith(':') || part.toLowerCase() === actual[index]?.toLowerCase());
 }
 
 export function normalizeTrafficControlPath(path: string): string {
   const segments = path.split('?')[0]?.split('/').filter(Boolean) ?? [];
   if (segments[0]?.toLowerCase() === 'api') segments.shift();
   if (segments[0]?.toLowerCase() === 'v1' || segments[0]?.toLowerCase() === 'v2') segments.shift();
-  return '/' + segments.join('/');
+  // Express route matching is case-insensitive by default. Canonicalize paths
+  // before policy resolution so case variants cannot evade dedicated budgets.
+  return '/' + segments.map(segment => segment.toLowerCase()).join('/');
 }

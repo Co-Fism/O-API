@@ -30,3 +30,31 @@ export class TrafficControlUnavailableError extends Error {
     this.name = 'TrafficControlUnavailableError';
   }
 }
+
+
+/** PCC governance contracts only; no local roles or permissions are defined here. */
+export type TrafficControlGovernanceAction = 'read' | 'propose' | 'approve' | 'apply' | 'reset';
+export interface TrafficControlGovernanceScope { readonly tenantId?: string; readonly serverId?: string; }
+export interface TrafficControlAuthorizationRequest {
+  readonly actorId: string;
+  readonly action: TrafficControlGovernanceAction;
+  readonly scope: TrafficControlGovernanceScope;
+  readonly expectedPolicyVersion?: number;
+}
+export interface TrafficControlAuthorizationDecision { readonly allowed: boolean; readonly reasonCode?: string; }
+export interface TrafficControlPolicyAuthorizationPort {
+  authorize(request: TrafficControlAuthorizationRequest): Promise<TrafficControlAuthorizationDecision>;
+}
+export interface TrafficControlPolicySnapshot {
+  readonly version: number;
+  readonly scope: TrafficControlGovernanceScope;
+  readonly policies: readonly TrafficControlPolicy[];
+}
+export interface TrafficControlPolicyManagementPort {
+  readSnapshot(scope: TrafficControlGovernanceScope): Promise<TrafficControlPolicySnapshot>;
+  replacePolicies(scope: TrafficControlGovernanceScope, expectedVersion: number,
+    policies: readonly TrafficControlPolicy[]): Promise<{ readonly version: number }>;
+  resetPolicies(scope: TrafficControlGovernanceScope, expectedVersion: number): Promise<{ readonly version: number }>;
+}
+export const TRAFFIC_CONTROL_POLICY_MANAGEMENT_PORT = Symbol('TRAFFIC_CONTROL_POLICY_MANAGEMENT_PORT');
+export const TRAFFIC_CONTROL_POLICY_AUTHORIZATION_PORT = Symbol('TRAFFIC_CONTROL_POLICY_AUTHORIZATION_PORT');

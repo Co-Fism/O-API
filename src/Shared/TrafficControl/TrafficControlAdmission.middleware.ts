@@ -22,8 +22,16 @@ function classifyModule(route: string): string {
   }
   return segments[0] ? ROUTE_MODULES[segments[0]] ?? 'other' : 'other';
 }
-function classifyOperation(method:string):string {
-  switch(method){case 'POST':return 'create';case 'PUT':case 'PATCH':return 'update';case 'DELETE':return 'delete';default:return 'read';}
+function classifyOperation(method: string, route: string): string {
+  // POST changes address state here; its semantic operation is update.
+  if (method === 'POST' && /^\/addresses\/v2\/[^/]+\/default$/.test(route)) return 'update';
+  switch (method) {
+    case 'POST': return 'create';
+    case 'PUT':
+    case 'PATCH': return 'update';
+    case 'DELETE': return 'delete';
+    default: return 'read';
+  }
 }
 const FAILURE_CODES:Readonly<Record<TrafficControlFailureReason,string>>={
   redis_not_ready:'TRAFFIC_CONTROL_REDIS_NOT_READY',
@@ -45,7 +53,7 @@ export function createTrafficControlAdmissionMiddleware(engine:TrafficControlEng
     const method=request.method.toUpperCase();
     const route=normalizeTrafficControlPath(request.path);
     const moduleName=classifyModule(route);
-    const context={module:moduleName,operation:classifyOperation(method),method,route,ip:request.ip||request.socket.remoteAddress||'unknown'};
+    const context={module:moduleName,operation: classifyOperation(method, route),method,route,ip:request.ip||request.socket.remoteAddress||'unknown'};
     void engine.consume(context).then(decision=>{
       if(!decision.allowed){
         telemetry.record(moduleName,'rejected');

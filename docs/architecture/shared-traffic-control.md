@@ -23,6 +23,19 @@ Every matching layer composes in one atomic Redis decision:
 
 Global route quotas use fixed shared values. They are never scaled using each replica's local CPU/memory profile, because replicas with different resources must not send inconsistent limits to the same Redis counter. Only the server-local total ceiling is scaled by the bounded local capacity factor. Route templates match path segments exactly; `:param` matches one segment. Query strings and parameter values are excluded from policy identity and Redis keys.
 
+## PCC governance boundary
+
+Shared Traffic Control defines versioned `TrafficControlPolicyManagementPort` and
+`TrafficControlPolicyAuthorizationPort` contracts for the future PCC adapter.
+Authorization requests carry an actor and explicit tenant/server scope; they do
+not encode roles, levels, or permissions. PCC remains the sole owner of those
+decisions and of proposal/approval policy.
+
+These are integration contracts only. This branch does not bind a PCC provider,
+expose policy-management HTTP routes, or enable policy mutations through an
+unauthorized local endpoint. The built-in registry remains an internal source
+of deployment defaults until PCC supplies an authorized adapter.
+
 ## Container resource discovery
 
 At process initialization, read-only discovery checks cgroup v2/v1 CPU quota, effective CPU-set membership, and memory limit/current usage, with host-visible values as fallback when the cgroup does not impose a hard limit. CPU quota takes precedence over the effective CPU set. It also checks free space on known mount paths. It does not access the Docker Socket, mutate container limits, or infer disk IOPS from volume size.

@@ -723,6 +723,38 @@ test('country changes cannot retain a postal code validated under the previous c
 });
 
 
+test('changing country clears the previous country postal-code snapshot when no new code is supplied', async () => {
+  const iranianService = new AddressAggregateApplicationService(
+    repository,
+    unitOfWork,
+    fakeUserService('+989121234567'),
+    audit,
+    countryPolicies,
+  );
+  const created = await iranianService.create(owners[3], {
+    ...dto('Iran address before country switch'),
+    location: {
+      countryCode: 'IR',
+      province: { id: 'ir-tehran', name: 'تهران' },
+      city: { id: 'ir-tehran-city', name: 'تهران' },
+    },
+    postalCode: '1234567890',
+  }, context(owners[3]));
+  assert.equal(created.postalCode, '1234567890');
+
+  const updated = await iranianService.update(owners[3], created.id, {
+    expectedVersion: created.version,
+    location: {
+      countryCode: 'DE',
+      province: { id: 'de-hh', name: 'Hamburg' },
+      city: { id: 'de-hh-city', name: 'Hamburg' },
+    },
+  }, context(owners[3]));
+
+  assert.equal(updated.location.countryCode, 'DE');
+  assert.equal(updated.postalCode, null);
+});
+
 test('country policy can independently omit recipient name or phone and inherit only the missing buyer field', async () => {
   const de = countryPolicies.getConfiguration('DE');
   assert.ok(de);

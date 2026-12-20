@@ -95,9 +95,13 @@ export class TrafficControlPolicyRegistry implements OnModuleInit {
   }
   private assertValidSnapshot(next: readonly TrafficControlPolicy[]): void {
     if (next.length > 500) throw new Error('Traffic Control supports at most 500 policies per snapshot.');
-    if (!next.some(policy => policy.enabled && policy.module === '*' && policy.operation === '*' &&
-      (policy.method ?? '*') === '*' && (policy.route ?? '*') === '*')) {
-      throw new Error('An enabled catch-all Traffic Control policy is required.');
+    const hasServerCatchAll = (subject: 'ip' | 'server') => next.some(policy =>
+      policy.enabled && policy.module === '*' && policy.operation === '*' &&
+      (policy.method ?? '*') === '*' && (policy.route ?? '*') === '*' &&
+      policy.scope === 'server' && policy.subject === subject,
+    );
+    if (!hasServerCatchAll('ip') || !hasServerCatchAll('server')) {
+      throw new Error('Enabled server-scoped per-IP and aggregate catch-all policies are required.');
     }
     const ids = new Set<string>();
     for (const policy of next) {

@@ -11,6 +11,8 @@ export interface RedisClientPolicy {
   readonly retryMaxMs?: number;
 }
 export interface RedisConnectionConfig {
+  /** Credential-free endpoint label for diagnostics; never contains URL credentials. */
+  readonly endpoint: string | undefined;
   readonly options: RedisOptions;
 }
 
@@ -19,6 +21,7 @@ export function buildRedisConnectionConfig(env: NodeJS.ProcessEnv = process.env,
   const endpoint = env.REDIS_URL?.trim() || undefined;
   const profile = policy.profile ?? 'standard';
   let options: RedisOptions;
+  let safeEndpoint: string | undefined;
 
   if (endpoint) {
     let parsed: URL;
@@ -55,6 +58,8 @@ export function buildRedisConnectionConfig(env: NodeJS.ProcessEnv = process.env,
     if (env.NODE_ENV === 'production' && !password) {
       throw new TypeError('Production REDIS_URL must include Redis authentication credentials.');
     }
+    // Keep a credential-free endpoint label for diagnostics and compatibility.
+    safeEndpoint = `${username || password ? '***' : ''}${parsed.host}${parsed.pathname}`;
 
     const databasePath = parsed.pathname;
     if (databasePath !== '' && databasePath !== '/') {
@@ -114,7 +119,7 @@ export function buildRedisConnectionConfig(env: NodeJS.ProcessEnv = process.env,
       retryStrategy: (times: number) => Math.min(times * 250, policy.retryMaxMs ?? 2000),
     };
   }
-  return { options };
+  return { endpoint: safeEndpoint, options };
 }
 
 /** Creates a Redis client without exposing credentials in application logs. */

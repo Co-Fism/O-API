@@ -741,7 +741,11 @@ test('shared Redis connection config supports TLS URLs and ACL credentials for p
     NODE_ENV: 'production',
     REDIS_URL: 'rediss://traffic-user:encoded%3Asecret@redis.example.net:6380/0',
   }, { profile: 'critical' });
-  assert.equal(config.endpoint, 'rediss://traffic-user:encoded%3Asecret@redis.example.net:6380/0');
+  assert.equal(config.endpoint, '***redis.example.net:6380/0');
+  assert.ok(!config.endpoint?.includes('traffic-user'));
+  assert.ok(!config.endpoint?.includes('encoded%3Asecret'));
+  assert.equal(config.options.username, 'traffic-user');
+  assert.equal(config.options.password, 'encoded:secret');
   assert.equal(config.options.enableOfflineQueue, false);
   assert.equal(config.options.autoResendUnfulfilledCommands, false);
   assert.equal(config.options.maxRetriesPerRequest, 1);

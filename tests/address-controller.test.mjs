@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import 'reflect-metadata';
 import { RequestMethod } from '@nestjs/common';
-import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
+import { HTTP_CODE_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { AddressAggregateController } from '../src/Modules/Address/Application/Controllers/AddressAggregate.controller.ts';
 import { plainToInstance } from 'class-transformer';
 import { AddressLocationDto } from '../src/Modules/Address/Application/Dtos/AddressLocation.dto.ts';
@@ -20,6 +20,7 @@ test('aggregate controller exposes every versioned address route', () => {
   route('get', RequestMethod.GET, ':id');
   route('update', RequestMethod.PATCH, ':id');
   route('setDefault', RequestMethod.POST, ':id/default');
+  assert.equal(Reflect.getMetadata(HTTP_CODE_METADATA, AddressAggregateController.prototype.setDefault), 200);
   route('delete', RequestMethod.DELETE, ':id');
 });
 

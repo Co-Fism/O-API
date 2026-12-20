@@ -1321,7 +1321,7 @@ export class SellerApplicationService {
               ...(cleanupItems.length ? { documentCleanupOutbox: { $each: cleanupItems } } : {}),
             },
           },
-          { new: true },
+          { returnDocument: 'after' },
         );
         if (!queued) throw new ConflictException('The draft changed while it was being deleted. Please retry.');
         // Keep the minimal tombstone until both private-file cleanup and the
@@ -1424,7 +1424,7 @@ export class SellerApplicationService {
             ...(cleanupItems.length ? { documentCleanupOutbox: { $each: cleanupItems } } : {}),
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       );
 
       if (!cancelled) {
@@ -1762,7 +1762,7 @@ export class SellerApplicationService {
             ),
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       );
       if (!updated) throw new ConflictException('Application assignment changed concurrently. Refresh the queue and retry.');
       return { ...this.publicView(updated), audit: (updated.audit ?? []).map((event: any) => ({ ...(typeof event.toObject === 'function' ? event.toObject() : event), details: this.sanitizeAuditDetails(event.details ?? {}) })) };
@@ -2136,7 +2136,7 @@ export class SellerApplicationService {
             },
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       );
 
       if (!updated) {
@@ -2216,7 +2216,7 @@ export class SellerApplicationService {
             },
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       );
 
       if (!updated) {
@@ -2298,7 +2298,7 @@ export class SellerApplicationService {
             },
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       );
 
       if (!updated) {
@@ -2354,7 +2354,7 @@ export class SellerApplicationService {
           },
         },
       },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (!updated) {
       const exists = await this.model.exists({ _id: applicationId });
@@ -2779,7 +2779,7 @@ export class SellerApplicationService {
             audit: auditEntry,
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       );
 
       if (!updated) {
@@ -3143,7 +3143,7 @@ export class SellerApplicationService {
             'documentCleanupOutbox.$.lockedAt': now,
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       );
       if (!claimed) continue;
 
@@ -3257,7 +3257,7 @@ export class SellerApplicationService {
         'domainEventOutbox.$.replayCount': 1,
         __v: 1,
       } },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (!claimed) throw new ConflictException('Domain event is not FAILED or another replay is already in progress.');
     const event = (claimed.domainEventOutbox ?? []).find((item: any) => item.eventId === eventId) as SellerApplicationDomainEventOutboxItem | undefined;
@@ -3397,7 +3397,7 @@ export class SellerApplicationService {
           ],
         } } },
         claimMutation,
-        { new: true },
+        { returnDocument: 'after' },
       );
       if (!claimed) continue;
       const event = (claimed.domainEventOutbox ?? []).find((item: any) => item.eventId === candidate.eventId) as SellerApplicationDomainEventOutboxItem | undefined;
@@ -3516,7 +3516,7 @@ export class SellerApplicationService {
             'notificationOutbox.$.lockedAt': now,
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       );
       if (!claimed) continue;
 

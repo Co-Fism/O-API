@@ -46,8 +46,10 @@ const envSchema = z.object({
     INFRA_METRICS_TO_SENTRY: booleanFromEnv.default(true),
     INFRA_STATUS_API_KEY: z.string().min(32).optional(),
     INFRA_EVIDENCE_HMAC_SECRET: z.string().min(32).optional(),
+    REDIS_URL: z.preprocess(value => value === '' ? undefined : value, z.string().url().optional()),
+    REDIS_TLS_CA_FILE: z.string().min(1).optional(),
     REDIS_HOST: z.string().default('localhost'),
-    REDIS_PORT: z.coerce.number().default(6379),
+    REDIS_PORT: z.coerce.number().int().min(1).max(65535).default(6379),
     MI_AI_ENABLED: booleanFromEnv.default(false),
     MI_AI_BASE_URL: z.string().url().optional(),
     MI_AI_API_KEY: z.string().min(1).optional(),
@@ -79,6 +81,28 @@ const envSchema = z.object({
     SMTP_GREETING_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
     SMTP_SOCKET_TIMEOUT_MS: z.coerce.number().int().positive().default(20000),
 }).superRefine((config, ctx) => {
+    if (config.REDIS_URL) {
+        let redisUrl: URL | undefined;
+        try { redisUrl = new URL(config.REDIS_URL); } catch { /* URL schema reports invalid values. */ }
+        if (redisUrl && !['redis:', 'rediss:'].includes(redisUrl.protocol)) {
+            ctx.addIssue({ code: 'custom', path: ['REDIS_URL'], message: 'REDIS_URL must use redis:// or rediss://.' });
+        }
+        if (config.NODE_ENV === 'production' && redisUrl?.protocol !== 'rediss:') {
+            ctx.addIssue({ code: 'custom', path: ['REDIS_URL'], message: 'Production Redis connections must use rediss:// TLS.' });
+        }
+        if (config.NODE_ENV === 'production' && !redisUrl?.password) {
+            ctx.addIssue({ code: 'custom', path: ['REDIS_URL'], message: 'Production REDIS_URL must include Redis authentication credentials.' });
+        }
+    } else if (config.NODE_ENV === 'production') {
+        ctx.addIssue({ code: 'custom', path: ['REDIS_URL'], message: 'Production requires REDIS_URL with rediss:// TLS and authentication.' });
+    }
+    if (config.REDIS_TLS_CA_FILE && (!config.REDIS_URL || !config.REDIS_URL.toLowerCase().startsWith('rediss://'))) {
+        ctx.addIssue({ code: 'custom', path: ['REDIS_TLS_CA_FILE'], message: 'REDIS_TLS_CA_FILE requires a rediss:// REDIS_URL.' });
+    }
+    if (config.REDIS_TLS_CA_FILE && !config.REDIS_TLS_CA_FILE.startsWith('/')) {
+        ctx.addIssue({ code: 'custom', path: ['REDIS_TLS_CA_FILE'], message: 'REDIS_TLS_CA_FILE must be an absolute path.' });
+    }
+
     if (config.NODE_ENV === 'production' && config.SHARED_AUDIT_HMAC_KEY) {
         ctx.addIssue({
             code: 'custom',

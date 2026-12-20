@@ -12,6 +12,7 @@ import { TrafficControlRedisCounterStore } from '../src/Shared/TrafficControl/Tr
 import { TrafficControlTelemetry } from '../src/Shared/TrafficControl/TrafficControlTelemetry.service.ts';
 import { formatTrafficControlStartupCode } from '../src/Shared/TrafficControl/TrafficControlResourceDiscovery.service.ts';
 import { createTrafficControlAdmissionMiddleware } from '../src/Shared/TrafficControl/TrafficControlAdmission.middleware.ts';
+import { buildRedisConnectionConfig } from '../src/Shared/Redis/RedisConnection.factory.ts';
 
 function fakeRedis() {
   const values = new Map();
@@ -732,4 +733,62 @@ test('policy rejection telemetry validates IDs and caps its cardinality', () => 
   telemetry.recordPolicyRejection('route-get-addresses-v2-ip');
   telemetry.recordPolicyRejection('../attacker-controlled');
   assert.deepEqual(telemetry.policyRejectionSnapshot(), { 'route-get-addresses-v2-ip': 2 });
+});
+
+
+test('shared Redis connection config supports TLS URLs and ACL credentials for production critical clients', () => {
+  const config = buildRedisConnectionConfig({
+    NODE_ENV: 'production',
+    REDIS_URL: 'rediss://traffic-user:encoded%3Asecret@redis.example.net:6380/0',
+  }, { profile: 'critical' });
+  assert.equal(config.endpoint, 'rediss://traffic-user:encoded%3Asecret@redis.example.net:6380/0');
+  assert.equal(config.options.enableOfflineQueue, false);
+  assert.equal(config.options.autoResendUnfulfilledCommands, false);
+  assert.equal(config.options.maxRetriesPerRequest, 1);
+  assert.equal(config.options.connectTimeout, 5000);
+  assert.equal(config.options.commandTimeout, 3000);
+  assert.equal(config.options.retryStrategy(2), 500);
+});
+
+test('shared Redis connection config preserves local host/port compatibility outside production', () => {
+  const config = buildRedisConnectionConfig({
+    NODE_ENV: 'development',
+    REDIS_HOST: 'redis-local',
+    REDIS_PORT: '6381',
+  }, { profile: 'critical' });
+  assert.equal(config.endpoint, undefined);
+  assert.equal(config.options.host, 'redis-local');
+  assert.equal(config.options.port, 6381);
+});
+
+test('shared Redis connection config rejects plaintext and unauthenticated production endpoints', () => {
+  assert.throws(() => buildRedisConnectionConfig({
+    NODE_ENV: 'production',
+    REDIS_URL: 'redis://user:secret@redis.example.net:6379/0',
+  }), /rediss:\/\//i);
+  assert.throws(() => buildRedisConnectionConfig({
+    NODE_ENV: 'production',
+    REDIS_URL: 'rediss://redis.example.net:6380/0',
+  }), /authentication credentials/i);
+  assert.throws(() => buildRedisConnectionConfig({
+    NODE_ENV: 'production',
+    REDIS_HOST: 'redis.example.net',
+    REDIS_PORT: '6379',
+  }), /REDIS_URL/i);
+});
+
+test('shared Redis connection config rejects invalid endpoints and CA misuse', () => {
+  assert.throws(() => buildRedisConnectionConfig({
+    NODE_ENV: 'development',
+    REDIS_URL: 'http://redis.example.net',
+  }), /redis:\/\/ or rediss:\/\//i);
+  assert.throws(() => buildRedisConnectionConfig({
+    NODE_ENV: 'development',
+    REDIS_TLS_CA_FILE: '/run/secrets/redis-ca.pem',
+  }), /requires REDIS_URL/i);
+  assert.throws(() => buildRedisConnectionConfig({
+    NODE_ENV: 'development',
+    REDIS_URL: 'rediss://redis.example.net:6380',
+    REDIS_TLS_CA_FILE: 'relative/redis-ca.pem',
+  }), /absolute path/i);
 });

@@ -1,5 +1,5 @@
 import { Global, Module } from '@nestjs/common';
-import { Redis } from 'ioredis';
+import { createRedisClient } from './RedisConnection.factory.js';
 import { UploadAdmissionGuard } from '../Guards/UploadAdmission.guard.js';
 import { RedisCapacityLimiter } from './RedisCapacityLimiter.service.js';
 
@@ -13,10 +13,7 @@ import { RedisCapacityLimiter } from './RedisCapacityLimiter.service.js';
         {
             provide: 'REDIS_CLIENT',
             useFactory: () => {
-                return new Redis({
-                    host: process.env.REDIS_HOST || 'localhost',
-                    port: parseInt(process.env.REDIS_PORT || '6379'),
-                });
+                return createRedisClient();
             },
         },
         {
@@ -25,16 +22,7 @@ import { RedisCapacityLimiter } from './RedisCapacityLimiter.service.js';
             // while Redis is unavailable.
             provide: 'UPLOAD_CAPACITY_REDIS_CLIENT',
             useFactory: () => {
-                return new Redis({
-                    host: process.env.REDIS_HOST || 'localhost',
-                    port: parseInt(process.env.REDIS_PORT || '6379'),
-                    enableOfflineQueue: false,
-                    maxRetriesPerRequest: 1,
-                    autoResendUnfulfilledCommands: false,
-                    connectTimeout: 5000,
-                    commandTimeout: 3000,
-                    retryStrategy: (times: number) => Math.min(times * 250, 2000),
-                });
+                return createRedisClient({ profile: 'critical' });
             },
         },
     ],

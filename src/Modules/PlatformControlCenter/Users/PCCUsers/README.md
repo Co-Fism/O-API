@@ -52,9 +52,9 @@ N/B/E belongs to the PCC installation profile, not to PCCUsers and not to a user
 
 ## Current implementation boundary
 
-Implemented: database-independent Domain foundation for core governance aggregates, enums, value objects, domain events, domain exceptions, repository ports and pure authorization/delegation services; Application provisioning service now depends on a repository port; MongoDB provisioning adapter is in Infrastructure; installation tier schema/module is separated from PCCUsers.
+Implemented: database-independent Domain foundations for core governance aggregates, enums, value objects, events, repository ports and pure authorization/delegation services; transactional Mongo persistence and outbox; durable User provisioning and reconciliation; account-control status lifecycle/history; read-only legacy inventory; PCC-aware HTTP/optional/WebSocket authentication guards with profile-version fencing; NPCC Role/Level catalog and assignment commands; actor/scope authority checks; and connected User/Auth/Seller lifecycle slices.
 
-Not yet complete: user groups, policy attribute contracts with the Tag module, policy conflict semantics, authorization integration with all existing JWT guards and cross-module consumers, full migration of legacy User role/level/status data, and public API/controller surfaces for governance commands. This is not a completed production authorization rollout.
+Still incomplete: user-group lifecycle, trusted Tag-derived policy attributes, complete policy conflict/evaluation semantics, end-to-end Delegation and AccessChangeRequest workflows, complete public governance API/controller surfaces, full legacy Role/Level/status migration, and authorization integration with every downstream module. The implemented guard and lifecycle integrations are not a production cutover declaration.
 
 ## Shared primitives
 
@@ -144,3 +144,34 @@ Legacy User Role/Level mutation endpoints remain blocked in `ENFORCE` until each
 The Customer self-registration transition and full consumer-by-consumer legacy migration remain separate integration work. Existing legacy users must not receive Roles merely because their old User fields or JWT claims contain those values. Inventory and explicit reconciliation are required before broad enforcement.
 
 **Cutover is still staged.** The current integration does not automatically seed the catalog, migrate existing users, or enable `ENFORCE`. Before production cutover, seed and verify the standard catalog, provision the initial Owner through a separately reviewed trusted bootstrap boundary, assign and verify the required permission catalog and scopes, review the legacy inventory, migrate approved records, and test every downstream consumer. No database mutation is performed automatically by this integration bridge.
+
+
+## Integration status after main synchronization — 2026-12-20
+
+The development branch `SuperFauther/UPCC-System` now contains the `main` history through commit `01254d607e06ed2c2bfc6b26be96f75c6537af0e`. The synchronization merge commit is `548a3c0ab51c2f75d35900d3b5e8d906ac32fb97`, with the prior PCCUsers head and the main head retained as its two parents. This is a one-way synchronization into the PCC development branch; PCCUsers has not been merged into `main`.
+
+The synchronized tree includes:
+
+- The rebuilt Address module, country JSON policy configuration, sender-name behavior, persistence and Order integration.
+- Shared Traffic Control, central route admission policies, and the shared fail-fast Redis connection factory.
+- The latest User/Auth full-name and address-sender changes, PCC provisioning/status integration, and Seller lifecycle authorization changes.
+- The latest shared infrastructure and full main CI workflow.
+
+### Integration boundaries
+
+- Address remains independently operable. Its future country-policy governance connection to PCC is not implemented by this synchronization.
+- Traffic Control remains independently operable and exposes the PCC management/authorization integration seam. A live PCC authorization adapter for Traffic Control policy administration is still deferred.
+- User/Auth and Seller have connected PCC lifecycle slices, but broad legacy migration and production enforcement cutover remain gated.
+- The PCC status-history endpoint is governed by the central Traffic Control route catalog; the old route-local Nest throttler decorator is not retained.
+
+### Acceptance gates still open
+
+1. The synchronized merge commit must pass the full main CI matrix and the dedicated PCCUsers domain workflow. Required Enterprise Product and Seller Application jobs must run rather than be skipped.
+2. Run the PCCUsers domain/build/failover suites with zero failed and zero skipped tests.
+3. Execute the local Redis/MongoDB failure-injection checks for HTTP, optional JWT, WebSocket, logout and account reactivation.
+4. Run and review the read-only legacy inventory against an isolated replica-set database before any migration design or apply operation. No legacy records have been migrated by this synchronization.
+5. Complete the isolated Staging backup/restore and migration rehearsals required by Phase 2 before production operational acceptance.
+6. Seed and verify the NPCC standard catalog and perform the initial Owner bootstrap only through a separately reviewed trusted bootstrap boundary.
+7. Keep authorization in staged SHADOW/ENFORCE rollout until downstream consumers, mismatch reports, rollback and recovery behavior have been reviewed.
+
+Phase 5 permission/scope expansion has not started. No production migration, automatic catalog seeding, Owner creation, authorization cutover, or production deployment is authorized by this synchronization.

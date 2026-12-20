@@ -1,13 +1,11 @@
-import { Module, ExecutionContext } from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { MongooseModule } from '@nestjs/mongoose';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
 import { LoggerModule } from 'nestjs-pino';
-import { InjectThrottlerOptions, InjectThrottlerStorage, ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
-import type { ThrottlerModuleOptions, ThrottlerStorage } from '@nestjs/throttler';
-import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, Reflector } from '@nestjs/core';
+import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
 
 // config
 import { validateEnv } from './Shared/Configs/env.validation.js';
@@ -36,31 +34,7 @@ import { DomainEventInboxModule } from './Shared/Events/DomainEventInbox.module.
 import { SharedEventInboxModule } from './Shared/EventAudit/SharedEventInbox.module.js';
 import { SharedAuditAwsCompositionModule } from './Shared/Composition/SharedAuditAwsComposition.module.js';
 import { SharedAuditLocalCompositionModule } from './Shared/Composition/SharedAuditLocalComposition.module.js';
-
-/**
- * The load-test bypass is deliberately restricted to non-production environments.
- * env.validation.ts rejects the flag in production before the app starts.
- */
-class EnvironmentAwareThrottlerGuard extends ThrottlerGuard {
-    constructor(
-        @InjectThrottlerOptions() options: ThrottlerModuleOptions,
-        @InjectThrottlerStorage() storage: ThrottlerStorage,
-        reflector: Reflector,
-    ) {
-        super(options, storage, reflector);
-    }
-
-    async canActivate(context: ExecutionContext): Promise<boolean> {
-        if (
-            process.env.THROTTLE_DISABLE_FOR_LOADTEST?.toLowerCase() === 'true' &&
-            process.env.NODE_ENV !== 'production'
-        ) {
-            return true;
-        }
-
-        return super.canActivate(context);
-    }
-}
+import { TrafficControlModule } from './Shared/TrafficControl/TrafficControl.module.js';
 
 @Module({
     imports: [
@@ -155,19 +129,14 @@ class EnvironmentAwareThrottlerGuard extends ThrottlerGuard {
                     context: 'HTTP',
                 }),
                 customLogLevel: (_req, res, err) => {
+                    // pino-http evaluates the response status here; silent prevents per-request 429 log amplification.
+                    if (res.statusCode === 429) return 'silent';
                     if (res.statusCode >= 400 && res.statusCode < 500) return 'warn';
                     if (res.statusCode >= 500 || err) return 'error';
                     return 'info';
                 },
             },
         }),
-
-        // throttle
-        ThrottlerModule.forRoot([
-            { name: 'short', ttl: 1000, limit: 10 },
-            { name: 'medium', ttl: 60000, limit: 100 },
-            { name: 'long', ttl: 3600000, limit: 1000 },
-        ]),
 
         // events
         EventEmitterModule.forRoot(),
@@ -184,6 +153,7 @@ class EnvironmentAwareThrottlerGuard extends ThrottlerGuard {
         NotificationModule,
         AuthModule,
         RedisModule,
+        TrafficControlModule,
         ReviewModule,
         AddressModule,
         WalletModule,
@@ -196,10 +166,6 @@ class EnvironmentAwareThrottlerGuard extends ThrottlerGuard {
         {
             provide: APP_FILTER,
             useClass: InfrastructureUnavailableFilter,
-        },
-        {
-            provide: APP_GUARD,
-            useClass: EnvironmentAwareThrottlerGuard,
         },
         {
             provide: APP_INTERCEPTOR,

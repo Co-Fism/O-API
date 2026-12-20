@@ -63,7 +63,11 @@ The data is derived from `masterking32/iran-states-cities-districts`, file `data
 
 Startup logs contain country code, policy version, SHA-256 of each policy file, filename, active default, and enabled country codes. They never contain address, recipient, buyer, or phone values.
 
-The in-memory registry exposes metadata-only lifecycle events for policy registration, default-country changes, and disabling a policy. Runtime file changes are not watched: deployments activate a new version by restarting the process. A future PCC integration can replace the file loader with a durable policy source and owner authorization/approval/audit adapter while continuing to provide the same registry contract. The Address domain does not implement its own settings UI, owner management, approval workflow, or policy database.
+The in-memory registry exposes metadata-only lifecycle events for policy registration, default-country changes, and disabling a policy. Runtime file changes are not watched: deployments activate a new version by restarting the process.
+
+Runtime registry mutations are asynchronous and serialized. The registry permits one lifecycle observer, and the Address Infrastructure observer appends `Address.CountryPolicyLifecycleChanged@v1` to the shared Outbox and append-only Audit ledger in the same majority-acknowledged MongoDB transaction. The event uses permanent retention and contains only change type, ISO country code, policy version, and active default country; it never includes address, recipient, buyer, or phone data. A failed session start or Outbox/Audit append rejects the mutation and restores the previous in-memory registry state. There is no fire-and-forget audit path.
+
+The JSON files remain the deployment source of truth. Runtime registry mutations do not rewrite policy files or survive a process restart; no public API exposes them. A future PCC integration must provide a durable policy source plus owner authorization/approval before exposing persistent runtime policy administration, while retaining the same registry contract. The Address domain does not implement its own settings UI, owner management, approval workflow, or policy database.
 
 ## Address create idempotency and uncertain responses
 

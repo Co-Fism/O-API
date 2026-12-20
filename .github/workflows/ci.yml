@@ -30,6 +30,8 @@ on:
       - feature/address-legacy-retirement-v5
       - fix/ci-main-full-matrix
       - feature/address-operational-hardening-v1
+      - feature/address-phase8-backup-load-operations-v1
+      - feature/shared-traffic-control-central-v1
   pull_request:
     branches:
       # Keep stacked Address migration PR bases covered by the same full CI.
@@ -44,6 +46,7 @@ on:
       - feature/address-canonical-id-migration-v2
       - feature/address-migration-reconciliation-v3
       - feature/address-controlled-cutover-v4
+      - feature/address-phase8-backup-load-operations-v1
   workflow_dispatch:
 
 jobs:
@@ -79,17 +82,17 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
           version: 10.16.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
 
       - name: Start MongoDB replica set for transactional integration tests
@@ -98,6 +101,7 @@ jobs:
         run: |
           docker run -d --name o-api-ci-mongodb \
             -p 27017:27017 -p 27018:27018 -p 27019:27019 \
+            -p 27117:27117 -p 27118:27118 -p 27119:27119 \
             mongo:7 bash -lc '
               set -e
               mkdir -p /data/db/rs0 /data/db/rs1 /data/db/rs2
@@ -150,6 +154,10 @@ jobs:
         timeout-minutes: 8
         run: pnpm run build
 
+      - name: Test centralized Shared Traffic Control policies and Redis admission
+        timeout-minutes: 2
+        run: pnpm run test:shared-traffic-control
+
       - name: Test Address domain foundation
         timeout-minutes: 2
         run: pnpm exec tsx --test tests/address-domain-foundation.test.mjs
@@ -175,6 +183,17 @@ jobs:
         env:
           ADDRESS_TEST_MONGO_URI: mongodb://127.0.0.1:27017/address_stage_b_test?replicaSet=rs0
         run: pnpm run test:address-application
+
+      - name: Test Address MongoDB backup and isolated restore drill
+        timeout-minutes: 3
+        env:
+          ADDRESS_TEST_MONGO_URI: mongodb://127.0.0.1:27017/address_stage_b_test?replicaSet=rs0
+          ADDRESS_MONGO_TOOLS_CONTAINER: o-api-ci-mongodb
+        run: pnpm run test:address-backup-restore
+
+      - name: Test guarded production replica-set restore drill
+        timeout-minutes: 2
+        run: pnpm run test:address-production-restore-drill
 
       - name: Test User address sender profile completion and snapshot isolation
         timeout-minutes: 3
@@ -258,6 +277,9 @@ jobs:
           github.ref == 'refs/heads/main' ||
           github.base_ref == 'main' ||
           github.ref == 'refs/heads/fix/ci-main-full-matrix' ||
+          github.ref == 'refs/heads/feature/shared-traffic-control-central-v1' ||
+          github.base_ref == 'feature/shared-traffic-control-central-v1' ||
+          github.head_ref == 'feature/shared-traffic-control-central-v1' ||
           github.ref == 'refs/heads/feature/address-operational-hardening-v1' ||
           github.base_ref == 'feature/address-operational-hardening-v1' ||
           github.head_ref == 'feature/address-operational-hardening-v1' ||
@@ -347,6 +369,13 @@ jobs:
           console.log('All mandatory suites, test files, package scripts and isolated service settings are verified.');
           NODE
 
+      - name: Test full replica-set oplog backup and isolated recovery
+        timeout-minutes: 8
+        env:
+          ADDRESS_TEST_MONGO_URI: mongodb://127.0.0.1:27017/address_stage_b_test?replicaSet=rs0
+          ADDRESS_MONGO_TOOLS_CONTAINER: o-api-ci-mongodb
+        run: pnpm run test:address-backup-oplog-recovery
+
       - name: Validate Docker Compose configuration
         timeout-minutes: 3
         run: |
@@ -374,6 +403,10 @@ jobs:
             o-api:seller-application-ci \
             -e "const fs=require('node:fs');const path=require('node:path');const roots=['/app/private/seller-documents','/app/private-data/seller-applications'];for(const root of roots){if(!fs.statSync(root).isDirectory())throw new Error('private mount missing: '+root);const file=path.join(root,'.production-volume-probe');fs.writeFileSync(file,'probe',{flag:'wx',mode:0o600});if((fs.statSync(file).mode&0o777)!==0o600)throw new Error('private file permissions are not 0600: '+root);if(fs.existsSync(path.join('/app/public',path.basename(file))))throw new Error('private probe leaked into public assets');fs.unlinkSync(file);}"
           test -z "$(find "$private_docs" "$private_apps" -mindepth 1 -print -quit)"
+
+      - name: Test SMTP infrastructure health probe classification and redaction
+        timeout-minutes: 2
+        run: pnpm run test:infrastructure-smtp-monitoring
 
       - name: Test Monitoring Intelligence aggregation and AI fallback
         timeout-minutes: 5
@@ -404,6 +437,9 @@ jobs:
           github.ref == 'refs/heads/main' ||
           github.base_ref == 'main' ||
           github.ref == 'refs/heads/fix/ci-main-full-matrix' ||
+          github.ref == 'refs/heads/feature/shared-traffic-control-central-v1' ||
+          github.base_ref == 'feature/shared-traffic-control-central-v1' ||
+          github.head_ref == 'feature/shared-traffic-control-central-v1' ||
           github.ref == 'refs/heads/feature/address-operational-hardening-v1' ||
           github.base_ref == 'feature/address-operational-hardening-v1' ||
           github.head_ref == 'feature/address-operational-hardening-v1' ||
@@ -439,6 +475,9 @@ jobs:
           github.ref == 'refs/heads/main' ||
           github.base_ref == 'main' ||
           github.ref == 'refs/heads/fix/ci-main-full-matrix' ||
+          github.ref == 'refs/heads/feature/shared-traffic-control-central-v1' ||
+          github.base_ref == 'feature/shared-traffic-control-central-v1' ||
+          github.head_ref == 'feature/shared-traffic-control-central-v1' ||
           github.ref == 'refs/heads/feature/address-operational-hardening-v1' ||
           github.base_ref == 'feature/address-operational-hardening-v1' ||
           github.head_ref == 'feature/address-operational-hardening-v1' ||
@@ -474,6 +513,9 @@ jobs:
           github.ref == 'refs/heads/main' ||
           github.base_ref == 'main' ||
           github.ref == 'refs/heads/fix/ci-main-full-matrix' ||
+          github.ref == 'refs/heads/feature/shared-traffic-control-central-v1' ||
+          github.base_ref == 'feature/shared-traffic-control-central-v1' ||
+          github.head_ref == 'feature/shared-traffic-control-central-v1' ||
           github.ref == 'refs/heads/feature/address-operational-hardening-v1' ||
           github.base_ref == 'feature/address-operational-hardening-v1' ||
           github.head_ref == 'feature/address-operational-hardening-v1' ||

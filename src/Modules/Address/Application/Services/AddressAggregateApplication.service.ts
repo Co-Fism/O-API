@@ -29,6 +29,7 @@ import {
   AddressAggregateConcurrencyError,
   AddressDefaultConflictError,
   AddressCreationRequestConflictError,
+  AddressPersistenceUnavailableError,
 } from '../Errors/AddressPersistence.errors.js';
 
 type Cursor = { createdAt: string; aggregateId: string };
@@ -67,7 +68,7 @@ export class AddressAggregateApplicationService {
         });
       }
       const requestFingerprint = this.fingerprintCreateRequest(dto);
-      const priorReceipt = await this.unitOfWork.execute(transaction =>
+      const priorReceipt = await this.executeTransaction(transaction =>
         this.repository.findByCreationRequestId(ownerUserId, idempotencyKey, transaction),
       );
       if (priorReceipt) {
@@ -154,7 +155,7 @@ export class AddressAggregateApplicationService {
       });
       this.validateCountryPolicy(location, details, postalCode, buyer, recipient, label);
 
-      const result = await this.unitOfWork.execute(async transaction => {
+      const result = await this.executeTransaction(async transaction => {
         changed.length = 0;
         if (aggregate.getIsDefault()) {
           const previous = await this.repository.findDefaultByOwner(ownerUserId, transaction);
@@ -178,7 +179,7 @@ export class AddressAggregateApplicationService {
       if (error instanceof AddressCreationRequestConflictError) {
         let committedReceipt;
         try {
-          committedReceipt = await this.unitOfWork.execute(transaction =>
+          committedReceipt = await this.executeTransaction(transaction =>
             this.repository.findByCreationRequestId(ownerUserId, idempotencyKey!, transaction),
           );
         } catch {
@@ -249,7 +250,7 @@ export class AddressAggregateApplicationService {
       throw new BadRequestException('limit must be an integer between 1 and 100.');
     }
     const before = options.cursor ? this.decodeCursor(options.cursor) : undefined;
-    const records = await this.unitOfWork.execute(transaction =>
+    const records = await this.executeTransaction(transaction =>
       this.repository.findActiveByOwner(ownerUserId, transaction, {
         limit: limit + 1,
         ...(before ? { before } : {}),
@@ -267,7 +268,7 @@ export class AddressAggregateApplicationService {
   }
 
   async getDefault(ownerUserId: string): Promise<AddressAggregateResponseDto> {
-    const aggregate = await this.unitOfWork.execute(transaction =>
+    const aggregate = await this.executeTransaction(transaction =>
       this.repository.findDefaultByOwner(ownerUserId, transaction),
     );
     if (!aggregate || aggregate.isDeleted()) throw new NotFoundException('Default address not found.');
@@ -276,7 +277,7 @@ export class AddressAggregateApplicationService {
 
   async get(ownerUserId: string, addressId: string): Promise<AddressAggregateResponseDto> {
     const canonicalAddressId = this.parseAddressId(addressId);
-    const aggregate = await this.unitOfWork.execute(transaction =>
+    const aggregate = await this.executeTransaction(transaction =>
       this.repository.findById(canonicalAddressId, ownerUserId, transaction),
     );
     if (!aggregate || aggregate.isDeleted()) throw new NotFoundException('Address not found.');
@@ -291,7 +292,7 @@ export class AddressAggregateApplicationService {
   ): Promise<AddressAggregateResponseDto> {
     const changed: AddressAggregate[] = [];
     try {
-      const result = await this.unitOfWork.execute(async transaction => {
+      const result = await this.executeTransaction(async transaction => {
         changed.length = 0;
         const aggregate = await this.requireActive(ownerUserId, addressId, transaction);
         this.assertExpectedVersion(aggregate, dto.expectedVersion);
@@ -356,6 +357,14 @@ export class AddressAggregateApplicationService {
           }
         }
 
+        // A postal code belongs to its country. Never carry the previous
+        // country's value into a new country, even if it matches the destination
+        // format; a required destination code must be supplied again.
+        if (requestedCountryCode !== aggregate.getLocation().getCountryCode() &&
+            dto.postalCode === undefined && aggregate.getPostalCode() !== undefined) {
+          postalCodeUpdate = null;
+        }
+
         const policyLocation = location ?? aggregate.getLocation();
         const policyDetails = details ?? aggregate.getDetails();
         let policyPostalCode: CountryPostalCode | undefined;
@@ -402,7 +411,7 @@ export class AddressAggregateApplicationService {
   ): Promise<AddressAggregateResponseDto> {
     const changed: AddressAggregate[] = [];
     try {
-      const result = await this.unitOfWork.execute(async transaction => {
+      const result = await this.executeTransaction(async transaction => {
         changed.length = 0;
         const target = await this.requireActive(ownerUserId, addressId, transaction);
         this.assertExpectedVersion(target, expectedVersion);
@@ -435,7 +444,7 @@ export class AddressAggregateApplicationService {
   ): Promise<{ id: string; deleted: true; promotedDefaultId: string | null }> {
     const changed: AddressAggregate[] = [];
     try {
-      const result = await this.unitOfWork.execute(async transaction => {
+      const result = await this.executeTransaction(async transaction => {
         changed.length = 0;
         const aggregate = await this.requireActive(ownerUserId, addressId, transaction);
         this.assertExpectedVersion(aggregate, expectedVersion);
@@ -461,6 +470,16 @@ export class AddressAggregateApplicationService {
       });
       this.clearCommittedEvents(changed);
       return result;
+    } catch (error) {
+      this.translateError(error);
+    }
+  }
+
+  private async executeTransaction<T>(
+    work: (context: AddressTransactionContext) => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await this.unitOfWork.execute(work);
     } catch (error) {
       this.translateError(error);
     }
@@ -706,6 +725,13 @@ export class AddressAggregateApplicationService {
   }
 
   private translateError(error: unknown): never {
+    if (error instanceof AddressPersistenceUnavailableError) {
+      throw new ServiceUnavailableException({
+        code: 'ADDRESS_PERSISTENCE_UNAVAILABLE',
+        retryCode: 'ADDRESS_CREATE_RETRY_SAME_KEY',
+        message: 'Address persistence is temporarily unavailable. Retry with the same Idempotency-Key.',
+      });
+    }
     if (error instanceof InvalidAddressValueException) throw new BadRequestException(error.message);
     if (error instanceof AddressAggregateConcurrencyError || error instanceof AddressDefaultConflictError) {
       throw new ConflictException({

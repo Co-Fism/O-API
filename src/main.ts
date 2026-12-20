@@ -4,6 +4,7 @@ import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Logger } from 'nestjs-pino';
+import { Redis } from 'ioredis';
 import helmet from 'helmet';
 import compression from 'compression';
 import { json, urlencoded } from 'express';
@@ -14,14 +15,30 @@ import { AppModule } from './app.module.js';
 import { DomainExceptionFilter } from './Shared/Filters/DomainException.filter.js';
 import { setupMongoPerformanceMonitoring } from './Shared/Monitoring/MongoPerformance.monitor.js';
 import { StructuredLogService } from './Shared/Monitoring/StructuredLog.service.js';
+import { TrafficControlEngine } from './Shared/TrafficControl/TrafficControlEngine.service.js';
+import { TrafficControlTelemetry } from './Shared/TrafficControl/TrafficControlTelemetry.service.js';
+import { createTrafficControlAdmissionMiddleware } from './Shared/TrafficControl/TrafficControlAdmission.middleware.js';
+import { TrafficControlPolicyRegistry } from './Shared/TrafficControl/TrafficControlPolicyRegistry.service.js';
+import { formatTrafficControlStartupCode } from './Shared/TrafficControl/TrafficControlResourceDiscovery.service.js';
+import { TRAFFIC_CONTROL_REDIS_CLIENT } from './Shared/TrafficControl/TrafficControl.module.js';
 
 async function bootstrap() {
     // app
-    const app = await NestFactory.create<NestExpressApplication>(AppModule);
+    // Disable Nest's implicit body parser so the central admission gate runs first.
+    const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+        bodyParser: false,
+        // Buffer Nest startup messages until Pino is installed so route mapping
+        // and application lifecycle logs use one consistent logger from startup.
+        bufferLogs: true,
+    });
+    app.useLogger(app.get(Logger));
 
     // config
     const configService = app.get(ConfigService);
-    setupMongoPerformanceMonitoring(app, configService.get<number>('MONGODB_SLOW_QUERY_THRESHOLD_MS') ?? 100);
+    const mongoMonitoring = setupMongoPerformanceMonitoring(
+        app,
+        configService.get<number>('MONGODB_SLOW_QUERY_THRESHOLD_MS') ?? 100,
+    );
     
     // port
     const port = configService.get<number>('PORT') || 3000;
@@ -29,10 +46,41 @@ async function bootstrap() {
     // env
     const nodeEnv = configService.get<string>('NODE_ENV') || 'development';
 
-    // logger
-    app.useLogger(app.get(Logger));
+    // Only trust explicitly configured ingress hops; never enable blanket trust proxy.
+    const trustedProxyHops = configService.get<string>('TRUST_PROXY');
+    if (trustedProxyHops) {
+        const trustedHops = trustedProxyHops.split(',').map(value => value.trim()).filter(Boolean);
+        if (trustedHops.length > 0) app.set('trust proxy', trustedHops);
+    }
 
-    // body
+    // logger
+    const structuredLogs = app.get(StructuredLogService);
+
+    // Apply security and CORS headers before admission so 429/503 responses
+    // remain readable by browser clients. Admission still precedes body parsing.
+    app.use(helmet({
+        contentSecurityPolicy: nodeEnv === 'production',
+        crossOriginEmbedderPolicy: false,
+    }));
+
+    app.enableCors({
+        origin: nodeEnv === 'production'
+            ? ['https://myshop.com', 'https://www.myshop.com']
+            : '*',
+        credentials: true,
+        methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+        exposedHeaders: ['X-Request-Id', 'X-Trace-Id', 'ETag'],
+    });
+
+    // Central admission runs before body parsing, validation, authentication,
+    // or controller work, while CORS/Helmet headers are already in place.
+    app.use(createTrafficControlAdmissionMiddleware(
+        app.get(TrafficControlEngine),
+        app.get(TrafficControlTelemetry),
+        () => { void structuredLogs.record('throttle', 'warn', 'http.throttled'); },
+    ));
+
+    // Body parsing intentionally stays behind the admission gate.
     app.use(json({ limit: '10mb' }));
     app.use(urlencoded({ extended: true, limit: '10mb' }));
 
@@ -46,36 +94,17 @@ async function bootstrap() {
     // compress
     app.use(compression());
 
-    
-
     // assets
     app.useStaticAssets(path.join(process.cwd(), 'public'), {
         prefix: '/',
     });
 
-    // helmet
-    app.use(helmet({
-        contentSecurityPolicy: nodeEnv === 'production',
-        crossOriginEmbedderPolicy: false,
-    }));
-
-    // cors
-    app.enableCors({
-        origin: nodeEnv === 'production'
-            ? ['https://myshop.com', 'https://www.myshop.com']
-            : '*',
-        credentials: true,
-        methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-        exposedHeaders: ['X-Request-Id', 'X-Trace-Id', 'ETag'],
-    });
-    //sentry
+    // sentry and exception filters
     const httpAdapterHost = app.get(HttpAdapterHost);
-    const structuredLogs = app.get(StructuredLogService);
     app.useGlobalFilters(new SentryExceptionFilter(httpAdapterHost, structuredLogs));
-    // filters
     app.useGlobalFilters(new DomainExceptionFilter(structuredLogs));
-    //swaggerConfig
-     const swaggerConfig = new DocumentBuilder()
+
+    const swaggerConfig = new DocumentBuilder()
         .setTitle('O-API')
         .setDescription('O-API modular commerce backend API — active development, not production-ready.')
         .setVersion('0.32.0')
@@ -83,7 +112,6 @@ async function bootstrap() {
         .build();
     const document = SwaggerModule.createDocument(app, swaggerConfig);
 
-    // Keep Auth and User endpoints under the new functional groups only.
     const authUserTagDescriptions = [
         { name: 'Auth - OTP', description: 'OTP request and verification flows used to authenticate accounts.' },
         { name: 'Auth - Sessions', description: 'Session revocation and logout operations.' },
@@ -98,7 +126,6 @@ async function bootstrap() {
         const isAuthRoute = route.startsWith('/auth/');
         const isUserRoute = route.startsWith('/users/');
         if (!isAuthRoute && !isUserRoute) continue;
-
         for (const operation of Object.values(pathItem ?? {})) {
             if (!operation || typeof operation !== 'object' || !('tags' in operation)) continue;
             const currentTags = Array.isArray(operation.tags) ? operation.tags : [];
@@ -114,9 +141,37 @@ async function bootstrap() {
     ];
 
     SwaggerModule.setup('api', app, document);
-    // start
+
+    // Start HTTP first. Route mapping is complete when listen resolves; now
+    // release queued Mongo observations so their Pino records always follow routes.
     await app.listen(port);
+    mongoMonitoring.activate();
     console.log(`Application is running on: http://localhost:${port}`);
+
+    const registry = app.get(TrafficControlPolicyRegistry);
+    const redis = app.get<Redis>(TRAFFIC_CONTROL_REDIS_CLIENT, { strict: false });
+    let redisHealthy = false;
+    try {
+        redisHealthy = (await redis.ping()) === 'PONG';
+    } catch {
+        redisHealthy = false;
+    }
+
+    const snapshot = registry.getOperationalSnapshot();
+    const hasRequiredCatchAll = (subject: 'ip' | 'server') => snapshot.policies.some(policy =>
+        policy.enabled && policy.module === '*' && policy.operation === '*' &&
+        policy.method === '*' && policy.route === '*' &&
+        policy.scope === 'server' && policy.subject === subject
+    );
+    const policyHealthy = hasRequiredCatchAll('ip') &&
+        hasRequiredCatchAll('server') && snapshot.policyCount > 0;
+    const startupCode = formatTrafficControlStartupCode(
+        snapshot.resourceProfile,
+        redisHealthy,
+        policyHealthy ? snapshot.policyCount : 0,
+    );
+    const status = redisHealthy && policyHealthy ? 'HEALTHY' : 'DEGRADED';
+    console.log(`[O-API][TRAFFIC-CONTROL][${status}] ${startupCode}`);
 }
 
 bootstrap();

@@ -5,6 +5,8 @@ import {
   Delete,
   Get,
   Headers,
+  HttpCode,
+  HttpStatus,
   Inject,
   Param,
   Patch,
@@ -123,6 +125,7 @@ export class AddressAggregateController {
   }
 
   @Post(':id/default')
+  @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Atomically set an address as the account default' })
   async setDefault(
     @GetUser('sub') ownerUserId: string,

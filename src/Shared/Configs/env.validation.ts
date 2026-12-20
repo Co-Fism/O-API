@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 
 const booleanFromEnv = z.preprocess(
@@ -29,7 +30,8 @@ const envSchema = z.object({
     AUDIT_AWS_S3_RETENTION_DAYS: z.coerce.number().int().min(1).max(36500).default(3650),
     AUDIT_AWS_S3_PREFIX: z.string().min(1).max(151).default('audit-checkpoints/v1'),
     AUDIT_CHECKPOINT_WORKER_ID: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$/).optional(),
-    THROTTLE_DISABLE_FOR_LOADTEST: booleanFromEnv.default(false),
+    TRAFFIC_CONTROL_SERVER_ID: z.string().min(1).max(128).optional(),
+    TRUST_PROXY: z.string().min(1).optional(),
     SENTRY_DSN: z.string().optional(),
     SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).optional(),
     MONGODB_SLOW_QUERY_THRESHOLD_MS: z.coerce.number().int().positive().default(100),
@@ -45,8 +47,10 @@ const envSchema = z.object({
     INFRA_METRICS_TO_SENTRY: booleanFromEnv.default(true),
     INFRA_STATUS_API_KEY: z.string().min(32).optional(),
     INFRA_EVIDENCE_HMAC_SECRET: z.string().min(32).optional(),
+    REDIS_URL: z.preprocess(value => value === '' ? undefined : value, z.string().url().optional()),
+    REDIS_TLS_CA_FILE: z.string().min(1).optional(),
     REDIS_HOST: z.string().default('localhost'),
-    REDIS_PORT: z.coerce.number().default(6379),
+    REDIS_PORT: z.coerce.number().int().min(1).max(65535).default(6379),
     MI_AI_ENABLED: booleanFromEnv.default(false),
     MI_AI_BASE_URL: z.string().url().optional(),
     MI_AI_API_KEY: z.string().min(1).optional(),
@@ -78,6 +82,28 @@ const envSchema = z.object({
     SMTP_GREETING_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
     SMTP_SOCKET_TIMEOUT_MS: z.coerce.number().int().positive().default(20000),
 }).superRefine((config, ctx) => {
+    if (config.REDIS_URL) {
+        let redisUrl: URL | undefined;
+        try { redisUrl = new URL(config.REDIS_URL); } catch { /* URL schema reports invalid values. */ }
+        if (redisUrl && !['redis:', 'rediss:'].includes(redisUrl.protocol)) {
+            ctx.addIssue({ code: 'custom', path: ['REDIS_URL'], message: 'REDIS_URL must use redis:// or rediss://.' });
+        }
+        if (config.NODE_ENV === 'production' && redisUrl?.protocol !== 'rediss:') {
+            ctx.addIssue({ code: 'custom', path: ['REDIS_URL'], message: 'Production Redis connections must use rediss:// TLS.' });
+        }
+        if (config.NODE_ENV === 'production' && !redisUrl?.password) {
+            ctx.addIssue({ code: 'custom', path: ['REDIS_URL'], message: 'Production REDIS_URL must include Redis authentication credentials.' });
+        }
+    } else if (config.NODE_ENV === 'production') {
+        ctx.addIssue({ code: 'custom', path: ['REDIS_URL'], message: 'Production requires REDIS_URL with rediss:// TLS and authentication.' });
+    }
+    if (config.REDIS_TLS_CA_FILE && (!config.REDIS_URL || !config.REDIS_URL.toLowerCase().startsWith('rediss://'))) {
+        ctx.addIssue({ code: 'custom', path: ['REDIS_TLS_CA_FILE'], message: 'REDIS_TLS_CA_FILE requires a rediss:// REDIS_URL.' });
+    }
+    if (config.REDIS_TLS_CA_FILE && !isAbsolute(config.REDIS_TLS_CA_FILE)) {
+        ctx.addIssue({ code: 'custom', path: ['REDIS_TLS_CA_FILE'], message: 'REDIS_TLS_CA_FILE must be an absolute path.' });
+    }
+
     if (config.NODE_ENV === 'production' && config.SHARED_AUDIT_HMAC_KEY) {
         ctx.addIssue({
             code: 'custom',
@@ -114,14 +140,6 @@ const envSchema = z.object({
         if (aiUrl && aiUrl.protocol !== 'https:') {
             ctx.addIssue({ code: 'custom', path: ['MI_AI_BASE_URL'], message: 'MI_AI_BASE_URL must use HTTPS in production.' });
         }
-    }
-
-    if (config.NODE_ENV === 'production' && config.THROTTLE_DISABLE_FOR_LOADTEST) {
-        ctx.addIssue({
-            code: 'custom',
-            path: ['THROTTLE_DISABLE_FOR_LOADTEST'],
-            message: 'THROTTLE_DISABLE_FOR_LOADTEST cannot be enabled in production.',
-        });
     }
 
     for (const [degradedKey, outageKey] of [

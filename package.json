@@ -16,7 +16,7 @@
     "test:monitoring-lock": "tsx --test tests/monitoring-lock.integration.test.mjs",
     "test:monitoring-redis": "tsx --test tests/monitoring-redis.integration.test.mjs",
     "test:monitoring-reliability": "tsx --test tests/monitoring-reliability.integration.test.mjs",
-    "test:api-load": "node --test tests/api-load-test.test.mjs",
+    "test:api-load": "node --check scripts/api-load-test-worker.mjs && node --test tests/api-load-test.test.mjs",
     "test:capacity-control": "tsx --test tests/redis-capacity-limiter.test.mjs tests/seller-document-upload-admission.test.mjs",
     "test:enterprise-product": "tsx --test tests/enterprise-product-master-product.test.mjs",
     "test:seller-application-e2e": "tsx --test tests/seller-application-e2e.integration.test.mjs",
@@ -26,6 +26,7 @@
     "migrate:shared-event-outbox": "node scripts/migrate-shared-event-outbox.mjs",
     "migrate:address-identities": "node scripts/migrate-address-identities.mjs",
     "test:monitoring-intelligence": "tsx --test tests/monitoring-intelligence.test.mjs",
+    "test:infrastructure-smtp-monitoring": "tsx --test tests/infrastructure-smtp-monitoring.test.mjs",
     "test:structured-logging": "tsx --test tests/structured-log-security.test.mjs",
     "test:shared-event-audit": "tsx --test tests/shared-aws-platform.test.mjs tests/shared-event-audit-contracts.test.mjs tests/shared-event-audit-transactional-append.test.mjs tests/shared-event-audit-security.test.mjs tests/shared-event-audit-outbox.integration.test.mjs tests/shared-event-audit-dispatcher.test.mjs tests/shared-event-audit-inbox.integration.test.mjs tests/shared-event-audit-engine.integration.test.mjs tests/shared-event-audit-aws-kms.test.mjs tests/shared-event-audit-aws-s3-checkpoint.test.mjs tests/shared-event-audit-aws-s3-verifier.test.mjs tests/shared-event-audit-checkpoint-outbox.integration.test.mjs tests/shared-event-audit-redis-stream.integration.test.mjs tests/shared-event-audit-mongo-reconnect.integration.test.mjs tests/shared-event-audit-consumer.integration.test.mjs tests/shared-event-audit-consumer-worker.test.mjs tests/shared-event-audit-consumer-runtime.test.mjs tests/shared-event-audit-consumer-fault-injection.integration.test.mjs tests/shared-event-audit-reliability.integration.test.mjs tests/shared-event-audit-aws-shared-facades.test.mjs tests/shared-audit-aws-composition.test.mjs tests/shared-event-audit-consumer-poll.test.mjs tests/shared-event-audit-migration-assessment.integration.test.mjs tests/shared-event-inbox-cutover.integration.test.mjs tests/shared-event-consumer-inventory.test.mjs tests/shared-event-audit-checkpoint-retry-policy.test.mjs tests/shared-event-audit-checkpoint-recovery.integration.test.mjs tests/shared-audit-local-composition.test.mjs",
     "migrate:shared-event-inbox": "node scripts/migrate-shared-event-inbox.mjs",
@@ -50,9 +51,14 @@
     "test:address-application": "tsx --test tests/address-application.integration.test.mjs tests/address-controller.test.mjs tests/address-legacy-retirement.test.mjs",
     "test:user-address-sender-profile": "tsx --test tests/user-address-sender-profile.test.mjs",
     "test:order-address-integration": "tsx --test tests/order-address-aggregate.integration.test.mjs",
-    "test:address-country-policy-config": "tsx --test tests/address-country-policy-config.test.mjs",
+    "test:address-country-policy-config": "tsx --test tests/address-country-policy-config.test.mjs tests/address-policy-lifecycle-audit.integration.test.mjs",
     "test:address-migration": "node --test tests/address-migration-runner.integration.test.mjs",
-    "test:token-revocation-redis": "tsx --test tests/token-revocation-redis.integration.test.mjs"
+    "test:token-revocation-redis": "tsx --test tests/token-revocation-redis.integration.test.mjs",
+    "test:address-backup-restore": "node --test tests/address-backup-restore.integration.test.mjs",
+    "test:address-backup-oplog-recovery": "node --test tests/address-backup-oplog-recovery.integration.test.mjs",
+    "test:address-production-restore-drill": "node --test tests/address-production-restore-drill.test.mjs",
+    "test:shared-traffic-control": "tsx --test tests/shared-traffic-control.test.mjs tests/shared-redis-connection.factory.test.mjs",
+    "test:shared-redis-connection": "tsx --test tests/shared-redis-connection.factory.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-kms": "^3.1185.0",

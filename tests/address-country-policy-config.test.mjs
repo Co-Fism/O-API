@@ -37,9 +37,9 @@ const iran = {
   fields: fieldRules({ postalRequired: false, postalMin: 10, postalMax: 10, postalPattern: '^[0-9]{10}$', provinceRequired: true, cityRequired: true }),
 };
 
-function withDirectory(run) {
+async function withDirectory(run) {
   const directory = mkdtempSync(join(tmpdir(), 'address-country-policy-'));
-  try { run(directory); } finally { rmSync(directory, { recursive: true, force: true }); }
+  try { return await run(directory); } finally { rmSync(directory, { recursive: true, force: true }); }
 }
 
 test('loads versioned country JSON files and applies the configured default country', () => withDirectory(directory => {
@@ -86,17 +86,17 @@ test('rejects unknown geography identifiers when catalog enforcement is enabled'
   assert.throws(() => policy.validate({ location, details, buyer: {}, recipient: {} }));
 });
 
-test('registry emits metadata-only lifecycle events for policy registration and default changes', () => withDirectory(directory => {
+test('registry emits metadata-only lifecycle events for policy registration and default changes', async () => withDirectory(async directory => {
   writeFileSync(join(directory, 'IR.json'), JSON.stringify(iran));
   const registry = AddressCountryPolicyFileLoader.loadFromDirectory(directory, 'IR');
   const observed = [];
   registry.onPolicyEvent(event => observed.push(event));
-  registry.registerConfiguration({
+  await registry.registerConfiguration({
     countryCode: 'DE', policyVersion: 1,
     postalCode: { required: false, format: 'ALPHANUMERIC', minLength: 1, maxLength: 12 },
     fields: fieldRules({ postalRequired: false, postalMin: 1, postalMax: 12, postalPattern: '^[A-Z0-9][A-Z0-9 -]{0,11}$' }),
   });
-  registry.setDefaultCountryCode('DE');
+  await registry.setDefaultCountryCode('DE');
   assert.deepEqual(observed.map(event => event.type), ['POLICY_REGISTERED', 'DEFAULT_COUNTRY_CHANGED']);
   assert.ok(observed.every(event => !JSON.stringify(event).includes('0912')));
 }));

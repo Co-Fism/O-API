@@ -5,6 +5,7 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { createServer as createTcpServer, createConnection as createTcpConnection } from 'node:net';
 import { mkdtemp, readdir, rm, stat, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { performance } from 'node:perf_hooks';
 import path from 'node:path';
 import mongoose from 'mongoose';
 import Redis from 'ioredis';
@@ -12,6 +13,7 @@ import sharp from 'sharp';
 import { HttpAdapterHost, ModulesContainer, NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
+import { json, urlencoded } from 'express';
 
 const mongoUri = process.env.SELLER_APPLICATION_TEST_MONGO_URI;
 const redisUrl = process.env.REDIS_URL;
@@ -23,6 +25,9 @@ const auditSecret = 'seller-application-e2e-audit-secret-2026-32-characters';
 const privateKey = randomBytes(32).toString('hex');
 
 let app;
+let trafficControlPolicyRegistry;
+let productionCatchAllPolicies = [];
+let e2eTrafficControlPolicies = [];
 let baseUrl;
 let userModel;
 let addressModel;
@@ -161,6 +166,15 @@ function setMongoProxyAvailable(available) {
   if (!available) {
     for (const socket of mongoProxySockets) socket.destroy();
   }
+}
+
+
+async function pauseMongoDependentCronJobs() {
+  const { SchedulerRegistry } = await import('@nestjs/schedule');
+  const schedulerRegistry = app.get(SchedulerRegistry, { strict: false });
+  const runningJobs = [...schedulerRegistry.getCronJobs().values()].filter(job => job.running);
+  runningJobs.forEach(job => job.stop());
+  return () => runningJobs.forEach(job => job.start());
 }
 
 async function startRedisProxy(targetUrl) {
@@ -474,7 +488,6 @@ async function setup() {
   process.env.SMTP_PASS = 'e2e-password';
   process.env.SMTP_FROM_EMAIL = 'no-reply@example.test';
   process.env.SMTP_FROM_NAME = 'Seller Application E2E';
-  process.env.THROTTLE_DISABLE_FOR_LOADTEST = 'true';
   const redisAddress = new URL(redisUrl);
   process.env.REDIS_HOST = redisAddress.hostname;
   process.env.REDIS_PORT = redisAddress.port || '6379';
@@ -487,12 +500,16 @@ async function setup() {
   process.env.CLAMAV_HOST = '127.0.0.1';
   process.env.CLAMAV_PORT = String(clamavPort);
 
-  const [{ AppModule }, { RedisModule }, { UserModule }, { ProductModule }, { ReviewModule }, { UserSchema }, { AddressAggregatePersistenceSchema }, { SellerApplicationSchema }, { SellerApplicationService }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }, { DomainEventInboxModule }, { MongoDomainEventInboxService }] = await Promise.all([
+  const [{ AppModule }, { RedisModule }, { UserModule }, { ProductModule }, { ReviewModule }, { TrafficControlEngine }, { TrafficControlTelemetry }, { TrafficControlPolicyRegistry }, { createTrafficControlAdmissionMiddleware }, { UserSchema }, { AddressAggregatePersistenceSchema }, { SellerApplicationSchema }, { SellerApplicationService }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }, { DomainEventInboxModule }, { MongoDomainEventInboxService }] = await Promise.all([
     import('../dist/app.module.js'),
     import('../dist/Shared/Redis/Redis.module.js'),
     import('../dist/Modules/User/User.module.js'),
     import('../dist/Modules/Product/Product.module.js'),
     import('../dist/Modules/Reviews/Review.module.js'),
+    import('../dist/Shared/TrafficControl/TrafficControlEngine.service.js'),
+    import('../dist/Shared/TrafficControl/TrafficControlTelemetry.service.js'),
+    import('../dist/Shared/TrafficControl/TrafficControlPolicyRegistry.service.js'),
+    import('../dist/Shared/TrafficControl/TrafficControlAdmission.middleware.js'),
     import('../dist/Modules/User/Infrastructure/Schemas/User.schema.js'),
     import('../dist/Modules/Address/Infrastructure/Schemas/AddressAggregatePersistence.schema.js'),
     import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplication.schema.js'),
@@ -515,12 +532,43 @@ async function setup() {
 
   console.error('[SELLER_E2E] full application module graph imported');
   try {
-    app = await NestFactory.create(AppModule, { logger: ['error', 'warn'] });
+    app = await NestFactory.create(AppModule, { bodyParser: false, logger: ['error', 'warn'] });
   } catch (error) {
     console.error('[SELLER_E2E] NestFactory.create failed', error);
     throw error;
   }
   console.error('[SELLER_E2E] Nest container created');
+  // Keep all E2E business flows behind active Redis-backed admission policies,
+  // but isolate their counters and budgets from production-rate burst coverage.
+  // The dedicated burst test temporarily installs the exact production catch-all
+  // policies, then restores this bounded test policy set.
+  trafficControlPolicyRegistry = app.get(TrafficControlPolicyRegistry);
+  const productionPolicySnapshot = trafficControlPolicyRegistry.getOperationalSnapshot();
+  const productionCatchAllIds = new Set(['default-http-per-ip', 'default-http-total-server']);
+  productionCatchAllPolicies = productionPolicySnapshot.policies
+    .filter(policy => productionCatchAllIds.has(policy.id));
+  e2eTrafficControlPolicies = productionPolicySnapshot.policies.map((policy, index) => ({
+    ...policy,
+    // Keep readable IDs when they fit the registry's 96-character contract.
+    // Long route-derived IDs use a deterministic compact test-only identifier.
+    id: 'e2e-' + (policy.id.length <= 92 ? policy.id : 'p-' + index),
+    windows: policy.windows.map(window => ({
+      ...window,
+      limit: window.windowMs === 1000 ? 1000 : window.windowMs === 60_000 ? 30_000 : 100_000,
+    })),
+  }));
+  trafficControlPolicyRegistry.replacePolicies(
+    e2eTrafficControlPolicies,
+    trafficControlPolicyRegistry.getVersion(),
+  );
+
+  // Mirror production bootstrap: central admission must run before body parsing.
+  app.use(createTrafficControlAdmissionMiddleware(
+    app.get(TrafficControlEngine),
+    app.get(TrafficControlTelemetry),
+  ));
+  app.use(json({ limit: '10mb' }));
+  app.use(urlencoded({ extended: true, limit: '10mb' }));
   // Use the same exception filters as the production bootstrap.
   const structuredLogs = app.get(StructuredLogService);
   app.useGlobalFilters(
@@ -671,15 +719,17 @@ async function cleanup() {
     await attempt('user fixture deletion', () => userModel.deleteMany({ _id: { $in: fixtureIds } }));
   }
 
+  // Stop Nest-managed cron jobs before disconnecting raw infrastructure clients.
+  // Otherwise a final scheduled tick can race teardown and report artificial outages.
+  if (app) await attempt('Nest application close', () => app.close());
+
   // RedisModule creates two raw ioredis clients; neither is owned by Nest's
-  // shutdown lifecycle. Disconnect both explicitly so reconnect timers/sockets
-  // cannot keep the Node test process alive.
+  // shutdown lifecycle. Disconnect both explicitly after Nest has stopped its jobs.
   const capacityRedis = globalCapacityLimiter?.redis;
   if (redis) await attempt('authentication Redis client disconnect', () => redis.disconnect());
   if (capacityRedis && capacityRedis !== redis) {
     await attempt('upload capacity Redis client disconnect', () => capacityRedis.disconnect());
   }
-  if (app) await attempt('Nest application close', () => app.close());
   if (clamavServer) await attempt('ClamAV stub close', () => closeTcpServer(clamavServer));
   if (smtpServer) await attempt('SMTP stub close', () => closeTcpServer(smtpServer));
   setMongoProxyAvailable(false);
@@ -971,19 +1021,36 @@ test('E2E audit outage: lifecycle mutation fails closed and leaves Mongo state u
   assert.notEqual(after.profile.storefrontName, 'Must Not Persist During Audit Outage');
 });
 
-test('E2E rate limit: a burst is rejected with HTTP 429 rather than converted to HTTP 500', { skip: !enabled, timeout: 30000 }, async () => {
+test('E2E rate limit: central admission rejects an over-budget burst with HTTP 429, not HTTP 500', { skip: !enabled, timeout: 30000 }, async () => {
   await setupPromise;
-  process.env.THROTTLE_DISABLE_FOR_LOADTEST = 'false';
+  const productionCatchAllIds = new Set(['default-http-per-ip', 'default-http-total-server']);
+  const businessPolicies = e2eTrafficControlPolicies
+    .filter(policy => !productionCatchAllIds.has(policy.id.slice('e2e-'.length)));
+  trafficControlPolicyRegistry.replacePolicies(
+    [...businessPolicies, ...productionCatchAllPolicies],
+    trafficControlPolicyRegistry.getVersion(),
+  );
   try {
+    const activeCatchAllPolicies = trafficControlPolicyRegistry.getOperationalSnapshot().policies
+      .filter(policy => productionCatchAllIds.has(policy.id));
+    assert.deepEqual(activeCatchAllPolicies, productionCatchAllPolicies,
+      'the burst scenario must use the exact production catch-all policies');
+    // These production counters have not been used by the business-flow tests.
     const responses = await Promise.all(Array.from({ length: 11 }, () =>
-      request('/users/me/seller-applications', { token: applicantToken }),
+      request('/users/me/seller-applications/rate-limit-probe/unmatched', { token: applicantToken }),
     ));
     const statuses = responses.map(response => response.status);
-    assert.equal(statuses.filter(status => status === 200).length, 10);
-    assert.equal(statuses.filter(status => status === 429).length, 1);
-    assert.equal(statuses.some(status => status >= 500), false, 'throttling must not become an internal server error');
+    assert.equal(statuses.filter(status => status === 404).length, 10,
+      'the ten admitted requests should reach normal Nest routing');
+    assert.equal(statuses.filter(status => status === 429).length, 1,
+      'the eleventh request must be rejected by the production per-IP catch-all budget');
+    assert.equal(statuses.some(status => status >= 500), false,
+      'throttling must not become an internal server error');
   } finally {
-    process.env.THROTTLE_DISABLE_FOR_LOADTEST = 'true';
+    trafficControlPolicyRegistry.replacePolicies(
+      e2eTrafficControlPolicies,
+      trafficControlPolicyRegistry.getVersion(),
+    );
   }
 });
 
@@ -1036,6 +1103,7 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   // Cut the real TCP path used by the application's MongoDB driver.
   // This exercises server selection, in-flight socket loss, HTTP mapping and reconnection.
   const beforeMongoFailure = await applicationModel.findById(applicationId).lean();
+  const resumeMongoCronJobs1 = await pauseMongoDependentCronJobs();
   setMongoProxyAvailable(false);
   try {
     const mongoFailure = await request('/users/me/seller-applications/' + applicationId, {
@@ -1047,6 +1115,7 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
     assert.equal(mongoFailure.status, 503, 'MongoDB network outage must surface as Service Unavailable');
   } finally {
     setMongoProxyAvailable(true);
+    resumeMongoCronJobs1();
   }
   await waitForMongoRecovery();
   const afterMongoFailure = await applicationModel.findById(applicationId).lean();
@@ -1109,7 +1178,18 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
     const documentsAfterOutage = await applicationModel.findById(applicationId).select('documentRefs').lean();
     const filesAfterOutage = await readdir(privateRoot);
     assert.deepEqual(documentsAfterOutage?.documentRefs ?? [], documentsBeforeOutage?.documentRefs ?? [], 'a rejected admission must not reach document persistence');
-    assert.deepEqual(filesAfterOutage.sort(), filesBeforeOutage.sort(), 'a rejected admission must not create private-storage files');
+
+    // The rejection must not create a blob, and every blob still referenced by
+    // the unchanged application must remain present. Unreferenced stale files
+    // may be removed by the independent cleanup worker during this assertion.
+    const referencedBlobsBeforeOutage = (documentsBeforeOutage?.documentRefs ?? [])
+      .map(document => document.storageKey ? document.storageKey + '.enc' : null)
+      .filter(Boolean);
+    for (const blobName of referencedBlobsBeforeOutage) {
+      assert.ok(filesAfterOutage.includes(blobName), 'rejected admission must not delete a referenced private-storage blob: ' + blobName);
+    }
+    const newlyCreatedBlobs = filesAfterOutage.filter(name => !filesBeforeOutage.includes(name));
+    assert.deepEqual(newlyCreatedBlobs, [], 'a rejected admission must not create private-storage files');
   } finally {
     capacityLimiter.redis = originalCapacityRedis;
     setRedisProxyAvailable(true);
@@ -1748,11 +1828,16 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
 
     // A real Mongo TCP outage must not acknowledge or drop a pending event.
     const mongoRecovery = await createOutboxRecord();
+    const resumeMongoCronJobs2 = await pauseMongoDependentCronJobs();
     setMongoProxyAvailable(false);
     try {
-      await assert.rejects(() => runDispatcher());
+      await assert.rejects(() => runDispatcher(), /MongoServerSelectionError|MongoNetworkError|MongoNotConnectedError/);
+      // The scheduler boundary must contain transient Mongo connectivity errors,
+      // while the direct dispatcher remains observable to callers and tests.
+      await sellerApplicationService.dispatchDomainEventOutboxScheduled();
     } finally {
       setMongoProxyAvailable(true);
+      resumeMongoCronJobs2();
     }
     await waitForMongoRecovery();
     await runDispatcher();
@@ -2000,6 +2085,381 @@ test('E2E Address create: lost HTTP response after Mongo commit is reconciled by
   assert.equal(retryBody.id, String(committedReceipt.aggregateId));
   assert.equal(retryBody.accessToken, undefined, 'the durable receipt must never cache an access token');
   assert.equal(await addressModel.countDocuments({ ownerUserId }).exec(), beforeCount + 1);
+});
+
+test('E2E Address bounded concurrent create and retry load preserves idempotency and latency budget', { timeout: 60000 }, async () => {
+  assert.equal(enabled, true, 'mandatory Address load E2E prerequisites must be configured; do not skip this test');
+  await setupPromise;
+  const ownerUserId = await createUser('USER', 'AddressBoundedLoad', undefined, '+4915112345679');
+  const token = signToken(ownerUserId, 'USER');
+  const concurrency = 8;
+  const operations = Array.from({ length: concurrency }, (_, index) => ({
+    idempotencyKey: randomUUID(),
+    payload: {
+      label: `Load Home ${index + 1}`,
+      location: {
+        countryCode: 'DE',
+        province: { name: 'Hamburg' },
+        city: { name: 'Hamburg' },
+      },
+      details: { addressLine: `Load Test Street ${index + 1}` },
+      postalCode: '20095',
+      recipient: { sameAsBuyer: true },
+    },
+  }));
+  const beforeCount = await addressModel.countDocuments({ ownerUserId }).exec();
+  const startedAt = performance.now();
+
+  const firstResults = await Promise.all(operations.map(async operation => {
+    const requestStartedAt = performance.now();
+    const response = await request('/addresses/v2', {
+      method: 'POST',
+      token,
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': operation.idempotencyKey,
+      },
+      body: JSON.stringify(operation.payload),
+    });
+    await expectStatus(response, 201);
+    const body = await response.json();
+    return { id: body.id, durationMs: performance.now() - requestStartedAt };
+  }));
+
+  const sortedDurations = firstResults.map(result => result.durationMs).sort((left, right) => left - right);
+  const p95Ms = sortedDurations[Math.ceil(sortedDurations.length * 0.95) - 1];
+  const maxMs = sortedDurations[sortedDurations.length - 1];
+  const totalElapsedMs = performance.now() - startedAt;
+  assert.ok(p95Ms < 5000, `Address create p95 exceeded 5s under concurrency=${concurrency}: ${p95Ms}ms`);
+  assert.ok(maxMs < 10000, `Address create max exceeded 10s under concurrency=${concurrency}: ${maxMs}ms`);
+  assert.equal(new Set(firstResults.map(result => result.id)).size, concurrency);
+  assert.equal(await addressModel.countDocuments({ ownerUserId }).exec(), beforeCount + concurrency);
+
+  const retries = await Promise.all(operations.map(async (operation, index) => {
+    const response = await request('/addresses/v2', {
+      method: 'POST',
+      token,
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': operation.idempotencyKey,
+      },
+      body: JSON.stringify(operation.payload),
+    });
+    await expectStatus(response, 201);
+    const body = await response.json();
+    assert.equal(body.id, firstResults[index].id);
+    return body.id;
+  }));
+
+  assert.equal(new Set(retries).size, concurrency);
+  assert.equal(await addressModel.countDocuments({ ownerUserId }).exec(), beforeCount + concurrency);
+  console.log('ADDRESS_E2E_BOUNDED_LOAD ' + JSON.stringify({
+    concurrency,
+    createCount: firstResults.length,
+    retryCount: retries.length,
+    p95Ms: Math.round(p95Ms),
+    maxMs: Math.round(maxMs),
+    totalElapsedMs: Math.round(totalElapsedMs),
+    duplicateAggregates: 0,
+  }));
+});
+
+test('E2E Address MongoDB outage returns a recoverable outcome and same-key retry converges exactly once', { timeout: 120000 }, async () => {
+  assert.equal(enabled, true, 'mandatory Address MongoDB chaos prerequisites must be configured; do not skip this test');
+  await setupPromise;
+  const ownerUserId = await createUser('USER', 'AddressMongoChaos', undefined, '+4915112345680');
+  const token = signToken(ownerUserId, 'USER');
+  const idempotencyKey = randomUUID();
+  const payload = {
+    label: 'Mongo Recovery Home',
+    location: {
+      countryCode: 'DE',
+      province: { name: 'Hamburg' },
+      city: { name: 'Hamburg' },
+    },
+    details: { addressLine: 'Mongo Recovery Street 8' },
+    postalCode: '20095',
+    recipient: { sameAsBuyer: true },
+  };
+  const beforeCount = await addressModel.countDocuments({ ownerUserId }).exec();
+
+  const resumeMongoCronJobs3 = await pauseMongoDependentCronJobs();
+  setMongoProxyAvailable(false);
+  try {
+    const unavailable = await request('/addresses/v2', {
+      method: 'POST',
+      token,
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: JSON.stringify(payload),
+    });
+    await expectStatus(unavailable, 503);
+    const failure = await unavailable.json();
+    assert.ok(
+      ['ADDRESS_CREATE_OUTCOME_INDETERMINATE', 'ADDRESS_PERSISTENCE_UNAVAILABLE', 'SERVICE_UNAVAILABLE'].includes(failure.code),
+      'MongoDB outage must return a sanitized retryable service-unavailable outcome',
+    );
+  } finally {
+    setMongoProxyAvailable(true);
+    resumeMongoCronJobs3();
+  }
+
+  await waitForMongoRecovery(30000);
+  const receiptAfterOutage = await addressModel.findOne({
+    ownerUserId,
+    creationRequestId: idempotencyKey,
+  }).lean().exec();
+
+  const recovered = await request('/addresses/v2', {
+    method: 'POST',
+    token,
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': idempotencyKey,
+    },
+    body: JSON.stringify(payload),
+  });
+  await expectStatus(recovered, 201);
+  const recoveredBody = await recovered.json();
+  assert.ok(recoveredBody.id, 'same-key retry must return a durable Address identity');
+
+  const durableReceipt = await addressModel.findOne({
+    ownerUserId,
+    creationRequestId: idempotencyKey,
+  }).lean().exec();
+  assert.ok(durableReceipt, 'successful recovery must leave the durable idempotency receipt');
+  assert.equal(String(durableReceipt.aggregateId), recoveredBody.id);
+  if (receiptAfterOutage) {
+    assert.equal(String(receiptAfterOutage.aggregateId), recoveredBody.id,
+      'a commit that preceded the dependency failure must be returned, not duplicated');
+  }
+  assert.equal(
+    await addressModel.countDocuments({ ownerUserId }).exec(),
+    beforeCount + 1,
+    'outage plus recovery must converge to exactly one aggregate',
+  );
+
+  const secondRetry = await request('/addresses/v2', {
+    method: 'POST',
+    token,
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': idempotencyKey,
+    },
+    body: JSON.stringify(payload),
+  });
+  await expectStatus(secondRetry, 201);
+  assert.equal((await secondRetry.json()).id, recoveredBody.id);
+  assert.equal(await addressModel.countDocuments({ ownerUserId }).exec(), beforeCount + 1);
+
+  // Every aggregate route must fail closed while MongoDB is unreachable.
+  // Run them concurrently so the fault window is shared and bounded.
+  const resumeMongoCronJobs4 = await pauseMongoDependentCronJobs();
+  setMongoProxyAvailable(false);
+  let unavailableResponses;
+  try {
+    unavailableResponses = await Promise.all([
+      request('/addresses/v2', { token }),
+      request('/addresses/v2/' + recoveredBody.id, { token }),
+      request('/addresses/v2/' + recoveredBody.id, {
+        method: 'PATCH', token,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expectedVersion: 1, label: 'Must Not Persist During Mongo Outage' }),
+      }),
+      request('/addresses/v2/' + recoveredBody.id + '/default', {
+        method: 'POST', token,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expectedVersion: 1 }),
+      }),
+      request('/addresses/v2/' + recoveredBody.id + '?expectedVersion=1', {
+        method: 'DELETE', token,
+      }),
+    ]);
+    for (const response of unavailableResponses) {
+      await expectStatus(response, 503);
+      const failure = await response.json();
+      assert.equal(failure.code, 'ADDRESS_PERSISTENCE_UNAVAILABLE');
+      assert.equal(failure.retryCode, 'ADDRESS_CREATE_RETRY_SAME_KEY');
+      assert.match(failure.message, /temporarily unavailable/i);
+    }
+  } finally {
+    setMongoProxyAvailable(true);
+    resumeMongoCronJobs4();
+  }
+
+  await waitForMongoRecovery(30000);
+  const afterReadAndMutationOutage = await addressModel.findOne({
+    aggregateId: recoveredBody.id,
+    ownerUserId,
+  }).lean().exec();
+  assert.ok(afterReadAndMutationOutage, 'Mongo outage must not remove the committed Address');
+  assert.equal(String(afterReadAndMutationOutage.aggregateId), recoveredBody.id);
+  assert.equal(afterReadAndMutationOutage.version, 1, 'failed update/default/delete requests must not mutate the aggregate');
+  assert.equal(afterReadAndMutationOutage.label, 'Mongo Recovery Home');
+  assert.equal(afterReadAndMutationOutage.deletedAt ?? null, null, 'failed delete must not mark the aggregate deleted');
+  assert.equal(await addressModel.countDocuments({ ownerUserId }).exec(), beforeCount + 1);
+});
+
+test('E2E Address idempotency isolates owners and rejects same-owner payload mutation', { timeout: 60000 }, async () => {
+  assert.equal(enabled, true, 'mandatory Address idempotency isolation prerequisites must be configured; do not skip this test');
+  await setupPromise;
+  const firstOwnerId = await createUser('USER', 'AddressIdempotencyOwnerA', undefined, '+4915112345681');
+  const secondOwnerId = await createUser('USER', 'AddressIdempotencyOwnerB', undefined, '+4915112345682');
+  const firstToken = signToken(firstOwnerId, 'USER');
+  const secondToken = signToken(secondOwnerId, 'USER');
+  const sharedKey = randomUUID();
+  const makePayload = label => ({
+    label,
+    location: {
+      countryCode: 'DE',
+      province: { name: 'Hamburg' },
+      city: { name: 'Hamburg' },
+    },
+    details: { addressLine: 'Idempotency Isolation Street 1' },
+    postalCode: '20095',
+    recipient: { sameAsBuyer: true },
+  });
+
+  const firstCreate = await request('/addresses/v2', {
+    method: 'POST', token: firstToken,
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': sharedKey },
+    body: JSON.stringify(makePayload('Owner A Home')),
+  });
+  await expectStatus(firstCreate, 201);
+  const firstId = (await firstCreate.json()).id;
+
+  const secondCreate = await request('/addresses/v2', {
+    method: 'POST', token: secondToken,
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': sharedKey },
+    body: JSON.stringify(makePayload('Owner B Home')),
+  });
+  await expectStatus(secondCreate, 201);
+  const secondId = (await secondCreate.json()).id;
+  assert.notEqual(firstId, secondId, 'identical keys owned by different users must not collide');
+
+  const beforeMutationCount = await addressModel.countDocuments({ ownerUserId: firstOwnerId }).exec();
+  const mutatedPayload = makePayload('Owner A Mutated Home');
+  const conflict = await request('/addresses/v2', {
+    method: 'POST', token: firstToken,
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': sharedKey },
+    body: JSON.stringify(mutatedPayload),
+  });
+  await expectStatus(conflict, 409);
+  const conflictBody = await conflict.json();
+  assert.equal(conflictBody.code, 'ADDRESS_IDEMPOTENCY_KEY_REUSED');
+  assert.equal(await addressModel.countDocuments({ ownerUserId: firstOwnerId }).exec(), beforeMutationCount);
+  const originalRetry = await request('/addresses/v2', {
+    method: 'POST', token: firstToken,
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': sharedKey },
+    body: JSON.stringify(makePayload('Owner A Home')),
+  });
+  await expectStatus(originalRetry, 201);
+  assert.equal((await originalRetry.json()).id, firstId);
+});
+
+test('E2E Address sustained concurrent soak preserves receipts and bounded latency', { timeout: 180000 }, async () => {
+  assert.equal(enabled, true, 'mandatory Address soak prerequisites must be configured; do not skip this test');
+  await setupPromise;
+  const ownerUserId = await createUser('USER', 'AddressSoak', undefined, '+4915112345683');
+  const token = signToken(ownerUserId, 'USER');
+  const soakDurationMs = 60_000;
+  const concurrency = 8;
+  const beforeCount = await addressModel.countDocuments({ ownerUserId }).exec();
+  const durations = [];
+  const aggregateIds = new Set();
+  const startedAt = performance.now();
+  let round = 0;
+  let totalCreates = 0;
+
+  while (performance.now() - startedAt < soakDurationMs) {
+    const batch = Array.from({ length: concurrency }, (_, index) => {
+      const sequence = totalCreates + index + 1;
+      return {
+        idempotencyKey: randomUUID(),
+        payload: {
+          label: 'Soak Home ' + sequence,
+          location: {
+            countryCode: 'DE',
+            province: { name: 'Hamburg' },
+            city: { name: 'Hamburg' },
+          },
+          details: { addressLine: 'Soak Test Street ' + sequence },
+          postalCode: '20095',
+          recipient: { sameAsBuyer: true },
+        },
+      };
+    });
+
+    const results = await Promise.all(batch.map(async operation => {
+      const requestStartedAt = performance.now();
+      const response = await request('/addresses/v2', {
+        method: 'POST',
+        token,
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': operation.idempotencyKey,
+        },
+        body: JSON.stringify(operation.payload),
+      });
+      await expectStatus(response, 201);
+      const body = await response.json();
+      durations.push(performance.now() - requestStartedAt);
+      assert.ok(body.id, 'every accepted create must return an aggregate identity');
+      return body.id;
+    }));
+
+    assert.equal(new Set(results).size, concurrency, 'each soak batch must create unique aggregate identities');
+    for (const id of results) {
+      assert.equal(aggregateIds.has(id), false, 'distinct create requests must never converge on one aggregate');
+      aggregateIds.add(id);
+    }
+
+    const retries = await Promise.all(batch.map(async operation => {
+      const response = await request('/addresses/v2', {
+        method: 'POST',
+        token,
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': operation.idempotencyKey,
+        },
+        body: JSON.stringify(operation.payload),
+      });
+      await expectStatus(response, 201);
+      return (await response.json()).id;
+    }));
+    assert.deepEqual(retries, results, 'same-key retries must converge to the original aggregate identities');
+
+    totalCreates += concurrency;
+    round += 1;
+    if (round % 5 === 0) {
+      assert.equal(
+        await addressModel.countDocuments({ ownerUserId }).exec(),
+        beforeCount + totalCreates,
+        'durable aggregate count must match every completed soak batch',
+      );
+    }
+  }
+
+  const totalElapsedMs = performance.now() - startedAt;
+  assert.ok(totalElapsedMs >= soakDurationMs, 'the sustained soak must run for the full configured duration');
+  const finalCount = await addressModel.countDocuments({ ownerUserId }).exec();
+  assert.equal(finalCount, beforeCount + totalCreates, 'every successful logical create must have exactly one durable aggregate');
+  assert.equal(aggregateIds.size, totalCreates, 'all logical creates must retain distinct aggregate identities');
+
+  const sorted = durations.sort((left, right) => left - right);
+  const p95Ms = sorted[Math.ceil(sorted.length * 0.95) - 1];
+  const maxMs = sorted[sorted.length - 1];
+  assert.ok(p95Ms < 5000, 'Address soak p95 exceeded 5s: ' + p95Ms + 'ms');
+  assert.ok(maxMs < 10000, 'Address soak max exceeded 10s: ' + maxMs + 'ms');
+  console.log('ADDRESS_E2E_SOAK ' + JSON.stringify({
+    durationMs: Math.round(totalElapsedMs),
+    rounds: round, concurrency, creates: totalCreates, retries: totalCreates,
+    p95Ms: Math.round(p95Ms), maxMs: Math.round(maxMs),
+    durableAggregates: finalCount - beforeCount,
+    duplicateAggregates: 0,
+  }));
 });
 
 test('E2E teardown closes app, Redis, ClamAV and private test storage', { skip: !enabled, timeout: 30_000 }, async () => {

@@ -18,3 +18,10 @@ export class AddressCreationRequestConflictError extends Error {
     this.name = 'AddressCreationRequestConflictError';
   }
 }
+
+export class AddressPersistenceUnavailableError extends Error {
+  constructor() {
+    super('ADDRESS_PERSISTENCE_UNAVAILABLE');
+    this.name = 'AddressPersistenceUnavailableError';
+  }
+}

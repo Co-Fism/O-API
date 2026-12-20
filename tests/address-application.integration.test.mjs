@@ -101,10 +101,14 @@ function configuredTestPolicy(countryCode, options = {}) {
 }
 
 function testCountryPolicies(defaultCountryCode = 'IR') {
-  return new AddressCountryPolicyRegistry([
+  const registry = new AddressCountryPolicyRegistry([
     configuredTestPolicy('IR'),
     configuredTestPolicy('DE'),
   ], defaultCountryCode);
+  // This application-test fixture observes lifecycle events; the durable
+  // EventAudit publisher is exercised independently in its integration suite.
+  registry.onPolicyEvent(async () => {});
+  return registry;
 }
 
 function fakeUserService(phone = '+4915112345678') {
@@ -573,7 +577,7 @@ test('omitted country code resolves from the active default policy (Iran by defa
 
 test('PCC-composed default country changes are applied to new addresses', async () => {
   const countryPolicies = testCountryPolicies('IR');
-  countryPolicies.setDefaultCountryCode('DE');
+  await countryPolicies.setDefaultCountryCode('DE');
   const policyService = new AddressAggregateApplicationService(
     repository,
     unitOfWork,
@@ -697,13 +701,24 @@ test('owner cannot delete another account address even with a valid aggregate ve
 });
 
 
-test('country changes cannot retain a postal code validated under the previous country policy', async () => {
-  const created = await service.create(owners[3], {
+test('country changes require a new postal code when the destination policy makes it mandatory', async () => {
+  const requiredIranPolicy = new AddressCountryPolicyRegistry([
+    configuredTestPolicy('IR', { postalRequired: true }),
+    configuredTestPolicy('DE'),
+  ], 'DE');
+  const requiredIranService = new AddressAggregateApplicationService(
+    repository,
+    unitOfWork,
+    fakeUserService('+989121234567'),
+    audit,
+    requiredIranPolicy,
+  );
+  const created = await requiredIranService.create(owners[3], {
     ...dto('Country Switch'),
     postalCode: '20095',
   }, context(owners[3]));
   await assert.rejects(
-    service.update(owners[3], created.id, {
+    requiredIranService.update(owners[3], created.id, {
       expectedVersion: created.version,
       location: {
         countryCode: 'IR',
@@ -712,18 +727,50 @@ test('country changes cannot retain a postal code validated under the previous c
       },
     }, context(owners[3])),
   );
-  const unchanged = await service.get(owners[3], created.id);
+  const unchanged = await requiredIranService.get(owners[3], created.id);
   assert.equal(unchanged.location.countryCode, 'DE');
   assert.equal(unchanged.postalCode, '20095');
   assert.equal(unchanged.version, created.version);
 });
 
 
+test('changing country clears the previous country postal-code snapshot when no new code is supplied', async () => {
+  const iranianService = new AddressAggregateApplicationService(
+    repository,
+    unitOfWork,
+    fakeUserService('+989121234567'),
+    audit,
+    countryPolicies,
+  );
+  const created = await iranianService.create(owners[3], {
+    ...dto('Iran address before country switch'),
+    location: {
+      countryCode: 'IR',
+      province: { id: 'ir-tehran', name: 'تهران' },
+      city: { id: 'ir-tehran-city', name: 'تهران' },
+    },
+    postalCode: '1234567890',
+  }, context(owners[3]));
+  assert.equal(created.postalCode, '1234567890');
+
+  const updated = await iranianService.update(owners[3], created.id, {
+    expectedVersion: created.version,
+    location: {
+      countryCode: 'DE',
+      province: { id: 'de-hh', name: 'Hamburg' },
+      city: { id: 'de-hh-city', name: 'Hamburg' },
+    },
+  }, context(owners[3]));
+
+  assert.equal(updated.location.countryCode, 'DE');
+  assert.equal(updated.postalCode, null);
+});
+
 test('country policy can independently omit recipient name or phone and inherit only the missing buyer field', async () => {
   const de = countryPolicies.getConfiguration('DE');
   assert.ok(de);
   const optionalRegistry = testCountryPolicies('DE');
-  optionalRegistry.registerConfiguration({
+  await optionalRegistry.registerConfiguration({
     ...de,
     policyVersion: de.policyVersion + 1,
     fields: {
@@ -964,6 +1011,54 @@ test('Address create request receipt index is unique per owner and partial for l
   assert.equal(receiptIndex.unique, true);
   assert.deepEqual(receiptIndex.key, { ownerUserId: 1, creationRequestId: 1 });
   assert.deepEqual(receiptIndex.partialFilterExpression, { creationRequestId: { $type: 'string' } });
+});
+
+test('durable Address receipts survive soft deletion and are never independently TTL-expired', async () => {
+  const owner = owners[0];
+  const beforeCount = await model.countDocuments({ ownerUserId: owner }).exec();
+  const idempotencyKey = randomUUID();
+  const payload = dto('Retained Receipt Home');
+
+  const created = await service.create(owner, payload, {
+    ...context(owner),
+    idempotencyKey,
+  });
+  const deleted = await service.delete(owner, created.id, created.version, context(owner));
+  assert.equal(deleted.id, created.id);
+  assert.equal(deleted.deleted, true);
+
+  const storedAfterDelete = await model.findOne({
+    aggregateId: created.id,
+    ownerUserId: owner,
+  }).lean().exec();
+  assert.ok(storedAfterDelete, 'soft deletion must retain the aggregate document that owns the durable receipt');
+  assert.ok(storedAfterDelete.deletedAt instanceof Date, 'soft deletion must be durable');
+  assert.equal(storedAfterDelete.creationRequestId, idempotencyKey);
+  assert.match(storedAfterDelete.creationRequestFingerprint, /^[a-f0-9]{64}$/);
+
+  const auditAfterDelete = audit.calls.length;
+  const retry = await service.create(owner, payload, {
+    ...context(owner),
+    idempotencyKey,
+  });
+  assert.equal(retry.id, created.id, 'retry after soft deletion must resolve to the original aggregate identity');
+  assert.equal(retry.version, storedAfterDelete.version);
+  assert.equal(audit.calls.length, auditAfterDelete, 'receipt replay must not emit a second create event');
+  assert.equal(await model.countDocuments({ ownerUserId: owner }).exec(), beforeCount + 1);
+
+  const storedAfterRetry = await model.findOne({
+    aggregateId: created.id,
+    ownerUserId: owner,
+  }).lean().exec();
+  assert.ok(storedAfterRetry?.deletedAt instanceof Date, 'same-key retry must never resurrect a soft-deleted Address');
+  assert.equal(storedAfterRetry.creationRequestId, idempotencyKey);
+
+  const indexes = await model.collection.indexes();
+  assert.equal(
+    indexes.some(index => index.expireAfterSeconds !== undefined),
+    false,
+    'Address aggregate storage must not have TTL indexes that can erase durable replay receipts',
+  );
 });
 
 test('concurrent Address creates with the same owner and key converge on one committed aggregate', async () => {

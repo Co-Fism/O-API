@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Logger,
   HttpException,
   HttpStatus,
   NotFoundException,
@@ -50,6 +51,20 @@ import { currentSellerApplicationCorrelationId } from '../../Infrastructure/Audi
 sharp.concurrency(1);
 
 const OTP_TTL = 300;
+
+function isMongoConnectivityError(error: unknown, depth = 0): boolean {
+  if (!error || typeof error !== 'object' || depth > 3) return false;
+  const candidate = error as { name?: unknown; cause?: unknown };
+  const connectivityNames = new Set([
+    'MongoServerSelectionError',
+    'MongoNetworkError',
+    'MongoNetworkTimeoutError',
+    'MongoTopologyClosedError',
+    'MongoNotConnectedError',
+  ]);
+  if (typeof candidate.name === 'string' && connectivityNames.has(candidate.name)) return true;
+  return candidate.cause !== undefined && isMongoConnectivityError(candidate.cause, depth + 1);
+}
 function sanitizeDecisionReason(value: string): string {
   return value
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted-email]')
@@ -87,6 +102,8 @@ function otpHash(purpose: 'CONTACT_VERIFICATION' | 'SELLER_ACTIVATION', applicat
 
 @Injectable()
 export class SellerApplicationService {
+  private lastDomainEventMongoWarningAt = 0;
+
   constructor(
     @InjectModel(SellerApplicationSchema.name) private readonly model: Model<SellerApplicationDocument>,
     @InjectModel(UserSchema.name) private readonly userModel: Model<UserDocument>,
@@ -3329,6 +3346,26 @@ export class SellerApplicationService {
    * cause redelivery, but cannot silently lose a committed domain event.
    */
   @Cron('*/10 * * * * *')
+  async dispatchDomainEventOutboxScheduled(): Promise<void> {
+    try {
+      await this.dispatchDomainEventOutbox();
+    } catch (error) {
+      // A transient MongoDB outage must not escape a Nest Scheduler callback.
+      // The claimed outbox lease remains durable and is recovered by the next
+      // dispatcher pass after MongoDB reconnects; no event is acknowledged here.
+      if (!isMongoConnectivityError(error)) throw error;
+
+      const now = Date.now();
+      if (now - this.lastDomainEventMongoWarningAt >= 60_000) {
+        this.lastDomainEventMongoWarningAt = now;
+        Logger.warn(
+          'Seller Application domain-event dispatch paused: MongoDB is unavailable; pending claims remain recoverable after lease expiry.',
+          SellerApplicationService.name,
+        );
+      }
+    }
+  }
+
   async dispatchDomainEventOutbox(): Promise<void> {
     const allowedEventNames = new Set([
       'SellerApplicationCreatedEvent', 'SellerApplicationSubmittedEvent',

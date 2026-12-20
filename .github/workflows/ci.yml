@@ -277,6 +277,9 @@ jobs:
           github.ref == 'refs/heads/main' ||
           github.base_ref == 'main' ||
           github.ref == 'refs/heads/fix/ci-main-full-matrix' ||
+          github.ref == 'refs/heads/feature/shared-traffic-control-central-v1' ||
+          github.base_ref == 'feature/shared-traffic-control-central-v1' ||
+          github.head_ref == 'feature/shared-traffic-control-central-v1' ||
           github.ref == 'refs/heads/feature/address-operational-hardening-v1' ||
           github.base_ref == 'feature/address-operational-hardening-v1' ||
           github.head_ref == 'feature/address-operational-hardening-v1' ||
@@ -430,6 +433,9 @@ jobs:
           github.ref == 'refs/heads/main' ||
           github.base_ref == 'main' ||
           github.ref == 'refs/heads/fix/ci-main-full-matrix' ||
+          github.ref == 'refs/heads/feature/shared-traffic-control-central-v1' ||
+          github.base_ref == 'feature/shared-traffic-control-central-v1' ||
+          github.head_ref == 'feature/shared-traffic-control-central-v1' ||
           github.ref == 'refs/heads/feature/address-operational-hardening-v1' ||
           github.base_ref == 'feature/address-operational-hardening-v1' ||
           github.head_ref == 'feature/address-operational-hardening-v1' ||
@@ -465,6 +471,9 @@ jobs:
           github.ref == 'refs/heads/main' ||
           github.base_ref == 'main' ||
           github.ref == 'refs/heads/fix/ci-main-full-matrix' ||
+          github.ref == 'refs/heads/feature/shared-traffic-control-central-v1' ||
+          github.base_ref == 'feature/shared-traffic-control-central-v1' ||
+          github.head_ref == 'feature/shared-traffic-control-central-v1' ||
           github.ref == 'refs/heads/feature/address-operational-hardening-v1' ||
           github.base_ref == 'feature/address-operational-hardening-v1' ||
           github.head_ref == 'feature/address-operational-hardening-v1' ||
@@ -500,6 +509,9 @@ jobs:
           github.ref == 'refs/heads/main' ||
           github.base_ref == 'main' ||
           github.ref == 'refs/heads/fix/ci-main-full-matrix' ||
+          github.ref == 'refs/heads/feature/shared-traffic-control-central-v1' ||
+          github.base_ref == 'feature/shared-traffic-control-central-v1' ||
+          github.head_ref == 'feature/shared-traffic-control-central-v1' ||
           github.ref == 'refs/heads/feature/address-operational-hardening-v1' ||
           github.base_ref == 'feature/address-operational-hardening-v1' ||
           github.head_ref == 'feature/address-operational-hardening-v1' ||

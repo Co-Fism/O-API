@@ -158,11 +158,13 @@ async function bootstrap() {
     }
 
     const snapshot = registry.getOperationalSnapshot();
-    const hasCatchAll = snapshot.policies.some(policy =>
+    const hasRequiredCatchAll = (subject: 'ip' | 'server') => snapshot.policies.some(policy =>
         policy.enabled && policy.module === '*' && policy.operation === '*' &&
-        policy.method === '*' && policy.route === '*'
+        policy.method === '*' && policy.route === '*' &&
+        policy.scope === 'server' && policy.subject === subject
     );
-    const policyHealthy = hasCatchAll && snapshot.policyCount > 0;
+    const policyHealthy = hasRequiredCatchAll('ip') &&
+        hasRequiredCatchAll('server') && snapshot.policyCount > 0;
     const startupCode = formatTrafficControlStartupCode(
         snapshot.resourceProfile,
         redisHealthy,

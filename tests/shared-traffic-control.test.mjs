@@ -452,6 +452,16 @@ test('real Redis enforces atomic shared quotas across independent engines and ex
     assert.equal((await engineB.consume(context)).allowed, true,
       'the Redis counter must become available again after its actual TTL expires');
 
+    const staleCounterKey = `oapi:traffic:v1:stale-no-ttl-${randomUUID()}:1000`;
+    await redisA.set(staleCounterKey, '1');
+    const repaired = await new TrafficControlRedisCounterStore(redisA).consume([
+      { key: staleCounterKey, limit: 1, windowMs: 1_000 },
+    ]);
+    assert.equal(repaired.allowed, false);
+    assert.ok(await redisA.pttl(staleCounterKey) > 0,
+      'a counter without expiry must be repaired rather than permanently blocking its quota');
+    await redisA.del(staleCounterKey);
+
     const serverPolicy = {
       ...sharedPolicy,
       id: `integration-server-${randomUUID().replaceAll('-', '')}`,

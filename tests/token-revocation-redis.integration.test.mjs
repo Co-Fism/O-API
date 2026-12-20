@@ -115,6 +115,7 @@ test('real Redis User session revocation deletes login challenges and advances t
   const auditLog = [];
   const service = Object.create(UserService.prototype);
   service.redis = redis;
+  service.authSessionRedis = redis;
   service.tokenRevocation = new TokenRevocationService(redis);
   service.securityLogger = {
     tokensRevoked(event) { auditLog.push(event); },
@@ -161,6 +162,7 @@ test('real Redis session cleanup plus a lost token-version reply leaves the resu
   const auditLog = [];
   const service = Object.create(UserService.prototype);
   service.redis = redis;
+  service.authSessionRedis = redis;
   service.tokenRevocation = new TokenRevocationService(ambiguousRedis);
   service.securityLogger = {
     tokensRevoked(event) { auditLog.push(event); },

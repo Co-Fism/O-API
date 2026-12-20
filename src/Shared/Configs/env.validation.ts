@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 
 const booleanFromEnv = z.preprocess(
@@ -99,7 +100,7 @@ const envSchema = z.object({
     if (config.REDIS_TLS_CA_FILE && (!config.REDIS_URL || !config.REDIS_URL.toLowerCase().startsWith('rediss://'))) {
         ctx.addIssue({ code: 'custom', path: ['REDIS_TLS_CA_FILE'], message: 'REDIS_TLS_CA_FILE requires a rediss:// REDIS_URL.' });
     }
-    if (config.REDIS_TLS_CA_FILE && !config.REDIS_TLS_CA_FILE.startsWith('/')) {
+    if (config.REDIS_TLS_CA_FILE && !isAbsolute(config.REDIS_TLS_CA_FILE)) {
         ctx.addIssue({ code: 'custom', path: ['REDIS_TLS_CA_FILE'], message: 'REDIS_TLS_CA_FILE must be an absolute path.' });
     }
 

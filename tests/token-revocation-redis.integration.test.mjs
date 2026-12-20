@@ -27,23 +27,28 @@ test('real Redis enforces global token-version revocation and individual jti rev
     sub: userId,
     jti: randomUUID(),
     exp: Math.floor(Date.now() / 1000) + 120,
-    ver: 0,
+    ver: 1,
   };
   const currentToken = {
     sub: userId,
     jti,
     exp: Math.floor(Date.now() / 1000) + 120,
-    ver: 1,
+    ver: 2,
   };
   const versionKey = `auth:token-version:${userId}`;
   const jtiKey = `auth:revoked:jti:${jti}`;
 
   try {
-    assert.equal(await service.getCurrentVersion(userId), 0);
+    const initialVersion = await service.getCurrentVersion(userId);
+    assert.ok(Number.isSafeInteger(initialVersion) && initialVersion > 0,
+      'a missing Redis version key must be initialized with a non-zero random epoch');
+    oldToken.ver = initialVersion;
     assert.equal(await service.isRevoked(oldToken), false);
 
     await service.revokeAllUserTokens(userId);
-    assert.equal(await service.getCurrentVersion(userId), 1);
+    const currentVersion = await service.getCurrentVersion(userId);
+    assert.equal(currentVersion, initialVersion + 1);
+    currentToken.ver = currentVersion;
     assert.equal(await service.isRevoked(oldToken), true);
     assert.equal(await service.isRevoked(currentToken), false);
 
@@ -59,10 +64,11 @@ test('real Redis command committed before a simulated lost reply is classified a
   const redis = await connectRedis();
   const userId = `phase8-ambiguous-${randomUUID()}`;
   const versionKey = `auth:token-version:${userId}`;
-  const originalIncr = redis.incr.bind(redis);
+  await redis.set(versionKey, '4');
+  const originalEval = redis.eval.bind(redis);
   const ambiguousRedis = {
-    async incr(key) {
-      await originalIncr(key);
+    async eval(script, numberOfKeys, ...args) {
+      await originalEval(script, numberOfKeys, ...args);
       throw new Error('REDIS_TOKEN_VERSION_REPLY_LOST');
     },
     get: redis.get.bind(redis),
@@ -72,8 +78,11 @@ test('real Redis command committed before a simulated lost reply is classified a
   const service = new TokenRevocationService(ambiguousRedis);
 
   try {
-    await assert.rejects(service.revokeAllUserTokens(userId), /REDIS_TOKEN_VERSION_REPLY_LOST/);
-    assert.equal(await redis.get(versionKey), '1', 'the Redis mutation committed although its reply was lost');
+    await assert.rejects(
+      service.revokeAllUserTokens(userId),
+      error => error.getStatus?.() === 503 && /REDIS_TOKEN_VERSION_REPLY_LOST/.test(error.message),
+    );
+    assert.equal(await redis.get(versionKey), '5', 'the atomic Redis mutation committed although its reply was lost');
   } finally {
     await redis.del(versionKey);
     await redis.quit();
@@ -87,11 +96,12 @@ test('real Redis disconnect makes token validation fail closed and revocation fa
   redis.disconnect();
 
   await assert.rejects(
-    service.isRevoked({ sub: `phase8-disconnected-${randomUUID()}`, jti: randomUUID(), ver: 0 }),
+    service.isRevoked({ sub: `phase8-disconnected-${randomUUID()}`, jti: randomUUID(), ver: 1 }),
     error => error.getStatus?.() === 503,
   );
   await assert.rejects(
     service.revokeAllUserTokens(`phase8-disconnected-${randomUUID()}`),
+    error => error.getStatus?.() === 503,
   );
 });
 
@@ -105,6 +115,7 @@ test('real Redis User session revocation deletes login challenges and advances t
   const auditLog = [];
   const service = Object.create(UserService.prototype);
   service.redis = redis;
+  service.authSessionRedis = redis;
   service.tokenRevocation = new TokenRevocationService(redis);
   service.securityLogger = {
     tokensRevoked(event) { auditLog.push(event); },
@@ -119,7 +130,9 @@ test('real Redis User session revocation deletes login challenges and advances t
 
     assert.equal(await redis.get(challengeKey), null);
     assert.equal(await redis.scard(challengeSetKey), 0);
-    assert.equal(await redis.get(versionKey), '1');
+    const committedVersion = Number(await redis.get(versionKey));
+    assert.ok(Number.isSafeInteger(committedVersion) && committedVersion > 0,
+      'new session revocation must seed a non-zero version epoch');
     assert.equal(auditLog.length, 1);
     assert.equal(auditLog[0].scope, 'all');
   } finally {
@@ -135,10 +148,11 @@ test('real Redis session cleanup plus a lost token-version reply leaves the resu
   const challengeKey = `login_challenge:${challengeId}`;
   const challengeSetKey = `login_challenges_user:${userId}`;
   const versionKey = `auth:token-version:${userId}`;
-  const originalIncr = redis.incr.bind(redis);
+  await redis.set(versionKey, '4');
+  const originalEval = redis.eval.bind(redis);
   const ambiguousRedis = {
-    async incr(key) {
-      await originalIncr(key);
+    async eval(script, numberOfKeys, ...args) {
+      await originalEval(script, numberOfKeys, ...args);
       throw new Error('REDIS_USER_REVOCATION_REPLY_LOST');
     },
     get: redis.get.bind(redis),
@@ -148,6 +162,7 @@ test('real Redis session cleanup plus a lost token-version reply leaves the resu
   const auditLog = [];
   const service = Object.create(UserService.prototype);
   service.redis = redis;
+  service.authSessionRedis = redis;
   service.tokenRevocation = new TokenRevocationService(ambiguousRedis);
   service.securityLogger = {
     tokensRevoked(event) { auditLog.push(event); },
@@ -160,11 +175,11 @@ test('real Redis session cleanup plus a lost token-version reply leaves the resu
 
     await assert.rejects(
       service.revokeUserSessions(userId, 'phase8-ambiguous-session-revocation', userId),
-      /REDIS_USER_REVOCATION_REPLY_LOST/,
+      error => error.getStatus?.() === 503 && /REDIS_USER_REVOCATION_REPLY_LOST/.test(error.message),
     );
     assert.equal(await redis.get(challengeKey), null);
     assert.equal(await redis.scard(challengeSetKey), 0);
-    assert.equal(await redis.get(versionKey), '1', 'the token version increment committed even though the reply was lost');
+    assert.equal(await redis.get(versionKey), '5', 'the atomic token-version mutation committed even though the reply was lost');
     assert.equal(auditLog.length, 0, 'do not emit a completed-revocation log for an indeterminate call');
   } finally {
     await redis.del(challengeKey, challengeSetKey, versionKey);

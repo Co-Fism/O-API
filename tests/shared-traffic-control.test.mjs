@@ -261,6 +261,8 @@ test('PCC governance contracts are explicit and do not duplicate user roles or p
   const source = readFileSync(new URL('../src/Shared/TrafficControl/TrafficControl.types.ts', import.meta.url), 'utf8');
   assert.match(source, /interface TrafficControlPolicyManagementPort/);
   assert.match(source, /interface TrafficControlPolicyAuthorizationPort/);
+  assert.match(source, /interface TrafficControlGovernanceContext/);
+  assert.match(source, /readSnapshot\(context: TrafficControlGovernanceContext\)/);
   assert.match(source, /TrafficControlGovernanceAction/);
   assert.doesNotMatch(source, /enum (?:UserRole|AdminLevel)|interface (?:Role|Permission)/);
 });

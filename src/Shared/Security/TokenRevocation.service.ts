@@ -9,15 +9,33 @@ export interface RevocableJwtPayload {
     exp?: number;
 }
 
+const SAFE_REDIS_FAILURE_CODES = new Set([
+    'REDIS_TOKEN_VERSION_WRITE_FAILED',
+    'REDIS_TOKEN_VERSION_REPLY_LOST',
+    'REDIS_USER_REVOCATION_REPLY_LOST',
+    'REDIS_SESSION_STATE_TIMEOUT',
+]);
+
 @Injectable()
 export class TokenRevocationService {
     constructor(@Inject('AUTH_SESSION_REDIS_CLIENT') private readonly redis: Redis) {}
 
-    private async executeSessionCommand<T>(operation: () => Promise<T>): Promise<T> {
+    private async executeSessionCommand<T>(
+        operation: () => Promise<T>,
+        fallbackCode: string,
+    ): Promise<T> {
         try {
             return await operation();
-        } catch {
-            throw new ServiceUnavailableException('Session validation is temporarily unavailable.');
+        } catch (error) {
+            // Expose only stable, allow-listed failure codes. Never forward raw
+            // ioredis messages, which may contain endpoint or connection details.
+            const code = error instanceof Error && SAFE_REDIS_FAILURE_CODES.has(error.message)
+                ? error.message
+                : fallbackCode;
+            throw new ServiceUnavailableException(
+                `${code}: Session validation is temporarily unavailable.`,
+                { cause: error },
+            );
         }
     }
 
@@ -26,8 +44,9 @@ export class TokenRevocationService {
             throw new ServiceUnavailableException('Token is missing revocation metadata.');
         }
         const ttl = Math.max(1, payload.exp - Math.floor(Date.now() / 1000));
-        await this.executeSessionCommand(() =>
-            this.redis.set(`auth:revoked:jti:${payload.jti}`, '1', 'EX', ttl),
+        await this.executeSessionCommand(
+            () => this.redis.set(`auth:revoked:jti:${payload.jti}`, '1', 'EX', ttl),
+            'REDIS_TOKEN_REVOCATION_WRITE_FAILED',
         );
     }
 
@@ -41,7 +60,7 @@ export class TokenRevocationService {
                 key,
                 seed,
             );
-        });
+        }, 'REDIS_TOKEN_VERSION_REPLY_LOST');
     }
 
     async getCurrentVersion(userId: string): Promise<number> {
@@ -59,7 +78,7 @@ export class TokenRevocationService {
                 throw new Error('Session version state is missing or malformed.');
             }
             return parsedVersion;
-        });
+        }, 'REDIS_TOKEN_VERSION_READ_FAILED');
     }
 
     async isRevoked(payload: RevocableJwtPayload & { ver?: number }): Promise<boolean> {
@@ -69,7 +88,7 @@ export class TokenRevocationService {
                 `auth:revoked:jti:${payload.jti}`,
                 `auth:token-version:${payload.sub}`,
             ),
-        );
+        'REDIS_SESSION_STATE_READ_FAILED');
         if (tokenRevoked || currentVersion === null || currentVersion === undefined) return true;
         const parsedVersion = Number(currentVersion);
         if (!Number.isSafeInteger(parsedVersion) || parsedVersion < 1) return true;

@@ -168,6 +168,15 @@ function setMongoProxyAvailable(available) {
   }
 }
 
+
+async function pauseMongoDependentCronJobs() {
+  const { SchedulerRegistry } = await import('@nestjs/schedule');
+  const schedulerRegistry = app.get(SchedulerRegistry, { strict: false });
+  const runningJobs = [...schedulerRegistry.getCronJobs().values()].filter(job => job.running);
+  runningJobs.forEach(job => job.stop());
+  return () => runningJobs.forEach(job => job.start());
+}
+
 async function startRedisProxy(targetUrl) {
   const target = new URL(targetUrl);
   if (!['redis:', 'rediss:'].includes(target.protocol) || target.protocol === 'rediss:') {
@@ -710,15 +719,17 @@ async function cleanup() {
     await attempt('user fixture deletion', () => userModel.deleteMany({ _id: { $in: fixtureIds } }));
   }
 
+  // Stop Nest-managed cron jobs before disconnecting raw infrastructure clients.
+  // Otherwise a final scheduled tick can race teardown and report artificial outages.
+  if (app) await attempt('Nest application close', () => app.close());
+
   // RedisModule creates two raw ioredis clients; neither is owned by Nest's
-  // shutdown lifecycle. Disconnect both explicitly so reconnect timers/sockets
-  // cannot keep the Node test process alive.
+  // shutdown lifecycle. Disconnect both explicitly after Nest has stopped its jobs.
   const capacityRedis = globalCapacityLimiter?.redis;
   if (redis) await attempt('authentication Redis client disconnect', () => redis.disconnect());
   if (capacityRedis && capacityRedis !== redis) {
     await attempt('upload capacity Redis client disconnect', () => capacityRedis.disconnect());
   }
-  if (app) await attempt('Nest application close', () => app.close());
   if (clamavServer) await attempt('ClamAV stub close', () => closeTcpServer(clamavServer));
   if (smtpServer) await attempt('SMTP stub close', () => closeTcpServer(smtpServer));
   setMongoProxyAvailable(false);
@@ -1092,6 +1103,7 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
   // Cut the real TCP path used by the application's MongoDB driver.
   // This exercises server selection, in-flight socket loss, HTTP mapping and reconnection.
   const beforeMongoFailure = await applicationModel.findById(applicationId).lean();
+  const resumeMongoCronJobs1 = await pauseMongoDependentCronJobs();
   setMongoProxyAvailable(false);
   try {
     const mongoFailure = await request('/users/me/seller-applications/' + applicationId, {
@@ -1103,6 +1115,7 @@ test('E2E service connectivity: MongoDB, Redis, ClamAV, private storage, notific
     assert.equal(mongoFailure.status, 503, 'MongoDB network outage must surface as Service Unavailable');
   } finally {
     setMongoProxyAvailable(true);
+    resumeMongoCronJobs1();
   }
   await waitForMongoRecovery();
   const afterMongoFailure = await applicationModel.findById(applicationId).lean();
@@ -1815,11 +1828,13 @@ test('E2E durable Domain Event outbox uses real Mongo CAS for competing workers 
 
     // A real Mongo TCP outage must not acknowledge or drop a pending event.
     const mongoRecovery = await createOutboxRecord();
+    const resumeMongoCronJobs2 = await pauseMongoDependentCronJobs();
     setMongoProxyAvailable(false);
     try {
       await assert.rejects(() => runDispatcher());
     } finally {
       setMongoProxyAvailable(true);
+      resumeMongoCronJobs2();
     }
     await waitForMongoRecovery();
     await runDispatcher();
@@ -2165,6 +2180,7 @@ test('E2E Address MongoDB outage returns a recoverable outcome and same-key retr
   };
   const beforeCount = await addressModel.countDocuments({ ownerUserId }).exec();
 
+  const resumeMongoCronJobs3 = await pauseMongoDependentCronJobs();
   setMongoProxyAvailable(false);
   try {
     const unavailable = await request('/addresses/v2', {
@@ -2184,6 +2200,7 @@ test('E2E Address MongoDB outage returns a recoverable outcome and same-key retr
     );
   } finally {
     setMongoProxyAvailable(true);
+    resumeMongoCronJobs3();
   }
 
   await waitForMongoRecovery(30000);
@@ -2236,6 +2253,7 @@ test('E2E Address MongoDB outage returns a recoverable outcome and same-key retr
 
   // Every aggregate route must fail closed while MongoDB is unreachable.
   // Run them concurrently so the fault window is shared and bounded.
+  const resumeMongoCronJobs4 = await pauseMongoDependentCronJobs();
   setMongoProxyAvailable(false);
   let unavailableResponses;
   try {
@@ -2265,6 +2283,7 @@ test('E2E Address MongoDB outage returns a recoverable outcome and same-key retr
     }
   } finally {
     setMongoProxyAvailable(true);
+    resumeMongoCronJobs4();
   }
 
   await waitForMongoRecovery(30000);

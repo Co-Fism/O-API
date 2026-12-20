@@ -223,7 +223,7 @@ test('CORS and Helmet run before admission while body parsing stays behind it', 
   assert.ok(main.indexOf('app.use(json(') < main.indexOf('app.use(urlencoded('));
 });
 
-test('central route classifier gives dedicated identities only to Address, User and Seller routes', async () => {
+test('central route classifier assigns dedicated identities to Address, Auth, Status, User and Seller routes', async () => {
   const contexts = [];
   const telemetry = new TrafficControlTelemetry();
   const middleware = createTrafficControlAdmissionMiddleware({
@@ -361,7 +361,7 @@ test('route policy catalog distinguishes methods, parameterized paths, and aggre
   assert.ok(addressCreate.find(policy => policy.subject === 'server').windows[0].limit <
     userRead.find(policy => policy.subject === 'server').windows[0].limit);
   const routeModules = new Set(policies.filter(policy => policy.route !== '*').map(policy => policy.module));
-  assert.deepEqual([...routeModules].sort(), ['address', 'seller', 'user']);
+  assert.deepEqual([...routeModules].sort(), ['address', 'auth', 'seller', 'status', 'user']);
   const sellerApplication = registry.resolve('seller', 'create', 'POST', '/users/me/seller-applications');
   assert.ok(sellerApplication.some(policy => policy.id.includes('seller-applications')));
   const unsupported = registry.resolve('other', 'read', 'GET', '/master-products');

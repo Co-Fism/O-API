@@ -11,7 +11,7 @@ jspm_packages/
 !.yarn/plugins
 !.yarn/sdks
 !.yarn/versions
-
+artifacts
 # ================================
 # Build Output
 # ================================

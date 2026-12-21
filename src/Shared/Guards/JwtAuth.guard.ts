@@ -40,7 +40,24 @@ class JwtAuthGuard implements CanActivate {
                 || controlProfile.version !== payload.pccVer) {
                 throw new UnauthorizedException('account is not authorized by PCC account-control policy');
             }
-            request.user = payload;
+            const authorizationMode = (process.env.PCC_AUTHORIZATION_MODE ?? 'SHADOW').trim().toUpperCase();
+            if (authorizationMode !== 'SHADOW' && authorizationMode !== 'ENFORCE') {
+                throw new ServiceUnavailableException('PCC authorization mode is invalid');
+            }
+            if (authorizationMode === 'ENFORCE') {
+                let access;
+                try {
+                    access = await this.pccUsers.getEffectiveAccessProfile(payload.sub);
+                } catch {
+                    throw new ServiceUnavailableException('PCC role and level authorization data is unavailable or inconsistent');
+                }
+                if (!access || !access.roles.some(role => role.key === payload.role.toUpperCase())) {
+                    throw new UnauthorizedException('token Role is not assigned by PCC');
+                }
+                request.user = { ...payload, pccRoles: access.roles.map(role => role.key), pccLevels: access.levels, pccAuthorizationMode: authorizationMode };
+            } else {
+                request.user = { ...payload, pccAuthorizationMode: authorizationMode };
+            }
             return true;
         } catch (error) {
             if (error instanceof ServiceUnavailableException) throw error;

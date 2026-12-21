@@ -1,6 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Inject, Param, ParseIntPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
-import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../../../../../Shared/Guards/JwtAuth.guard.js';
 import { RolesGuard } from '../../../../../Shared/Guards/Roles.guard.js';
 import { GetUser } from '../../../../../Shared/Decorators/GetUser.decorator.js';
@@ -20,7 +19,6 @@ export class SellerApplicationController {
 
   @Post('me/seller-applications')
   @Roles(UserRole.USER, UserRole.CUSTOMER)
-  @Throttle({ short: { limit: 5, ttl: 60000 } })
   @ApiOperation({ summary: 'ایجاد یا بازیابی پیش‌نویس درخواست فروشندگی', description: 'برای کاربر احراز هویت‌شده USER/CUSTOMER یک پیش‌نویس ایجاد می‌کند یا پیش‌نویس قابل ویرایش موجود را به‌روزرسانی می‌کند. وجود درخواست فعال و غیرقابل‌ویرایش مانع ایجاد درخواست جدید است؛ سوابق CANCELLED_BY_APPLICANT حفظ می‌شوند اما مانع درخواست مجدد نیستند. ارسال profile اختیاری و تدریجی است.' })
   @ApiResponse({ status: 201, description: 'پیش‌نویس ایجاد/ذخیره شد.' })
   @ApiResponse({ status: 401, description: 'توکن نامعتبر یا منقضی است.' })
@@ -49,7 +47,6 @@ export class SellerApplicationController {
 
   @Delete('me/seller-applications/:applicationId')
   @Roles(UserRole.USER, UserRole.CUSTOMER)
-  @Throttle({ short: { limit: 2, ttl: 60000 } })
   @ApiOperation({
     summary: 'لغو درخواست فروشندگی توسط متقاضی',
     description: 'فقط مالک درخواست می‌تواند آن را لغو کند. DRAFT بدون تاریخچه کسب‌وکاری حذف می‌شود؛ اگر فایل خصوصی داشته باشد ابتدا پاک‌سازی رمزنگاری‌شده در outbox ثبت و سپس رکورد حذف می‌شود. پس از ارسال، اطلاعات حساس پاک‌سازی و فقط رکورد حداقلی با وضعیت CANCELLED_BY_APPLICANT برای تاریخچه مدیریتی نگهداری می‌شود. درخواست REJECTED قابل لغو/حذف توسط متقاضی نیست.',
@@ -76,7 +73,6 @@ export class SellerApplicationController {
 
   @Post('me/seller-applications/:applicationId/contact-otp')
   @Roles(UserRole.USER, UserRole.CUSTOMER)
-  @Throttle({ short: { limit: 3, ttl: 60000 } })
   @ApiOperation({ summary: 'ارسال کد تأیید کانال تماس', description: 'کد یک‌بارمصرف ۶ رقمی را به کانال تماس ثبت‌شده کاربر ارسال می‌کند. اگر channel ارسال نشود اولویت سرور اعمال می‌شود؛ challenge پنج دقیقه اعتبار دارد و حداکثر پنج تلاش مجاز است.' })
   @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
   @ApiResponse({ status: 201, description: 'شناسه challenge، کانال انتخاب‌شده و مدت اعتبار.' })
@@ -88,7 +84,6 @@ export class SellerApplicationController {
 
   @Post('me/seller-applications/:applicationId/submit')
   @Roles(UserRole.USER, UserRole.CUSTOMER)
-  @Throttle({ short: { limit: 3, ttl: 60000 } })
   @ApiOperation({ summary: 'ارسال نهایی درخواست برای بررسی', description: 'با مصرف challenge و OTP معتبر، درخواست دارای profile را از حالت پیش‌نویس به PENDING_REVIEW می‌برد. OTP یک‌بارمصرف است.' })
   @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
   @ApiResponse({ status: 201, description: 'درخواست برای بررسی ارسال شد.' })
@@ -108,7 +103,6 @@ export class SellerApplicationController {
 
   @Post('me/seller-activation/request-otp')
   @Roles(UserRole.USER, UserRole.CUSTOMER)
-  @Throttle({ short: { limit: 3, ttl: 60000 } })
   @ApiOperation({
     summary: 'درخواست OTP برای فعال‌سازی فروشندگی',
     description: 'فقط برای درخواست تأییدشده و منقضی‌نشده کد شش‌رقمی یک‌بارمصرف را به کانال تماس ثبت‌شده ارسال می‌کند. applicationId از کاربر دریافت نمی‌شود؛ درخواست فعال‌سازی معتبر از حساب جاری پیدا می‌شود.',
@@ -126,7 +120,6 @@ export class SellerApplicationController {
 
   @Post('me/seller-activation/complete')
   @Roles(UserRole.USER, UserRole.CUSTOMER)
-  @Throttle({ short: { limit: 3, ttl: 60000 } })
   @ApiOperation({ summary: 'تکمیل فعال‌سازی و ارتقای حساب به SELLER', description: 'نیازمند درخواست تأییدشده و منقضی‌نشده، OTP مرحله فعال‌سازی و پذیرش شرایط است. username/password جدید در همین مرحله ثبت می‌شوند؛ توکن دسترسی جدید صادر می‌شود.' })
   @ApiResponse({ status: 201, description: 'حساب به SELLER ارتقا یافت و accessToken جدید صادر شد.' })
   @ApiResponse({ status: 401, description: 'OTP نامعتبر یا منقضی است.' })
@@ -179,7 +172,6 @@ export class SellerApplicationController {
   }
 
   @Get('admin/seller-applications/reviewers')
-  @Throttle({ short: { limit: 20, ttl: 60000 } })
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
   @ApiOperation({ summary: 'فهرست بررسی‌کنندگان مجاز', description: 'فقط حساب‌های ACTIVE با نقش DEVELOPER یا ADMIN سطح HIGH_ACCESS/OWNER را برای انتخاب در تخصیص نمایش می‌دهد.' })
   eligibleReviewers(@GetUser('sub') actorId: string) {
@@ -187,7 +179,6 @@ export class SellerApplicationController {
   }
 
   @Get('admin/seller-applications/queue')
-  @Throttle({ short: { limit: 30, ttl: 60000 } })
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
   @ApiOperation({ summary: 'صف بررسی و تخصیص درخواست‌ها', description: 'فقط مدیران HIGH_ACCESS/OWNER و DEVELOPER. صف شامل درخواست‌های PENDING_REVIEW و IN_REVIEW است و امکان فیلتر مسئول، بدون مسئول، وضعیت تأخیر، نوع کسب‌وکار، بازه ارسال و جست‌وجو دارد.' })
   @ApiQuery({ name: 'status', required: false, enum: [SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW] })
@@ -228,7 +219,6 @@ export class SellerApplicationController {
   }
 
   @Get('admin/seller-applications/reviewer-performance')
-  @Throttle({ short: { limit: 10, ttl: 60000 } })
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
   @ApiOperation({ summary: 'گزارش عملکرد بررسی‌کنندگان', description: 'تعداد تخصیص‌ها، بررسی‌های نهایی، تأیید، رد، درخواست اصلاح و میانگین زمان بررسی را در بازه زمانی برمی‌گرداند.' })
   @ApiQuery({ name: 'from', required: false, description: 'ISO date; default is 30 days ago' })
@@ -238,7 +228,6 @@ export class SellerApplicationController {
   }
 
   @Get('admin/seller-applications/alerts')
-  @Throttle({ short: { limit: 20, ttl: 60000 } })
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
   @ApiOperation({ summary: 'هشدار درخواست‌های معطل‌مانده', description: 'آستانه پیش‌فرض: ۲۴ ساعت در صف بررسی، ۴۸ ساعت در حال بررسی و ۷۲ ساعت منتظر اصلاح متقاضی. آستانه‌ها برحسب ساعت قابل تنظیم‌اند.' })
   @ApiQuery({ name: 'pendingHours', required: false, type: Number })
@@ -256,7 +245,6 @@ export class SellerApplicationController {
   }
 
   @Post('admin/seller-applications/:applicationId/assign')
-  @Throttle({ short: { limit: 10, ttl: 60000 } })
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
   @ApiOperation({ summary: 'تخصیص یا واگذاری مجدد Reviewer', description: 'فقط به ADMIN سطح HIGH_ACCESS/OWNER یا DEVELOPER تخصیص داده می‌شود. تصاحب یا واگذاری مجدد درخواست در حال بررسی توسط DEVELOPER کنترل می‌شود.' })
   @ApiParam({ name: 'applicationId' })
@@ -266,7 +254,6 @@ export class SellerApplicationController {
 
   @Post('admin/seller-applications/:applicationId/events/:eventId/replay')
   @HttpCode(HttpStatus.OK)
-  @Throttle({ short: { limit: 3, ttl: 60000 } })
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
   @ApiOperation({
     summary: 'Replay کنترل‌شدهٔ Domain Event ناموفق',
@@ -292,7 +279,6 @@ export class SellerApplicationController {
   }
 
   @Get('admin/seller-applications/:applicationId/history')
-  @Throttle({ short: { limit: 20, ttl: 60000 } })
   @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
   @ApiOperation({ summary: 'تاریخچه کامل رویدادها و دسترسی‌های حساس', description: 'تاریخچه تغییر وضعیت، تخصیص و تصمیم‌ها را همراه با ثبت مشاهده/دانلود اطلاعات حساس نمایش می‌دهد. اطلاعات هویتی و محتوای مدارک در رویدادها بازگردانده نمی‌شود.' })
   @ApiParam({ name: 'applicationId' })

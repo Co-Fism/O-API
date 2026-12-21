@@ -9,3 +9,4 @@ export * from './Repositories/PCCUsers.repository-ports.js';
 export * from './Entities/UserGroup.entity.js';
 
 export * from './Shared/Clock.js';
+export * from './Catalog/NPCCStandardAccessCatalog.js';

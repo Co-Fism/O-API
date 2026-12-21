@@ -52,11 +52,11 @@ test('NPCC capability rejects custom Role definitions', () => {
 test('a user cannot assign a Role to their own access profile', () => {
   const profile = UserAccessProfile.create('owner-1',actor('system'), 'ACTIVE');
   const role = RoleDefinition.create({
-    id: 'role-support', key: 'support', name: 'Support',
-    kind: RoleKind.BUILT_IN, rank: 5, createdBy: 'system',
+    id: 'pcc.role.support', key: 'support', name: 'Support',
+    kind: RoleKind.BUILT_IN, rank: 0, createdBy: 'system',
   }, actor('system'));
   assert.throws(
-    () => profile.assignRole(role, actor('owner-1')),
+    () => profile.assignRole(role, actor('owner-1'), 'Assign support role'),
     (error) => error instanceof PCCUsersDomainException && error.reason === 'SELF_ESCALATION',
   );
 });
@@ -64,14 +64,14 @@ test('a user cannot assign a Role to their own access profile', () => {
 test('Admin appointment requires its dedicated delegated capability', () => {
   const profile = UserAccessProfile.create('admin-candidate',actor('system'), 'ACTIVE');
   const adminRole = RoleDefinition.create({
-    id: 'role-admin', key: 'admin', name: 'Admin',
-    kind: RoleKind.BUILT_IN, rank: 20, adminRole: true, createdBy: 'system',
+    id: 'pcc.role.admin', key: 'admin', name: 'Admin',
+    kind: RoleKind.BUILT_IN, rank: 100, adminRole: true, createdBy: 'system',
   }, actor('system',{mayAppointAdmins:true}));
   assert.throws(
-    () => profile.assignRole(adminRole, actor('owner-1', { mayAppointAdmins: false })),
+    () => profile.assignRole(adminRole, actor('owner-1', { mayAppointAdmins: false }), 'Appoint administrator'),
     (error) => error instanceof PCCUsersDomainException && error.code === 'PCC_USERS_ADMIN_APPOINTMENT_DENIED',
   );
-  assert.doesNotThrow(() => profile.assignRole(adminRole, actor('owner-1', { mayAppointAdmins: true })));
+  assert.doesNotThrow(() => profile.assignRole(adminRole, actor('owner-1', { mayAppointAdmins: true }), 'Appoint administrator'));
 });
 
 test('authorization fails closed for a non-active account', () => {
@@ -160,7 +160,7 @@ test('assignment lifecycle is deterministic with an injected fixed timestamp', (
     kind: RoleKind.BUILT_IN, rank: 1, createdBy: 'system',
   }, actor('system'));
   const future = AssignmentPeriod.create(new Date(2_000));
-  profile.assignRole(role, actor('owner-1'), future, clock.now());
+  profile.assignRole(role, actor('owner-1'), 'Schedule role assignment', future, clock.now());
   assert.equal(profile.toSnapshot().roles[0].status, AssignmentStatus.SCHEDULED);
   clock.advance(1_000);
   assert.equal(profile.refreshAssignmentLifecycle(clock.now()), 1);

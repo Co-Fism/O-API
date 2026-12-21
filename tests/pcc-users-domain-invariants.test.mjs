@@ -7,6 +7,7 @@ import {
   AuthorityCeiling,
   UserId,
   ActorContext,
+  PermissionCode,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
 test('resource-bound PLATFORM scope does not widen to another resource family', () => {
@@ -29,6 +30,10 @@ test('non-platform scopes cannot widen across scope types or tenant identifiers'
   assert.equal(tenantOne.contains(AccessScope.create('TENANT', 'orders', 'tenant-1')), true);
   assert.equal(tenantOne.contains(AccessScope.create('TENANT', 'orders', 'tenant-2')), false);
   assert.equal(tenantOne.contains(AccessScope.create('RESOURCE', 'orders', 'order-1')), false);
+});
+
+test('unknown access scope types are rejected at runtime', () => {
+  assert.throws(() => AccessScope.create('UNRECOGNIZED', 'orders'), (error) => error?.code === 'PCC_USERS_INVALID_SCOPE');
 });
 
 test('tenant and resource scopes require an identifier', () => {
@@ -84,6 +89,8 @@ import {
   RoleKind,
   AccessChangeRequest,
   UserAccessProfile,
+  NPCC_STANDARD_ROLES,
+  NPCC_STANDARD_LEVELS,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
 const actor = (id = 'owner-1') => new ActorContext(
@@ -118,6 +125,7 @@ test('Level rank changes advance aggregate version and emit domain events', () =
     name: 'Custom Level',
     kind: LevelKind.CUSTOM,
     rank: 10,
+    roleKey: 'custom.operator',
   }, actor('owner-1'));
 
   level.pullDomainEvents();
@@ -220,7 +228,7 @@ test('inactive Role definitions cannot be assigned', () => {
   role.deactivate(actor('owner-1'));
 
   assert.throws(
-    () => profile.assignRole(role, actor('owner-1')),
+    () => profile.assignRole(role, actor('owner-1'), 'Assign role'),
     (error) => error?.code === 'PCC_USERS_ROLE_INACTIVE',
   );
 });
@@ -242,8 +250,9 @@ test('inactive Level definitions cannot be assigned', () => {
     name: 'Inactive Level',
     kind: LevelKind.CUSTOM,
     rank: 5,
+    roleKey: 'active.role',
   }, actor('owner-1'));
-  profile.assignRole(role, authority);
+  profile.assignRole(role, authority, 'Assign role');
   level.deactivate(actor('owner-1'));
 
   assert.throws(
@@ -269,7 +278,7 @@ test('a high rank ceiling alone does not authorize Role assignment', () => {
   );
 
   assert.throws(
-    () => profile.assignRole(role, actorWithoutAssignmentCapability),
+    () => profile.assignRole(role, actorWithoutAssignmentCapability, 'Attempt role assignment'),
     (error) => error?.code === 'PCC_USERS_ROLE_ASSIGNMENT_DENIED',
   );
 });
@@ -293,4 +302,194 @@ test('Role definition mutation requires its dedicated authority capability', () 
     () => role.rename('Changed Name', actorWithoutDefinitionCapability),
     (error) => error?.code === 'PCC_USERS_ROLE_DEFINITION_MANAGEMENT_DENIED',
   );
+});
+
+
+test('Role definition creation cannot exceed the actor role-rank ceiling', () => {
+  assert.throws(
+    () => RoleDefinition.create({
+      id: 'over-ceiling-role',
+      key: 'over.ceiling.role',
+      name: 'Over Ceiling Role',
+      kind: RoleKind.CUSTOM,
+      rank: 101,
+      createdBy: 'owner-1',
+    }, actor('owner-1')),
+    (error) => error?.code === 'PCC_USERS_ROLE_CEILING',
+  );
+});
+
+test('Level definition creation cannot exceed the actor level-rank ceiling', () => {
+  assert.throws(
+    () => LevelDefinition.create({
+      id: 'over-ceiling-level',
+      key: 'over.ceiling.level',
+      name: 'Over Ceiling Level',
+      kind: LevelKind.CUSTOM,
+      rank: 101,
+    }, actor('owner-1')),
+    (error) => error?.code === 'PCC_USERS_LEVEL_CEILING',
+  );
+});
+
+test('permission revocation requires authority over the target user as well as the permission scope', () => {
+  const profile = UserAccessProfile.create('target-user', actor('system'), 'ACTIVE');
+  const permissionScope = AccessScope.create('TENANT', 'orders', 'tenant-1');
+  const permissionCode = PermissionCode.create('orders.read');
+  const grantor = new ActorContext(
+    UserId.create('grantor-1'),
+    AuthorityCeiling.create({
+      maxRoleRank: 100,
+      maxLevelRank: 100,
+      permissionCodes: ['orders.read'],
+      scopes: [
+        AccessScope.create('PLATFORM', 'users'),
+        AccessScope.create('PLATFORM', 'permissions'),
+        permissionScope,
+      ],
+      mayGrantPermissions: true,
+      mayRevokeAccess: true,
+    }),
+    new Date(),
+  );
+  profile.grantPermission(permissionCode, permissionScope, grantor);
+
+  const permissionScopeOnly = new ActorContext(
+    UserId.create('operator-1'),
+    AuthorityCeiling.create({
+      maxRoleRank: 10,
+      maxLevelRank: 10,
+      scopes: [permissionScope],
+      mayRevokeAccess: true,
+    }),
+    new Date(),
+  );
+  assert.throws(
+    () => profile.revokePermission(permissionCode, permissionScope, permissionScopeOnly),
+    (error) => error?.code === 'PCC_USERS_TARGET_SCOPE_DENIED',
+  );
+  assert.equal(profile.getPermissionAssignments()[0].status, 'ACTIVE');
+
+  const targetAndAssignmentScopeRevoker = new ActorContext(
+    UserId.create('operator-2'),
+    AuthorityCeiling.create({
+      maxRoleRank: 10,
+      maxLevelRank: 10,
+      scopes: [AccessScope.create('PLATFORM', 'users'), permissionScope],
+      mayRevokeAccess: true,
+    }),
+    new Date(),
+  );
+  assert.throws(
+    () => profile.revokePermission(permissionCode, permissionScope, targetAndAssignmentScopeRevoker),
+    (error) => error?.code === 'PCC_USERS_ACCESS_REVOCATION_DENIED',
+  );
+  assert.equal(profile.getPermissionAssignments()[0].status, 'ACTIVE');
+});
+
+test('Level assignment period must be fully contained in its Role assignment period', () => {
+  const profile = UserAccessProfile.create('target-user', actor('system'), 'ACTIVE');
+  const authority = actor('owner-1');
+  const role = RoleDefinition.create({
+    id: 'period-role', key: 'period.role', name: 'Period Role',
+    kind: RoleKind.CUSTOM, rank: 5, createdBy: 'owner-1',
+  }, authority);
+  const level = LevelDefinition.create({
+    id: 'period-level', key: 'period.level', name: 'Period Level',
+    kind: LevelKind.CUSTOM, rank: 5, roleKey: 'period.role',
+  }, authority);
+  profile.assignRole(role, authority, 'Assign role for bounded period', AssignmentPeriod.create(
+    new Date('2027-01-01T00:00:00.000Z'), new Date('2027-02-01T00:00:00.000Z'),
+  ));
+
+  assert.throws(
+    () => profile.assignLevel(role, level, authority, AssignmentPeriod.create(
+      new Date('2027-01-15T00:00:00.000Z'), new Date('2027-02-15T00:00:00.000Z'),
+    )),
+    (error) => error?.code === 'PCC_USERS_LEVEL_REQUIRES_ROLE',
+  );
+  assert.equal(profile.getLevelAssignments().length, 0);
+});
+
+
+test('NPCC standard catalog preserves legacy role and level keys without cross-domain authority ranks', () => {
+  assert.deepEqual(NPCC_STANDARD_ROLES.map((role) => role.legacyRole), [
+    'USER', 'CUSTOMER', 'SELLER', 'ADMIN', 'SUPPORT', 'BOT', 'DEVELOPER',
+  ]);
+  assert.equal(Object.isFrozen(NPCC_STANDARD_ROLES[0]), true);
+  assert.equal(NPCC_STANDARD_ROLES.find((role) => role.key === 'bot').assignable, false);
+  assert.equal(NPCC_STANDARD_ROLES.find((role) => role.key === 'developer').assignable, false);
+  assert.ok(NPCC_STANDARD_LEVELS.filter((level) => level.roleKey === 'customer').every((level) => level.authorityRank === 0));
+  assert.ok(NPCC_STANDARD_LEVELS.filter((level) => level.roleKey === 'seller').every((level) => level.authorityRank === 0));
+  assert.deepEqual(
+    NPCC_STANDARD_LEVELS.filter((level) => level.roleKey === 'admin').map((level) => level.authorityRank),
+    [10, 20, 30, 40],
+  );
+});
+
+test('built-in Level definitions require a Role owner and reject assignment to another Role', () => {
+  const profile = UserAccessProfile.create('target-user', actor('system'), 'ACTIVE');
+  const authority = actor('owner-1');
+  const seller = RoleDefinition.create({
+    id: 'pcc.role.support', key: 'support', name: 'Support',
+    kind: RoleKind.BUILT_IN, rank: 0, createdBy: 'owner-1',
+  }, authority);
+  const customerLevel = LevelDefinition.create({
+    id: 'pcc.level.customer.new', key: 'customer.new', name: 'NEW',
+    kind: LevelKind.BUILT_IN, rank: 0, roleKey: 'customer',
+  }, authority);
+  profile.assignRole(seller, authority, 'Assign support role');
+
+  assert.throws(
+    () => profile.assignLevel(seller, customerLevel, authority),
+    (error) => error?.code === 'PCC_USERS_ROLE_LEVEL_MISMATCH',
+  );
+  assert.equal(profile.getLevelAssignments().length, 0);
+});
+
+test('built-in Level definitions cannot be created without an owning Role key', () => {
+  assert.throws(
+    () => LevelDefinition.create({
+      id: 'pcc.level.orphan', key: 'orphan.level', name: 'Orphan',
+      kind: LevelKind.BUILT_IN, rank: 0,
+    }, actor('owner-1')),
+    (error) => error?.code === 'PCC_USERS_INVALID_LEVEL',
+  );
+});
+
+test('system-provisioned roles cannot be assigned through the ordinary Role assignment path', () => {
+  const profile = UserAccessProfile.create('target-user', actor('system'), 'ACTIVE');
+  const authority = actor('owner-1');
+  const developer = RoleDefinition.create({
+    id: 'pcc.role.developer', key: 'developer', name: 'Developer',
+    kind: RoleKind.BUILT_IN, rank: 0, assignable: false, createdBy: 'owner-1',
+  }, authority);
+
+  assert.throws(
+    () => profile.assignRole(developer, authority, 'Attempt developer role assignment'),
+    (error) => error?.code === 'PCC_USERS_ROLE_PROVISIONING_REQUIRED',
+  );
+  assert.equal(profile.getRoleAssignments().length, 0);
+});
+
+
+test('legacy persisted unbound built-in Levels remain readable but cannot be assigned', () => {
+  const profile = UserAccessProfile.create('legacy-target', actor('system'), 'ACTIVE');
+  const authority = actor('owner-1');
+  const role = RoleDefinition.create({
+    id: 'legacy-role', key: 'legacy.role', name: 'Legacy Role',
+    kind: RoleKind.BUILT_IN, rank: 0, createdBy: 'owner-1',
+  }, authority);
+  const legacyLevel = LevelDefinition.restore({
+    id: 'legacy-level', key: 'legacy.level', name: 'Legacy Level',
+    kind: LevelKind.BUILT_IN, rank: 0, protectedLevel: true,
+    active: true, version: 1,
+  });
+  profile.assignRole(role, authority, 'Assign role');
+
+  assert.throws(
+    () => profile.assignLevel(role, legacyLevel, authority),
+    (error) => error?.code === 'PCC_USERS_ROLE_LEVEL_MISMATCH',
+  );
+  assert.equal(profile.getLevelAssignments().length, 0);
 });

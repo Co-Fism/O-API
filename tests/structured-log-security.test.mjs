@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { StructuredLogService } from '../src/Shared/Monitoring/StructuredLog.service.ts';
 
 function createService() {
@@ -63,4 +64,70 @@ test('record metadata cannot be overwritten by caller data and both sinks receiv
         assert.equal(record.nested.api_key, '[REDACTED]');
     }
     assert.equal(emitted[0].record.traceId, 'trace-safe');
+});
+
+test('Address and User identity canaries are redacted from console and persisted logs', async () => {
+    const { service, emitted, persisted } = createService();
+    const canaries = [
+        'CANARY_FULL_NAME_7f1',
+        'CANARY_SENDER_NAME_7f2',
+        'CANARY_RECIPIENT_NAME_7f3',
+        'CANARY_ADDRESS_LINE_7f4',
+        'CANARY_STREET_7f5',
+        'CANARY_POSTAL_CODE_7f6',
+        'CANARY_PHONE_NUMBER_7f7',
+        'CANARY_EMAIL_ADDRESS_7f8',
+        'CANARY_ACCESS_TOKEN_7f9',
+        'CANARY_OTP_CODE_7fa',
+    ];
+    await service.record('security', 'warn', 'address.profile.failure', {
+        fullName: canaries[0],
+        senderFullName: canaries[1],
+        recipient: { fullName: canaries[2], phone: canaries[6] },
+        address: { addressLine: canaries[3], street: canaries[4], postalCode: canaries[5] },
+        phoneNumber: canaries[6],
+        emailAddress: canaries[7],
+        accessToken: canaries[8],
+        otp: canaries[9],
+    });
+
+    assert.equal(emitted.length, 1);
+    assert.equal(persisted.length, 1);
+    const serialized = JSON.stringify({ console: emitted[0], persisted: persisted[0] });
+    for (const canary of canaries) {
+        assert.equal(serialized.includes(canary), false, `sensitive canary leaked: ${canary}`);
+    }
+    assert.equal(emitted[0].record.fullName, '[REDACTED]');
+    assert.equal(emitted[0].record.senderFullName, '[REDACTED]');
+    assert.equal(emitted[0].record.recipient, '[REDACTED]');
+    assert.equal(emitted[0].record.address, '[REDACTED]');
+});
+
+
+test('throttle events aggregate without per-request console or file writes', async () => {
+    const { service, emitted, persisted } = createService();
+    await Promise.all(Array.from({ length: 2500 }, () =>
+        service.record('throttle', 'warn', 'http.throttled', {
+            requestId: 'must-not-be-persisted',
+            route: '/attacker-controlled-path',
+            ip: '192.0.2.99',
+        }, 'Request rate limit exceeded'),
+    ));
+    assert.equal(emitted.length, 0);
+    assert.equal(persisted.length, 0);
+    await service.flushThrottleAggregate();
+    assert.equal(emitted.length, 1);
+    assert.equal(persisted.length, 1);
+    assert.equal(persisted[0].event, 'http.throttle_aggregate');
+    assert.equal(persisted[0].count, 2500);
+    assert.equal(persisted[0].category, 'THROTTLE');
+    assert.equal(Object.hasOwn(persisted[0], 'requestId'), false);
+    assert.equal(Object.hasOwn(persisted[0], 'route'), false);
+    assert.equal(Object.hasOwn(persisted[0], 'ip'), false);
+});
+
+
+test('Pino HTTP auto-logging excludes 429 because rate-limit events use bounded aggregation', () => {
+    const source = readFileSync(new URL('../src/app.module.ts', import.meta.url), 'utf8');
+    assert.match(source, /customLogLevel:\s*\(_req,\s*res,\s*err\)\s*=>\s*\{[\s\S]*?if\s*\(res\.statusCode\s*===\s*429\)\s*return\s*'silent'/);
 });

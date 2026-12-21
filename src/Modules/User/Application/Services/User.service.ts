@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, UnauthorizedException, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
 import { createHmac, randomInt, randomUUID } from 'node:crypto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
@@ -48,7 +48,8 @@ import { PCCUsersService } from '../../../PlatformControlCenter/Users/PCCUsers/A
 import { toAccountControlStatus } from '../Mappers/UserAccountControlStatus.mapper.js';
 import { ChangeUserAccountControlStatusUseCase } from '../../../PlatformControlCenter/Users/PCCUsers/Application/Services/ChangeUserAccountControlStatus.use-case.js';
 import { GetUserAccountControlStatusHistoryUseCase } from '../../../PlatformControlCenter/Users/PCCUsers/Application/Services/GetUserAccountControlStatusHistory.use-case.js';
-import { AccessScope, ActorContext, AuthorityCeiling, UserId as PCCUserId } from '../../../PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.js';
+import { AccessScope, ActorContext, PermissionCode, UserId as PCCUserId } from '../../../PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.js';
+import { PCCActorContextFactory } from '../../../PlatformControlCenter/Users/PCCUsers/Application/Services/PCCActorContextFactory.js';
 import { AccountControlStatus } from '../../../PlatformControlCenter/Users/PCCUsers/Domain/Enums/PCCUsers.enums.js';
 
 function hashPurposeOtp(purpose: string, requestId: string, userId: string, target: string, code: string): string {
@@ -58,7 +59,7 @@ function hashPurposeOtp(purpose: string, requestId: string, userId: string, targ
 }
 
 @Injectable()
-class UserService {
+export class UserService {
     constructor(
         @Inject("IUserRepository")
         private readonly userRepository: IUserRepository,
@@ -73,9 +74,22 @@ class UserService {
         private readonly securityLogger: AccountSecurityLogger,
         private readonly notificationService: NotificationService,
         private readonly pccUsers: PCCUsersService,
+        private readonly pccActorContextFactory: PCCActorContextFactory,
         private readonly changePccAccountStatus: ChangeUserAccountControlStatusUseCase,
         private readonly getPccAccountStatusHistory: GetUserAccountControlStatusHistoryUseCase,
     ) { }
+
+    private assertLegacyRoleLevelMutationAllowed(): void {
+        const mode = (process.env.PCC_AUTHORIZATION_MODE ?? 'SHADOW').trim().toUpperCase();
+        if (mode !== 'SHADOW' && mode !== 'ENFORCE') {
+            throw new ServiceUnavailableException('PCC authorization mode is invalid.');
+        }
+        if (mode === 'ENFORCE') {
+            throw new ServiceUnavailableException(
+                'Legacy Role/Level mutation is disabled in PCC enforcement mode until an authenticated PCC command context is available.',
+            );
+        }
+    }
 
     private async getActivePccProfileVersion(userId: string): Promise<number> {
         const control = await this.pccUsers.getAccountControlProfile(userId);
@@ -97,11 +111,11 @@ class UserService {
 
     private async ensurePccProvisioned(user: UserTemp): Promise<void> {
         const userId = user.getId().toString();
-        const existing = await this.pccUsers.findByUserId(userId);
-        const hasProfile = await this.pccUsers.hasAccessProfile(userId);
-        if (!existing || !hasProfile) {
-            await this.pccUsers.registerUser(userId, toAccountControlStatus(user.getStatus().getValue()));
+        const initialRole = user.getRole().getValue();
+        if (initialRole !== UserRole.USER && initialRole !== UserRole.CUSTOMER) {
+            throw new ConflictException('New identity has an unsupported initial Role for PCC provisioning.');
         }
+        await this.pccUsers.registerNewUser(userId, toAccountControlStatus(user.getStatus().getValue()), initialRole);
         const markedReady = await this.userRepository.markPccProvisioningReady(userId);
         if (!markedReady) {
             throw new ConflictException('PCC user provisioning state could not be finalized; the recovery worker will retry.');
@@ -203,6 +217,7 @@ class UserService {
 
     // register
     async register(dto: CreateUserDto): Promise<UserResponseDto> {
+        await this.pccUsers.assertInitialUserRoleProvisioningReady('CUSTOMER');
         const emailVO = Email.create(dto.email);
         if (await this.userRepository.existsByEmail(emailVO)) {
             throw InvalidEmailException.ex(EmailErrorReason.EXISTS, dto.email);
@@ -237,6 +252,7 @@ class UserService {
 
     // register
     async registerCustomer(userId: string, dto: RegisterCustomerDto): Promise<{ accessToken: string; user: UserResponseDto }> {
+        this.assertLegacyRoleLevelMutationAllowed();
         const user = await this.userRepository.findById(UserId.createFromPlain(userId));
         if (!user) throw new UserNotFoundException(userId);
         if (user.getRole().getValue() !== UserRole.USER) {
@@ -284,7 +300,8 @@ class UserService {
     async checkLoginIdentifier(dto: CheckLoginIdentifierDto): Promise<{ role: string, requiresPassword: boolean }> {
         let user = null;
 
-        if (/^(\+98|0098|98|0)?9[0-9]{9}$/.test(dto.identifier)) {
+        const compactIdentifier = dto.identifier.trim().replace(/[\s\-()]/g, '');
+        if (/^(?:\+98|0098|98|0)?9[0-9]{9}$/.test(compactIdentifier) || /^\+[1-9][0-9]{7,14}$/.test(compactIdentifier)) {
             user = await this.userRepository.findByPhone(Phonenumber.create(dto.identifier));
         }
         else if (dto.identifier.includes('@')) {
@@ -410,7 +427,33 @@ class UserService {
         await Password.create(password);
     }
 
+    /**
+     * Internal Seller Application completion projection. The caller must have
+     * persisted APPROVED_ACTIVATION_PENDING -> ACTIVATION_IN_PROGRESS after
+     * validating the applicant's one-time activation proof.
+     */
+    async completeSellerActivationFromApprovedApplication(userId: string, username: string, password: string): Promise<UserResponseDto> {
+        const user = await this.userRepository.findById(UserId.createFromPlain(userId));
+        if (!user) throw new UserNotFoundException(userId);
+        const control = await this.pccUsers.getAccountControlProfile(userId);
+        if (!control || control.status !== AccountControlStatus.ACTIVE
+            || !Number.isSafeInteger(control.version) || control.version < 1) {
+            throw new ForbiddenException('Only an active PCC-governed account can complete Seller activation.');
+        }
+        if (user.getRole().getValue() === UserRole.SELLER) {
+            return UserResponseMapper.toResponse(user);
+        }
+        await this.validateSellerActivationCredentials(userId, username, password);
+        // Revoke old USER/CUSTOMER sessions before persisting the new legacy projection.
+        await this.revokeUserSessions(userId, 'Seller Application activation', userId);
+        await user.promoteToSellerFromApprovedApplication(username, password);
+        await this.userRepository.save(user);
+        this.publishEvents(user);
+        return UserResponseMapper.toResponse(user);
+    }
+
     async promoteUser(adminId: string, targetUserId: string, dto: PromoteUserDto): Promise<UserResponseDto> {
+        this.assertLegacyRoleLevelMutationAllowed();
         const admin = await this.userRepository.findById(UserId.createFromPlain(adminId));
         const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
 
@@ -470,19 +513,21 @@ class UserService {
             idempotencyKey,
             { actorId, targetUserId, status: dto.status, reason: dto.reason?.trim() || null },
             async () => {
-                const actor = await this.userRepository.findById(UserId.createFromPlain(actorId));
                 const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
-                if (!actor || !targetUser) throw new UserNotFoundException();
+                if (!targetUser) throw new UserNotFoundException(targetUserId);
 
-                const actorRole = actor.getRole().getValue();
-                const mayControlStatus = actorRole === UserRole.DEVELOPER ||
-                    (actorRole === UserRole.ADMIN &&
-                        [AdminLevel.OWNER, AdminLevel.HIGH_ACCESS].includes(actor.getAdminLevel() as AdminLevel));
-                if (!mayControlStatus || !actor.getRole().canManageUsers()) {
-                    throw new ForbiddenException('Only a Developer, OWNER, or HIGH_ACCESS administrator may change PCC account status.');
+                let actorContext: ActorContext;
+                try {
+                    actorContext = await this.pccActorContextFactory.create(actorId);
+                } catch {
+                    throw new ServiceUnavailableException('PCC actor authority is unavailable or inconsistent; account status change is denied.');
                 }
-                if (actorId === targetUserId) {
+                if (actorContext.isActingOn(PCCUserId.create(targetUserId))) {
                     throw new ForbiddenException('Self account-status changes are forbidden.');
+                }
+                if (!actorContext.authority.hasCapability('mayChangeAccountStatus')
+                    || !actorContext.authority.canManage(AccessScope.create('RESOURCE', 'users', targetUserId))) {
+                    throw new ForbiddenException('PCC permissions and scope do not authorize this account-status change.');
                 }
 
                 const reason = dto.reason?.trim();
@@ -501,17 +546,6 @@ class UserService {
                 }
 
                 if (control.status !== nextStatus) {
-                    const authority = AuthorityCeiling.create({
-                        maxRoleRank: 0,
-                        maxLevelRank: 0,
-                        mayChangeAccountStatus: true,
-                        scopes: [AccessScope.create('PLATFORM', 'users')],
-                    });
-                    const actorContext = new ActorContext(
-                        PCCUserId.create(actorId),
-                        authority,
-                        new Date(),
-                    );
                     await this.changePccAccountStatus.execute({
                         userId: targetUserId,
                         status: nextStatus,
@@ -537,7 +571,7 @@ class UserService {
                     }
                 }
 
-                // PCC status is already committed and is enforced synchronously at the JWT boundary.
+                // PCC status is committed and enforced at the JWT boundary.
                 // Redis revocation is secondary for non-active states and may be retried independently.
                 if (nextStatus !== AccountControlStatus.ACTIVE && control.status !== nextStatus) {
                     try {
@@ -555,7 +589,7 @@ class UserService {
                 if (!updatedTarget) throw new UserNotFoundException(targetUserId);
                 this.securityLogger.statusChanged({
                     actorId,
-                    actorRole,
+                    actorRole: 'PCC_AUTHORIZED',
                     targetUserId,
                     previousStatus: control.status,
                     newStatus: nextStatus,
@@ -567,13 +601,17 @@ class UserService {
     }
 
     async getAccountStatusHistory(actorId: string, targetUserId: string, beforeVersion?: number, limit = 25) {
-        const actor = await this.userRepository.findById(UserId.createFromPlain(actorId));
-        if (!actor) throw new UserNotFoundException(actorId);
-        const actorRole = actor.getRole().getValue();
-        const mayReadHistory = actorRole === UserRole.DEVELOPER ||
-            (actorRole === UserRole.ADMIN &&
-                [AdminLevel.OWNER, AdminLevel.HIGH_ACCESS].includes(actor.getAdminLevel() as AdminLevel));
-        if (!mayReadHistory) throw new ForbiddenException('Only a Developer, OWNER, or HIGH_ACCESS administrator may read account-status history.');
+        let actorContext: ActorContext;
+        try {
+            actorContext = await this.pccActorContextFactory.create(actorId);
+        } catch {
+            throw new ServiceUnavailableException('PCC actor authority is unavailable or inconsistent; status history access is denied.');
+        }
+        const permission = PermissionCode.create('pcc.users.account-status.history.read');
+        if (!actorContext.authority.canGrant(permission)
+            || !actorContext.authority.canManage(AccessScope.create('RESOURCE', 'users', targetUserId))) {
+            throw new ForbiddenException('PCC permissions and scope do not authorize account-status history access.');
+        }
         if (!(await this.pccUsers.hasAccessProfile(targetUserId))) {
             throw new NotFoundException('PCC account-control profile was not found.');
         }
@@ -590,6 +628,7 @@ class UserService {
     }
     //
     async changeUserLevel(adminId: string, targetUserId: string, dto: ChangeUserLevelDto): Promise<UserResponseDto> {
+        this.assertLegacyRoleLevelMutationAllowed();
         const admin = await this.userRepository.findById(UserId.createFromPlain(adminId));
         const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
 
@@ -639,6 +678,7 @@ class UserService {
     }
     // admin
     async changeUserRole(adminId: string, targetUserId: string, dto: ChangeRoleDto): Promise<UserResponseDto> {
+        this.assertLegacyRoleLevelMutationAllowed();
         const admin = await this.userRepository.findById(UserId.createFromPlain(adminId));
         const targetUser = await this.userRepository.findById(UserId.createFromPlain(targetUserId));
         if (!admin || !targetUser) throw new UserNotFoundException();
@@ -667,6 +707,118 @@ class UserService {
     }
 
     // profile
+    private normalizeAddressAccountPhone(value: string): string {
+        const ascii = value
+            .replace(/[۰-۹]/gu, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+            .replace(/[٠-٩]/gu, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
+        const normalized = ascii.trim().replace(/[\s().-]/gu, '');
+        if (/^09[0-9]{9}$/.test(normalized)) return '+98' + normalized.slice(1);
+        if (/^(?:\+98|0098|98)9[0-9]{9}$/.test(normalized)) {
+            const digits = normalized.startsWith('+') ? normalized.slice(1)
+                : normalized.startsWith('00') ? normalized.slice(2) : normalized;
+            return '+' + digits;
+        }
+        if (/^\+[1-9][0-9]{7,14}$/.test(normalized)) return normalized;
+        throw new UnprocessableEntityException('The account phone must be a supported Iranian number or international E.164 value.');
+    }
+
+    /**
+     * Address onboarding obtains sender identity only from the authenticated account.
+     * A placeholder OTP profile must be completed here so session revocation and token
+     * re-issuance remain owned by User/Auth rather than Address.
+     */
+    async ensureAddressSenderProfile(
+        userId: string,
+        requestedFullName?: string,
+        completeAccountProfile = true,
+    ): Promise<{ fullName: string; phone: string; accessToken?: string }> {
+        const user = await this.userRepository.findById(UserId.createFromPlain(userId));
+        if (!user) throw new UserNotFoundException(userId);
+        if (!user.canLogin()) throw new ForbiddenException('Inactive accounts cannot register delivery addresses.');
+
+        const phone = user.getPhonenumber()?.getValue();
+        if (!phone) throw new UnprocessableEntityException('A phone number on the account is required to register a delivery address.');
+        const normalizedPhone = this.normalizeAddressAccountPhone(phone);
+
+        const currentFullName = user.getFullname().getValue();
+        const isPlaceholderName = currentFullName.trim().toLocaleLowerCase() === 'new user';
+        const normalizedRequestedName = requestedFullName === undefined
+            ? undefined
+            : requestedFullName.normalize('NFC').trim().replace(/\s+/gu, ' ');
+        if (requestedFullName !== undefined &&
+            (!normalizedRequestedName || normalizedRequestedName.length > 100 ||
+             normalizedRequestedName.toLocaleLowerCase() === 'new user' ||
+             /[\u0000-\u001F\u007F]/u.test(normalizedRequestedName))) {
+            throw new BadRequestException('senderFullName must be a real name containing 1-100 printable characters.');
+        }
+        if (isPlaceholderName && !normalizedRequestedName) {
+            throw new BadRequestException('A real senderFullName is required before creating or updating this address.');
+        }
+
+        let accessToken: string | undefined;
+        let resolvedSenderName = normalizedRequestedName ?? currentFullName;
+        if (isPlaceholderName && completeAccountProfile) {
+            user.changeFullName(normalizedRequestedName!);
+            // Revoke first: if persistence fails, old sessions remain invalid (fail closed).
+            await this.revokeUserSessions(userId, 'Address sender profile completed', userId);
+            await this.userRepository.save(user);
+            this.publishEvents(user);
+            const userIdValue = user.getId().toString();
+            accessToken = await this.jwtService.signAsync({
+                sub: userIdValue,
+                role: user.getRole().getValue(),
+                adminLevel: user.getAdminLevel(),
+                jti: randomUUID(),
+                ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
+            });
+            this.securityLogger.tokensCreated({ type: 'access', reason: 'address_sender_profile_completed' });
+            resolvedSenderName = user.getFullname().getValue();
+        }
+
+        // A sender name is an address snapshot. Supplying it never changes an
+        // already-completed account profile; only placeholder completion is gated.
+        return {
+            fullName: resolvedSenderName,
+            phone: normalizedPhone,
+            ...(accessToken ? { accessToken } : {}),
+        };
+    }
+
+    async updateFullNameAndRotateToken(
+        userId: string,
+        fullName: string,
+    ): Promise<{ message: string; accessToken: string; user: UserResponseDto }> {
+        const user = await this.userRepository.findById(UserId.createFromPlain(userId));
+        if (!user) throw new UserNotFoundException(userId);
+
+        const normalizedRequestedName = fullName.normalize('NFC').trim().replace(/\s+/gu, ' ');
+        if (user.getFullname().getValue() === normalizedRequestedName) {
+            throw new BadRequestException('The supplied full name is already set on this account.');
+        }
+
+        user.changeFullName(fullName);
+        // Revoke first: if persistence fails, old sessions remain invalid (fail closed).
+        await this.revokeUserSessions(userId, 'Account full name changed', userId);
+        await this.userRepository.save(user);
+        this.publishEvents(user);
+
+        const userIdValue = user.getId().toString();
+        const accessToken = await this.jwtService.signAsync({
+            sub: userIdValue,
+            role: user.getRole().getValue(),
+            adminLevel: user.getAdminLevel(),
+            jti: randomUUID(),
+            ver: await this.tokenRevocation.getCurrentVersion(userIdValue),
+        });
+        this.securityLogger.tokensCreated({ type: 'access', reason: 'account_full_name_changed' });
+
+        return {
+            message: 'Full name updated. Previous sessions were revoked; use the replacement access token.',
+            accessToken,
+            user: UserResponseMapper.toResponse(user),
+        };
+    }
+
     async updateProfile(userId: string, dto: UpdateUserDto): Promise<UserResponseDto> {
         const user = await this.userRepository.findById(UserId.createFromPlain(userId));
         if (!user) {
@@ -676,10 +828,6 @@ class UserService {
         if (dto.username) {
             user.changeUsername(dto.username);
         }
-        if (dto.fullname) {
-            user.changeFullName(dto.fullname);
-        }
-
         await this.userRepository.save(user);
         this.publishEvents(user);
         return UserResponseMapper.toResponse(user);
@@ -847,4 +995,3 @@ class UserService {
     }
 }
 
-export { UserService }

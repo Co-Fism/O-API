@@ -19,7 +19,79 @@ type ServiceSnapshot = {
     latencyMs?: number;
     usagePercent?: number;
     message?: string;
+    smtpDiagnostics?: SmtpProbeFailure['diagnostics'];
 };
+type SmtpFailureCategory = 'timeout_or_network' | 'authentication' | 'smtp_rejection' | 'unknown';
+
+export type SmtpProbeFailure = {
+    status: 'degraded_performance' | 'major_outage';
+    message: string;
+    diagnostics: {
+        category: SmtpFailureCategory;
+        consecutiveFailures: number;
+        smtpErrorCode?: string;
+        command?: string;
+        responseCode?: number;
+    };
+};
+
+/**
+ * Convert Nodemailer failures into bounded, non-sensitive monitoring metadata.
+ * Never retain error.message or SMTP response text: providers can echo credentials,
+ * mailbox addresses, or other configuration values in those strings.
+ */
+export function classifySmtpProbeFailure(error: unknown, consecutiveFailures: number): SmtpProbeFailure {
+    const candidate = error && typeof error === 'object'
+        ? error as { code?: unknown; command?: unknown; responseCode?: unknown }
+        : {};
+    const rawCode = typeof candidate.code === 'string' ? candidate.code.toUpperCase() : undefined;
+    const code = rawCode && /^[A-Z0-9_]{1,32}$/.test(rawCode) ? rawCode : undefined;
+    const rawCommand = typeof candidate.command === 'string' ? candidate.command.toUpperCase() : undefined;
+    const command = rawCommand && /^[A-Z][A-Z0-9_-]{0,15}(?: [A-Z0-9_-]{1,16})?$/.test(rawCommand) ? rawCommand : undefined;
+    const responseCode = typeof candidate.responseCode === 'number'
+        && Number.isInteger(candidate.responseCode)
+        && candidate.responseCode >= 400 && candidate.responseCode <= 599
+        ? candidate.responseCode
+        : undefined;
+
+    const authenticationFailure = code === 'EAUTH' || responseCode === 530
+        || responseCode === 534 || responseCode === 535;
+    const permanentSmtpRejection = responseCode !== undefined && responseCode >= 500;
+    const networkFailureCodes = new Set([
+        'ETIMEDOUT', 'ESOCKET', 'ECONNECTION', 'ECONNRESET', 'ECONNREFUSED',
+        'EHOSTUNREACH', 'ENETUNREACH', 'ENOTFOUND', 'EAI_AGAIN', 'CERT_HAS_EXPIRED',
+        'ERR_TLS_CERT_ALTNAME_INVALID',
+    ]);
+    const category: SmtpFailureCategory = authenticationFailure
+        ? 'authentication'
+        : permanentSmtpRejection ? 'smtp_rejection'
+            : code && networkFailureCodes.has(code) ? 'timeout_or_network' : 'unknown';
+
+    const failures = Math.max(1, Math.floor(consecutiveFailures));
+    const status = authenticationFailure || permanentSmtpRejection || failures >= 2
+        ? 'major_outage'
+        : 'degraded_performance';
+    const message = category === 'authentication'
+        ? 'SMTP authentication failed; verify provider credentials and account access'
+        : category === 'smtp_rejection'
+            ? 'SMTP server rejected the health check; verify provider policy and configuration'
+            : category === 'timeout_or_network'
+                ? 'SMTP health check could not complete because of a network or timeout failure'
+                : 'SMTP health check failed; inspect the sanitized diagnostic metadata';
+
+    return {
+        status,
+        message,
+        diagnostics: {
+            category,
+            consecutiveFailures: failures,
+            ...(code ? { smtpErrorCode: code } : {}),
+            ...(command ? { command } : {}),
+            ...(responseCode ? { responseCode } : {}),
+        },
+    };
+}
+
 type ProbeResult = Omit<ServiceSnapshot, 'checkedAt'>;
 type ResourceMetrics = {
     host: {
@@ -71,7 +143,9 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
     private readonly degradedCpuPercent: number;
     private readonly outageCpuPercent: number;
     private lastExternalCheckAt = 0;
+    private smtpConsecutiveFailures = 0;
     private readonly eventLoopDelay = monitorEventLoopDelay({ resolution: 20 });
+    private readonly loadTestEventLoopDelay = monitorEventLoopDelay({ resolution: 10 });
     private readonly instanceId = randomUUID();
 
     constructor(
@@ -92,6 +166,7 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
 
     onModuleInit(): void {
         this.eventLoopDelay.enable();
+        this.loadTestEventLoopDelay.enable();
         void this.checkAll();
         this.timer = setInterval(() => void this.checkAll(), this.intervalMs);
         this.timer.unref?.();
@@ -100,6 +175,7 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
     onModuleDestroy(): void {
         if (this.timer) clearInterval(this.timer);
         this.eventLoopDelay.disable();
+        this.loadTestEventLoopDelay.disable();
     }
 
     private classify(usage: number, degraded: number, outage: number): ServiceState {
@@ -245,6 +321,7 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
                 'infrastructure.service_disruption', {
                     service: name, previousStatus: previous ?? 'unknown', status: current.status,
                     latencyMs: current.latencyMs, usagePercent: current.usagePercent, message: current.message,
+                    ...(current.smtpDiagnostics ? { smtpDiagnostics: current.smtpDiagnostics } : {}),
                 }, 'Infrastructure service disruption detected');
             Sentry.withScope((scope:any) => {
                 scope.setTag('monitoring.type', 'infrastructure');
@@ -264,27 +341,39 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
         const notificationProvider = this.config.get<string>('NOTIFICATION_PROVIDER', 'mock');
         if (notificationProvider === 'smtp' || notificationProvider === 'brevo-smtp') {
             await this.measure('smtp', async () => {
-                const transporter = nodemailer.createTransport({
-                    host: this.config.getOrThrow<string>('SMTP_HOST'),
-                    port: this.config.get<number>('SMTP_PORT', 587),
-                    secure: this.config.get<boolean>('SMTP_SECURE', false),
-                    requireTLS: this.config.get<boolean>('SMTP_REQUIRE_TLS', true),
-                    auth: {
-                        user: this.config.getOrThrow<string>('SMTP_USER'),
-                        pass: this.config.getOrThrow<string>('SMTP_PASS'),
-                    },
-                    connectionTimeout: this.config.get<number>('SMTP_CONNECTION_TIMEOUT_MS', 10000),
-                    greetingTimeout: this.config.get<number>('SMTP_GREETING_TIMEOUT_MS', 10000),
-                    socketTimeout: this.config.get<number>('SMTP_SOCKET_TIMEOUT_MS', 20000),
-                });
+                let transporter: ReturnType<typeof nodemailer.createTransport> | undefined;
                 try {
+                    transporter = nodemailer.createTransport({
+                        host: this.config.getOrThrow<string>('SMTP_HOST'),
+                        port: this.config.get<number>('SMTP_PORT', 587),
+                        secure: this.config.get<boolean>('SMTP_SECURE', false),
+                        requireTLS: this.config.get<boolean>('SMTP_REQUIRE_TLS', true),
+                        auth: {
+                            user: this.config.getOrThrow<string>('SMTP_USER'),
+                            pass: this.config.getOrThrow<string>('SMTP_PASS'),
+                        },
+                        connectionTimeout: this.config.get<number>('SMTP_CONNECTION_TIMEOUT_MS', 10000),
+                        greetingTimeout: this.config.get<number>('SMTP_GREETING_TIMEOUT_MS', 10000),
+                        socketTimeout: this.config.get<number>('SMTP_SOCKET_TIMEOUT_MS', 20000),
+                    });
                     await transporter.verify();
+                    this.smtpConsecutiveFailures = 0;
                     return { name: 'smtp', status: 'operational' };
+                } catch (error) {
+                    this.smtpConsecutiveFailures += 1;
+                    const failure = classifySmtpProbeFailure(error, this.smtpConsecutiveFailures);
+                    return {
+                        name: 'smtp',
+                        status: failure.status,
+                        message: failure.message,
+                        smtpDiagnostics: failure.diagnostics,
+                    };
                 } finally {
-                    transporter.close();
+                    transporter?.close();
                 }
             });
         } else {
+            this.smtpConsecutiveFailures = 0;
             await this.measure('smtp', async () => ({
                 name: 'smtp', status: 'not_configured', message: 'SMTP provider is not active',
             }));
@@ -405,7 +494,60 @@ export class InfrastructureStatusService implements OnModuleInit, OnModuleDestro
         return {
             status: this.getOverallStatus(),
             updatedAt: this.updatedAt ?? null,
-            services: [...this.services.values()],
+            // The public status endpoint exposes service health, not internal SMTP
+            // diagnostics or provider/authentication failure details.
+            services: [...this.services.values()].map((service) => {
+                if (service.name !== 'smtp' || service.status === 'operational'
+                    || service.status === 'not_configured') return service;
+                const publicService = { ...service };
+                delete publicService.smtpDiagnostics;
+                return { ...publicService, message: 'SMTP health check failed' };
+            }),
+        };
+    }
+
+    async getLoadTestSample() {
+        const measure = async (probe: () => Promise<unknown>): Promise<number | null> => {
+            const startedAt = performance.now();
+            try {
+                await probe();
+                return Number((performance.now() - startedAt).toFixed(3));
+            } catch {
+                return null;
+            }
+        };
+
+        const mongoPingLatencyMs = await measure(async () => {
+            const db = this.mongo.db;
+            if (this.mongo.readyState !== 1 || !db) throw new Error('MongoDB is not ready');
+            await db.admin().ping();
+        });
+        const redisPingLatencyMs = await measure(async () => {
+            if (this.redis.status !== 'ready') throw new Error('Redis is not ready');
+            const response = await this.redis.ping();
+            if (response !== 'PONG') throw new Error('Redis returned an invalid ping response');
+        });
+        const eventLoopLagP95Ms = Number((this.loadTestEventLoopDelay.percentile(95) / 1e6).toFixed(3));
+        this.loadTestEventLoopDelay.reset();
+        const usage = process.memoryUsage();
+        const container = await this.readContainerMemory();
+
+        return {
+            sampledAt: new Date().toISOString(),
+            process: {
+                eventLoopLagP95Ms,
+                memoryRssBytes: usage.rss,
+                heapUsedBytes: usage.heapUsed,
+            },
+            container: container ? {
+                memoryLimitBytes: container.memoryLimitBytes,
+                memoryUsedBytes: container.memoryUsedBytes,
+                memoryUsagePercent: container.memoryUsagePercent,
+            } : null,
+            dependencies: {
+                mongoPingLatencyMs,
+                redisPingLatencyMs,
+            },
         };
     }
 

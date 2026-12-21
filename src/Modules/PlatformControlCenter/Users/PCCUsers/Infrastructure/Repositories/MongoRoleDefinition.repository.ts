@@ -22,7 +22,7 @@ export class MongoRoleDefinitionRepository implements RoleDefinitionRepository {
     return RoleDefinition.restore({
       id: doc.id, key: doc.key, name: doc.name, description: doc.description,
       kind: doc.kind as RoleKind, rank: doc.rank, protectedRole: doc.protectedRole,
-      adminRole: doc.adminRole, permissions: doc.permissions, createdBy: doc.createdBy,
+      adminRole: doc.adminRole, assignable: doc.assignable??true, permissions: doc.permissions, createdBy: doc.createdBy,
       active: doc.active, version: doc.version,
     });
   }

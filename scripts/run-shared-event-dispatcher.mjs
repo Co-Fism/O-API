@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import Redis from 'ioredis';
+import { createRedisClient } from '../dist/Shared/Redis/RedisConnection.factory.js';
 import { unlinkSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { MongoDomainEventOutboxStore } from '../dist/Shared/EventAudit/Persistence/MongoDomainEventOutboxStore.js';
@@ -53,21 +53,11 @@ const connection = await mongoose.createConnection(mongoUri, {
   maxPoolSize: 20,
 }).asPromise();
 
-const redisOptions = {
-  enableOfflineQueue: false,
-  autoResendUnfulfilledCommands: false,
-  maxRetriesPerRequest: 1,
-  connectTimeout: 5000,
-  commandTimeout: publishTimeoutMs + 1000,
-  retryStrategy: times => Math.min(times * 250, 5000),
-};
-const redis = process.env.REDIS_URL
-  ? new Redis(process.env.REDIS_URL, redisOptions)
-  : new Redis({
-      host: process.env.REDIS_HOST || 'localhost',
-      port: integerSetting('REDIS_PORT', 6379, 1, 65535),
-      ...redisOptions,
-    });
+const redis = createRedisClient({
+  profile: 'critical',
+  commandTimeoutMs: publishTimeoutMs + 1000,
+  retryMaxMs: 5000,
+});
 
 redis.on('error', error => console.error(JSON.stringify({ level: 'error', event: 'shared_event_dispatcher_redis_client_error', errorName: error instanceof Error ? error.name : 'UnknownError' })));
 if (redis.status !== 'ready') await new Promise(resolve => redis.once('ready', resolve));

@@ -28,7 +28,7 @@ class UserRepositoryImpl implements IUserRepository {
         return count > 0;
     }
     async existsByPhone(phone: Phonenumber): Promise<boolean> {
-        const count = await this.userModel.countDocuments({ phoneNumber: phone.getValue() });
+        const count = await this.userModel.countDocuments({ phoneNumber: { $in: phone.getLookupValues() } });
         return count > 0;
     }
     async save(user: UserTemp): Promise<void> {
@@ -149,7 +149,14 @@ class UserRepositoryImpl implements IUserRepository {
         return UserInfrastructureMapper.toDomain(doc);
     }
     async findByPhone(phone: Phonenumber): Promise<UserTemp | null> {
-        const doc = await this.userModel.findOne({ phoneNumber: phone.getValue() });
+        const matches = await this.userModel
+            .find({ phoneNumber: { $in: phone.getLookupValues() } })
+            .limit(2)
+            .exec();
+        if (matches.length > 1) {
+            throw new Error('USER_PHONE_IDENTITY_AMBIGUOUS');
+        }
+        const doc = matches[0];
         if (!doc) return null;
         return UserInfrastructureMapper.toDomain(doc);
     }

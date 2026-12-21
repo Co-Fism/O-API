@@ -22,7 +22,7 @@ The Domain foundation has its own aggregate/event/value-object primitives. Repos
 
 - UserAccessProfile: one aggregate per User identity; owns control status and role, level and direct permission assignments.
 - RoleDefinition: predefined or custom role definition, including permission composition and protected-role invariants.
-- LevelDefinition: predefined or custom level definition and rank.
+- LevelDefinition: predefined or custom level definition, role ownership and rank. Built-in levels are bound to exactly one Role key; legacy unbound custom definitions remain transitional only.
 - PermissionDefinition: canonical action/resource permission metadata, risk and delegability.
 - AccessPolicy: ordered allow/deny rules, subject selectors, resources, scopes and externally supplied policy attributes.
 - DelegationGrant: explicit grantor-to-grantee authority with operation, target class, scope, time window and authority ceiling.
@@ -36,14 +36,15 @@ Tag is intentionally absent from these aggregates. If a policy needs Tag-derived
 2. Self-escalation is denied. A user cannot grant themselves a higher Role, Level, Permission, Scope or delegation.
 3. Admin appointment and Admin Level management are distinct capabilities and are never inferred from a generic admin permission.
 4. An actor cannot grant permissions, ranks or scopes beyond their own delegation ceiling.
-5. Protected built-in definitions cannot be modified through ordinary definition-management operations.
-6. NPCC cannot create custom Role or Level definitions. The active PCC installation capability profile enables custom definitions only for BPCC/EPCC.
-7. Tag values are not permissions. A Tag affects access only when an explicit policy consumes trusted Tag-module attributes.
-8. Missing policy, invalid scope, inactive/locked/suspended account, failed evaluation or unavailable authorization dependencies must fail closed.
-9. Sensitive changes may require independent approvals. Requester and target cannot approve their own change.
-10. Every persisted aggregate mutation emits versioned domain events. Event payloads must never contain passwords, OTPs, access/refresh tokens or secrets.
-11. JWT proves identity/session validity; role/permission claims are compatibility hints only and cannot become the final authorization source after PCC cutover.
-12. User/Auth legacy fields and guards remain until all consumers have been migrated and verified; no partial cutover may create two competing sources of truth.
+5. Protected built-in definitions cannot be modified through ordinary definition-management operations. New built-in Levels must declare their owning Role, and assignment rejects a Role/Level ownership mismatch. Legacy persisted unbound Levels remain readable for migration but fail closed on assignment until corrected.
+6. BOT and DEVELOPER are present in the standard catalog but cannot be granted through ordinary Role assignment; they require a trusted provisioning path.
+7. NPCC cannot create custom Role or Level definitions. The active PCC installation capability profile enables custom definitions only for BPCC/EPCC.
+8. Tag values are not permissions. A Tag affects access only when an explicit policy consumes trusted Tag-module attributes.
+9. Missing policy, invalid scope, inactive/locked/suspended account, failed evaluation or unavailable authorization dependencies must fail closed.
+10. Sensitive changes may require independent approvals. Requester and target cannot approve their own change.
+11. Every persisted aggregate mutation emits versioned domain events. Event payloads must never contain passwords, OTPs, access/refresh tokens or secrets.
+12. JWT proves identity/session validity; role/permission claims are compatibility hints only and cannot become the final authorization source after PCC cutover.
+13. User/Auth legacy fields and guards remain until all consumers have been migrated and verified; no partial cutover may create two competing sources of truth.
 
 ## N/B/E
 
@@ -51,9 +52,9 @@ N/B/E belongs to the PCC installation profile, not to PCCUsers and not to a user
 
 ## Current implementation boundary
 
-Implemented: database-independent Domain foundation for core governance aggregates, enums, value objects, domain events, domain exceptions, repository ports and pure authorization/delegation services; Application provisioning service now depends on a repository port; MongoDB provisioning adapter is in Infrastructure; installation tier schema/module is separated from PCCUsers.
+Implemented: database-independent Domain foundations for core governance aggregates, enums, value objects, events, repository ports and pure authorization/delegation services; transactional Mongo persistence and outbox; durable User provisioning and reconciliation; account-control status lifecycle/history; read-only legacy inventory; PCC-aware HTTP/optional/WebSocket authentication guards with profile-version fencing; NPCC Role/Level catalog and assignment commands; actor/scope authority checks; and connected User/Auth/Seller lifecycle slices.
 
-Not yet complete: persistence adapters for every aggregate/repository, comprehensive role/level/permission lifecycle operations, user groups, policy attribute contracts with Tag module, policy conflict semantics, authorization integration with existing JWT guards and cross-module consumers, full migration of legacy User role/level/status data, and automated domain/application/integration tests. This is a domain foundation, not a completed production authorization rollout.
+Still incomplete: user-group lifecycle, trusted Tag-derived policy attributes, complete policy conflict/evaluation semantics, end-to-end Delegation and AccessChangeRequest workflows, complete public governance API/controller surfaces, full legacy Role/Level/status migration, and authorization integration with every downstream module. The implemented guard and lifecycle integrations are not a production cutover declaration.
 
 ## Shared primitives
 
@@ -63,3 +64,114 @@ Reusable domain infrastructure is hosted under `src/Shared` so other modules can
 - `src/Shared/Time/Clock.ts`: `Clock`, `SystemClock`, and `FixedClock` for deterministic time handling.
 
 The former PCCUsers paths remain as compatibility re-exports. PCCUsers-specific exceptions and error reasons remain inside PCCUsers because they are bounded-context concerns, not global contracts.
+
+
+## NPCC standard Role/Level catalog (Phase 4.1)
+
+The immutable NPCC catalog is declared in `Domain/Catalog/NPCCStandardAccessCatalog.ts`. It preserves the legacy Role keys (`USER`, `CUSTOMER`, `SELLER`, `ADMIN`, `SUPPORT`, `BOT`, `DEVELOPER`) and the currently defined legacy Level values.
+
+Stable PCC identifiers are namespaced (for example `pcc.role.admin` and `pcc.level.admin.owner`). A Level's `roleKey` is part of its identity contract; a Level belonging to Customer cannot be attached to Seller or Admin. Customer and Seller business tiers have no administrative authority rank. Only Admin Levels carry the ordered administrative rank. Domain creation and persistence restore both enforce the canonical ID/key pair, standard Role rank, standard Level rank and Level owner. Standard Roles cannot acquire permissions through a forged persisted snapshot. Seller, BOT and DEVELOPER remain non-assignable even if a caller requests `assignable: true`; malformed canonical snapshots fail closed rather than being normalized into elevated authority.
+
+BOT and DEVELOPER are catalogued as non-assignable through the ordinary access-profile assignment path. A separate trusted provisioning workflow is required. Catalog declaration alone does not provision users, grant permissions, or appoint administrators. Explicit idempotent catalog seeding and drift detection are covered by the Phase 4.1 domain and Mongo integration tests; seeding is never automatic and does not create user assignments. The `NPCCStandardCatalogSeeder` provider is exported for trusted internal bootstrap orchestration. The orchestrator must supply an `ActorContext` established by the platform's authenticated bootstrap/approval boundary; it must not synthesize an owner or derive authority from caller-controlled environment variables. The seeder is deliberately not exposed as an HTTP endpoint and is not invoked automatically at application startup. Its resumable execution can be invoked explicitly after the trusted actor is established.
+
+
+## NPCC Role/Level assignment lifecycle (Phase 4.2)
+
+The Application layer exposes dedicated command use cases for assigning and revoking a Role and a Role-owned Level. They operate on an existing `UserAccessProfile`; provisioning a profile remains a separate operation.
+
+- Every command requires a trusted `ActorContext`, a target-user scope, a non-self target, a bounded reason, an idempotency key, and the expected aggregate version.
+- Role assignment checks the Role definition, active state, assignability, rank ceiling and `mayAssignRoles`. Admin Role appointment additionally requires `mayAppointAdmins`. Seller, BOT and DEVELOPER cannot be assigned through the generic Role command; their trusted lifecycle/provisioning paths remain separate.
+- Level assignment requires the corresponding Role assignment to cover the full requested Level period, an active Role and Level definition, matching `roleKey`, rank ceiling and `mayAssignLevels`.
+- A Role may have at most one active or scheduled Level over any instant. Moving between Levels requires revoking the current assignment before assigning the next; non-overlapping historical/future periods remain valid.
+- Admin Level assignment and revocation both require `mayManageAdminLevels`; this capability is independent from `mayAppointAdmins`.
+- Revoking a Role revokes its active/scheduled dependent Levels in the same profile mutation. Revoking a Level checks its owning Role and the Admin-specific authority rule.
+- The aggregate profile update, version check, domain outbox events and command idempotency receipt are committed in one MongoDB transaction. Replays return the original committed snapshot; reuse of a key for a different request is rejected.
+- Commands use optimistic concurrency. Stale expected versions fail with a conflict; no last-write-wins behavior is permitted.
+
+The command use cases are exported from `PCCUsersModule` for internal application integration. This phase does not expose an unauthenticated or direct HTTP mutation surface and does not replace the legacy User/JWT/guard consumers. Those integrations and migration remain separate acceptance work.
+
+
+## NPCC authority hierarchy and administrator governance (Phase 4.3)
+
+Every Role/Level assignment or revocation command resolves the target's existing active and scheduled Role/Level definitions before mutating the profile. The canonical Admin identity is bound to `pcc.role.admin` + `admin`; standard Role rank and non-assignability rules are enforced by the Domain both on creation and restore, and Level assignment cannot be used to bypass a Role's trusted-provisioning boundary. The target's highest authority tuple is evaluated against the actor's delegated ceiling. The actor must be strictly higher; equal authority is insufficient. Missing, inactive, or inconsistent target definitions fail closed rather than allowing a mutation against an unverifiable hierarchy.
+
+The hierarchy check applies to Role assignment, Role revocation (including its dependent Levels), Level assignment and Level revocation. Scheduled assignments count as authority, preventing an actor from bypassing the hierarchy by scheduling a future change. Revoked and expired assignments do not contribute to the target's current/future authority.
+
+Administrator lifecycle capabilities remain independent:
+- Appointing or removing the Admin Role requires `mayAppointAdmins`.
+- Assigning or revoking an Admin Level requires `mayManageAdminLevels`.
+- Removing an Admin Role that has active or scheduled Admin Levels also revokes those dependent Levels, so the actor must hold both capabilities.
+- A generic `mayRevokeAccess` capability alone cannot remove an administrator appointment.
+
+These checks are domain-enforced and are not bypassable by calling an Application use case directly. They do not introduce self-approval, self-escalation, automatic Admin provisioning, custom NPCC definitions, or any public unauthenticated mutation endpoint. The checks use the existing optimistic concurrency, idempotency, transactional profile/outbox commit and reasoned audit-event mechanisms.
+
+
+## PCC integration bridge (Phase 4.4 — connected lifecycle slices, staged cutover)
+
+The integration layer now resolves authorization from PCC state rather than treating legacy User fields or JWT role claims as authority.
+
+### Effective access and authenticated actor authority
+
+- `PCCUsersService.getEffectiveAccessProfile` resolves only currently effective Role/Level assignments against active persisted definitions and verifies the access-profile/account-status projection version.
+- `PCCActorContextFactory` constructs command authority from an active PCC profile, its Role/Level definitions, active Role permissions, active direct Permission assignments, the permission catalog, and their scopes. Missing/inactive definitions, permission catalog drift, inactive accounts, or profile/version inconsistency fail closed.
+- Account status changes require the PCC permission `pcc.users.account-status.change` and a matching target-user scope. Status-history reads require `pcc.users.account-status.history.read` and target scope. Legacy User Role/Level and admin-level fields are not used to authorize these commands.
+- The previous User-layer behavior that constructed a privileged `ActorContext` directly from the caller ID has been removed.
+
+### Initial USER provisioning
+
+- New passwordless USER registration and credential-based CUSTOMER registration preflight their canonical NPCC Role/Level definitions before consuming an OTP or creating an identity.
+- `PCCUsersService.registerNewUser` provisions the registry/profile and assigns only the requested canonical initial Role (`pcc.role.user` or `pcc.role.customer`) through the ordinary Role command with a dedicated, target-scoped internal provisioning actor. CUSTOMER registration also assigns only `pcc.level.customer.new` through the Level command. These actors cannot assign Admin, Seller, Developer, or another user’s Role.
+- The User provisioning reconciliation worker retries the same idempotent initial-USER command for records explicitly marked as pending new-user provisioning. It does not infer Roles for legacy inventory records.
+- Registration is not accepted until the canonical USER catalog is seeded. Catalog seeding remains explicit and must be completed through the trusted bootstrap process.
+
+### Seller Application activation
+
+- The Seller Application must persist the approved activation transition and consume the applicant-bound activation proof before invoking the internal PCC Seller lifecycle bridge.
+- `ProvisionSellerAccessUseCase` can assign only the canonical non-assignable Seller Role and its canonical `SELLER.NEW` Level. Its internal actor has only the Seller lifecycle capability and exact applicant/definition scopes; it has no Admin appointment, status-management, or general Role-assignment authority.
+- The legacy User record is updated only by the internal Seller activation projection after validating the active PCC account state. PCC Seller Role/Level assignment follows with an idempotency key derived from the application ID.
+- If the legacy Seller projection commits but PCC persistence is unavailable, the durable `ACTIVATION_IN_PROGRESS` application state allows the recovery worker to finish the PCC Role/Level assignment. Recovery does not create Seller access from a legacy Seller field alone; it requires the approved application evidence and committed activation workflow state.
+- Seller activation is no longer unconditionally paused in `ENFORCE`; it proceeds only when the canonical Seller Role/Level catalog and active PCC account profile are available.
+
+### Guard modes and remaining migration gates
+
+The HTTP, optional HTTP and WebSocket JWT boundaries recognize `PCC_AUTHORIZATION_MODE`:
+
+- `SHADOW` (default): PCC access is evaluated and attached as `request.user.pccRoles`, `pccLevels` and `pccAuthorizationMode`; the legacy RolesGuard decision remains authoritative for compatibility. PCC resolver errors are not silently ignored.
+- `ENFORCE`: JWT and Role guards require the token Role and every route-required Role to exist in the effective PCC profile. A missing profile, unassigned Role, stale claim, malformed definition or unavailable resolver denies the request.
+
+Legacy User Role/Level mutation endpoints remain blocked in `ENFORCE` until each operation is routed through an authenticated PCC ActorContext and its corresponding PCC command. This includes legacy promotion, direct Role changes and direct Level changes. Seller lifecycle provisioning is a dedicated trusted workflow and does not reopen those generic legacy mutation endpoints.
+
+The Customer self-registration transition and full consumer-by-consumer legacy migration remain separate integration work. Existing legacy users must not receive Roles merely because their old User fields or JWT claims contain those values. Inventory and explicit reconciliation are required before broad enforcement.
+
+**Cutover is still staged.** The current integration does not automatically seed the catalog, migrate existing users, or enable `ENFORCE`. Before production cutover, seed and verify the standard catalog, provision the initial Owner through a separately reviewed trusted bootstrap boundary, assign and verify the required permission catalog and scopes, review the legacy inventory, migrate approved records, and test every downstream consumer. No database mutation is performed automatically by this integration bridge.
+
+
+## Integration status after main synchronization — 2026-12-20
+
+The development branch `SuperFauther/UPCC-System` now contains the `main` history through commit `01254d607e06ed2c2bfc6b26be96f75c6537af0e`. The synchronization merge commit is `548a3c0ab51c2f75d35900d3b5e8d906ac32fb97`, with the prior PCCUsers head and the main head retained as its two parents. This is a one-way synchronization into the PCC development branch; PCCUsers has not been merged into `main`.
+
+The synchronized tree includes:
+
+- The rebuilt Address module, country JSON policy configuration, sender-name behavior, persistence and Order integration.
+- Shared Traffic Control, central route admission policies, and the shared fail-fast Redis connection factory.
+- The latest User/Auth full-name and address-sender changes, PCC provisioning/status integration, and Seller lifecycle authorization changes.
+- The latest shared infrastructure and full main CI workflow.
+
+### Integration boundaries
+
+- Address remains independently operable. Its future country-policy governance connection to PCC is not implemented by this synchronization.
+- Traffic Control remains independently operable and exposes the PCC management/authorization integration seam. A live PCC authorization adapter for Traffic Control policy administration is still deferred.
+- User/Auth and Seller have connected PCC lifecycle slices, but broad legacy migration and production enforcement cutover remain gated.
+- The PCC status-history endpoint is governed by the central Traffic Control route catalog; the old route-local Nest throttler decorator is not retained.
+
+### Acceptance gates still open
+
+1. The synchronized merge commit must pass the full main CI matrix and the dedicated PCCUsers domain workflow. Required Enterprise Product and Seller Application jobs must run rather than be skipped.
+2. Run the PCCUsers domain/build/failover suites with zero failed and zero skipped tests.
+3. Execute the local Redis/MongoDB failure-injection checks for HTTP, optional JWT, WebSocket, logout and account reactivation.
+4. Run and review the read-only legacy inventory against an isolated replica-set database before any migration design or apply operation. No legacy records have been migrated by this synchronization.
+5. Complete the isolated Staging backup/restore and migration rehearsals required by Phase 2 before production operational acceptance.
+6. Seed and verify the NPCC standard catalog and perform the initial Owner bootstrap only through a separately reviewed trusted bootstrap boundary.
+7. Keep authorization in staged SHADOW/ENFORCE rollout until downstream consumers, mismatch reports, rollback and recovery behavior have been reviewed.
+
+Phase 5 permission/scope expansion has not started. No production migration, automatic catalog seeding, Owner creation, authorization cutover, or production deployment is authorized by this synchronization.

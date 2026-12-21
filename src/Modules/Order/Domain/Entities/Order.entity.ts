@@ -3,7 +3,15 @@ import { OrderStatus } from '../Enums/OrderStatus.enum.js';
 import { ErrorOrderStatusReason, InvalidOrderStatusException } from '../Exceptions/InvalidOrderStatus.exception.js';
 import { OrderId } from '../ValueObjects/OrderId.vo.js';
 import { OrderItem } from '../ValueObjects/OrderItem.vo.js';
-import { ShippingAddressSnapshot } from './Order.props.js';
+import { CompleteShippingAddressSnapshot, RestoreOrderProps, ShippingAddressSnapshot } from './Order.props.js';
+
+function freezeShippingSnapshot(snapshot: ShippingAddressSnapshot): ShippingAddressSnapshot {
+    return Object.freeze({
+        ...snapshot,
+        ...(snapshot.buyer ? { buyer: Object.freeze({ ...snapshot.buyer }) } : {}),
+        ...(snapshot.recipient ? { recipient: Object.freeze({ ...snapshot.recipient }) } : {}),
+    });
+}
 
 class Order extends AggregateRoot {
     private constructor(
@@ -12,7 +20,7 @@ class Order extends AggregateRoot {
         private items: OrderItem[],
         private totalPrice: number,
         private readonly addressId: string,
-        private readonly shippingAddress: ShippingAddressSnapshot, 
+        private readonly shippingAddress: ShippingAddressSnapshot,
         private status: OrderStatus,
         private paymentAuthority: string | null,
         private readonly createdAt: Date,
@@ -26,7 +34,7 @@ class Order extends AggregateRoot {
         items: OrderItem[];
         totalPrice: number;
         addressId: string;
-        shippingAddress: ShippingAddressSnapshot;
+        shippingAddress: CompleteShippingAddressSnapshot;
     }): Order {
         return new Order(
             OrderId.generate(),
@@ -34,20 +42,29 @@ class Order extends AggregateRoot {
             props.items,
             props.totalPrice,
             props.addressId,
-            props.shippingAddress,
+            freezeShippingSnapshot(props.shippingAddress),
             OrderStatus.PENDING,
             null,
             new Date(),
             new Date()
         );
     }
-    static restore(props: any): Order {
+
+    static restore(props: RestoreOrderProps): Order {
         return new Order(
-            props.id, props.userId, props.items, props.totalPrice, 
-            props.addressId, props.shippingAddress,
-            props.status, props.paymentAuthority, props.createdAt, props.updatedAt
+            OrderId.createFromPlain(props.id),
+            props.userId,
+            props.items,
+            props.totalPrice,
+            props.addressId,
+            freezeShippingSnapshot(props.shippingAddress),
+            props.status,
+            props.paymentAuthority,
+            props.createdAt,
+            props.updatedAt ?? props.createdAt
         );
     }
+
     setPaymentAuthority(authority: string): void {
         this.paymentAuthority = authority;
         this.touch();
@@ -56,7 +73,7 @@ class Order extends AggregateRoot {
     markAsPaid(): void {
         if (this.status !== OrderStatus.PENDING) {
             throw new InvalidOrderStatusException(ErrorOrderStatusReason.PENDING_TO_PAID);
-        };
+        }
         this.status = OrderStatus.PAID;
         this.touch();
     }
@@ -86,24 +103,23 @@ class Order extends AggregateRoot {
         if (this.status === OrderStatus.DELIVERED || this.status === OrderStatus.CANCELED) {
             throw new InvalidOrderStatusException(ErrorOrderStatusReason.TO_CANCEL);
         }
-        // TODO
         this.status = OrderStatus.CANCELED;
         this.touch();
-        return reason
+        return reason;
     }
     private touch(): void {
         this.updatedAt = new Date();
     }
     getId(): OrderId { return this.id; }
-    getStringId(): string { return (this.id).toString() }
+    getStringId(): string { return this.id.toString(); }
     getUserId(): string { return this.userId; }
     getItems(): OrderItem[] { return this.items; }
     getTotalPrice(): number { return this.totalPrice; }
     getAddressId(): string { return this.addressId; }
     getShippingAddress(): ShippingAddressSnapshot { return this.shippingAddress; }
     getStatus(): OrderStatus { return this.status; }
-    getPaymentAuthority(): string | null { return this.paymentAuthority }
+    getPaymentAuthority(): string | null { return this.paymentAuthority; }
     getCreatedAt(): Date { return this.createdAt; }
     getUpdatedAt(): Date { return this.updatedAt; }
 }
-export { Order }
+export { Order };

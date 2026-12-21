@@ -36,6 +36,13 @@ import { PCCRoleDefinitionSchema,PCCRoleDefinitionSchemaFactory } from './Infras
 import { PCCLevelDefinitionSchema,PCCLevelDefinitionSchemaFactory } from './Infrastructure/Schemas/PCCLevelDefinition.schema.js';
 import { MongoRoleDefinitionRepository } from './Infrastructure/Repositories/MongoRoleDefinition.repository.js';
 import { MongoLevelDefinitionRepository } from './Infrastructure/Repositories/MongoLevelDefinition.repository.js';
+import { NPCCStandardCatalogSeeder } from './Application/Services/NPCCStandardCatalogSeeder.js';
+import { AssignUserRoleUseCase } from './Application/Services/AssignUserRole.use-case.js';
+import { RevokeUserRoleUseCase } from './Application/Services/RevokeUserRole.use-case.js';
+import { AssignUserLevelUseCase } from './Application/Services/AssignUserLevel.use-case.js';
+import { RevokeUserLevelUseCase } from './Application/Services/RevokeUserLevel.use-case.js';
+import { PCCActorContextFactory } from './Application/Services/PCCActorContextFactory.js';
+import { ProvisionSellerAccessUseCase } from './Application/Services/ProvisionSellerAccess.use-case.js';
 
 @Module({
   imports:[MongooseModule.forFeature([
@@ -69,6 +76,11 @@ import { MongoLevelDefinitionRepository } from './Infrastructure/Repositories/Mo
     {provide:PCC_ROLE_DEFINITION_REPOSITORY,useExisting:MongoRoleDefinitionRepository},
     MongoLevelDefinitionRepository,
     {provide:PCC_LEVEL_DEFINITION_REPOSITORY,useExisting:MongoLevelDefinitionRepository},
+    {provide:NPCCStandardCatalogSeeder,useFactory:(roles:MongoRoleDefinitionRepository,levels:MongoLevelDefinitionRepository)=>new NPCCStandardCatalogSeeder(roles,levels),inject:[PCC_ROLE_DEFINITION_REPOSITORY,PCC_LEVEL_DEFINITION_REPOSITORY]},
+    {provide:AssignUserRoleUseCase,useFactory:(profiles:MongoUserAccessProfileRepository,roles:MongoRoleDefinitionRepository,levels:MongoLevelDefinitionRepository,idempotency:MongoPCCUserCommandIdempotencyRepository)=>new AssignUserRoleUseCase(profiles,roles,levels,idempotency),inject:[PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_ROLE_DEFINITION_REPOSITORY,PCC_LEVEL_DEFINITION_REPOSITORY,PCC_USER_COMMAND_IDEMPOTENCY_REPOSITORY]},
+    {provide:RevokeUserRoleUseCase,useFactory:(profiles:MongoUserAccessProfileRepository,roles:MongoRoleDefinitionRepository,levels:MongoLevelDefinitionRepository,idempotency:MongoPCCUserCommandIdempotencyRepository)=>new RevokeUserRoleUseCase(profiles,roles,levels,idempotency),inject:[PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_ROLE_DEFINITION_REPOSITORY,PCC_LEVEL_DEFINITION_REPOSITORY,PCC_USER_COMMAND_IDEMPOTENCY_REPOSITORY]},
+    {provide:AssignUserLevelUseCase,useFactory:(profiles:MongoUserAccessProfileRepository,roles:MongoRoleDefinitionRepository,levels:MongoLevelDefinitionRepository,idempotency:MongoPCCUserCommandIdempotencyRepository)=>new AssignUserLevelUseCase(profiles,roles,levels,idempotency),inject:[PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_ROLE_DEFINITION_REPOSITORY,PCC_LEVEL_DEFINITION_REPOSITORY,PCC_USER_COMMAND_IDEMPOTENCY_REPOSITORY]},
+    {provide:RevokeUserLevelUseCase,useFactory:(profiles:MongoUserAccessProfileRepository,roles:MongoRoleDefinitionRepository,levels:MongoLevelDefinitionRepository,idempotency:MongoPCCUserCommandIdempotencyRepository)=>new RevokeUserLevelUseCase(profiles,roles,levels,idempotency),inject:[PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_ROLE_DEFINITION_REPOSITORY,PCC_LEVEL_DEFINITION_REPOSITORY,PCC_USER_COMMAND_IDEMPOTENCY_REPOSITORY]},
     MongoDelegationGrantRepository,
     {provide:PCC_DELEGATION_GRANT_REPOSITORY,useExisting:MongoDelegationGrantRepository},
     MongoAccessPolicyRepository,
@@ -79,8 +91,10 @@ import { MongoLevelDefinitionRepository } from './Infrastructure/Repositories/Mo
     {provide:ReplaceRolePermissionsUseCase,useFactory:(roles:MongoRoleDefinitionRepository,catalog:MongoPermissionCatalogRepository,idempotency:MongoPCCUserCommandIdempotencyRepository)=>new ReplaceRolePermissionsUseCase(roles,new PermissionCatalogValidator(catalog),idempotency),inject:[PCC_ROLE_DEFINITION_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY,PCC_USER_COMMAND_IDEMPOTENCY_REPOSITORY]},
     {provide:CreateAccessPolicyUseCase,useFactory:(policies:MongoAccessPolicyRepository,catalog:MongoPermissionCatalogRepository,idempotency:MongoPCCUserCommandIdempotencyRepository)=>new CreateAccessPolicyUseCase(policies,new PermissionCatalogValidator(catalog),idempotency),inject:[PCC_ACCESS_POLICY_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY,PCC_USER_COMMAND_IDEMPOTENCY_REPOSITORY]},
     {provide:ChangeUserAccountControlStatusUseCase,useFactory:(profiles:MongoUserAccessProfileRepository,idempotency:MongoPCCUserCommandIdempotencyRepository)=>new ChangeUserAccountControlStatusUseCase(profiles,idempotency),inject:[PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_USER_COMMAND_IDEMPOTENCY_REPOSITORY]},
-    {provide:PCCUsersService,useFactory:(repository:MongoPCCUserProvisioningRepository)=>new PCCUsersService(repository),inject:[PCC_USER_PROVISIONING_REPOSITORY]},
+    {provide:ProvisionSellerAccessUseCase,useFactory:(profiles:MongoUserAccessProfileRepository,roles:MongoRoleDefinitionRepository,levels:MongoLevelDefinitionRepository,idempotency:MongoPCCUserCommandIdempotencyRepository)=>new ProvisionSellerAccessUseCase(profiles,roles,levels,idempotency),inject:[PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_ROLE_DEFINITION_REPOSITORY,PCC_LEVEL_DEFINITION_REPOSITORY,PCC_USER_COMMAND_IDEMPOTENCY_REPOSITORY]},
+    {provide:PCCActorContextFactory,useFactory:(provisioning:MongoPCCUserProvisioningRepository,profiles:MongoUserAccessProfileRepository,roles:MongoRoleDefinitionRepository,levels:MongoLevelDefinitionRepository,permissions:MongoPermissionCatalogRepository)=>new PCCActorContextFactory(provisioning,profiles,roles,levels,permissions),inject:[PCC_USER_PROVISIONING_REPOSITORY,PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_ROLE_DEFINITION_REPOSITORY,PCC_LEVEL_DEFINITION_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY]},
+    {provide:PCCUsersService,useFactory:(provisioning:MongoPCCUserProvisioningRepository,profiles:MongoUserAccessProfileRepository,roles:MongoRoleDefinitionRepository,levels:MongoLevelDefinitionRepository,sellerProvisioner:ProvisionSellerAccessUseCase,assignRole:AssignUserRoleUseCase,assignLevel:AssignUserLevelUseCase)=>new PCCUsersService(provisioning,profiles,roles,levels,sellerProvisioner,assignRole,assignLevel),inject:[PCC_USER_PROVISIONING_REPOSITORY,PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_ROLE_DEFINITION_REPOSITORY,PCC_LEVEL_DEFINITION_REPOSITORY,ProvisionSellerAccessUseCase,AssignUserRoleUseCase,AssignUserLevelUseCase]},
   ],
-  exports:[PCCUsersService,PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY,PCC_USER_GROUP_REPOSITORY,PCC_ROLE_DEFINITION_REPOSITORY,PCC_LEVEL_DEFINITION_REPOSITORY,PCC_DELEGATION_GRANT_REPOSITORY,PCC_ACCESS_POLICY_REPOSITORY,PCC_ACCESS_CHANGE_REQUEST_REPOSITORY,GrantUserPermissionUseCase,ReplaceRolePermissionsUseCase,CreateAccessPolicyUseCase,ChangeUserAccountControlStatusUseCase,GetUserAccountControlStatusHistoryUseCase],
+  exports:[PCCActorContextFactory,PCCUsersService,NPCCStandardCatalogSeeder,PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY,PCC_USER_GROUP_REPOSITORY,PCC_ROLE_DEFINITION_REPOSITORY,PCC_LEVEL_DEFINITION_REPOSITORY,PCC_DELEGATION_GRANT_REPOSITORY,PCC_ACCESS_POLICY_REPOSITORY,PCC_ACCESS_CHANGE_REQUEST_REPOSITORY,GrantUserPermissionUseCase,ReplaceRolePermissionsUseCase,CreateAccessPolicyUseCase,ChangeUserAccountControlStatusUseCase,GetUserAccountControlStatusHistoryUseCase,AssignUserRoleUseCase,RevokeUserRoleUseCase,AssignUserLevelUseCase,RevokeUserLevelUseCase],
 })
 export class PCCUsersModule {}

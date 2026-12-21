@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Logger } from 'nestjs-pino';
@@ -40,7 +40,7 @@ type SlowGroup = {
 };
 
 @Injectable()
-export class StructuredLogService {
+export class StructuredLogService implements OnModuleDestroy {
     private readonly directory = path.join(process.cwd(), 'logs');
     private readonly slowStatsPath = path.join(this.directory, 'slow-operations-stats.json');
     private readonly slowGroups = new Map<string, SlowGroup>();
@@ -71,6 +71,11 @@ export class StructuredLogService {
     private readonly monitoringHistoryMaxResponseBytes = 128 * 1024;
     private readonly maxFileSizeBytes = 10 * 1024 * 1024;
     private readonly rotatedFileCount = 3;
+    private readonly throttleFlushIntervalMs = 30_000;
+    private throttleAggregate: { count: number; firstAt: string; lastAt: string } | undefined;
+    private throttleFlushTimer: ReturnType<typeof setTimeout> | undefined;
+    private throttleFlushInFlight: Promise<void> | undefined;
+    private throttleShutdown = false;
 
     constructor(
         private readonly logger: Logger,
@@ -195,6 +200,12 @@ export class StructuredLogService {
             'credential', 'credentials', 'otp', 'code', 'email', 'phone',
             'userid', 'actorid', 'targetuserid', 'sub', 'jti', 'body', 'query',
             'filter', 'payload', 'nationalid', 'taxid', 'storagekey',
+            // Address/User profile data is personal data even when the key is not a credential.
+            'name', 'fullname', 'firstname', 'lastname', 'senderfullname', 'recipientfullname',
+            'buyer', 'recipient', 'address', 'addressline', 'street', 'alley', 'plaque', 'unit',
+            'buildingname', 'deliveryinstructions', 'postalcode', 'postcode', 'zipcode',
+            'city', 'province', 'district', 'region', 'location', 'phonenumber', 'emailaddress',
+            'requestbody', 'responsebody',
         ]);
         if (sensitiveKeys.has(normalizedKey)) return '[REDACTED]';
         if (Array.isArray(value)) return value.map((item) => this.sanitize(item));
@@ -214,6 +225,13 @@ export class StructuredLogService {
         data: Record<string, unknown> = {},
         message = event,
     ): Promise<void> {
+        // A 429 is attacker-triggerable: aggregate it in bounded memory rather than
+        // producing one console and disk write per rejected request.
+        if (category === 'throttle') {
+            this.aggregateThrottleEvent();
+            return;
+        }
+
         // Caller-provided data must never override canonical audit metadata.
         const record = this.sanitize({
             ...data,
@@ -238,6 +256,79 @@ export class StructuredLogService {
                 persistenceError: error instanceof Error ? error.name : 'unknown',
             }, 'Failed to persist categorized log');
         }
+    }
+
+    private aggregateThrottleEvent(): void {
+        if (this.throttleShutdown) return;
+        const now = new Date().toISOString();
+        if (!this.throttleAggregate) this.throttleAggregate = { count: 0, firstAt: now, lastAt: now };
+        this.throttleAggregate.count = Math.min(Number.MAX_SAFE_INTEGER, this.throttleAggregate.count + 1);
+        this.throttleAggregate.lastAt = now;
+        this.scheduleThrottleFlush();
+    }
+
+    private scheduleThrottleFlush(): void {
+        if (this.throttleFlushTimer || this.throttleShutdown) return;
+        this.throttleFlushTimer = setTimeout(() => {
+            this.throttleFlushTimer = undefined;
+            void this.flushThrottleAggregate();
+        }, this.throttleFlushIntervalMs);
+        this.throttleFlushTimer.unref?.();
+    }
+
+    private mergeThrottleAggregate(aggregate: { count: number; firstAt: string; lastAt: string }): void {
+        if (!this.throttleAggregate) {
+            this.throttleAggregate = { ...aggregate };
+            return;
+        }
+        this.throttleAggregate.count = Math.min(Number.MAX_SAFE_INTEGER, this.throttleAggregate.count + aggregate.count);
+        if (aggregate.firstAt < this.throttleAggregate.firstAt) this.throttleAggregate.firstAt = aggregate.firstAt;
+        if (aggregate.lastAt > this.throttleAggregate.lastAt) this.throttleAggregate.lastAt = aggregate.lastAt;
+    }
+
+    private async flushThrottleAggregate(): Promise<void> {
+        if (this.throttleFlushInFlight) {
+            await this.throttleFlushInFlight;
+            if (this.throttleAggregate && this.throttleShutdown) await this.flushThrottleAggregate();
+            return;
+        }
+        const aggregate = this.throttleAggregate;
+        if (!aggregate) return;
+        this.throttleAggregate = undefined;
+        this.throttleFlushInFlight = (async () => {
+            const record = {
+                time: new Date().toISOString(),
+                category: 'THROTTLE',
+                event: 'http.throttle_aggregate',
+                count: aggregate.count,
+                firstAt: aggregate.firstAt,
+                lastAt: aggregate.lastAt,
+                windowMs: this.throttleFlushIntervalMs,
+            };
+            try {
+                await this.initialize();
+                this.logger.warn(record, 'Aggregated HTTP rate-limit events');
+                await this.appendRotating(FILES.throttle, JSON.stringify(record) + '\n');
+            } catch (error) {
+                this.logger.error({
+                    category: 'THROTTLE',
+                    event: 'http.throttle_aggregate_persistence_failed',
+                    persistenceError: error instanceof Error ? error.name : 'unknown',
+                }, 'Failed to persist aggregated rate-limit events');
+                this.mergeThrottleAggregate(aggregate);
+            } finally {
+                this.throttleFlushInFlight = undefined;
+                if (this.throttleAggregate && !this.throttleShutdown) this.scheduleThrottleFlush();
+            }
+        })();
+        await this.throttleFlushInFlight;
+    }
+
+    async onModuleDestroy(): Promise<void> {
+        this.throttleShutdown = true;
+        if (this.throttleFlushTimer) clearTimeout(this.throttleFlushTimer);
+        this.throttleFlushTimer = undefined;
+        await this.flushThrottleAggregate();
     }
 
     private async appendRotating(fileName: string, line: string): Promise<void> {

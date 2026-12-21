@@ -9,6 +9,7 @@ import { RegisterCustomerDto } from '../Dtos/RegisterCustomer.dto.js';
 import { CheckLoginIdentifierDto } from '../Dtos/CheckLoginIdentifier.dto.js';
 import { PromoteUserDto } from '../Dtos/PromoteUser.dto.js';
 import { UpdateUserDto } from '../Dtos/UpdateUser.dto.js';
+import { UpdateUserFullNameDto } from '../Dtos/UpdateUserFullName.dto.js';
 import { ChangeEmailDto } from '../Dtos/ChangeEmail.dto.js';
 import { ChangePasswordDto } from '../Dtos/ChangePassword.dto.js';
 import { SetInitialPasswordDto } from '../Dtos/SetInitialPassword.dto.js';
@@ -19,7 +20,6 @@ import { RolesGuard } from '../../../../Shared/Guards/Roles.guard.js';
 import { GetUser } from '../../../../Shared/Decorators/GetUser.decorator.js';
 import { Roles } from '../../../../Shared/Decorators/Roles.decorator.js';
 import { UserRole } from '../../Domain/Enums/Role.enum.js';
-import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ChangeUserLevelDto } from '../Dtos/ChangeUserLevel.dto.js';
 import { ChangeUserStatusDto } from '../Dtos/ChangeUserStatus.dto.js';
@@ -33,7 +33,6 @@ class UserController {
 
     // profile
     @UseGuards(JwtAuthGuard)
-    @Throttle({ short: { limit: 20, ttl: 60000 } })
     @ApiTags('User - Profile')
     @ApiBearerAuth()
     @ApiOperation({ summary: 'Get current user profile', description: 'Returns the profile belonging to the authenticated access token.' })
@@ -43,14 +42,12 @@ class UserController {
     }
 
     // // register
-    // @Throttle({ short: { limit: 2, ttl: 60000 } })
     // @Post('register')
     // async register(@Body() dto: CreateUserDto): Promise<UserResponseDto> {
     //     return this.userService.register(dto);
     // }
 
     // register
-    @Throttle({ short: { limit: 5, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.USER)
     @ApiTags('User - Registration')
@@ -62,7 +59,6 @@ class UserController {
     }
 
     // login
-    @Throttle({ short: { limit: 5, ttl: 60000 } })
     @ApiTags('User - Password Login')
     @ApiOperation({ summary: 'Log in with email and password', description: 'Completes password login after OTP verification. Supply the challengeId returned by OTP verification.' })
     @Post('login/email-password')
@@ -71,7 +67,6 @@ class UserController {
     }
 
     // login
-    @Throttle({ short: { limit: 5, ttl: 60000 } })
     @ApiTags('User - Password Login')
     @ApiOperation({ summary: 'Log in with phone and password', description: 'Completes password login after OTP verification. Supply the challengeId returned by OTP verification.' })
     @Post('login/phone-password')
@@ -80,7 +75,6 @@ class UserController {
     }
 
     // login
-    @Throttle({ short: { limit: 5, ttl: 60000 } })
     @ApiTags('User - Password Login')
     @ApiOperation({ summary: 'Log in with username and password', description: 'Completes password login after OTP verification. Supply the challengeId returned by OTP verification.' })
     @Post('login/username-password')
@@ -89,7 +83,6 @@ class UserController {
     }
 
     // login
-    @Throttle({ short: { limit: 5, ttl: 60000 } })
     @ApiTags('User - Password Login')
     @ApiOperation({ summary: 'Check login identifier requirements', description: 'Looks up an email, phone number, or username and reports the account role and whether password verification is required after OTP.' })
     @Post('login/check-identifier')
@@ -98,7 +91,6 @@ class UserController {
     }
 
     // admin
-    @Throttle({ short: { limit: 5, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
     @ApiTags('User - Administration')
@@ -114,12 +106,11 @@ class UserController {
     }
 
     // profile
-    @Throttle({ short: { limit: 10, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.SELLER, UserRole.CUSTOMER, UserRole.USER)
     @ApiTags('User - Profile')
     @ApiBearerAuth()
-    @ApiOperation({ summary: 'Update current user profile', description: 'Updates editable profile fields for the authenticated account.' })
+    @ApiOperation({ summary: 'Update current user profile', description: 'Updates the authenticated account username. Full-name changes use PATCH /users/me/full-name, which revokes previous sessions and returns a replacement access token.' })
     @Patch('me')
     async updateProfile(
         @GetUser('sub') userId: string,
@@ -128,8 +119,20 @@ class UserController {
         return this.userService.updateProfile(userId, dto);
     }
 
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles(UserRole.ADMIN, UserRole.SELLER, UserRole.CUSTOMER, UserRole.USER)
+    @ApiTags('User - Profile')
+    @ApiBearerAuth()
+    @ApiOperation({ summary: 'Change canonical account full name', description: 'Updates the sender identity used by Address. All prior sessions and login challenges are revoked; a replacement accessToken is returned.' })
+    @Patch('me/full-name')
+    async updateFullName(
+        @GetUser('sub') userId: string,
+        @Body() dto: UpdateUserFullNameDto,
+    ) {
+        return this.userService.updateFullNameAndRotateToken(userId, dto.fullName);
+    }
+
     // Verify ownership of a new email before it is attached to any account.
-    @Throttle({ short: { limit: 3, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.SELLER, UserRole.CUSTOMER, UserRole.USER)
     @ApiTags('User - Email & Credentials')
@@ -144,7 +147,6 @@ class UserController {
     }
 
     // profile
-    @Throttle({ short: { limit: 5, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.SELLER, UserRole.CUSTOMER, UserRole.USER)
     @ApiTags('User - Email & Credentials')
@@ -159,7 +161,6 @@ class UserController {
     }
 
     // Initial password setup is available only to ordinary USER/CUSTOMER accounts.
-    @Throttle({ short: { limit: 3, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.USER, UserRole.CUSTOMER)
     @ApiTags('User - Email & Credentials')
@@ -170,7 +171,6 @@ class UserController {
         return this.userService.requestPasswordSetupOtp(userId);
     }
 
-    @Throttle({ short: { limit: 5, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.USER, UserRole.CUSTOMER)
     @ApiTags('User - Email & Credentials')
@@ -185,7 +185,6 @@ class UserController {
     }
 
     // Admin/Bot recovery: revoke the password of an ordinary user/customer account.
-    @Throttle({ short: { limit: 5, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT)
     @ApiTags('User - Administration')
@@ -200,7 +199,6 @@ class UserController {
     }
 
     // profile
-    @Throttle({ short: { limit: 5, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.SELLER)
     @ApiTags('User - Email & Credentials')
@@ -214,7 +212,6 @@ class UserController {
         return this.userService.changePassword(userId, dto);
     }
 
-    @Throttle({ short: { limit: 10, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
     @ApiTags('User - Administration')
@@ -236,7 +233,6 @@ class UserController {
     }
 
     // Account status management (all status changes require an idempotency key).
-    @Throttle({ short: { limit: 10, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
     @ApiHeader({ name: 'Idempotency-Key', required: true, description: 'Unique key for this status-change operation (8-128 characters).' })
@@ -253,7 +249,6 @@ class UserController {
         return this.userService.changeAccountStatus(actorId, targetUserId, dto, idempotencyKey);
     }
     // admin
-    @Throttle({ short: { limit: 10, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
     @ApiTags('User - Administration')
@@ -270,7 +265,6 @@ class UserController {
         return this.userService.blockUser(adminId, targetUserId, reason, idempotencyKey);
     }
     // admin
-    @Throttle({ short: { limit: 5, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER, UserRole.BOT)
     @ApiTags('User - Administration')
@@ -285,7 +279,6 @@ class UserController {
         return this.userService.changeUserLevel(adminId, targetUserId, dto);
     }
     // admin
-    @Throttle({ short: { limit: 10, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
     @ApiTags('User - Administration')
@@ -303,7 +296,6 @@ class UserController {
     }
 
     // admin
-    @Throttle({ short: { limit: 10, ttl: 60000 } })
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
     @ApiTags('User - Administration')

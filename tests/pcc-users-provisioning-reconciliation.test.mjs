@@ -7,8 +7,9 @@ test('PCC provisioning failure remains durable and is retried with backoff', asy
   const retries = [];
   const ready = [];
   const users = {
+    findById: async () => ({ getRole: () => ({ getValue: () => 'USER' }) }),
     claimNextPccProvisioning: async () => ({
-      userId: 'user-retry-1',
+      userId: '0123456789abcdef01234567',
       status: 'ACTIVE',
       attempts: ++claimCount,
     }),
@@ -17,7 +18,7 @@ test('PCC provisioning failure remains durable and is retried with backoff', asy
   };
   let calls = 0;
   const pccUsers = {
-    registerUser: async () => {
+    registerNewUser: async () => {
       calls += 1;
       if (calls === 1) {
         const error = new Error('database connection details must not be persisted');
@@ -30,7 +31,7 @@ test('PCC provisioning failure remains durable and is retried with backoff', asy
 
   assert.equal(await worker.runBatch(1), 0);
   assert.equal(retries.length, 1);
-  assert.equal(retries[0][0], 'user-retry-1');
+  assert.equal(retries[0][0], '0123456789abcdef01234567');
   assert.match(retries[0][3], /^PCC_DATABASE_UNAVAILABLE$/);
   const retryDelay = retries[0][2].getTime() - Date.now();
   assert.ok(retryDelay > 1000 && retryDelay <= 3000, 'first retry must use bounded exponential backoff');
@@ -39,7 +40,7 @@ test('PCC provisioning failure remains durable and is retried with backoff', asy
   assert.equal(await worker.runBatch(1), 1);
   assert.equal(calls, 2);
   assert.equal(ready.length, 1);
-  assert.equal(ready[0][0], 'user-retry-1');
+  assert.equal(ready[0][0], '0123456789abcdef01234567');
   assert.match(ready[0][1], /^[0-9a-f-]{36}$/i);
 });
 
@@ -55,7 +56,7 @@ test('PCC provisioning reconciliation uses a single in-process batch at a time',
       return null;
     },
   };
-  const worker = new PCCUserProvisioningReconciliationService(users, { registerUser: async () => {} });
+  const worker = new PCCUserProvisioningReconciliationService(users, { registerNewUser: async () => {} });
   const first = worker.runBatch(1);
   await started;
   assert.equal(await worker.runBatch(1), 0);

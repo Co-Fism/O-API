@@ -32,6 +32,7 @@ export type AccessScopeType='PLATFORM'|'TENANT'|'RESOURCE'|'SELF'|'OWNED_RESOURC
 export class AccessScope extends ValueObject {
   private constructor(readonly type:AccessScopeType,readonly resource:string,readonly resourceId:string|null){super();}
   static create(type:AccessScopeType,resource='*',resourceId:string|null=null):AccessScope{
+    if(!['PLATFORM','TENANT','RESOURCE','SELF','OWNED_RESOURCES'].includes(type))domainError('PCC_USERS_INVALID_SCOPE',PCCUsersErrorReason.INVALID_VALUE,'Unsupported access scope type.');
     const r=resource?.trim().toLowerCase(),id=resourceId?.trim()||null;
     if(!r||r.length>120||(id&&id.length>128))domainError('PCC_USERS_INVALID_SCOPE',PCCUsersErrorReason.INVALID_VALUE,'Invalid access scope.');
     if((type==='TENANT'||type==='RESOURCE')&&!id)domainError('PCC_USERS_INVALID_SCOPE',PCCUsersErrorReason.INVALID_VALUE,'Tenant and resource scopes require a resource identifier.');
@@ -65,6 +66,7 @@ export class AssignmentPeriod extends ValueObject {
   get endsAt():Date|null{return this.endTimestamp===null?null:new Date(this.endTimestamp);}
   isActive(at=new SystemClock().now()):boolean{const timestamp=at.getTime();return Number.isFinite(timestamp)&&this.startTimestamp<=timestamp&&(this.endTimestamp===null||timestamp<this.endTimestamp);}
   overlaps(other:AssignmentPeriod):boolean{const thisEnd=this.endTimestamp??Number.POSITIVE_INFINITY,otherEnd=other.endTimestamp??Number.POSITIVE_INFINITY;return this.startTimestamp<otherEnd&&other.startTimestamp<thisEnd;}
+  contains(other:AssignmentPeriod):boolean{return this.startTimestamp<=other.startTimestamp&&(this.endTimestamp===null||(other.endTimestamp!==null&&other.endTimestamp<=this.endTimestamp));}
   protected components():readonly unknown[]{return [this.startTimestamp,this.endTimestamp];}
 }
 export interface AuthorityCapabilities {
@@ -86,6 +88,7 @@ export interface AuthorityCapabilities {
   mayCreateCustomLevels:boolean;
   mayManageSystemPermissions:boolean;
   mayProvisionUserAccessProfile:boolean;
+  mayProvisionSellerRole:boolean;
 }
 export class AuthorityCeiling extends ValueObject {
   private constructor(
@@ -100,7 +103,7 @@ export class AuthorityCeiling extends ValueObject {
     mayChangeAccountStatus?:boolean;mayAssignRoles?:boolean;mayAssignLevels?:boolean;
     mayGrantPermissions?:boolean;mayRevokeAccess?:boolean;mayManageRoleDefinitions?:boolean;
     mayManageLevelDefinitions?:boolean;mayAppointAdmins?:boolean;mayManageAdminLevels?:boolean;
-    mayManageAccessPolicies?:boolean;mayManageDelegations?:boolean;mayApproveAccessChanges?:boolean;mayManageUserGroups?:boolean;mayManagePermissionCatalog?:boolean;mayCreateCustomRoles?:boolean;mayCreateCustomLevels?:boolean;mayManageSystemPermissions?:boolean;mayProvisionUserAccessProfile?:boolean;
+    mayManageAccessPolicies?:boolean;mayManageDelegations?:boolean;mayApproveAccessChanges?:boolean;mayManageUserGroups?:boolean;mayManagePermissionCatalog?:boolean;mayCreateCustomRoles?:boolean;mayCreateCustomLevels?:boolean;mayManageSystemPermissions?:boolean;mayProvisionUserAccessProfile?:boolean;mayProvisionSellerRole?:boolean;
   }):AuthorityCeiling{
     if(!Number.isInteger(p.maxRoleRank)||p.maxRoleRank<0||!Number.isInteger(p.maxLevelRank)||p.maxLevelRank<0)domainError('PCC_USERS_INVALID_CEILING',PCCUsersErrorReason.INVALID_VALUE,'Invalid authority ceiling.');
     const permissionCodes=Object.freeze([...new Set((p.permissionCodes??[]).map(x=>PermissionCode.create(x).getValue()))]);
@@ -124,6 +127,7 @@ export class AuthorityCeiling extends ValueObject {
       mayCreateCustomLevels:p.mayCreateCustomLevels??false,
       mayManageSystemPermissions:p.mayManageSystemPermissions??false,
       mayProvisionUserAccessProfile:p.mayProvisionUserAccessProfile??false,
+      mayProvisionSellerRole:p.mayProvisionSellerRole??false,
     });
     return new AuthorityCeiling(p.maxRoleRank,p.maxLevelRank,permissionCodes,scopes,capabilities);
   }

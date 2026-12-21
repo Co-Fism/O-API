@@ -11,6 +11,86 @@ const LEGACY_TO_PCC_STATUS = Object.freeze({
   DELETED: 'DELETED',
 });
 
+
+const LEGACY_ROLE_TO_PCC = Object.freeze({
+  USER: Object.freeze({ roleId: 'pcc.role.user', roleKey: 'user', provisioning: 'STANDARD' }),
+  CUSTOMER: Object.freeze({ roleId: 'pcc.role.customer', roleKey: 'customer', provisioning: 'STANDARD', levelField: 'customerLevel', levelPrefix: 'pcc.level.customer.' }),
+  SELLER: Object.freeze({ roleId: 'pcc.role.seller', roleKey: 'seller', provisioning: 'SELLER_TRUSTED', levelField: 'sellerLevel', levelPrefix: 'pcc.level.seller.' }),
+  ADMIN: Object.freeze({ roleId: 'pcc.role.admin', roleKey: 'admin', provisioning: 'PRIVILEGED', levelField: 'adminLevel', levelPrefix: 'pcc.level.admin.' }),
+  SUPPORT: Object.freeze({ roleId: 'pcc.role.support', roleKey: 'support', provisioning: 'STANDARD' }),
+  BOT: Object.freeze({ roleId: 'pcc.role.bot', roleKey: 'bot', provisioning: 'TRUSTED', levelField: null }),
+  DEVELOPER: Object.freeze({ roleId: 'pcc.role.developer', roleKey: 'developer', provisioning: 'TRUSTED', levelField: 'developerLevel', levelPrefix: 'pcc.level.developer.' }),
+});
+
+const LEGACY_LEVELS_BY_ROLE = Object.freeze({
+  customer: new Set(['NEW', 'NORMAL', 'DEMANDING', 'REGULAR', 'LOYAL', 'INSTANT', 'ACTIVE']),
+  seller: new Set(['NEW', 'ACTIVE', 'EXPERIENCED', 'TOP', 'SUSPICIOUS']),
+  admin: new Set(['TRAINEE', 'STANDARD', 'HIGH_ACCESS', 'OWNER']),
+  developer: new Set(['LEAD', 'DEBUGGER']),
+});
+
+/**
+ * Read-only compatibility assessment for legacy User Role/Level fields.
+ * This deliberately does not assign access or mutate either module.
+ */
+export function classifyLegacyAccessProfile({
+  role,
+  customerLevel = '__NONE__',
+  sellerLevel = '__NONE__',
+  adminLevel = '__NONE__',
+  developerLevel = '__NONE__',
+}) {
+  const definition = LEGACY_ROLE_TO_PCC[role];
+  if (!definition) return { classification: 'BLOCK_UNKNOWN_LEGACY_ROLE' };
+
+  const levelValues = { customerLevel, sellerLevel, adminLevel, developerLevel };
+  const expectedField = definition.levelField;
+  const unexpectedLevels = Object.entries(levelValues)
+    .filter(([field, value]) => value !== '__NONE__' && field !== expectedField)
+    .map(([field]) => field)
+    .sort();
+
+  if (unexpectedLevels.length) {
+    return {
+      classification: 'BLOCK_UNMAPPED_LEGACY_LEVELS',
+      roleId: definition.roleId,
+      unexpectedLevels,
+    };
+  }
+
+  let levelId = null;
+  if (expectedField) {
+    const value = levelValues[expectedField];
+    if (value !== '__NONE__') {
+      const allowed = LEGACY_LEVELS_BY_ROLE[definition.roleKey];
+      if (!allowed?.has(value)) {
+        return {
+          classification: 'BLOCK_UNKNOWN_LEGACY_LEVEL',
+          roleId: definition.roleId,
+          levelField: expectedField,
+        };
+      }
+      levelId = definition.levelPrefix + value.toLowerCase();
+    }
+  }
+
+  const classification = definition.provisioning === 'STANDARD'
+    ? 'CANDIDATE_STANDARD_ACCESS'
+    : definition.provisioning === 'SELLER_TRUSTED'
+      ? 'REQUIRES_SELLER_TRUSTED_PROVISIONING'
+      : definition.provisioning === 'PRIVILEGED'
+        ? 'REQUIRES_PRIVILEGED_PROVISIONING'
+        : 'REQUIRES_TRUSTED_PROVISIONING';
+
+  return {
+    classification,
+    roleId: definition.roleId,
+    roleKey: definition.roleKey,
+    levelId,
+    levelField: expectedField ?? null,
+  };
+}
+
 const REQUIRED_COLLECTIONS = Object.freeze([
   'users',
   'pcc_user_access_profiles',
@@ -227,6 +307,7 @@ export async function buildLegacyUserInventoryReport(connection) {
       const roleCounts = {};
       const roleStatusPairs = {};
       const levelCounts = { customer: {}, seller: {}, admin: {}, developer: {} };
+      const legacyAccessProfileClassifications = {};
       const provisioningInitialStatusDifferences = {};
       const migrationPlan = {
         alreadyGoverned: 0,
@@ -257,6 +338,14 @@ export async function buildLegacyUserInventoryReport(connection) {
         increment(levelCounts.seller, user.sellerLevel);
         increment(levelCounts.admin, user.adminLevel);
         increment(levelCounts.developer, user.developerLevel);
+        const accessDecision = classifyLegacyAccessProfile({
+          role: user.role,
+          customerLevel: user.customerLevel,
+          sellerLevel: user.sellerLevel,
+          adminLevel: user.adminLevel,
+          developerLevel: user.developerLevel,
+        });
+        increment(legacyAccessProfileClassifications, accessDecision.classification);
 
         for (const status of user.profileStatuses) {
           increment(profileStatuses, status ?? '__MISSING_STATUS__');
@@ -403,6 +492,16 @@ export async function buildLegacyUserInventoryReport(connection) {
           admin: sortedCounts(levelCounts.admin),
           developer: sortedCounts(levelCounts.developer),
         },
+        legacyAccessProfileMapping: {
+          classifications: sortedCounts(legacyAccessProfileClassifications),
+          automaticAssignmentAllowed: false,
+          notes: [
+            'Role/Level mappings are canonical identifiers only; this report never writes assignments.',
+            'SELLER, BOT and DEVELOPER require trusted domain provisioning and cannot use ordinary Role assignment.',
+            'ADMIN requires a privileged appointment path; it is never inferred from a legacy role field alone.',
+            'Secondary or cross-role legacy Level fields are blocked for review rather than silently discarded or converted into extra Roles.',
+          ],
+        },
         provisioningStates: sortedCounts(provisioningStates),
         pccProfileStatuses: sortedCounts(profileStatuses),
         pccRegistryStates: sortedCounts(registryStates),
@@ -442,6 +541,7 @@ export async function buildLegacyUserInventoryReport(connection) {
           'A missing profile, registry, or provisioning marker is reported as an integrity condition, not as ACTIVE.',
           'Migration plan is classification-only: candidates are counts, not writes; existing mismatches and partial records are blocked.',
           'PENDING/PROCESSING records are deferred to the durable provisioning reconciler and are never double-provisioned by migration.',
+          'Legacy Role/Level mapping is classification-only. Cross-role Level fields and privileged roles require explicit reviewed provisioning.',
         ],
       };
     }, {

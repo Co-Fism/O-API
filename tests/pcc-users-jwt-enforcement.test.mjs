@@ -240,3 +240,46 @@ test('Optional JWT guard does not downgrade a PCC outage to anonymous authentica
     error => error.getStatus?.() === 503,
   );
 });
+
+
+test('JWT guard in PCC ENFORCE mode requires the token Role to exist in the PCC access profile', async () => {
+  const previous = process.env.PCC_AUTHORIZATION_MODE;
+  process.env.PCC_AUTHORIZATION_MODE = 'ENFORCE';
+  try {
+    const { executionContext, request } = context();
+    const guard = new JwtAuthGuard(
+      { verifyAsync: async () => ({ sub: 'user-1', role: 'CUSTOMER', pccVer: 1, jti: 'jti-1', ver: 0 }) },
+      { isRevoked: async () => false },
+      {
+        getAccountControlProfile: async () => ({ status: 'ACTIVE', version: 1 }),
+        getEffectiveAccessProfile: async () => ({ roles: [{ key: 'CUSTOMER' }], levels: [] }),
+      },
+    );
+    assert.equal(await guard.canActivate(executionContext), true);
+    assert.deepEqual(request.user.pccRoles, ['CUSTOMER']);
+    assert.equal(request.user.pccAuthorizationMode, 'ENFORCE');
+  } finally {
+    if (previous === undefined) delete process.env.PCC_AUTHORIZATION_MODE;
+    else process.env.PCC_AUTHORIZATION_MODE = previous;
+  }
+});
+
+test('JWT guard in PCC ENFORCE mode rejects a stale privileged Role claim', async () => {
+  const previous = process.env.PCC_AUTHORIZATION_MODE;
+  process.env.PCC_AUTHORIZATION_MODE = 'ENFORCE';
+  try {
+    const guard = new JwtAuthGuard(
+      { verifyAsync: async () => ({ sub: 'user-1', role: 'ADMIN', pccVer: 1, jti: 'jti-1', ver: 0 }) },
+      { isRevoked: async () => false },
+      {
+        getAccountControlProfile: async () => ({ status: 'ACTIVE', version: 1 }),
+        getEffectiveAccessProfile: async () => ({ roles: [{ key: 'CUSTOMER' }], levels: [] }),
+      },
+    );
+    const { executionContext } = context();
+    await assert.rejects(() => guard.canActivate(executionContext), error => error.getStatus?.() === 401);
+  } finally {
+    if (previous === undefined) delete process.env.PCC_AUTHORIZATION_MODE;
+    else process.env.PCC_AUTHORIZATION_MODE = previous;
+  }
+});

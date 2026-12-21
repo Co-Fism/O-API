@@ -532,6 +532,29 @@ export class UserTemp extends AggregateRoot {
         this.changeRole(newRole, changedBy, true);
     }
 
+    async promoteToSellerFromApprovedApplication(username: string, password: string): Promise<void> {
+        this.ensureCanBeModified();
+        const currentRole = this.role.getValue();
+        if (currentRole === UserRole.SELLER) {
+            if (!this.username || !this.password) {
+                throw new InvalidRoleTransitionException('Seller activation recovery found incomplete credentials.');
+            }
+            return;
+        }
+        if (![UserRole.USER, UserRole.CUSTOMER].includes(currentRole)) {
+            throw new InvalidRoleTransitionException('Only USER or CUSTOMER accounts can complete approved Seller activation.');
+        }
+        if (this.username !== null || this.password !== null) {
+            throw new InvalidRoleTransitionException('Seller activation requires a credential review for accounts with existing credentials.');
+        }
+        await this.assignCredentials(username, password);
+        const oldRole = this.role.getValue();
+        this.role = RoleVO.create(UserRole.SELLER);
+        this.sellerLevel = SellerLevel.NEW;
+        this.touch();
+        this.addEvent(new RoleChangedEvent(this.id.getValue(), oldRole, UserRole.SELLER));
+    }
+
     changeRole(newRole: string, changedBy: UserTemp, allowCustomerPromotion = false): void {
         this.ensureCanBeModified();
         const roleVO = RoleVO.create(newRole);

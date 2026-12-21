@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Logger,
   HttpException,
   HttpStatus,
   NotFoundException,
@@ -52,6 +53,20 @@ import { currentSellerApplicationCorrelationId } from '../../Infrastructure/Audi
 sharp.concurrency(1);
 
 const OTP_TTL = 300;
+
+function isMongoConnectivityError(error: unknown, depth = 0): boolean {
+  if (!error || typeof error !== 'object' || depth > 3) return false;
+  const candidate = error as { name?: unknown; cause?: unknown };
+  const connectivityNames = new Set([
+    'MongoServerSelectionError',
+    'MongoNetworkError',
+    'MongoNetworkTimeoutError',
+    'MongoTopologyClosedError',
+    'MongoNotConnectedError',
+  ]);
+  if (typeof candidate.name === 'string' && connectivityNames.has(candidate.name)) return true;
+  return candidate.cause !== undefined && isMongoConnectivityError(candidate.cause, depth + 1);
+}
 function sanitizeDecisionReason(value: string): string {
   return value
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted-email]')
@@ -89,6 +104,8 @@ function otpHash(purpose: 'CONTACT_VERIFICATION' | 'SELLER_ACTIVATION', applicat
 
 @Injectable()
 export class SellerApplicationService {
+  private lastDomainEventMongoWarningAt = 0;
+
   constructor(
     @InjectModel(SellerApplicationSchema.name) private readonly model: Model<SellerApplicationDocument>,
     @InjectModel(UserSchema.name) private readonly userModel: Model<UserDocument>,
@@ -112,6 +129,18 @@ export class SellerApplicationService {
     const hasProfile = await this.pccUsers.hasAccessProfile(userId);
     const control = await this.pccUsers.getAccountControlProfile(userId);
     return Boolean(registry && hasProfile && control?.status === AccountControlStatus.ACTIVE);
+  }
+
+  private async isSellerRoleAuthoritative(userId: string, legacyRole: UserRole | undefined): Promise<boolean> {
+    const mode = (process.env.PCC_AUTHORIZATION_MODE ?? 'SHADOW').trim().toUpperCase();
+    if (mode !== 'SHADOW' && mode !== 'ENFORCE') {
+      throw new ServiceUnavailableException('PCC authorization mode is invalid.');
+    }
+    if (mode === 'ENFORCE') {
+      const access = await this.pccUsers.getEffectiveAccessProfile(userId);
+      return Boolean(access?.roles.some(role => role.key === UserRole.SELLER));
+    }
+    return legacyRole === UserRole.SELLER;
   }
 
   private async getApplicant(userId: string) {
@@ -1332,7 +1361,7 @@ export class SellerApplicationService {
               ...(cleanupItems.length ? { documentCleanupOutbox: { $each: cleanupItems } } : {}),
             },
           },
-          { new: true },
+          { returnDocument: 'after' },
         );
         if (!queued) throw new ConflictException('The draft changed while it was being deleted. Please retry.');
         // Keep the minimal tombstone until both private-file cleanup and the
@@ -1435,7 +1464,7 @@ export class SellerApplicationService {
             ...(cleanupItems.length ? { documentCleanupOutbox: { $each: cleanupItems } } : {}),
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       );
 
       if (!cancelled) {
@@ -1770,7 +1799,7 @@ export class SellerApplicationService {
             ),
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       );
       if (!updated) throw new ConflictException('Application assignment changed concurrently. Refresh the queue and retry.');
       return { ...this.publicView(updated), audit: (updated.audit ?? []).map((event: any) => ({ ...(typeof event.toObject === 'function' ? event.toObject() : event), details: this.sanitizeAuditDetails(event.details ?? {}) })) };
@@ -2149,7 +2178,7 @@ export class SellerApplicationService {
             },
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       );
 
       if (!updated) {
@@ -2229,7 +2258,7 @@ export class SellerApplicationService {
             },
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       );
 
       if (!updated) {
@@ -2311,7 +2340,7 @@ export class SellerApplicationService {
             },
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       );
 
       if (!updated) {
@@ -2367,7 +2396,7 @@ export class SellerApplicationService {
           },
         },
       },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (!updated) {
       const exists = await this.model.exists({ _id: applicationId });
@@ -2403,7 +2432,7 @@ export class SellerApplicationService {
     if (app.status === SellerApplicationStatus.ACTIVATION_IN_PROGRESS) {
       const currentUser = await this.users.findById(UserId.createFromPlain(userId));
 
-      if (currentUser?.getRole().getValue() === UserRole.SELLER) {
+      if (currentUser && await this.isSellerRoleAuthoritative(userId, currentUser.getRole().getValue())) {
         const recoveredAggregate = this.toDomain(app);
         recoveredAggregate.completeActivation();
         const domainEvents = this.createDomainEventOutboxItems(recoveredAggregate, app.status, userId);
@@ -2650,15 +2679,28 @@ export class SellerApplicationService {
       current.statusChangedAt = new Date();
       await this.audit(current, 'ACTIVATION_STARTED', userId, { operationId, channel: proof.channel });
       await current.save();
-      const promoted = await this.userService.promoteUser(
-        current.activationApprovedBy!,
+      // Persist the legacy identity projection first. If PCC persistence is
+      // temporarily unavailable, ACTIVATION_IN_PROGRESS remains durable and
+      // the recovery worker completes the PCC Role/Level assignment from this
+      // approved, OTP-consumed workflow state.
+      const promoted = await this.userService.completeSellerActivationFromApprovedApplication(
         userId,
-        {
-          newRole: UserRole.SELLER,
-          username: dto.username,
-          password: dto.password,
-        },
+        dto.username,
+        dto.password,
       );
+      await this.pccUsers.provisionSellerAccessFromApprovedApplication({
+        userId,
+        applicationId: current.id,
+        approvedBy: current.activationApprovedBy!,
+        reason: 'Approved Seller Application completed with verified activation proof.',
+        idempotencyKey: 'seller-application-activation:' + current.id,
+      });
+      const effectiveAccess = await this.pccUsers.getEffectiveAccessProfile(userId);
+      if (!effectiveAccess
+        || !effectiveAccess.roles.some(role => role.key === UserRole.SELLER)
+        || !effectiveAccess.levels.some(level => level.key === 'SELLER.NEW')) {
+        throw new UnauthorizedException('Seller Role and initial Level are not committed in PCC.');
+      }
       const control = await this.pccUsers.getAccountControlProfile(userId);
       if (!control || control.status !== AccountControlStatus.ACTIVE
         || !Number.isSafeInteger(control.version) || control.version < 1) {
@@ -2798,7 +2840,7 @@ export class SellerApplicationService {
             audit: auditEntry,
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       );
 
       if (!updated) {
@@ -2976,7 +3018,25 @@ export class SellerApplicationService {
         UserId.createFromPlain(application.applicantUserId),
       );
       if (!applicant) continue;
-      const isSeller = applicant.getRole().getValue() === UserRole.SELLER;
+      // ACTIVATION_IN_PROGRESS is durable evidence that the approved workflow
+      // consumed its activation proof. If the legacy projection committed but
+      // PCC did not, recovery may finish only the canonical Seller Role/Level
+      // assignment; it never infers an assignment from a legacy role alone.
+      if (application.status === SellerApplicationStatus.ACTIVATION_IN_PROGRESS
+        && applicant.getRole().getValue() === UserRole.SELLER
+        && application.activationApprovedBy) {
+        const control = await this.pccUsers.getAccountControlProfile(application.applicantUserId);
+        if (control?.status === AccountControlStatus.ACTIVE) {
+          await this.pccUsers.provisionSellerAccessFromApprovedApplication({
+            userId: application.applicantUserId,
+            applicationId: application.id,
+            approvedBy: application.activationApprovedBy,
+            reason: 'Recovery of an approved Seller activation with committed identity projection.',
+            idempotencyKey: 'seller-application-activation:' + application.id,
+          });
+        }
+      }
+      const isSeller = await this.isSellerRoleAuthoritative(application.applicantUserId, applicant.getRole().getValue());
       const isExpired =
         !application.activationExpiresAt ||
         application.activationExpiresAt.getTime() <= now.getTime();
@@ -3162,7 +3222,7 @@ export class SellerApplicationService {
             'documentCleanupOutbox.$.lockedAt': now,
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       );
       if (!claimed) continue;
 
@@ -3276,7 +3336,7 @@ export class SellerApplicationService {
         'domainEventOutbox.$.replayCount': 1,
         __v: 1,
       } },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (!claimed) throw new ConflictException('Domain event is not FAILED or another replay is already in progress.');
     const event = (claimed.domainEventOutbox ?? []).find((item: any) => item.eventId === eventId) as SellerApplicationDomainEventOutboxItem | undefined;
@@ -3348,6 +3408,26 @@ export class SellerApplicationService {
    * cause redelivery, but cannot silently lose a committed domain event.
    */
   @Cron('*/10 * * * * *')
+  async dispatchDomainEventOutboxScheduled(): Promise<void> {
+    try {
+      await this.dispatchDomainEventOutbox();
+    } catch (error) {
+      // A transient MongoDB outage must not escape a Nest Scheduler callback.
+      // The claimed outbox lease remains durable and is recovered by the next
+      // dispatcher pass after MongoDB reconnects; no event is acknowledged here.
+      if (!isMongoConnectivityError(error)) throw error;
+
+      const now = Date.now();
+      if (now - this.lastDomainEventMongoWarningAt >= 60_000) {
+        this.lastDomainEventMongoWarningAt = now;
+        Logger.warn(
+          'Seller Application domain-event dispatch paused: MongoDB is unavailable; pending claims remain recoverable after lease expiry.',
+          SellerApplicationService.name,
+        );
+      }
+    }
+  }
+
   async dispatchDomainEventOutbox(): Promise<void> {
     const allowedEventNames = new Set([
       'SellerApplicationCreatedEvent', 'SellerApplicationSubmittedEvent',
@@ -3416,7 +3496,7 @@ export class SellerApplicationService {
           ],
         } } },
         claimMutation,
-        { new: true },
+        { returnDocument: 'after' },
       );
       if (!claimed) continue;
       const event = (claimed.domainEventOutbox ?? []).find((item: any) => item.eventId === candidate.eventId) as SellerApplicationDomainEventOutboxItem | undefined;
@@ -3535,7 +3615,7 @@ export class SellerApplicationService {
             'notificationOutbox.$.lockedAt': now,
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       );
       if (!claimed) continue;
 

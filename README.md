@@ -45,7 +45,14 @@ The mandatory security baseline applies to every level and cannot be disabled or
 
 After the initial PCC foundation has been built and stabilized, O-API plans to introduce a reusable **Module Gateway & Integration Architecture**. Each module may expose a lightweight dedicated Gateway with explicit request/response contracts, while modules retain ownership of their domain logic and data. PCC remains the policy authority and modules can use the relevant PCC contracts directly.
 
-The specialized **E-Commerce Gateway** is intended only for composite commerce workflows that genuinely coordinate multiple modules. It is not a mandatory path for every request: simple one-to-one integrations should use the destination module's dedicated Gateway, and asynchronous facts should use the shared event infrastructure. The goal is to make modules easier to reuse in other backend projects and to transfer/adapt capabilities with minimal changes, without creating unnecessary routing layers or duplicate business logic.
+Two named architectural capabilities define important parts of this direction:
+
+- **O-MMG — Module Management Gateway:** the complete capability set for managing module lifecycle, registration, compatibility, dependencies, connectivity, and safe adoption/transfer across host backend projects.
+- **O-GMCPDE — Gateway for Managing Chained-Parallel Dependent Events:** the capability set for coordinating multi-module workflows whose steps may be sequentially chained, independently parallel, or dependent on the verified outcomes/events of other steps.
+
+These names describe coordinated capabilities, not merely the existence of a Gateway endpoint, connector, or routing component. A system does not qualify as O-MMG or O-GMCPDE simply because it has a Gateway. The architecture must provide the required end-to-end coordination while preserving module autonomy, clear ownership, secure boundaries, and reliable outcomes. The capabilities may be implemented as parts of a shared Gateway Core and/or specialized components; their names do not mandate two separately deployed services.
+
+The specialized **E-Commerce Gateway** is intended only for composite commerce workflows that genuinely coordinate multiple modules. It is not a mandatory path for every request: simple one-to-one integrations should use the destination module's dedicated Gateway, and asynchronous facts should use the shared event infrastructure. The goal is to make modules easier to reuse in other backend projects and to transfer/adapt capabilities securely with minimal changes, without creating unnecessary routing layers or duplicate business logic.
 
 **Status: planned architecture, not implemented.** Gateway implementation is deliberately sequenced after initial PCC construction and stabilization. AI-assisted analysis, module composition, and deployment into other backend projects are a longer-term direction; no CLI or automated deployment agent is currently claimed.
 

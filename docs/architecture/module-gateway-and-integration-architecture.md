@@ -6,7 +6,18 @@
 
 O-API is intended to provide reusable backend capabilities that can be adopted by different applications without forcing every project to rebuild mature infrastructure and domain capabilities from scratch.
 
-The Module Gateway architecture establishes explicit, secure, lightweight communication boundaries between modules while preserving each module's ownership and independence. It is designed to:
+The Module Gateway architecture establishes explicit, secure, lightweight communication boundaries between modules while preserving each module's ownership and independence. Its target is more than adding Gateway endpoints: the overall system must coordinate module capabilities end to end while keeping modules independently understandable, operable, replaceable, and safely transferable to another compatible backend host.
+
+Two named capability groups describe important parts of this architecture:
+
+- **O-MMG — Module Management Gateway:** the capability group for module lifecycle and integration management. Its intended scope includes module registration/discovery, lifecycle and availability state, contract/version compatibility, declared required and optional dependencies, secure connection configuration, adoption/installation planning, and controlled detachment or replacement. It must support safe module portability without taking ownership of the module's domain data or business rules.
+- **O-GMCPDE — Gateway for Managing Chained-Parallel Dependent Events:** the capability group for coordinating workflows across multiple modules when operations have chained dependencies, independent parallel branches, or event-dependent continuation. Its intended scope includes workflow/step state, dependency evaluation, correlation and evidence validation, bounded parallel execution, ordering constraints, idempotency, timeout/retry behavior, partial-failure handling, compensation/reconciliation, and verified aggregate outcomes.
+
+**Naming and capability boundary:** the mere presence of a Gateway, connector, API endpoint, event consumer, or router does not make the system O-MMG or O-GMCPDE. These names apply only when the corresponding end-to-end capability and its coordination guarantees are actually provided. They are architectural capability names, not a requirement to deploy two separate services: implementation may compose them from Gateway Core primitives and specialized components while preserving clear ownership and contracts.
+
+These capabilities must work together without turning independent modules into a tightly coupled monolith. O-MMG manages the module landscape and safe integration/portability concerns; O-GMCPDE coordinates dependent work and verified events across participating modules. Neither owns the internal domain logic or private persistence of participating modules.
+
+The architecture is designed to:
 
 - Make modules easier to reuse in other products and backend projects.
 - Allow a capability to be integrated or replaced with minimal changes to its consumer.
@@ -99,6 +110,27 @@ It is not:
 - A reason to make otherwise independent modules require every commerce module at runtime.
 
 Some commerce workflows may require a complete set of participating modules. That requirement belongs to that workflow's declared dependencies; it must not be imposed on unrelated one-to-one module operations.
+
+### 3.7 Relationship between O-MMG, O-GMCPDE, and dedicated Gateways
+
+A dedicated module Gateway is a bounded integration entry point for explicit operations. It may be used by O-MMG-managed integration arrangements or participate in an O-GMCPDE-coordinated workflow, but it does not automatically provide either capability by existing.
+
+The intended division is:
+
+| Concern | Primary capability |
+|---|---|
+| Module registration, lifecycle, compatibility, dependency declarations, secure adoption and transfer | O-MMG |
+| Chained steps, parallel branches, event-dependent continuation, workflow state and verified aggregate completion | O-GMCPDE |
+| A module's own domain rules, data and application use cases | The owning module |
+| Platform-wide and specialized policy decisions | The relevant PCC authority |
+| Simple one-to-one request/response | The destination module's dedicated Gateway or public contract |
+| Composite commerce workflow | E-Commerce Gateway, using O-GMCPDE-style coordination where applicable |
+
+**Secure module transfer is an end-to-end property.** It requires versioned contracts and manifests, dependency and compatibility checks, trusted artifact/source verification, least-privilege credentials, explicit configuration mapping, secret isolation, data migration boundaries, conformance/security tests, auditable approval, rollback/recovery, and verification in the target host. Copying a module folder or exposing an endpoint is not sufficient. Host-specific adapters may change, but the module's stable contract and domain behavior should not need unnecessary rewrites.
+
+**Coordination must not erase independence.** A participating module remains responsible for accepting or rejecting its own commands, enforcing its invariants, persisting its own state, and publishing facts about its own completed changes. O-GMCPDE coordinates the overall workflow from those authoritative outcomes; it must not write into module databases or claim a step succeeded merely because a command was dispatched.
+
+O-MMG and O-GMCPDE may share infrastructure such as contract registries, authenticated service identity, dependency metadata, correlation, idempotency, observability, and audit facilities. Shared primitives do not imply a single global router or a mandatory network hop for every module call.
 
 ## 4. Communication modes
 

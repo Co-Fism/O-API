@@ -157,6 +157,11 @@ A permission is not executable as a standalone code. Every effective grant is an
 
 Role, Direct and AccessPolicy grants use the same permission/scope matching semantics in the evaluator. No Role Permission is implicitly converted to `PLATFORM/*`. `PCCUsersService.getEffectiveAccessProfile` and `PCCActorContextFactory` both resolve and validate the same scoped grant shape against the active Permission catalog.
 
+### Legacy AccessPolicy migration guard
+
+AccessPolicy rules are persisted with typed nested PermissionGrant/Scope subdocuments. A legacy rule containing only detached `permissionCodes` and `scopes` remains readable for audit, but its executable `permissionGrants` collection is empty and the evaluator denies it. New policy creation requires explicit Permission/Scope pairs; the application use case, domain aggregate and Mongo schema all preserve that invariant.
+
+Legacy policies are not automatically expanded into a Cartesian product. Their migration follows the same explicit, reviewed, version-checked grant-pairing process as Role permissions. Until migrated and re-approved, the old rule remains inert even if its status says `ACTIVE`.
 ### Legacy Role-permission migration guard
 
 Legacy documents are not auto-converted by guessing a Scope from the Permission resource, actor role, or current platform configuration. A non-empty legacy `permissions` array without matching `permissionGrants` is retained as unscoped compatibility data and causes effective-access/ActorContext resolution to fail closed. Before enabling any legacy Role that used these entries:

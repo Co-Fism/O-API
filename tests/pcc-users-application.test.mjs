@@ -82,7 +82,7 @@ test('AccessPolicy ALLOW rules require assignable catalog permissions before per
   const repo={save:async()=>{saves++;}};
   const catalog=new PermissionCatalogValidator({findActive:async(code)=>({code,delegable:false,risk:'CRITICAL'})});
   const usecase=new CreateAccessPolicyUseCase(repo,catalog,idempotency);
-  await assert.rejects(()=>usecase.execute({id:'policy-allow',name:'Allow critical',priority:1,createdBy:'admin',actor,idempotencyKey:'create-policy-test-0001',rules:[{permissionCodes:['orders.read'],resource:'orders',effect:'ALLOW',scopes:[scope]}]}),e=>e.code==='PCC_USERS_PERMISSION_NOT_ASSIGNABLE');
+  await assert.rejects(()=>usecase.execute({id:'policy-allow',name:'Allow critical',priority:1,createdBy:'admin',actor,idempotencyKey:'create-policy-test-0001',rules:[{permissionCodes:['orders.read'],permissionGrants:[{permissionCode:'orders.read',scope}],resource:'orders',effect:'ALLOW',scopes:[scope]}]}),e=>e.code==='PCC_USERS_PERMISSION_NOT_ASSIGNABLE');
   assert.equal(saves,0);
 });
 
@@ -91,7 +91,7 @@ test('AccessPolicy DENY rules may reference known non-delegable permissions',asy
   const repo={saveIdempotent:async(policy,expected)=>{saved=true;assert.equal(expected,0);assert.equal(policy.getStatus(),'DRAFT');return {replayed:false,result:{snapshot:policy.toSnapshot()}};}};
   const catalog=new PermissionCatalogValidator({findActive:async(code)=>({code,delegable:false,risk:'CRITICAL'})});
   const usecase=new CreateAccessPolicyUseCase(repo,catalog,idempotency);
-  await usecase.execute({id:'policy-deny',name:'Deny critical',priority:1,createdBy:'admin',actor,idempotencyKey:'create-policy-test-0002',rules:[{permissionCodes:['orders.read'],resource:'orders',effect:'DENY',scopes:[scope]}]});
+  await usecase.execute({id:'policy-deny',name:'Deny critical',priority:1,createdBy:'admin',actor,idempotencyKey:'create-policy-test-0002',rules:[{permissionCodes:['orders.read'],permissionGrants:[{permissionCode:'orders.read',scope}],resource:'orders',effect:'DENY',scopes:[scope]}]});
   assert.equal(saved,true);
 });
 
@@ -123,7 +123,7 @@ test('idempotency key reuse with a different request is rejected before reposito
 });
 
 test('access policy command replay restores the original generated policy identity', async () => {
-  const rules = [{ permissionCodes: ['orders.read'], resource: 'orders', effect: 'DENY', scopes: [scope] }];
+  const rules = [{ permissionCodes: ['orders.read'], permissionGrants:[{permissionCode:'orders.read',scope}], resource: 'orders', effect: 'DENY', scopes: [scope] }];
   const original = AccessPolicy.create({ id: 'policy-original', name: 'Replay Policy', priority: 2, createdBy: 'admin', rules }, actor);
   let saves = 0;
   let catalogReads = 0;

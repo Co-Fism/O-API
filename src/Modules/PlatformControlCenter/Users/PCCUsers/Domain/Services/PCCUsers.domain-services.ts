@@ -16,6 +16,7 @@ export interface AccessEvaluationResult {decision:AccessDecision;reason:string;p
 export class AuthorizationEvaluator {
   evaluate(c:AccessEvaluationContext,policies:readonly AccessPolicy[],at=new Date()):AccessEvaluationResult {
     if(c.accountStatus!==AccountControlStatus.ACTIVE)return {decision:AccessDecision.DENY,reason:'ACCOUNT_NOT_ACTIVE'};
+    if(!c.resource||c.scope.resource!==c.resource.trim().toLowerCase())return {decision:AccessDecision.DENY,reason:'RESOURCE_SCOPE_MISMATCH'};
     const ordered=[...policies].filter(p=>p.getStatus()===AccessPolicyStatus.ACTIVE).sort((a,b)=>b.getPriority()-a.getPriority());
     const matches=(rule:ReturnType<AccessPolicy['getRules']>[number]):boolean=>{
       const subject=(!rule.subjectUserIds?.length||rule.subjectUserIds.includes(c.userId))&&(!rule.subjectRoles?.length||rule.subjectRoles.some(x=>c.roleIds.includes(x)));

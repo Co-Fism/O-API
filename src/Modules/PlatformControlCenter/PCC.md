@@ -71,7 +71,8 @@ Each level is documented separately:
 - [NPCC — Normal Platform Control Center](./NPCC.md)
 - [BPCC — Better Platform Control Center](./BPCC.md)
 - [EPCC — Enterprise Platform Control Center](./EPCC.md)
-- [PCC Roadmap — architecture and mission plan](./PCC-Roadmap.md)
+- [PCC Roadmap — target capability catalogue](./PCC-Roadmap.md)
+- [PCC Implementation Roadmap — staged dependency order](./PCC-Implementation-Roadmap.md)
 
 The detailed capability boundaries, policies, and acceptance expectations belong in those level documents. A higher level is cumulative: it includes the lower-level capabilities and adds its own capabilities.
 
@@ -115,6 +116,8 @@ The following principles are foundational to PCC design across its levels:
 The exact implementation and capability depth may vary by level, but these foundational boundaries must remain intact.
 
 ## 7. Status and implementation boundary
+
+As of 2026-12-23 on `SuperFauther/UPCC-System`, PCCUsers is the only specialized PCC with a dedicated codebase, and that implementation is partial, incomplete and not stable or production-accepted. Other specialized PCCs and Central PCC are not implemented as executable PCC modules. Shared EventAudit, Traffic Control and Monitoring code exists separately under `src/Shared`; shared infrastructure must not be counted as a PCC implementation. The User module is not yet at the stability level required to accept PCCUsers.
 
 This document describes the PCC standard and intended product architecture. It is not evidence that every PCC capability is implemented.
 

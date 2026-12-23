@@ -5,7 +5,7 @@ import { AccessScope } from '../src/Modules/PlatformControlCenter/Users/PCCUsers
 
 function fixture({ permissions=['pcc.users.account-status.change'], scopes=[{type:'RESOURCE',resource:'users',resourceId:'target-1'}], status='ACTIVE', profileVersion=2, controlVersion=2, rolePermissions=[], catalogResource }={}) {
   const period={isActive:()=>true};
-  const role={isActive:()=>true,getRank:()=>100,getPermissionCodes:()=>rolePermissions,getKey:()=> 'admin'};
+  const role={isActive:()=>true,getRank:()=>100,getPermissionCodes:()=>rolePermissions,getUnscopedPermissionCodes:()=>rolePermissions,getPermissionGrants:()=>[],getKey:()=> 'admin'};
   const level={isActive:()=>true,getRank:()=>30,getRoleKey:()=> 'admin'};
   const profile={
     version:profileVersion,getStatus:()=>status,

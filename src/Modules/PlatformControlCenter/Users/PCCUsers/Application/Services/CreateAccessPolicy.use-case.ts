@@ -22,9 +22,7 @@ export class CreateAccessPolicyUseCase {
     idempotencyKey: string;
   }): Promise<AccessPolicy> {
     const normalizedRules=input.rules.map(rule=>{
-      const grants=rule.permissionGrants?.length
-        ?rule.permissionGrants
-        :rule.permissionCodes.flatMap(code=>rule.scopes.map(scope=>({permissionCode:code,scope})));
+      const grants=rule.permissionGrants??[];
       return {rule,grants};
     });
     const fingerprintRules = normalizedRules.map(({rule,grants}) => ({

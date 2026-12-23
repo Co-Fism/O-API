@@ -110,3 +110,13 @@ test('effective PCC access fails closed when a scoped grant has no active catalo
   });
   await assert.rejects(()=>service.getEffectiveAccessProfile('user-1'),/missing or inactive Permission definition/);
 });
+
+
+test('effective PCC access fails closed when Permission catalog resource differs from grant Scope',async()=>{
+  const scope=AccessScope.create('TENANT','orders','tenant-1');
+  const service=fixtures({
+    roles:[{id:'pcc.role.customer',key:'customer',rank:10,permissionGrants:[{permissionCode:PermissionCode.create('orders.read'),scope}]}],
+    permissionCatalog:{findActive:async code=>({code,resource:'users',delegable:true,risk:'LOW'})},
+  });
+  await assert.rejects(()=>service.getEffectiveAccessProfile('user-1'),/Permission\/Scope resource mismatch/);
+});

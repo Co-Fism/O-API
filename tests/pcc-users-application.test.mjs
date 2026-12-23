@@ -60,7 +60,7 @@ test('Role permission replacement persists only catalog-approved permissions wit
   const repo={findById:async()=>role,saveIdempotent:async(entity,expected)=>{expectedVersion=expected;assert.deepEqual(entity.getPermissionCodes(),['orders.read']);return {replayed:false,result:{snapshot:entity.toSnapshot()}};}};
   const catalog=new PermissionCatalogValidator({findActive:async(code)=>({code,delegable:true,risk:'LOW'})});
   const usecase=new ReplaceRolePermissionsUseCase(repo,catalog,idempotency);
-  await usecase.execute({roleId:'role-2',permissionCodes:['orders.read'],actor:roleActor,idempotencyKey:'replace-role-test-0002'});
+  await usecase.execute({roleId:'role-2',permissionGrants:[{permissionCode:'orders.read',scope}],actor:roleActor,idempotencyKey:'replace-role-test-0002'});
   assert.equal(expectedVersion,1);
   assert.equal(role.version,2);
 });

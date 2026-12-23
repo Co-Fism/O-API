@@ -111,6 +111,7 @@ test('authority never combines an unrelated permission and scope into a new gran
     PermissionGrant.create({permissionCode:'orders.read',scope:tenantScope,source:'DIRECT'}),
     PermissionGrant.create({permissionCode:'orders.write',scope:otherScope,source:'DIRECT'}),
   ]});
+  assert.equal(ceiling.canGrant(PermissionCode.create('orders.read')),false);
   assert.equal(ceiling.canGrant(PermissionCode.create('orders.read'),tenantScope),true);
   assert.equal(ceiling.canGrant(PermissionCode.create('orders.read'),otherScope),false);
   assert.equal(ceiling.canGrant(PermissionCode.create('orders.write'),tenantScope),false);

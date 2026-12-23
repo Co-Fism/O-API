@@ -333,6 +333,6 @@ This document does not authorize:
 - Real AWS resource provisioning or secret migration.
 - Broad changes to existing consumer modules before audit and contract approval.
 - Treating the existing User Role/Level model as a complete authorization engine.
-- Treating current throttling, monitoring, or event infrastructure as universal enforcement for EPCC.
+- Treating current throttling, monitoring, or event infrastructure as universal enforcement for PCC.
 
 Implementation must follow the staged dependencies in [PCC Implementation Roadmap](./PCC-Implementation-Roadmap.md), beginning with architecture/evidence reconciliation and Gateway foundations. Each stage requires focused code review, meaningful independent tests and explicit acceptance. Do not weaken, skip or suppress tests to obtain a green CI result.

@@ -337,6 +337,7 @@ jobs:
               'tests/seller-application-lifecycle-audit.test.mjs',
               'tests/redis-capacity-limiter.test.mjs',
               'tests/seller-document-upload-admission.test.mjs',
+              'tests/seller-application-module-boundary.test.mjs',
             ],
             'test:seller-application-e2e': [
               'tests/seller-application-e2e.integration.test.mjs',

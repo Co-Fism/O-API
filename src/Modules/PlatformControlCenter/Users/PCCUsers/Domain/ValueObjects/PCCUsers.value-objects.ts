@@ -173,7 +173,7 @@ export class AuthorityCeiling extends ValueObject {
   dominates(other:AuthorityCeiling):boolean{
     const capabilityNames=Object.keys(this.capabilities) as (keyof AuthorityCapabilities)[];
     return this.maxRoleRank>=other.maxRoleRank&&this.maxLevelRank>=other.maxLevelRank
-      &&other.permissionCodes.every(p=>this.permissionGrants.some(g=>g.permissionCode.getValue()===p))
+      &&other.permissionCodes.every(p=>other.permissionGrants.some(g=>g.permissionCode.getValue()===p)&&other.permissionGrants.filter(g=>g.permissionCode.getValue()===p).every(g=>this.canGrant(g.permissionCode,g.scope)))
       &&other.permissionGrants.every(g=>this.canGrant(g.permissionCode,g.scope))
       &&other.scopes.every(s=>this.canManage(s))
       &&capabilityNames.every(name=>this.capabilities[name]||!other.capabilities[name]);

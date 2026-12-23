@@ -115,6 +115,9 @@ test('authority never combines an unrelated permission and scope into a new gran
   assert.equal(ceiling.canGrant(PermissionCode.create('orders.read'),tenantScope),true);
   assert.equal(ceiling.canGrant(PermissionCode.create('orders.read'),otherScope),false);
   assert.equal(ceiling.canGrant(PermissionCode.create('orders.write'),tenantScope),false);
+  const restored=AuthorityCeiling.restore(ceiling.toSnapshot());
+  assert.equal(restored.canGrant(PermissionCode.create('orders.read'),tenantScope),true);
+  assert.equal(restored.canGrant(PermissionCode.create('orders.read'),otherScope),false);
 });
 
 

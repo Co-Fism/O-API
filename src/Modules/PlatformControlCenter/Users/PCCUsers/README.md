@@ -5,12 +5,12 @@
 >
 > Follow [PCC Implementation Roadmap](../../PCC-Implementation-Roadmap.md). The platform Gateway foundation and stable User contracts are prerequisites; the PCCUsers Gateway adapter must then be implemented before PCCUsers is completed and accepted.
 
-PCCUsers is the control-plane domain for account governance and authorization. It is not the identity provider, seller workflow, Tag module, or PCC installation-tier manager.
+PCCUsers is the User-scoped governance domain for account control and User access authorization; it is not a platform-wide or commerce-wide policy engine. It is not the identity provider, seller workflow, Tag module, or PCC installation-tier manager.
 
 ## Ownership boundaries
 
 - User/Auth: identity, credentials, authentication, verification, sessions and token lifecycle.
-- PCCUsers: account control status, Role and Level definitions/assignments, Permission catalog references and assignments, access scopes, user groups, delegation, approval requests, access policies and authorization evaluation.
+- PCCUsers: User-scoped account control status, Role and Level definitions/assignments, Permission references and assignments, access scopes, user groups, delegation, approval requests, access policies and User access authorization evaluation.
 - Seller module: seller application, eligibility, approval and seller-role lifecycle. Seller promotion is initiated and completed by the Seller domain; PCCUsers governs the resulting access profile.
 - Tag module: owns Tag definitions, lifecycle and assignment. PCC configures Tag policies and allowed operations; PCCUsers does not define, store or own Tag entities.
 - PCC Installation: owns the selected PCC standard tier (N/B/E) and enabled capabilities. The tier is never a user field.

@@ -27,13 +27,13 @@ import {
 } from '@nestjs/swagger';
 import { Response } from 'express';
 import { memoryStorage } from 'multer';
-import { JwtAuthGuard } from '../../../../../Shared/Guards/JwtAuth.guard.js';
-import { RolesGuard } from '../../../../../Shared/Guards/Roles.guard.js';
-import { GetUser } from '../../../../../Shared/Decorators/GetUser.decorator.js';
-import { Roles } from '../../../../../Shared/Decorators/Roles.decorator.js';
-import { UserRole } from '../../../Domain/Enums/Role.enum.js';
+import { JwtAuthGuard } from '../../../../Shared/Guards/JwtAuth.guard.js';
+import { RolesGuard } from '../../../../Shared/Guards/Roles.guard.js';
+import { GetUser } from '../../../../Shared/Decorators/GetUser.decorator.js';
+import { Roles } from '../../../../Shared/Decorators/Roles.decorator.js';
+import { SellerApplicationUserRole } from '../Ports/SellerApplicationUserGateway.port.js';
 import { SellerApplicationService } from '../Services/SellerApplication.service.js';
-import { UploadAdmissionGuard } from '../../../../../Shared/Guards/UploadAdmission.guard.js';
+import { UploadAdmissionGuard } from '../../../../Shared/Guards/UploadAdmission.guard.js';
 import { SellerDocumentKind } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
@@ -55,7 +55,7 @@ export class SellerApplicationDocumentsController {
   ) {}
 
   @Post('me/seller-applications/:applicationId/documents')
-  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @Roles(SellerApplicationUserRole.USER, SellerApplicationUserRole.CUSTOMER)
   @ApiConsumes('multipart/form-data')
   @ApiOperation({
     summary: 'بارگذاری مدرک خصوصی درخواست فروشندگی',
@@ -135,7 +135,7 @@ export class SellerApplicationDocumentsController {
   }
 
   @Get('me/seller-applications/:applicationId/verification')
-  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @Roles(SellerApplicationUserRole.USER, SellerApplicationUserRole.CUSTOMER)
   @ApiOperation({ summary: 'وضعیت مدارک و الزامات احراز هویت', description: 'مدارک موردنیاز براساس نوع کسب‌وکار و وضعیت اسکن/بررسی هر مدرک را نمایش می‌دهد.' })
   verificationRequirements(@GetUser('sub') userId: string, @Param('applicationId') applicationId: string) {
     return this.service.getVerificationRequirements(userId, applicationId);
@@ -143,7 +143,7 @@ export class SellerApplicationDocumentsController {
 
   @Post('admin/seller-applications/:applicationId/documents/:documentId/review')
   @ApiBody({ schema: { type: 'object', required: ['decision'], properties: { decision: { type: 'string', enum: ['APPROVED', 'REJECTED'] }, reason: { type: 'string', maxLength: 1000 }, acceptedAsKind: { type: 'string', enum: [SellerDocumentKind.IDENTITY_FRONT, SellerDocumentKind.IDENTITY_BACK, SellerDocumentKind.BUSINESS_LICENSE, SellerDocumentKind.COMPANY_REGISTRATION, SellerDocumentKind.OFFICIAL_GAZETTE, SellerDocumentKind.LEGAL_ESTABLISHMENT, SellerDocumentKind.REPRESENTATIVE_AUTHORITY], description: 'فقط برای تأیید مدرک OTHER و فقط یکی از مدارک الزامی نوع کسب‌وکار.' } } } })
-  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @Roles(SellerApplicationUserRole.ADMIN, SellerApplicationUserRole.DEVELOPER)
   @ApiOperation({ summary: 'بررسی مستقل یک مدرک', description: 'هر مدرک جداگانه تأیید یا رد می‌شود؛ برای رد، reason الزامی است. برای مدرک OTHER، بازبین می‌تواند در زمان تأیید acceptedAsKind را به یکی از مدارک الزامی نوع کسب‌وکار نگاشت کند؛ این نگاشت فقط پس از تأیید بازبین معتبر است.' })
   reviewDocument(
     @GetUser('sub') actorId: string,
@@ -170,7 +170,7 @@ export class SellerApplicationDocumentsController {
     status: 404,
     description: 'درخواست یا سند یافت نشد.',
   })
-  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @Roles(SellerApplicationUserRole.USER, SellerApplicationUserRole.CUSTOMER)
   async download(
     @GetUser('sub') userId: string,
     @Param('applicationId') applicationId: string,
@@ -196,7 +196,7 @@ export class SellerApplicationDocumentsController {
   }
 
   @Patch('me/seller-applications/:applicationId/documents/:documentId/preview')
-  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @Roles(SellerApplicationUserRole.USER, SellerApplicationUserRole.CUSTOMER)
   @ApiOperation({
     summary: 'بازگرداندن مدرک ارسال‌شده به پیش‌نمایش برای ویرایش',
     description: 'فقط مالک درخواست می‌تواند مدرک سالم و اسکن‌شده‌ای را که قبلاً ارسال شده به PREVIEW برگرداند. اگر درخواست در صف بررسی یا در حال بررسی باشد، به CHANGES_REQUESTED منتقل و تخصیص بازبین آزاد می‌شود؛ سابقه ارسال و بررسی در Audit باقی می‌ماند. نسخه رمزگذاری‌شده فعلی حفظ می‌شود و بارگذاری نسخه جدید، آن را از طریق outbox پاک‌سازی می‌کند.',
@@ -230,7 +230,7 @@ export class SellerApplicationDocumentsController {
     status: 409,
     description: 'وضعیت فعلی اجازه حذف سند نمی‌دهد.',
   })
-  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @Roles(SellerApplicationUserRole.USER, SellerApplicationUserRole.CUSTOMER)
   delete(
     @GetUser('sub') userId: string,
     @Param('applicationId') applicationId: string,
@@ -256,7 +256,7 @@ export class SellerApplicationDocumentsController {
     status: 403,
     description: 'نقش مدیریتی کافی نیست.',
   })
-  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @Roles(SellerApplicationUserRole.ADMIN, SellerApplicationUserRole.DEVELOPER)
   async adminDownload(
     @GetUser('sub') actorId: string,
     @Param('applicationId') applicationId: string,

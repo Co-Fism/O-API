@@ -17,18 +17,10 @@ import { Redis } from 'ioredis';
 import { createHash, createHmac, randomInt, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import sharp from 'sharp';
-import { JwtService } from '@nestjs/jwt';
-import { TokenRevocationService } from '../../../../../Shared/Security/TokenRevocation.service.js';
 import { Cron } from '@nestjs/schedule';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { UserService } from '../../../Application/Services/User.service.js';
-import { PCCUsersService } from '../../../../PlatformControlCenter/Users/PCCUsers/Application/Services/PCCUsers.service.js';
-import { AccountControlStatus } from '../../../../PlatformControlCenter/Users/PCCUsers/Domain/Enums/PCCUsers.enums.js';
-import { IUserRepository } from '../../../Domain/Repositories/User.repository.interface.js';
-import { UserId } from '../../../Domain/ValueObjects/UserId.vo.js';
-import { UserRole } from '../../../Domain/Enums/Role.enum.js';
-import { AdminLevel } from '../../../Domain/Enums/AdminLevel.enum.js';
-import { NotificationService } from '../../../../Notification/Application/Services/Notification.service.js';
+import { SELLER_APPLICATION_USER_GATEWAY, SellerApplicationUserRole, SellerApplicationAdminLevel, type SellerApplicationUserGatewayPort } from '../Ports/SellerApplicationUserGateway.port.js';
+import { NotificationService } from '../../../Notification/Application/Services/Notification.service.js';
 import { SellerApplicationSchema, SellerApplicationDocument, SellerApplicationNotificationOutboxItem, SellerApplicationDocumentCleanupItem, SellerApplicationDomainEventOutboxItem, SellerApplicationDomainEventAttempt } from '../../Infrastructure/Schemas/SellerApplication.schema.js';
 import { SellerApplicationStatus } from '../../Domain/Enums/SellerApplicationStatus.enum.js';
 import { SellerApplication, } from '../../Domain/Entities/SellerApplication.entity.js';
@@ -39,12 +31,11 @@ import {
   CompleteSellerActivationDto,
 } from '../Dtos/SellerApplication.dto.js';
 import { PrivateSellerDocumentStorage } from '../../Infrastructure/Storage/PrivateSellerDocumentStorage.service.js';
-import { UserSchema, UserDocument } from '../../../Infrastructure/Schemas/User.schema.js';
-import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus, requiredSellerDocuments, validateSellerApplicationProfile, validateSellerApplicationDraft, mergeSellerApplicationDraftProfile, documentKindsForBusinessType, requiredDocumentKindsForBusinessType, sellerDocumentTitle, type SellerApplicationProfile } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
+import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus, requiredSellerDocuments, validateSellerApplicationProfile, validateSellerApplicationDraft, mergeSellerApplicationDraftProfile, documentKindsForBusinessType, requiredDocumentKindsForBusinessType, sellerDocumentTitle, type SellerApplicationProfile } from '../../PCCSellerApplication/Domain/Policies/SellerApplicationVerification.policy.js';
 import { SELLER_DOCUMENT_MALWARE_SCANNER } from '../Ports/SellerDocumentMalwareScanner.port.js';
 import type { SellerDocumentMalwareScannerPort } from '../Ports/SellerDocumentMalwareScanner.port.js';
 import { SellerDocumentAccessAuditSchema, SellerDocumentAccessOperation, SellerDocumentAccessOutcome } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
-import { RedisCapacityLimiter, type RedisCapacityLease } from '../../../../../Shared/Redis/RedisCapacityLimiter.service.js';
+import { RedisCapacityLimiter, type RedisCapacityLease } from '../../../../Shared/Redis/RedisCapacityLimiter.service.js';
 import type { SellerDocumentAccessAuditDocument } from '../../Infrastructure/Schemas/SellerDocumentAccessAudit.schema.js';
 import { SellerApplicationLifecycleAuditService } from '../../Infrastructure/Audit/SellerApplicationLifecycleAudit.service.js';
 import { currentSellerApplicationCorrelationId } from '../../Infrastructure/Audit/SellerApplicationLifecycleContext.js';
@@ -108,15 +99,10 @@ export class SellerApplicationService {
 
   constructor(
     @InjectModel(SellerApplicationSchema.name) private readonly model: Model<SellerApplicationDocument>,
-    @InjectModel(UserSchema.name) private readonly userModel: Model<UserDocument>,
     @InjectModel(SellerDocumentAccessAuditSchema.name) private readonly accessAuditModel: Model<SellerDocumentAccessAuditDocument>,
-    @Inject('IUserRepository') private readonly users: IUserRepository,
-    private readonly pccUsers: PCCUsersService,
+    @Inject(SELLER_APPLICATION_USER_GATEWAY) private readonly userGateway: SellerApplicationUserGatewayPort,
     @Inject('REDIS_CLIENT') private readonly redis: Redis,
     private readonly capacity: RedisCapacityLimiter,
-    private readonly userService: UserService,
-    private readonly jwt: JwtService,
-    private readonly tokenRevocation: TokenRevocationService,
     private readonly notifications: NotificationService,
     private readonly documentStorage: PrivateSellerDocumentStorage,
     @Inject(SELLER_DOCUMENT_MALWARE_SCANNER) private readonly malwareScanner: SellerDocumentMalwareScannerPort,
@@ -124,35 +110,17 @@ export class SellerApplicationService {
     private readonly eventEmitter: EventEmitter2,
   ) {}
 
-  private async hasActivePccGovernance(userId: string): Promise<boolean> {
-    const registry = await this.pccUsers.findByUserId(userId);
-    const hasProfile = await this.pccUsers.hasAccessProfile(userId);
-    const control = await this.pccUsers.getAccountControlProfile(userId);
-    return Boolean(registry && hasProfile && control?.status === AccountControlStatus.ACTIVE);
-  }
-
-  private async isSellerRoleAuthoritative(userId: string, legacyRole: UserRole | undefined): Promise<boolean> {
-    const mode = (process.env.PCC_AUTHORIZATION_MODE ?? 'SHADOW').trim().toUpperCase();
-    if (mode !== 'SHADOW' && mode !== 'ENFORCE') {
-      throw new ServiceUnavailableException('PCC authorization mode is invalid.');
-    }
-    if (mode === 'ENFORCE') {
-      const access = await this.pccUsers.getEffectiveAccessProfile(userId);
-      return Boolean(access?.roles.some(role => role.key === UserRole.SELLER));
-    }
-    return legacyRole === UserRole.SELLER;
+  private async hasActiveUserGovernance(userId: string): Promise<boolean> {
+    const governance = await this.userGateway.getGovernanceSnapshot(userId);
+    return Boolean(governance?.registered && governance.hasAccessProfile
+      && governance.accountControlStatus === 'ACTIVE'
+      && Number.isSafeInteger(governance.version) && governance.version >= 1);
   }
 
   private async getApplicant(userId: string) {
-    const user = await this.users.findById(UserId.createFromPlain(userId));
-    if (
-      !user
-    ) {
-      throw new NotFoundException('User not found.');
-    }
-    if (
-      ![UserRole.USER, UserRole.CUSTOMER].includes(user.getRole().getValue())
-    ) {
+    const user = await this.userGateway.getUser(userId);
+    if (!user) throw new NotFoundException('User not found.');
+    if (user.role !== SellerApplicationUserRole.USER && user.role !== SellerApplicationUserRole.CUSTOMER) {
       throw new ForbiddenException('Only USER or CUSTOMER accounts can apply for seller status.');
     }
     return user;
@@ -819,7 +787,7 @@ export class SellerApplicationService {
       await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_DOCUMENT_DOWNLOAD, documentId, SellerDocumentAccessOutcome.DENIED);
       throw error;
     }
-    if (app.status === SellerApplicationStatus.DRAFT && reviewer.getRole().getValue() !== UserRole.DEVELOPER) {
+    if (app.status === SellerApplicationStatus.DRAFT && reviewer.role !== SellerApplicationUserRole.DEVELOPER) {
       await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_DOCUMENT_DOWNLOAD, documentId, SellerDocumentAccessOutcome.DENIED);
       throw new NotFoundException('Seller application not found.');
     }
@@ -1052,8 +1020,8 @@ export class SellerApplicationService {
         throw new ConflictException('Seller activation is expired or unavailable.');
       }
       lease.assertActive();
-      const email = user.getEmail()?.getValue();
-      const phone = user.getPhonenumber()?.getValue();
+      const email = user.email;
+      const phone = user.phoneNumber;
       const priority = (process.env.SELLER_CONTACT_PRIORITY ?? 'EMAIL').toUpperCase();
       let channel: 'EMAIL' | 'SMS' | null = requestedChannel ?? null;
       if (!channel) channel = priority === 'SMS' ? (phone ? 'SMS' : email ? 'EMAIL' : null) : (email ? 'EMAIL' : phone ? 'SMS' : null);
@@ -1551,16 +1519,7 @@ export class SellerApplicationService {
 
     const escaped = term.split('').map((character) => '.*+?^${}()|[]\\'.includes(character) ? '\\' + character : character).join('');
     const matcher = new RegExp(escaped, 'i');
-    const matchingUserIds = await this.userModel.distinct('_id', {
-      $or: [
-        { username: matcher },
-        { fullName: matcher },
-        { phoneNumber: matcher },
-        { email: matcher },
-      ],
-    });
-
-    const applicantIds = matchingUserIds.map((id) => id.toString());
+    const applicantIds = await this.userGateway.searchUserIds(term);
     const alternatives: Record<string, unknown>[] = [
       { 'profile.nationalId': matcher },
       { 'profile.representativeNationalId': matcher },
@@ -1580,17 +1539,17 @@ export class SellerApplicationService {
    * This endpoint intentionally never returns drafts or private application payloads.
    */
   async operationalTrackingList(actorId: string, status?: SellerApplicationStatus, page = 1, limit = 25, search?: string) {
-    const actor = await this.users.findById(UserId.createFromPlain(actorId));
+    const actor = await this.userGateway.getUser(actorId);
     if (!actor) {
       throw new ForbiddenException('Insufficient permissions.');
     }
 
-    const role = actor.getRole().getValue();
+    const role = actor.role;
     const isAllowedRole =
-      role === UserRole.SUPPORT ||
-      role === UserRole.BOT ||
-      (role === UserRole.ADMIN &&
-        [AdminLevel.TRAINEE, AdminLevel.STANDARD].includes(actor.getAdminLevel() as AdminLevel));
+      role === SellerApplicationUserRole.SUPPORT ||
+      role === SellerApplicationUserRole.BOT ||
+      (role === SellerApplicationUserRole.ADMIN &&
+        [SellerApplicationAdminLevel.TRAINEE, SellerApplicationAdminLevel.STANDARD].includes(actor.adminLevel as SellerApplicationAdminLevel));
 
     if (!isAllowedRole) {
       throw new ForbiddenException('This operational tracking endpoint is not available for this account.');
@@ -1620,13 +1579,8 @@ export class SellerApplicationService {
     ]);
 
     const applicantIds = [...new Set(applications.map((application) => application.applicantUserId))];
-    const applicantRecords = await this.userModel
-      .find({ _id: { $in: applicantIds } })
-      .select({ _id: 1, fullName: 1, phoneNumber: 1 })
-      .lean();
-    const applicantsById = new Map(
-      applicantRecords.map((applicant) => [String(applicant._id), applicant]),
-    );
+    const applicantRecords = await this.userGateway.getUsersByIds(applicantIds);
+    const applicantsById = new Map(applicantRecords.map((applicant) => [applicant.userId, applicant]));
 
     await Promise.all(applications.map(application => this.recordSensitiveAccess(application, actorId, SellerDocumentAccessOperation.OPERATIONAL_APPLICATION_LIST)));
     const items = applications.map((application) => {
@@ -1657,7 +1611,7 @@ export class SellerApplicationService {
 
   async adminList(actorId: string, status?: SellerApplicationStatus, page = 1, limit = 25, search?: string) {
     const reviewer = await this.assertReviewer(actorId);
-    const isDeveloper = reviewer.getRole().getValue() === UserRole.DEVELOPER;
+    const isDeveloper = reviewer.role === SellerApplicationUserRole.DEVELOPER;
     const query: any = {};
     if (status) query.status = status;
     if (!isDeveloper) {
@@ -1690,17 +1644,17 @@ export class SellerApplicationService {
   }
 
   private async assertReviewer(actorId: string) {
-    const actor = await this.users.findById(UserId.createFromPlain(actorId));
+    const actor = await this.userGateway.getUser(actorId);
     if (!actor) throw new ForbiddenException();
-    if (!(await this.hasActivePccGovernance(actorId))) {
+    if (!(await this.hasActiveUserGovernanceactorId))) {
       throw new ForbiddenException('Reviewer account must have a registered, ACTIVE PCC account-control profile.');
     }
-    const role = actor.getRole().getValue();
-    const isDeveloper = role === UserRole.DEVELOPER;
-    const adminLevel = actor.getAdminLevel();
+    const role = actor.role;
+    const isDeveloper = role === SellerApplicationUserRole.DEVELOPER;
+    const adminLevel = actor.adminLevel;
     const isPrivilegedAdmin =
-      role === UserRole.ADMIN &&
-      [AdminLevel.HIGH_ACCESS, AdminLevel.OWNER].includes(adminLevel as AdminLevel);
+      role === SellerApplicationUserRole.ADMIN &&
+      [SellerApplicationAdminLevel.HIGH_ACCESS, SellerApplicationAdminLevel.OWNER].includes(adminLevel as SellerApplicationAdminLevel);
 
     if (!isDeveloper && !isPrivilegedAdmin) {
       throw new ForbiddenException('Full seller application review access requires ADMIN HIGH_ACCESS/OWNER or DEVELOPER.');
@@ -1717,7 +1671,7 @@ export class SellerApplicationService {
     }
     if (app.status !== SellerApplicationStatus.IN_REVIEW || app.reviewOwnerId === actorId) return;
     const actor = await this.assertReviewer(actorId);
-    if (actor.getRole().getValue() !== UserRole.DEVELOPER) {
+    if (actor.role !== SellerApplicationUserRole.DEVELOPER) {
       throw new ForbiddenException('Only the assigned reviewer or a DEVELOPER may make decisions on this application.');
     }
   }
@@ -1729,7 +1683,7 @@ export class SellerApplicationService {
       await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_APPLICATION_DETAIL, null, SellerDocumentAccessOutcome.DENIED);
       throw error;
     });
-    if (app.status === SellerApplicationStatus.DRAFT && reviewer.getRole().getValue() !== UserRole.DEVELOPER) {
+    if (app.status === SellerApplicationStatus.DRAFT && reviewer.role !== SellerApplicationUserRole.DEVELOPER) {
       await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_APPLICATION_DETAIL, null, SellerDocumentAccessOutcome.DENIED);
       throw new NotFoundException('Seller application not found.');
     }
@@ -1743,8 +1697,8 @@ export class SellerApplicationService {
     return this.withApplicationMutationLease(applicationId, async lease => {
       if (!isValidObjectId(reviewerId)) throw new BadRequestException('reviewerId must be a valid MongoDB id.');
       const targetReviewer = await this.assertReviewer(reviewerId);
-      const targetRole = targetReviewer.getRole().getValue();
-      if (![UserRole.ADMIN, UserRole.DEVELOPER].includes(targetRole)) {
+      const targetRole = targetReviewer.role;
+      if (targetRole !== SellerApplicationUserRole.ADMIN && targetRole !== SellerApplicationUserRole.DEVELOPER) {
         throw new ForbiddenException('The assigned reviewer must be an authorized ADMIN or DEVELOPER.');
       }
 
@@ -1756,8 +1710,8 @@ export class SellerApplicationService {
       if (app.status === SellerApplicationStatus.IN_REVIEW && app.reviewOwnerId && app.reviewOwnerId !== actorId) {
         // Reassignment is deliberately restricted to DEVELOPER to prevent a
         // reviewer from silently taking work already owned by another reviewer.
-        const actor = await this.users.findById(UserId.createFromPlain(actorId));
-        if (actor?.getRole().getValue() !== UserRole.DEVELOPER) {
+        const actor = await this.userGateway.getUser(actorId);
+        if (actor?.role !== SellerApplicationUserRole.DEVELOPER) {
           throw new ConflictException('This application is already assigned. Only a DEVELOPER may reassign it.');
         }
       }
@@ -1808,24 +1762,17 @@ export class SellerApplicationService {
 
   async eligibleReviewers(actorId: string) {
     await this.assertReviewer(actorId);
-    const candidates = await this.userModel.find({
-      $or: [
-        { role: UserRole.DEVELOPER },
-        { role: UserRole.ADMIN, adminLevel: { $in: [AdminLevel.HIGH_ACCESS, AdminLevel.OWNER] } },
-      ],
-    }).select({ fullName: 1, username: 1, role: 1, adminLevel: 1 }).sort({ fullName: 1 }).lean();
-
-    // Candidate identity/role comes from User; current account-control eligibility comes only from PCC.
+    const candidates = await this.userGateway.listReviewerCandidates();
     const reviewers = [];
     for (const candidate of candidates) {
-      if (await this.hasActivePccGovernance(String(candidate._id))) reviewers.push(candidate);
+      if (await this.hasActiveUserGovernancecandidate.userId)) reviewers.push(candidate);
     }
-    return reviewers.map((reviewer: any) => ({
-      reviewerId: String(reviewer._id),
+    return reviewers.map((reviewer) => ({
+      reviewerId: reviewer.userId,
       fullName: reviewer.fullName,
-      username: reviewer.username ?? null,
+      username: reviewer.username,
       role: reviewer.role,
-      adminLevel: reviewer.adminLevel ?? null,
+      adminLevel: reviewer.adminLevel,
     }));
   }
 
@@ -1957,8 +1904,8 @@ export class SellerApplicationService {
       { $sort: { reviewed: -1, assigned: -1, _id: 1 } },
     ]);
     const reviewerIds = rows.map((row: any) => row._id);
-    const reviewerUsers = await this.userModel.find({ _id: { $in: reviewerIds } }).select({ fullName: 1, username: 1, role: 1, adminLevel: 1 }).lean();
-    const reviewerById = new Map<string, any>(reviewerUsers.map((reviewer: any): [string, any] => [String(reviewer._id), reviewer]));
+    const reviewerUsers = await this.userGateway.getUsersByIds(reviewerIds);
+    const reviewerById = new Map(reviewerUsers.map((reviewer) => [reviewer.userId, reviewer]));
     return {
       from: start, to: end, coverageWindowDays: 30,
       items: rows.map((row: any) => ({
@@ -2066,7 +2013,7 @@ export class SellerApplicationService {
     const app = await this.model.findById(applicationId);
     if (!app) throw new NotFoundException('Seller application not found.');
     const reviewer = await this.assertReviewer(actorId);
-    if (app.status === SellerApplicationStatus.DRAFT && reviewer.getRole().getValue() !== UserRole.DEVELOPER) {
+    if (app.status === SellerApplicationStatus.DRAFT && reviewer.role !== SellerApplicationUserRole.DEVELOPER) {
       throw new NotFoundException('Seller application not found.');
     }
     await this.recordSensitiveAccess(app, actorId, SellerDocumentAccessOperation.ADMIN_APPLICATION_DETAIL);
@@ -2134,7 +2081,7 @@ export class SellerApplicationService {
       await this.assertReviewOwnership(actorId, app);
 
       const actorType =
-        reviewer.getRole().getValue() === UserRole.DEVELOPER
+        reviewer.role === SellerApplicationUserRole.DEVELOPER
           ? SellerApplicationActorType.DEVELOPER
           : SellerApplicationActorType.ADMIN;
       const reason = sanitizeDecisionReason(dto.reason?.trim() || 'Additional information required.');
@@ -2200,7 +2147,7 @@ export class SellerApplicationService {
 
       const activationExpiry = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000);
       const actorType =
-        reviewer.getRole().getValue() === UserRole.DEVELOPER
+        reviewer.role === SellerApplicationUserRole.DEVELOPER
           ? SellerApplicationActorType.DEVELOPER
           : SellerApplicationActorType.ADMIN;
       const reason = dto.reason?.trim() ? sanitizeDecisionReason(dto.reason.trim()) : null;
@@ -2279,7 +2226,7 @@ export class SellerApplicationService {
       await this.assertReviewOwnership(actorId, app);
 
       const actorType =
-        reviewer.getRole().getValue() === UserRole.DEVELOPER
+        reviewer.role === SellerApplicationUserRole.DEVELOPER
           ? SellerApplicationActorType.DEVELOPER
           : SellerApplicationActorType.ADMIN;
       const reason = sanitizeDecisionReason(dto.reason?.trim() || 'Application rejected.');
@@ -2429,113 +2376,7 @@ export class SellerApplicationService {
       return { status: 'NOT_AVAILABLE' };
     }
 
-    if (app.status === SellerApplicationStatus.ACTIVATION_IN_PROGRESS) {
-      const currentUser = await this.users.findById(UserId.createFromPlain(userId));
-
-      if (currentUser && await this.isSellerRoleAuthoritative(userId, currentUser.getRole().getValue())) {
-        const recoveredAggregate = this.toDomain(app);
-        recoveredAggregate.completeActivation();
-        const domainEvents = this.createDomainEventOutboxItems(recoveredAggregate, app.status, userId);
-        recoveredAggregate.clearEvents();
-        await this.audit(app, 'ACTIVATION_RECOVERED', userId, { recoveredFromPersistedSellerRole: true });
-        const recoveredAt = new Date();
-        const result = await this.model.updateOne(
-          {
-            _id: app.id,
-            status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
-          },
-          {
-            $set: {
-              status: SellerApplicationStatus.COMPLETED,
-              statusChangedAt: recoveredAt,
-              activatedAt: recoveredAt,
-            },
-            $push: {
-              domainEventOutbox: { $each: domainEvents },
-              audit: {
-                action: 'ACTIVATION_RECOVERED',
-                actorId: userId,
-                details: { recoveredFromPersistedSellerRole: true, status: SellerApplicationStatus.COMPLETED },
-                at: recoveredAt,
-              },
-            },
-            $inc: { __v: 1 },
-          },
-        );
-
-        app = await this.model.findById(app.id);
-        if (!app) return { status: 'NOT_AVAILABLE' };
-        if (result.modifiedCount > 0 || app.status === SellerApplicationStatus.COMPLETED) {
-          return { status: app.status, activatedAt: app.activatedAt };
-        }
-      } else {
-        // Do not recover while another API replica still owns the activation lock.
-        const lockExists = await this.redis.exists('seller-activation:lock:' + app.id);
-        if (lockExists === 0) {
-          const now = new Date();
-          if (!app.activationExpiresAt || app.activationExpiresAt.getTime() <= now.getTime()) {
-            const expiredAggregate = this.toDomain(app);
-            expiredAggregate.expire();
-            const domainEvents = this.createDomainEventOutboxItems(expiredAggregate, app.status, userId);
-            expiredAggregate.clearEvents();
-            await this.audit(app, 'ACTIVATION_EXPIRED', userId, { recoveredStaleActivation: true });
-            await this.model.updateOne(
-              {
-                _id: app.id,
-                status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
-                $or: [
-                  { activationExpiresAt: null },
-                  { activationExpiresAt: { $exists: false } },
-                  { activationExpiresAt: { $lte: now } },
-                ],
-              },
-              {
-                $set: { status: SellerApplicationStatus.EXPIRED, statusChangedAt: now },
-                $push: {
-                  domainEventOutbox: { $each: domainEvents },
-                  audit: {
-                    action: 'ACTIVATION_EXPIRED',
-                    actorId: userId,
-                    details: { recoveredStaleActivation: true, status: SellerApplicationStatus.EXPIRED },
-                    at: now,
-                  },
-                },
-                $inc: { __v: 1 },
-              },
-            );
-          } else {
-            const retryAggregate = this.toDomain(app);
-            retryAggregate.retryActivation();
-            const domainEvents = this.createDomainEventOutboxItems(retryAggregate, app.status, userId);
-            retryAggregate.clearEvents();
-            await this.audit(app, 'ACTIVATION_RECOVERABLE_RETRY', userId, { reason: 'No active processing lock and account is not yet a seller.' });
-            await this.model.updateOne(
-              {
-                _id: app.id,
-                status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
-                activationExpiresAt: { $gt: now },
-              },
-              {
-                $set: { status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING, statusChangedAt: now },
-                $push: {
-                  domainEventOutbox: { $each: domainEvents },
-                  audit: {
-                    action: 'ACTIVATION_RECOVERABLE_RETRY',
-                    actorId: userId,
-                    details: { reason: 'No active processing lock and account is not yet a seller.', status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING },
-                    at: now,
-                  },
-                },
-                $inc: { __v: 1 },
-              },
-            );
-          }
-
-          app = await this.model.findById(app.id);
-          if (!app) return { status: 'NOT_AVAILABLE' };
-        }
-      }
-    }
+    // ACTIVATION_IN_PROGRESS is intentionally left unchanged until the official User Gateway is available.
 
     if (
       app.status === SellerApplicationStatus.APPROVED_ACTIVATION_PENDING &&
@@ -2616,159 +2457,8 @@ export class SellerApplicationService {
     return this.requestContactOtp(userId, app.id, requestedChannel, 'SELLER_ACTIVATION');
   }
 
-  async completeActivation(userId: string, dto: CompleteSellerActivationDto) {
-    const app = await this.model.findOne({
-      applicantUserId: userId,
-      status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING,
-    });
-    if (
-      !app
-    ) {
-      throw new NotFoundException('Approved seller activation not found.');
-    }
-    if (
-      !app.activationExpiresAt
-    ) {
-      throw new ConflictException('Seller activation expiry is missing; administrator reconciliation is required.');
-    }
-    if (app.activationExpiresAt.getTime() <= Date.now()) {
-      await this.withApplicationMutationLease(app.id, async lease => {
-        const latest = await this.model.findOne({ _id: app.id, applicantUserId: userId, status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING });
-        if (latest?.activationExpiresAt && latest.activationExpiresAt.getTime() <= Date.now()) {
-          const expiredAggregate = this.toDomain(latest);
-          expiredAggregate.expire();
-          this.queueDomainEvents(latest, expiredAggregate, userId);
-          latest.status = expiredAggregate.getStatus();
-          latest.statusChangedAt = new Date();
-          await this.audit(latest, 'ACTIVATION_EXPIRED', userId);
-          lease.assertActive();
-          await latest.save();
-        }
-      });
-      throw new ConflictException('Seller activation has expired. The existing application record must be removed before a new application can be created.');
-    }
-    if (
-      dto.acceptedTerms !== true
-    ) {
-      throw new BadRequestException('Seller terms must be accepted.');
-    }
-    // Validate all user-controlled credentials before touching the one-time challenge.
-    await this.userService.validateSellerActivationCredentials(userId, dto.username, dto.password);
-
-    const lockKey = 'seller-activation:lock:' + app.id;
-    const lockToken = randomUUID();
-    const lock = await this.redis.set(lockKey, lockToken, 'EX', 600, 'NX');
-    if (
-      lock !== 'OK'
-    ) {
-      throw new ConflictException('Activation is already being processed.');
-    }
-    try {
-      const current = await this.model.findOne({ _id: app.id, status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING });
-      if (
-        !current
-      ) {
-        throw new ConflictException('Activation was already consumed.');
-      }
-      // Consume OTP only after validation, lock acquisition and state re-check.
-      const proof = await this.consumeOtp(userId, app.id, dto.requestId, dto.code, 'SELLER_ACTIVATION');
-      const operationId = randomUUID();
-      const activationAggregate = this.toDomain(current); activationAggregate.startActivation();
-      this.queueDomainEvents(current, activationAggregate, userId);
-      current.status = activationAggregate.getStatus();
-      current.statusChangedAt = new Date();
-      await this.audit(current, 'ACTIVATION_STARTED', userId, { operationId, channel: proof.channel });
-      await current.save();
-      // Persist the legacy identity projection first. If PCC persistence is
-      // temporarily unavailable, ACTIVATION_IN_PROGRESS remains durable and
-      // the recovery worker completes the PCC Role/Level assignment from this
-      // approved, OTP-consumed workflow state.
-      const promoted = await this.userService.completeSellerActivationFromApprovedApplication(
-        userId,
-        dto.username,
-        dto.password,
-      );
-      await this.pccUsers.provisionSellerAccessFromApprovedApplication({
-        userId,
-        applicationId: current.id,
-        approvedBy: current.activationApprovedBy!,
-        reason: 'Approved Seller Application completed with verified activation proof.',
-        idempotencyKey: 'seller-application-activation:' + current.id,
-      });
-      const effectiveAccess = await this.pccUsers.getEffectiveAccessProfile(userId);
-      if (!effectiveAccess
-        || !effectiveAccess.roles.some(role => role.key === UserRole.SELLER)
-        || !effectiveAccess.levels.some(level => level.key === 'SELLER.NEW')) {
-        throw new UnauthorizedException('Seller Role and initial Level are not committed in PCC.');
-      }
-      const control = await this.pccUsers.getAccountControlProfile(userId);
-      if (!control || control.status !== AccountControlStatus.ACTIVE
-        || !Number.isSafeInteger(control.version) || control.version < 1) {
-        throw new UnauthorizedException('Seller account is not active under PCC account-control policy.');
-      }
-      const token = await this.jwt.signAsync({
-        sub: userId,
-        role: UserRole.SELLER,
-        pccVer: control.version,
-        jti: randomUUID(),
-        ver: await this.tokenRevocation.getCurrentVersion(userId),
-      });
-      const completedAggregate = this.toDomain(current); completedAggregate.completeActivation();
-      this.queueDomainEvents(current, completedAggregate, userId);
-      current.status = completedAggregate.getStatus();
-      current.statusChangedAt = new Date();
-      current.activatedAt = completedAggregate.toPrimitives().activatedAt;
-      await this.audit(current, 'ACTIVATION_COMPLETED', userId, { operationId });
-      await current.save();
-      return { accessToken: token, user: promoted, application: this.publicView(current) };
-    } catch (error) {
-      const currentUser = await this.users.findById(UserId.createFromPlain(userId));
-      if (currentUser?.getRole().getValue() !== UserRole.SELLER) {
-        // Persist recovery evidence before rolling the saga back. If the audit
-        // sink is unavailable, leave the in-progress state for the reconciler.
-        await this.lifecycleAudit.record({
-          operation: 'seller_application.lifecycle.activation_retryable_failure',
-          applicationId: app.id,
-          actorId: userId,
-          method: 'INTERNAL',
-          route: 'lifecycle/activation-retryable-failure',
-          evidenceType: 'PRE_COMMIT_INTENT',
-          outcome: 'ATTEMPTED',
-          statusCode: 102,
-          durationMs: 0,
-          correlationId: currentSellerApplicationCorrelationId() ?? randomUUID(),
-        });
-        const retryApplication = await this.model.findOne({ _id: app.id, status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS });
-        if (retryApplication) {
-          try {
-            const retryAggregate = this.toDomain(retryApplication);
-            retryAggregate.retryActivation();
-            const domainEvents = this.createDomainEventOutboxItems(retryAggregate, retryApplication.status, userId);
-            retryAggregate.clearEvents();
-            await this.model.updateOne(
-              { _id: app.id, status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS, activationExpiresAt: { $gt: new Date() } },
-              {
-                $set: { status: SellerApplicationStatus.APPROVED_ACTIVATION_PENDING, statusChangedAt: new Date() },
-                $push: { domainEventOutbox: { $each: domainEvents } },
-                $inc: { __v: 1 },
-              },
-            );
-          } catch {
-            // If the activation window expired during rollback, leave the
-            // in-progress record for the reconciler to expire fail-closed.
-          }
-        }
-      }
-      throw error;
-    } finally {
-      // Only the owner of this lease may release it; never delete a newer worker's lock.
-      await this.redis.eval(
-        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
-        1,
-        lockKey,
-        lockToken,
-      );
-    }
+  async completeActivation(_userId: string, _dto: CompleteSellerActivationDto) {
+    throw new ServiceUnavailableException('Seller activation is disabled until the official User Gateway is implemented.');
   }
 
   async declineActivation(userId: string) {
@@ -2999,104 +2689,14 @@ export class SellerApplicationService {
    * Reconcile activation sagas abandoned by a process crash. A long lease and
    * an age check prevent a healthy in-flight request from being reset.
    */
-  @Cron('0 * * * * *')
+  /**
+   * Intentionally dormant: no User/PCCUsers activation projection is available
+   * until the official User Gateway contract is implemented.
+   */
   async reconcileStaleActivations(): Promise<void> {
-    const now = new Date();
-    const staleBefore = new Date(now.getTime() - 12 * 60 * 1000);
-    const candidates = await this.model.find({
-      status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
-      updatedAt: { $lte: staleBefore },
-    }).limit(50);
-
-    for (const application of candidates) {
-      const lockExists = await this.redis.exists(
-        'seller-activation:lock:' + application.id,
-      );
-      if (lockExists > 0) continue;
-
-      const applicant = await this.users.findById(
-        UserId.createFromPlain(application.applicantUserId),
-      );
-      if (!applicant) continue;
-      // ACTIVATION_IN_PROGRESS is durable evidence that the approved workflow
-      // consumed its activation proof. If the legacy projection committed but
-      // PCC did not, recovery may finish only the canonical Seller Role/Level
-      // assignment; it never infers an assignment from a legacy role alone.
-      if (application.status === SellerApplicationStatus.ACTIVATION_IN_PROGRESS
-        && applicant.getRole().getValue() === UserRole.SELLER
-        && application.activationApprovedBy) {
-        const control = await this.pccUsers.getAccountControlProfile(application.applicantUserId);
-        if (control?.status === AccountControlStatus.ACTIVE) {
-          await this.pccUsers.provisionSellerAccessFromApprovedApplication({
-            userId: application.applicantUserId,
-            applicationId: application.id,
-            approvedBy: application.activationApprovedBy,
-            reason: 'Recovery of an approved Seller activation with committed identity projection.',
-            idempotencyKey: 'seller-application-activation:' + application.id,
-          });
-        }
-      }
-      const isSeller = await this.isSellerRoleAuthoritative(application.applicantUserId, applicant.getRole().getValue());
-      const isExpired =
-        !application.activationExpiresAt ||
-        application.activationExpiresAt.getTime() <= now.getTime();
-      const nextStatus = isSeller
-        ? SellerApplicationStatus.COMPLETED
-        : isExpired
-          ? SellerApplicationStatus.EXPIRED
-          : SellerApplicationStatus.APPROVED_ACTIVATION_PENDING;
-      const recoveryAction = isSeller
-        ? 'ACTIVATION_RECOVERED'
-        : isExpired
-          ? 'ACTIVATION_EXPIRED'
-          : 'ACTIVATION_RECOVERABLE_RETRY';
-      const recoveryAggregate = this.toDomain(application);
-      if (isSeller) recoveryAggregate.completeActivation();
-      else if (isExpired) recoveryAggregate.expire();
-      else recoveryAggregate.retryActivation();
-      const domainEvents = this.createDomainEventOutboxItems(recoveryAggregate, application.status, 'system');
-      recoveryAggregate.clearEvents();
-      await this.audit(application, recoveryAction, 'system', { recoveredStaleActivation: true, nextStatus });
-
-      await this.model.updateOne(
-        {
-          _id: application._id,
-          status: SellerApplicationStatus.ACTIVATION_IN_PROGRESS,
-          updatedAt: { $lte: staleBefore },
-        },
-        {
-          $set: {
-            status: nextStatus,
-            statusChangedAt: now,
-            ...(isSeller ? { activatedAt: now } : {}),
-          },
-          $inc: { __v: 1 },
-          $push: {
-            ...(domainEvents.length ? { domainEventOutbox: { $each: domainEvents } } : {}),
-            audit: {
-              action: isSeller
-                ? 'ACTIVATION_RECOVERED'
-                : isExpired
-                  ? 'ACTIVATION_EXPIRED'
-                  : 'ACTIVATION_RECOVERABLE_RETRY',
-              actorId: 'system',
-              details: { recoveredStaleActivation: true },
-              at: now,
-            },
-          },
-        },
-      );
-
-      // On retry the applicant must request a fresh OTP; any old challenge is
-      // bound to its requestId and will expire naturally within five minutes.
-    }
+    return;
   }
 
-  /**
-   * Re-scan legacy documents created before mandatory malware scanning was
-   * introduced. PENDING_SCAN documents stay quarantined until ClamAV returns
-   * a definitive clean result; scanner outages leave them pending for retry.
-   */
   @Cron('0 * * * * *')
   async rescanLegacyPendingDocuments(): Promise<void> {
     const candidates = await this.model.find({
@@ -3280,7 +2880,7 @@ export class SellerApplicationService {
       // queued and this finalizer retries on the next scheduled pass.
       await this.lifecycleAudit.record({
         operation: 'seller_application.lifecycle.application_retention_deleted',
-        applicationId: String(candidate._id),
+        applicationId: candidate.userId,
         actorId: 'system',
         method: 'INTERNAL',
         route: 'lifecycle/application-retention-deleted',
@@ -3290,7 +2890,7 @@ export class SellerApplicationService {
         durationMs: 0,
         correlationId: randomUUID(),
       });
-      await this.accessAuditModel.deleteMany({ applicationId: String(candidate._id) });
+      await this.accessAuditModel.deleteMany({ applicationId: candidate.userId });
       const deleted = await this.model.deleteOne({
         _id: candidate._id,
         retentionCleanupQueued: true,
@@ -3625,11 +3225,9 @@ export class SellerApplicationService {
       if (!event) continue;
 
       try {
-        const applicant = await this.users.findById(
-          UserId.createFromPlain(claimed.applicantUserId),
-        );
-        const email = applicant?.getEmail()?.getValue();
-        const phone = applicant?.getPhonenumber()?.getValue();
+        const applicant = await this.userGateway.getUser(claimed.applicantUserId);
+        const email = applicant?.email;
+        const phone = applicant?.phoneNumber;
 
         const expiryMessage = 'Your seller application record has expired after 30 days without meaningful activity. Reason: ' + (event.messageReason || 'The application was inactive for 30 days. You may submit a new application if you still wish to become a seller.');
         const reapplyMessage = 'You may submit a new seller application now. ' +

@@ -3,14 +3,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import Redis from 'ioredis';
-import { SellerApplicationService } from '../src/Modules/User/SellerApplication/Application/Services/SellerApplication.service.ts';
-import { SellerApplicationStatus } from '../src/Modules/User/SellerApplication/Domain/Enums/SellerApplicationStatus.enum.ts';
+import { SellerApplicationService } from '../src/Modules/SellerApplication/Application/Services/SellerApplication.service.ts';
+import { SellerApplicationStatus } from '../src/Modules/SellerApplication/Domain/Enums/SellerApplicationStatus.enum.ts';
 
 const mongoUri = process.env.SELLER_APPLICATION_TEST_MONGO_URI;
 const redisUrl = process.env.REDIS_URL;
 const enabled = Boolean(mongoUri && redisUrl);
 
-test('Seller activation saga recovers safely after a process crash using MongoDB and Redis', {
+test('Seller activation recovery remains fail-closed until the official User Gateway exists', {
   skip: !enabled,
   timeout: 30000,
 }, async (t) => {
@@ -38,24 +38,11 @@ test('Seller activation saga recovers safely after a process crash using MongoDB
     retry: new mongoose.Types.ObjectId().toString(),
     expired: new mongoose.Types.ObjectId().toString(),
   };
-  const roles = new Map([
-    [ids.seller, 'SELLER'],
-    [ids.active, 'CUSTOMER'],
-    [ids.retry, 'CUSTOMER'],
-    [ids.expired, 'CUSTOMER'],
-  ]);
   const service = Object.create(SellerApplicationService.prototype);
   service.model = Model;
   service.redis = redis;
-  service.lifecycleAudit = {
-    record: async () => undefined,
-  };
-  service.users = {
-    findById: async (id) => {
-      const role = roles.get(id?.getValue ? id.getValue().toString() : String(id));
-      return role ? { getRole: () => ({ getValue: () => role }) } : null;
-    },
-  };
+  service.lifecycleAudit = { record: async () => undefined };
+
 
   try {
     await redis.ping();
@@ -72,13 +59,12 @@ test('Seller activation saga recovers safely after a process crash using MongoDB
     const lockResult = await redis.set(activeLockKey, 'live-owner', 'EX', 120, 'NX');
     assert.equal(lockResult, 'OK', 'test must hold a real Redis lease for the active-activation fixture');
 
-    await t.test('promoted account is reconciled to COMPLETED after crash', async () => {
+    await t.test('stale activation remains in progress without User Gateway authority', async () => {
       await service.reconcileStaleActivations();
       const record = await Model.findOne({ applicantUserId: ids.seller });
-      assert.equal(record.status, SellerApplicationStatus.COMPLETED);
-      assert.ok(record.activatedAt instanceof Date);
-      const audit = record.audit ?? [];
-      assert.ok(audit.some((entry) => entry.action === 'ACTIVATION_RECOVERED'));
+      assert.equal(record.status, SellerApplicationStatus.ACTIVATION_IN_PROGRESS);
+      assert.equal(record.activatedAt, undefined);
+      assert.deepEqual(record.audit ?? [], []);
     });
 
     await t.test('an active Redis lease prevents another replica from changing the application', async () => {
@@ -88,14 +74,14 @@ test('Seller activation saga recovers safely after a process crash using MongoDB
 
     await t.test('unpromoted account with a valid activation window returns to retryable pending state', async () => {
       const record = await Model.findOne({ applicantUserId: ids.retry });
-      assert.equal(record.status, SellerApplicationStatus.APPROVED_ACTIVATION_PENDING);
-      assert.ok((record.audit ?? []).some((entry) => entry.action === 'ACTIVATION_RECOVERABLE_RETRY'));
+      assert.equal(record.status, SellerApplicationStatus.ACTIVATION_IN_PROGRESS);
+      assert.deepEqual(record.audit ?? [], []);
     });
 
     await t.test('unpromoted account whose activation window elapsed becomes EXPIRED', async () => {
       const record = await Model.findOne({ applicantUserId: ids.expired });
-      assert.equal(record.status, SellerApplicationStatus.EXPIRED);
-      assert.ok((record.audit ?? []).some((entry) => entry.action === 'ACTIVATION_EXPIRED'));
+      assert.equal(record.status, SellerApplicationStatus.ACTIVATION_IN_PROGRESS);
+      assert.deepEqual(record.audit ?? [], []);
     });
 
     await t.test('recovery is idempotent and does not rewrite terminal states', async () => {
@@ -103,7 +89,7 @@ test('Seller activation saga recovers safely after a process crash using MongoDB
       const version = before.__v;
       await service.reconcileStaleActivations();
       const after = await Model.findOne({ applicantUserId: ids.seller });
-      assert.equal(after.status, SellerApplicationStatus.COMPLETED);
+      assert.equal(after.status, SellerApplicationStatus.ACTIVATION_IN_PROGRESS);
       assert.equal(after.__v, version);
     });
   } finally {

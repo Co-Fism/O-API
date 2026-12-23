@@ -1,14 +1,21 @@
 # Seller Application
 
-> **O-API v0.32.0 development snapshot.** This workflow is implemented inside `UserModule`; it is not a separately deployed microservice and is not, by itself, a production-readiness claim. Review the environment, key-custody, persistent-volume, provider, and MongoDB privilege requirements below before deployment.
+> **O-API v0.32.0 development snapshot.** SellerApplication has been relocated to its own module and removed from `UserModule`, but it is intentionally dormant: `SellerApplicationModule` is not imported by `AppModule`. Applicant identity, authentication, account-control and User access integration must wait for the official User Gateway. Seller activation is fail-closed while that Gateway is unavailable. This source snapshot is not a production-readiness or enabled-runtime claim.
 
-A three-stage workflow for promoting an authenticated USER/CUSTOMER into SELLER.
+A three-stage seller onboarding workflow. Its business lifecycle belongs to SellerApplication; any User identity/access transition must be performed later through the official User Gateway.
 
 1. Applicant: draft, private documents, contact OTP, submit.
 2. Admin/Developer: review, request changes, approve, reject.
-3. Applicant: authenticated session, step-up OTP, create credentials, activate within 15 days.
+3. Applicant: after the official User Gateway is available, authenticated step-up OTP, credential update and activation within the policy window. This stage is currently disabled.
 
-The applicant remains USER/CUSTOMER until activation completes. Rejected, declined, or expired applications do not promote the account.
+The applicant remains USER/CUSTOMER until a separately governed activation operation completes. Rejected, declined, or expired applications do not promote the account. No Seller Role/Level provisioning is performed by PCCUsers.
+
+## Current separation and runtime status
+
+- Source ownership is `src/Modules/SellerApplication`; the User module no longer registers SellerApplication controllers, schemas, providers or middleware.
+- `SellerApplicationModule` is deliberately absent from `AppModule`; endpoints described below are not exposed by the running API while the module is dormant.
+- `PCCSellerApplication` owns the verification policy source under its own module boundary. Dynamic policy persistence, governed policy-management commands and policy-change audit are not yet implemented. Until the User Gateway and formal contracts are ready, identity lookup, reviewer authorization, activation, User credential mutation and User access changes must not be wired through direct User/PCCUsers services or repositories.
+- The current service rejects activation with HTTP 503 and the stale-activation recovery worker does not attempt User/PCCUsers provisioning. Existing data and outbox state must remain intact during this dormant period.
 
 ## Domain model
 - Domain/Entities/SellerApplication.entity.ts is the aggregate root and lifecycle state machine.
@@ -66,7 +73,7 @@ Reviewer assignment and decision events are retained in the application audit tr
 
 The applicant can cancel their own application through `DELETE /users/me/seller-applications/:applicationId`; the endpoint is authenticated, ownership-scoped, limited to USER/CUSTOMER, and throttled to two requests per minute. A DRAFT is hard-deleted after its private encrypted files (if any) have been removed through the durable cleanup worker. After submission, cancellation clears the profile, verified contact, document references, decision data, and pending notification events; it appends a minimal `CANCELLED_BY_APPLICANT` event while preserving earlier redacted operational audit events, and queues encrypted-file deletion through the durable cleanup outbox. Administrators can see that history in the regular application list, without the applicant's submitted PII or document contents. The applicant cannot cancel a `REJECTED` or `COMPLETED` application. Once retention cleanup is queued, further applicant mutations are blocked so a concurrent edit cannot be lost while the expiry notice is being delivered.
 
-Uploads, submission, cancellation, and seller activation use shared Redis locks where needed; MongoDB status compare-and-set prevents cancellation from overwriting a concurrent administrative decision. The cancellation route never accepts an applicant ID from the request body; it always uses the authenticated subject.
+Uploads, submission and cancellation use shared Redis locks where needed; MongoDB status compare-and-set prevents cancellation from overwriting a concurrent administrative decision. Seller activation remains disabled pending the official User Gateway. The cancellation route never accepts an applicant ID from the request body; it always uses the authenticated subject.
 
 ## One active application per applicant
 

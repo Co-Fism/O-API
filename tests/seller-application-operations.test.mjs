@@ -2,8 +2,8 @@ import 'reflect-metadata';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ConflictException, ForbiddenException } from '@nestjs/common';
-import { SellerApplicationService } from '../src/Modules/User/SellerApplication/Application/Services/SellerApplication.service.ts';
-import { SellerApplication } from '../src/Modules/User/SellerApplication/Domain/Entities/SellerApplication.entity.ts';
+import { SellerApplicationService } from '../src/Modules/SellerApplication/Application/Services/SellerApplication.service.ts';
+import { SellerApplication } from '../src/Modules/SellerApplication/Domain/Entities/SellerApplication.entity.ts';
 
 function serviceWithoutDependencies() {
   const service = Object.create(SellerApplicationService.prototype);
@@ -84,13 +84,13 @@ test('only the assigned reviewer or a developer override can act on IN_REVIEW', 
   const service = serviceWithoutDependencies();
   await service.assertReviewOwnership('reviewer-1', { status: 'IN_REVIEW', reviewOwnerId: 'reviewer-1' });
 
-  service.assertReviewer = async () => ({ getRole: () => ({ getValue: () => 'ADMIN' }) });
+  service.assertReviewer = async () => ({ role: 'ADMIN' });
   await assert.rejects(
     () => service.assertReviewOwnership('reviewer-2', { status: 'IN_REVIEW', reviewOwnerId: 'reviewer-1' }),
     (error) => error instanceof ForbiddenException,
   );
 
-  service.assertReviewer = async () => ({ getRole: () => ({ getValue: () => 'DEVELOPER' }) });
+  service.assertReviewer = async () => ({ role: 'DEVELOPER' });
   await service.assertReviewOwnership('developer-1', { status: 'IN_REVIEW', reviewOwnerId: 'reviewer-1' });
 });
 
@@ -111,8 +111,7 @@ test('review assignment audit attributes the action and the workload owner separ
       assert.equal(event.actorId, assignerId);
     },
   };
-  service.assertReviewer = async () => ({ getRole: () => ({ getValue: () => 'ADMIN' }) });
-  service.userModel = { exists: async () => true };
+  service.assertReviewer = async () => ({ role: 'ADMIN' });
   service.model = {
     findById: async () => ({
       status: 'PENDING_REVIEW',
@@ -148,9 +147,7 @@ test('reviewer performance pipeline attributes assignment workload to the assign
   service.model = {
     aggregate: async (value) => { pipeline = value; return []; },
   };
-  service.userModel = {
-    find: () => ({ select: () => ({ lean: async () => [] }) }),
-  };
+  service.userGateway = { getUsersByIds: async () => [] };
 
   await service.reviewerPerformance('64b000000000000000000003');
 

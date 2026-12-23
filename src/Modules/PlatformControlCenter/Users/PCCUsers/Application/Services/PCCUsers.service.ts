@@ -1,6 +1,5 @@
 import { AccountControlStatus, AssignmentStatus } from '../../Domain/Enums/PCCUsers.enums.js';
 import { UserId, RoleId, LevelId, AccessScope, ActorContext, AuthorityCeiling } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
-import { ProvisionSellerAccessUseCase } from './ProvisionSellerAccess.use-case.js';
 import { AssignUserRoleUseCase } from './AssignUserRole.use-case.js';
 import { AssignUserLevelUseCase } from './AssignUserLevel.use-case.js';
 import { PCCUserProvisioningRepository, PCCUserRegistryRecord } from '../Ports/PCCUserProvisioning.port.js';
@@ -21,7 +20,6 @@ export class PCCUsersService {
     private readonly profiles: UserAccessProfileRepository,
     private readonly roles: RoleDefinitionRepository,
     private readonly levels: LevelDefinitionRepository,
-    private readonly provisionSellerAccess?: ProvisionSellerAccessUseCase,
     private readonly assignUserRole?: AssignUserRoleUseCase,
     private readonly assignUserLevel?: AssignUserLevelUseCase,
   ) {}
@@ -126,35 +124,6 @@ export class PCCUsersService {
       userId,roleId,levelId:level.id.getValue(),
       reason:'Initial CUSTOMER.NEW Level for a newly registered identity.',
       actor,idempotencyKey:'pcc-initial-customer-level:'+userId,
-      expectedVersion:profile.version,
-    });
-  }
-
-  async provisionSellerAccessFromApprovedApplication(input:{userId:string;applicationId:string;approvedBy:string;reason:string;idempotencyKey:string}):Promise<void> {
-    if (!this.provisionSellerAccess) throw new Error('Trusted Seller provisioning use case is not configured.');
-    const userId=UserId.create(input.userId);
-    const profile=await this.profiles.findByUserId(userId);
-    if(!profile) throw new Error('Seller applicant PCC access profile is missing.');
-    const actor=new ActorContext(
-      UserId.create('system:seller-application'),
-      AuthorityCeiling.create({
-        maxRoleRank:0,maxLevelRank:0,mayProvisionSellerRole:true,
-        scopes:[
-          AccessScope.create('RESOURCE','users',userId.getValue()),
-          AccessScope.create('RESOURCE','roles','pcc.role.seller'),
-          AccessScope.create('RESOURCE','levels','pcc.level.seller.new'),
-        ],
-      }),
-      new Date(),
-      input.applicationId,
-    );
-    await this.provisionSellerAccess.execute({
-      userId:userId.getValue(),
-      applicationId:input.applicationId,
-      approvedBy:input.approvedBy,
-      reason:input.reason,
-      actor,
-      idempotencyKey:input.idempotencyKey,
       expectedVersion:profile.version,
     });
   }

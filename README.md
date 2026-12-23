@@ -65,7 +65,7 @@ Customers are intended to compose a hybrid package by selecting a level independ
 
 ### Seller Application
 
-Implemented inside `UserModule`. It provides a workflow for promoting eligible USER/CUSTOMER accounts to SELLER:
+Relocated to the independent `SellerApplication` module. It is intentionally dormant and is not registered in `AppModule` until the official User Gateway contract is implemented. Its activation path fails closed while that Gateway is unavailable:
 
 - Applicant-owned drafts, application history, contact OTP verification, and controlled activation.
 - Business-type-specific profile validation and required-document policies.
@@ -75,9 +75,9 @@ Implemented inside `UserModule`. It provides a workflow for promoting eligible U
 - Durable notification and encrypted-document cleanup outboxes with bounded retries and recovery.
 - Dedicated lifecycle and sensitive-document access audit evidence.
 
-This workflow has dedicated domain, integration, security, and recovery tests. Persistent storage, stable encryption/audit keys, MongoDB privileges, and real notification providers still require environment-specific operational configuration.
+Domain, integration, security, and recovery test suites are maintained for this capability. Their post-separation CI verification is still pending. Persistent storage, stable encryption/audit keys, MongoDB privileges, and real notification providers still require environment-specific operational configuration. The dedicated PCC policy boundary is `PCCSellerApplication`.
 
-Details: [Seller Application](src/Modules/User/SellerApplication/README.md).
+Details: [Seller Application](src/Modules/SellerApplication/README.md).
 
 ### Enterprise Product System (EPS)
 
@@ -192,7 +192,7 @@ docker compose up -d --build
 - API: http://localhost:3000
 - Swagger UI: http://localhost:3000/api
 
-Seller Application document uploads additionally require a persistent private document directory, a stable `PRIVATE_SELLER_DOCUMENT_KEY`, and a healthy ClamAV service. See its [operational README](src/Modules/User/SellerApplication/README.md).
+Seller Application document uploads additionally require a persistent private document directory, a stable `PRIVATE_SELLER_DOCUMENT_KEY`, and a healthy ClamAV service. See its [operational README](src/Modules/SellerApplication/README.md).
 
 ### Local development
 
@@ -230,7 +230,7 @@ Use only scripts present in `package.json`. Some integration tests require Docke
 - [Backend standards and package composition](docs/architecture/o-api-backend-standards.md)
 - [Module Gateway & Integration Architecture](docs/architecture/module-gateway-and-integration-architecture.md)
 - [SaaS direction and implementation boundaries](docs/saas-platform-overview.md)
-- [Seller Application](src/Modules/User/SellerApplication/README.md)
+- [Seller Application](src/Modules/SellerApplication/README.md)
 - [Enterprise Product System](src/Modules/EnterpriseProductSystem/README.md)
 - [Shared AWS Platform](docs/shared-aws-platform.md)
 - [AWS deployment and operational acceptance](docs/aws-operational-acceptance.md)

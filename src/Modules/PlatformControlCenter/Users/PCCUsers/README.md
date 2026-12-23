@@ -11,7 +11,7 @@ PCCUsers is the User-scoped governance domain for account control and User acces
 
 - User/Auth: identity, credentials, authentication, verification, sessions and token lifecycle.
 - PCCUsers: User-scoped account control status, Role and Level definitions/assignments, Permission references and assignments, access scopes, user groups, delegation, approval requests, access policies and User access authorization evaluation.
-- Seller module: seller application, eligibility, approval and seller-role lifecycle. Seller promotion is initiated and completed by the Seller domain; PCCUsers governs the resulting access profile.
+- SellerApplication: owns seller-application eligibility, submission, review, approval/rejection, activation workflow and its lifecycle. PCCUsers owns only User access governance; it does not orchestrate SellerApplication or provision Seller access from an approved application. Any future resulting User Role/Level change must cross the official User Gateway and remain subject to User/PCCUsers authorization contracts.
 - Tag module: owns Tag definitions, lifecycle and assignment. PCC configures Tag policies and allowed operations; PCCUsers does not define, store or own Tag entities.
 - PCC Installation: owns the selected PCC standard tier (N/B/E) and enabled capabilities. The tier is never a user field.
 - Domain modules: own business rules and enforcement for their resources. PCC policy does not replace domain execution.
@@ -117,7 +117,7 @@ BOT and DEVELOPER are catalogued as non-assignable through the ordinary access-p
 The Application layer exposes dedicated command use cases for assigning and revoking a Role and a Role-owned Level. They operate on an existing `UserAccessProfile`; provisioning a profile remains a separate operation.
 
 - Every command requires a trusted `ActorContext`, a target-user scope, a non-self target, a bounded reason, an idempotency key, and the expected aggregate version.
-- Role assignment checks the Role definition, active state, assignability, rank ceiling and `mayAssignRoles`. Admin Role appointment additionally requires `mayAppointAdmins`. Seller, BOT and DEVELOPER cannot be assigned through the generic Role command; their trusted lifecycle/provisioning paths remain separate.
+- Role assignment checks the Role definition, active state, assignability, rank ceiling and `mayAssignRoles`. Admin Role appointment additionally requires `mayAppointAdmins`. Seller, BOT and DEVELOPER remain non-assignable through the generic Role command. PCCUsers does not contain a SellerApplication-specific provisioning path; any future Seller access lifecycle must be initiated outside PCCUsers and use the governed User Gateway contract.
 - Level assignment requires the corresponding Role assignment to cover the full requested Level period, an active Role and Level definition, matching `roleKey`, rank ceiling and `mayAssignLevels`.
 - A Role may have at most one active or scheduled Level over any instant. Moving between Levels requires revoking the current assignment before assigning the next; non-overlapping historical/future periods remain valid.
 - Admin Level assignment and revocation both require `mayManageAdminLevels`; this capability is independent from `mayAppointAdmins`.
@@ -161,13 +161,9 @@ The integration layer now resolves authorization from PCC state rather than trea
 - The User provisioning reconciliation worker retries the same idempotent initial-USER command for records explicitly marked as pending new-user provisioning. It does not infer Roles for legacy inventory records.
 - Registration is not accepted until the canonical USER catalog is seeded. Catalog seeding remains explicit and must be completed through the trusted bootstrap process.
 
-### Seller Application activation
+### SellerApplication boundary
 
-- The Seller Application must persist the approved activation transition and consume the applicant-bound activation proof before invoking the internal PCC Seller lifecycle bridge.
-- `ProvisionSellerAccessUseCase` can assign only the canonical non-assignable Seller Role and its canonical `SELLER.NEW` Level. Its internal actor has only the Seller lifecycle capability and exact applicant/definition scopes; it has no Admin appointment, status-management, or general Role-assignment authority.
-- The legacy User record is updated only by the internal Seller activation projection after validating the active PCC account state. PCC Seller Role/Level assignment follows with an idempotency key derived from the application ID.
-- If the legacy Seller projection commits but PCC persistence is unavailable, the durable `ACTIVATION_IN_PROGRESS` application state allows the recovery worker to finish the PCC Role/Level assignment. Recovery does not create Seller access from a legacy Seller field alone; it requires the approved application evidence and committed activation workflow state.
-- Seller activation is no longer unconditionally paused in `ENFORCE`; it proceeds only when the canonical Seller Role/Level catalog and active PCC account profile are available.
+SellerApplication approval, activation, retry/recovery, and business eligibility are outside PCCUsers. The direct `ProvisionSellerAccessUseCase` bridge, Seller-specific aggregate transition and privileged actor capability have been removed from PCCUsers as part of the SellerApplication module separation. PCCUsers remains responsible for generic User Role/Level/Permission/Scope governance only; it must not receive application IDs, approval evidence, activation state, or SellerApplication-specific actor capabilities.
 
 ### Guard modes and remaining migration gates
 
@@ -176,7 +172,7 @@ The HTTP, optional HTTP and WebSocket JWT boundaries recognize `PCC_AUTHORIZATIO
 - `SHADOW` (default): PCC access is evaluated and attached as `request.user.pccRoles`, `pccLevels` and `pccAuthorizationMode`; the legacy RolesGuard decision remains authoritative for compatibility. PCC resolver errors are not silently ignored.
 - `ENFORCE`: JWT and Role guards require the token Role and every route-required Role to exist in the effective PCC profile. A missing profile, unassigned Role, stale claim, malformed definition or unavailable resolver denies the request.
 
-Legacy User Role/Level mutation endpoints remain blocked in `ENFORCE` until each operation is routed through an authenticated PCC ActorContext and its corresponding PCC command. This includes legacy promotion, direct Role changes and direct Level changes. Seller lifecycle provisioning is a dedicated trusted workflow and does not reopen those generic legacy mutation endpoints.
+Legacy User Role/Level mutation endpoints remain blocked in `ENFORCE` until each operation is routed through an authenticated PCC ActorContext and its corresponding PCC command. This includes legacy promotion, direct Role changes and direct Level changes. Seller Role remains non-assignable through generic legacy mutation endpoints; SellerApplication-specific provisioning is not a PCCUsers responsibility.
 
 The Customer self-registration transition and full consumer-by-consumer legacy migration remain separate integration work. Existing legacy users must not receive Roles merely because their old User fields or JWT claims contain those values. Inventory and explicit reconciliation are required before broad enforcement.
 
@@ -198,7 +194,7 @@ The synchronized tree includes the following code/infrastructure areas; their pr
 
 - Address remains independently operable. Its future country-policy governance connection to PCC is not implemented by this synchronization.
 - Shared Traffic Control remains independently operable. Its runtime policy-source seam exists, but the PCC management/authorization adapter and governed policy-management routes are not implemented. PCCUsers is not treated as a completed authorization provider for this integration.
-- User/Auth and Seller have connected PCC lifecycle slices, but broad legacy migration and production enforcement cutover remain gated.
+- User/Auth has selected PCC lifecycle integration slices; SellerApplication is being separated and remains dormant until its official User Gateway integration is available. Broad legacy migration and production enforcement cutover remain gated.
 - The PCC status-history endpoint is governed by the central Traffic Control route catalog; the old route-local Nest throttler decorator is not retained.
 
 ### Acceptance gates still open

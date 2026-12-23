@@ -20,7 +20,6 @@ test('new identity receives only the canonical USER Role through a target-scoped
     {findByUserId:async()=>profile},
     {findByKey:async key=>key==='user'?{id:{getValue:()=> 'pcc.role.user'},isActive:()=>true,isAssignable:()=>true}:null},
     {},
-    undefined,
     {execute:async input=>{command=input;}},
   );
   const result=await service.registerNewUser('new-user-1','ACTIVE');
@@ -39,37 +38,13 @@ test('new identity provisioning refuses to overwrite an existing PCC Role',async
     {findByUserId:async()=>profile},
     {findByKey:async()=>({id:{getValue:()=> 'pcc.role.user'},isActive:()=>true,isAssignable:()=>true})},
     {},
-    undefined,
     {execute:async()=>{assert.fail('must not assign over an existing Role');}},
   );
   await assert.rejects(()=>service.registerNewUser('new-user-2','ACTIVE'),/conflicting PCC Role/);
 });
 
-test('Seller Application bridge creates a narrowly scoped non-human lifecycle actor',async()=>{
-  let command;
-  const service=new PCCUsersService(
-    {},
-    {findByUserId:async()=>({version:7})},
-    {},
-    {},
-    {execute:async input=>{command=input;}},
-    {},
-  );
-  await service.provisionSellerAccessFromApprovedApplication({
-    userId:'seller-user-1',
-    applicationId:'0123456789abcdef01234567',
-    approvedBy:'reviewer-1',
-    reason:'Approved seller activation with verified OTP.',
-    idempotencyKey:'seller-application-activation:0123456789abcdef01234567',
-  });
-  assert.equal(command.expectedVersion,7);
-  assert.equal(command.actor.authority.hasCapability('mayProvisionSellerRole'),true);
-  assert.equal(command.actor.authority.hasCapability('mayAppointAdmins'),false);
-  assert.equal(command.actor.authority.maxRoleRank,0);
-  assert.equal(command.actor.approvalContextId,'0123456789abcdef01234567');
-  const {AccessScope}=await import('../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.ts');
-  assert.equal(command.actor.authority.canManage(AccessScope.create('RESOURCE','roles','pcc.role.seller')),true);
-  assert.equal(command.actor.authority.canManage(AccessScope.create('RESOURCE','roles','pcc.role.admin')),false);
+test('PCCUsers exposes no SellerApplication-specific provisioning command',()=>{
+  assert.equal(typeof PCCUsersService.prototype.provisionSellerAccessFromApprovedApplication,'undefined');
 });
 
 
@@ -89,7 +64,6 @@ test('credential registration provisions canonical CUSTOMER Role and CUSTOMER.NE
     {findByUserId:async()=>profile},
     {findByKey:async key=>key==='customer'?{id:{getValue:()=> 'pcc.role.customer'},isActive:()=>true,isAssignable:()=>true}:null},
     {findByKey:async key=>key==='customer.new'?{id:{getValue:()=> 'pcc.level.customer.new'},getRoleKey:()=> 'customer',isActive:()=>true}:null},
-    undefined,
     {execute:async input=>{
       roleCommand=input;
       profile.roles=[{roleId:input.roleId,status:'ACTIVE',period:{isActive:()=>true}}];

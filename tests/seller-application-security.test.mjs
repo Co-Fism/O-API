@@ -2,9 +2,9 @@ import 'reflect-metadata';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ForbiddenException, NotFoundException, ConflictException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
-import { SellerApplicationService } from '../src/Modules/User/SellerApplication/Application/Services/SellerApplication.service.ts';
-import { SellerApplicationStatus } from '../src/Modules/User/SellerApplication/Domain/Enums/SellerApplicationStatus.enum.ts';
-import { SellerDocumentReviewStatus } from '../src/Modules/User/SellerApplication/Domain/Policies/SellerApplicationVerification.policy.ts';
+import { SellerApplicationService } from '../src/Modules/SellerApplication/Application/Services/SellerApplication.service.ts';
+import { SellerApplicationStatus } from '../src/Modules/SellerApplication/Domain/Enums/SellerApplicationStatus.enum.ts';
+import { SellerDocumentReviewStatus } from '../src/Modules/SellerApplication/PCCSellerApplication/Domain/Policies/SellerApplicationVerification.policy.ts';
 import { JwtAuthGuard } from '../src/Shared/Guards/JwtAuth.guard.ts';
 import { OptionalJwtAuthGuard } from '../src/Shared/Guards/OptionalJwtAuth.guard.ts';
 import { TokenRevocationService } from '../src/Shared/Security/TokenRevocation.service.ts';
@@ -106,15 +106,9 @@ test('documents awaiting malware scan or marked scan-failed cannot be downloaded
 
 test('inactive or low-level ADMIN accounts cannot use full-review authorization', async () => {
   const service = serviceWithoutDependencies();
-  service.users = {
-    findById: async () => ({
-      getRole: () => ({ getValue: () => 'ADMIN' }),
-      getAdminLevel: () => 'STANDARD',
-    }),
-  };
-  service.pccUsers = { findByUserId: async () => ({ userId: 'reviewer' }), hasAccessProfile: async () => true, getAccountControlProfile: async () => ({ status: 'ACTIVE' }) };
-  service.userModel = {
-    findById: () => { throw new Error('legacy User.status must not be queried for reviewer authorization'); },
+  service.userGateway = {
+    getUser: async () => ({ userId: 'reviewer', role: 'ADMIN', adminLevel: 'STANDARD', fullName: null, username: null, email: null, phoneNumber: null }),
+    getGovernanceSnapshot: async () => ({ registered: true, hasAccessProfile: true, accountControlStatus: 'ACTIVE', version: 1 }),
   };
 
   await assert.rejects(
@@ -122,11 +116,8 @@ test('inactive or low-level ADMIN accounts cannot use full-review authorization'
     error => error instanceof ForbiddenException,
   );
 
-  service.users.findById = async () => ({
-    getRole: () => ({ getValue: () => 'ADMIN' }),
-    getAdminLevel: () => 'OWNER',
-  });
-  service.pccUsers.getAccountControlProfile = async () => ({ status: 'SUSPENDED' });
+  service.userGateway.getUser = async () => ({ userId: 'reviewer', role: 'ADMIN', adminLevel: 'OWNER', fullName: null, username: null, email: null, phoneNumber: null });
+  service.userGateway.getGovernanceSnapshot = async () => ({ registered: true, hasAccessProfile: true, accountControlStatus: 'SUSPENDED', version: 2 });
 
   await assert.rejects(
     () => service.assertReviewer('64b000000000000000000012'),
@@ -187,55 +178,35 @@ test('optional JWT guard still permits anonymous access when the supplied token 
 });
 
 
-test('PCC ACTIVE is authoritative for reviewer status even when the legacy User model is unavailable', async () => {
+test('User Gateway governance snapshot is authoritative for reviewer status', async () => {
   const service = serviceWithoutDependencies();
-  service.users = {
-    findById: async () => ({
-      getRole: () => ({ getValue: () => 'ADMIN' }),
-      getAdminLevel: () => 'OWNER',
-    }),
+  service.userGateway = {
+    getUser: async () => ({ userId: 'reviewer', role: 'ADMIN', adminLevel: 'OWNER', fullName: null, username: null, email: null, phoneNumber: null }),
+    getGovernanceSnapshot: async () => ({ registered: true, hasAccessProfile: true, accountControlStatus: 'ACTIVE', version: 1 }),
   };
-  service.pccUsers = {
-    findByUserId: async () => ({ userId: 'reviewer' }),
-    hasAccessProfile: async () => true,
-    getAccountControlProfile: async () => ({ status: 'ACTIVE' }),
-  };
-  service.userModel = new Proxy({}, {
-    get() { throw new Error('reviewer authorization must not read legacy User.status'); },
-  });
 
   const reviewer = await service.assertReviewer('64b000000000000000000013');
-  assert.equal(reviewer.getRole().getValue(), 'ADMIN');
+  assert.equal(reviewer.role, 'ADMIN');
 });
 
-test('eligible reviewers are filtered by PCC account-control status, not legacy User.status', async () => {
+test('eligible reviewers are filtered by User Gateway account-control status', async () => {
+  const activeId = '64b000000000000000000041';
+  const lockedId = '64b000000000000000000042';
   const service = serviceWithoutDependencies();
-  service.users = {
-    findById: async () => ({
-      getRole: () => ({ getValue: () => 'DEVELOPER' }),
-      getAdminLevel: () => null,
-    }),
-  };
-  service.userModel = {
-    find: () => ({
-      select: () => ({
-        sort: () => ({
-          lean: async () => [
-            { _id: '64b000000000000000000041', fullName: 'Active', role: 'ADMIN', adminLevel: 'OWNER' },
-            { _id: '64b000000000000000000042', fullName: 'Locked', role: 'ADMIN', adminLevel: 'OWNER' },
-          ],
-        }),
-      }),
-    }),
-  };
-  service.pccUsers = {
-    findByUserId: async userId => ({ userId }),
-    hasAccessProfile: async () => true,
-    getAccountControlProfile: async userId => ({
-      status: ['64b000000000000000000041', '64b000000000000000000043'].includes(userId) ? 'ACTIVE' : 'LOCKED',
+  service.userGateway = {
+    getUser: async () => ({ userId: 'actor', role: 'DEVELOPER', adminLevel: null, fullName: null, username: null, email: null, phoneNumber: null }),
+    listReviewerCandidates: async () => [
+      { userId: activeId, fullName: 'Active', username: null, role: 'ADMIN', adminLevel: 'OWNER', email: null, phoneNumber: null },
+      { userId: lockedId, fullName: 'Locked', username: null, role: 'ADMIN', adminLevel: 'OWNER', email: null, phoneNumber: null },
+    ],
+    getGovernanceSnapshot: async userId => ({
+      registered: true,
+      hasAccessProfile: true,
+      accountControlStatus: userId === activeId ? 'ACTIVE' : 'LOCKED',
+      version: 1,
     }),
   };
 
   const result = await service.eligibleReviewers('64b000000000000000000043');
-  assert.deepEqual(result.map(item => item.reviewerId), ['64b000000000000000000041']);
+  assert.deepEqual(result.map(item => item.reviewerId), [activeId]);
 });

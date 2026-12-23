@@ -9,7 +9,7 @@ import {
   isDocumentKindAllowedForBusiness,
   mergeSellerApplicationDraftProfile,
   sellerDocumentTitle,
-} from '../src/Modules/User/SellerApplication/Domain/Policies/SellerApplicationVerification.policy.ts';
+} from '../src/Modules/SellerApplication/PCCSellerApplication/Domain/Policies/SellerApplicationVerification.policy.ts';
 
 const common = { legalName: 'نمونه', storefrontName: 'فروشگاه نمونه', province: 'تهران' };
 

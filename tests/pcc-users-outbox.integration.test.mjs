@@ -35,7 +35,7 @@ import {
   RoleDefinition, LevelDefinition, PermissionDefinition, UserAccessProfile, DelegationGrant,
   AccessPolicy, AccessChangeRequest, RoleKind, LevelKind, PermissionRisk, PermissionEffect,
   AccessPolicyStatus, DelegationStatus, AccessChangeRequestStatus, AccountControlStatus,
-  AccessScope, AssignmentPeriod, AuthorityCeiling, UserId, ActorContext, PermissionCode, LevelId, RoleId,
+  AccessScope, AssignmentPeriod, AuthorityCeiling, PermissionGrant, UserId, ActorContext, PermissionCode, LevelId, RoleId,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 import { UserGroup } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/Entities/UserGroup.entity.ts';
 import { MongoAccessChangeRequestRepository } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoAccessChangeRequest.repository.ts';
@@ -549,6 +549,7 @@ test('all eight Mongo repository adapters round-trip aggregates and enforce stal
     const committer = new MongoPCCUsersAggregateCommitter(models.events);
     const authority = AuthorityCeiling.create({
       maxRoleRank: 100, maxLevelRank: 100, permissionCodes: ['orders.read'],
+      permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope:AccessScope.create('PLATFORM','orders'),source:'DIRECT'})],
       scopes: [AccessScope.create('PLATFORM', '*')],
       mayManageRoleDefinitions: true, mayManageLevelDefinitions: true,
       mayManagePermissionCatalog: true, mayManageDelegations: true,

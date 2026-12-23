@@ -175,7 +175,7 @@ export class PCCUsersService {
     const addGrant=async(code:string,scope:AccessScope,source:'ROLE'|'DIRECT',validity:import('../../Domain/ValueObjects/PCCUsers.value-objects.js').AssignmentPeriod)=>{
       if(!this.permissionCatalog) throw new Error('Permission catalog is required to resolve effective Permission grants.');
       const definition=await this.permissionCatalog.findActive(code);
-      if(!definition) throw new Error('PCC access profile contains a missing or inactive Permission definition.');
+      if(!definition||definition.code!==code||!definition.resource||(scope.resource!=='*'&&scope.resource!==definition.resource)) throw new Error('PCC access profile contains an inactive Permission or Permission/Scope resource mismatch.');
       permissionGrants.push(PermissionGrant.create({permissionCode:code,scope,effect:PermissionEffect.ALLOW,source,validity}));
     };
     for(let index=0;index<resolvedRoleDefinitions.length;index++){

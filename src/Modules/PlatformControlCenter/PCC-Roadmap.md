@@ -1,10 +1,10 @@
 # PCC Roadmap — Architecture & Mission Plan
 
-> **Status: Architecture and planning reference.** This document preserves the original broad EPCC architecture and mission plan as the shared PCC roadmap. EPCC is now the Enterprise level of the PCC standard, not a separate standard. The level-specific capability boundaries are defined in [NPCC](./NPCC.md), [BPCC](./BPCC.md), and [EPCC](./EPCC.md). This roadmap does not claim that the listed modules, UI, policies, integrations, or runtime behavior have already been implemented.
+> **Status: target capability catalogue — not the implementation sequence.** This document records capability ideas and target behavior. It does not define a monolithic EPCC/PCC runtime and does not claim that listed modules, policies, APIs, UI, integrations or workflows exist in code. Ownership and boundaries in [PCC Architecture & Governance Model](./PCC-Architecture-and-Governance-Model.md) are authoritative. The agreed staged build order is in [PCC Implementation Roadmap](./PCC-Implementation-Roadmap.md).
 
 ## 1. Purpose and product value
 
-EPCC is the self-service control plane intended to let each O-API customer (site owner / Tenant owner) configure and operate the supported behavior of their own commerce site without repeatedly requesting developer intervention.
+PCC is the governance standard intended to let authorized platform and tenant operators configure supported platform and commerce behavior without turning all policy ownership into one self-service control-plane module. The experience is delivered by independently owned PCC capabilities as their owning modules become ready.
 
 It combines two distinct but coordinated capabilities:
 
@@ -17,25 +17,31 @@ This self-service capability is expected to improve O-API's appeal to API buyers
 
 ## 2. Architectural boundaries
 
-EPCC is a product-level capability, not a reason to create one oversized module. Its domains should remain independently bounded and communicate through stable contracts.
+PCC is a family of specialized policy/configuration authorities plus platform-wide lifecycle governance. It is not one oversized module.
 
-| Domain | Responsibility |
-|---|---|
-| User | Owns user identity, credentials, and profile data (including the user's Full Name). |
-| Access Control | Owns permissions, policies, scopes, groups, assignments, delegation, authorization decisions, and execution-mode assignments. |
-| Platform Control Center (PCC) | Owns tenant-configurable platform behavior, configuration registry, campaigns, experience settings, workflows, and operational configuration within allowed boundaries. |
-| Policy & Risk Engine | Evaluates configurable business/risk conditions and produces policy decisions or recommendations. |
-| Approval Workflow | Manages requests requiring an authorized higher-level approver. |
-| Runtime Configuration Engine | Validates, versions, resolves, publishes, distributes, and rolls back supported runtime settings. |
-| Existing business modules | Remain owners of their business invariants and execution. PCC configures them through contracts; it must not duplicate their business logic. |
+| Area | Owner | Boundary |
+|---|---|---|
+| Identity, credentials, authentication, sessions and profile data | User/Auth | Remains the source of truth for human identity and authentication. |
+| User account/access governance | PCCUsers | User-scoped account control, Role/Level/Permission/Scope governance and User authorization capabilities. It does not own commerce policy. |
+| Traffic admission and backend traffic protection | Shared Traffic Control runtime; future PCCTrafficControl policy authority | Shared runtime executes traffic protection. PCCTrafficControl will govern supported traffic policies through a dedicated adapter; it is not implemented yet. |
+| Durable audit/event infrastructure | Shared EventAudit | Shared technical evidence and event infrastructure; it does not own every domain's policy. |
+| Monitoring and observability | Shared Monitoring and owning modules | Runtime signals and diagnostics; Central PCC may consume readiness evidence but does not become the owner of all monitoring behavior. |
+| Database protection and operations | Database/infrastructure owner (to be finalized per capability) | Guards, integrity and operational controls must be separate from PCCUsers and must preserve protected platform invariants. |
+| Commerce business policy | The corresponding commerce module's PCC | Seller Application, Customers, Products, Cart, Order, Payment and other commerce domains retain independent PCC ownership. |
+| Commerce UI/UX and personalization | Dedicated commerce-owned PCC capability | Themes, banners, layout, presentation, merchandising and personalization; not a shared Central PCC policy engine. |
+| Workflow coordination | O-GMCPDE and PCC-GMCPDE | Coordinates cross-module workflows; source modules retain domain decisions. |
+| Module lifecycle and dependency governance | Central PCC | Registry, manifests, Gateway relationships, impact/consequence analysis and safe lifecycle transitions only. |
+| Cross-PCC policy-management workflows | O-CMC/O-CMCPA, governed by O-PaaP | Manages policy lifecycle workflows without taking ownership of policy families. |
 
-User remains the source of truth for identity, credentials, and profile data. PCCUsers, as the User-focused access-control capability within PCC, owns user access policy and governance, including Role and Level definitions and assignments, permissions, scopes, and authorization decisions. It consumes User identity through stable contracts and must not own or mutate User's identity or profile data.
+A shared infrastructure implementation is not its future PCC. For example, code under `src/Shared/TrafficControl` does not mean PCCTrafficControl exists; code under `src/Shared/EventAudit` does not mean a dedicated EventAudit PCC exists.
 
-Coupon, Payment, Notification, Seller, EPS, Auth, Bots/AI, and other business modules remain owners of their domain behavior. EPCC provides authorized configuration and policy orchestration through explicit integration contracts.
+PCCCommerce is an organizational grouping for commerce-owned PCCs. It is not a shared runtime, shared policy engine, shared database or shared owner of commerce domain behavior.
 
-## 3. Universal authorization model
+All cross-module interaction must use explicit, versioned public contracts/Gateways. No PCC may reach into another module's private repositories, collections or domain services.
 
-Every manageable operation must be evaluated using a common decision context:
+## 3. Policy evaluation context (not a shared universal policy engine)
+
+Protected operations need a consistent decision context, but policy ownership and evaluation remain with the owning PCC/domain. This vocabulary does not create one shared authorization engine for all modules. PCCUsers governs User-scoped access; commerce and platform policy families remain with their respective owners. The following context is a design vocabulary that each owner may adopt through versioned contracts:
 
 - **Subject:** user, group, service account, bot, or AI agent.
 - **Action:** read, create, update, delete, publish, approve, configure, delegate, execute, or another explicitly registered action.
@@ -135,9 +141,9 @@ Required controls:
 
 Developer, DevOps, Tenant owner, group manager, and ordinary users are not implicitly all-powerful. Their capabilities are determined by scoped policies. A protected root security boundary must prevent ordinary policy administrators from disabling foundational security and audit controls. Emergency break-glass access, if implemented, must be time-limited, strongly authenticated, independently audited, and reviewed.
 
-## 6. Platform Control Center capabilities
+## 6. Target capability catalogue — ownership is distributed
 
-The tenant owner should be able to self-manage supported site behavior within platform guardrails. Each operation in these areas must use the same Allow/Deny and execution-mode model; capabilities are not reserved by default for owners or developers.
+The following subsections describe desired capabilities, not an implemented central Platform Control Center module. Each capability must be assigned to its owning domain/PCC before implementation. Commerce-specific items belong to the relevant PCCCommerce owner; platform traffic/security items belong to their dedicated platform owner; module lifecycle belongs to Central PCC. The tenant owner may self-manage only the capabilities explicitly exposed by the owning module under its own policy and platform guardrails.
 
 ### 6.1 Campaigns and marketing
 
@@ -234,7 +240,7 @@ Configuration health should detect invalid, conflicting, stale, expired, or unsu
 
 ## 7. Runtime configuration lifecycle
 
-The Runtime Configuration Engine should provide:
+Typed configuration lifecycle primitives may be shared as technical infrastructure, but each configuration family remains owned and authorized by its domain PCC. This does not imply a shared domain-policy engine. The owning configuration service should provide:
 
 1. A typed configuration registry with stable keys, owner module, schema, validation, sensitivity, supported scopes, default, bounds, and allowed execution modes.
 2. Tenant-safe configuration storage and resolution.
@@ -283,43 +289,28 @@ Audit evidence should capture who requested, who approved/rejected, what changed
 
 Cross-system actions (for example, database changes plus provider/API calls) cannot be assumed to be one database transaction. Use durable state transitions, outbox/recovery, and compensating actions where appropriate.
 
-## 10. Suggested mission plan
+## 10. Implementation sequence
 
-The following are planning identifiers, not implementation claims. Their exact boundaries may be adjusted after repository audit.
+The previous EPCC-00 through EPCC-24 mission identifiers are retired as an execution order because they imply a single broad EPCC implementation stream and do not reflect the current module/Gateway dependencies.
 
-| ID | Mission | Expected result |
-|---|---|---|
-| EPCC-00 | Repository and domain audit | Current User/Auth/Shared contracts, module map, risks, and integration points |
-| EPCC-01 | Architecture and contracts | Domain boundaries, identity contract, policy vocabulary, configuration registry contract |
-| EPCC-02 | User Role/Level hardening | User-owned Role/Level invariants and safe identity contract |
-| EPCC-03 | Authorization core | Subject/Action/Resource/Scope model, Allow/Deny, deterministic evaluation |
-| EPCC-04 | Groups and assignments | Group membership, scoped grants/restrictions, individual/resource assignments |
-| EPCC-05 | Delegation engine | Bounded grant authority, expiry, revocation, delegation chain |
-| EPCC-06 | Execution policy engine | Immediate, Verified, Delegated modes and per-scope assignment |
-| EPCC-07 | OTP/step-up verification | Challenge binding, expiry, attempts, replay protection |
-| EPCC-08 | Approval workflow | Approver resolution, approval state machine, revalidation, separation of duties |
-| EPCC-09 | Audit and policy explainability | Durable audit evidence and decision explanations |
-| EPCC-10 | Runtime configuration foundation | Typed registry, validation, versioning, resolution, atomic publication, rollback |
-| EPCC-11 | Tenant self-service configuration | Tenant settings and safe operator/tenant boundary |
-| EPCC-12 | Campaign and audience | Campaign scheduling, segments, targeting, frequency controls |
-| EPCC-13 | Experience management | Banners, themes, first-visit experience |
-| EPCC-14 | Coupon integration | Contract-based campaign/coupon integration |
-| EPCC-15 | AI and bot governance | Provider/model settings, secret boundary, agent permissions |
-| EPCC-16 | Security/operations settings | Bounded runtime controls and privileged operator controls |
-| EPCC-17 | Business configuration | Payment, notification, checkout and other supported business settings |
-| EPCC-18 | Policy and seller risk | Risk indicators, review workflows, proportionate enforcement |
-| EPCC-19 | Workflow automation | Constrained rule builder, bounded and recoverable execution |
-| EPCC-20 | Analytics and health | Reports, configuration health, audit exploration |
-| EPCC-21 | Consumer integration | Gradual integration with ready modules such as User, Seller Application, and EPS |
-| EPCC-22 | Security and acceptance | Independent, adversarial, concurrency, fault, and end-to-end acceptance |
-| EPCC-23 | Privileged Identity & Trust Boundary | Independently issued, scoped, expiring/revocable cryptographic privileged credentials; no privilege from database Role/Level/Permission edits alone; independent issuance, dual control, and audit |
-| EPCC-24 | Trusted Device & Session Security | Platform-wide device registration/trust and session lifecycle for all users, with EPCC-configurable risk-based profiles and mandatory stronger, non-weakenable controls for privileged accounts |
+Use [PCC Implementation Roadmap](./PCC-Implementation-Roadmap.md) as the authoritative staged order. Its key dependency chain is:
 
-Recommended order is audit/design first, then the authorization and runtime-configuration foundations (including the privileged identity trust boundary and platform-wide device/session security), then feature families, then gradual consumer integration. Trusted Device & Session Security applies to every user; EPCC may configure risk-based profiles, but platform guardrails must enforce a stricter minimum for privileged identities and must not allow tenant-level weakening. Avoid implementing all feature families in one large branch or changing unrelated business modules before their contracts are understood.
+1. Architecture and documentation reconciliation.
+2. Platform PCC Gateway foundation.
+3. User module stabilization.
+4. PCCUsers Gateway integration, followed by completion and acceptance of PCCUsers.
+5. General backend infrastructure (EventAudit, Traffic Control, database protection, Monitoring and other shared guards) and their public Gateways.
+6. Commerce module inventory; complete Gateways for modules already ready, then complete incomplete commerce modules and their Gateways.
+7. O-GMCPDE and its dedicated PCC-GMCPDE.
+8. Remaining specialized PCCCommerce capabilities, including UI/UX, personalization, AI and Bot governance.
+9. Central PCC lifecycle governance.
+10. O-CMC/O-CMCPA, O-PaaP, management API routes, UI integration and platform acceptance.
+
+This order is a dependency-based planning baseline and may evolve only through a documented architecture decision. It does not authorize implementation, migration, branch synchronization or production deployment.
 
 ## 11. Acceptance criteria
 
-EPCC is not considered complete merely because a settings screen exists. Acceptance requires:
+A PCC capability is not considered accepted merely because a settings screen or route exists. Acceptance requires:
 
 - Every manageable operation has a registered action, resource, scope, authorization policy, and execution-mode resolution.
 - No tenant can read or change another tenant's settings or resources.
@@ -335,7 +326,7 @@ EPCC is not considered complete merely because a settings screen exists. Accepta
 
 ## 12. Current status and non-goals
 
-**Current status: In development — architecture/scope definition only.** The EPCC design is being documented before implementation. No claim is made that an EPCC module, control-panel UI, policy engine, workflow engine, runtime configuration engine, or listed integrations currently exist.
+**Current status: capability design only, with one partial PCC implementation.** PCCUsers is the only specialized PCC with a codebase on the current development branch, and it remains incomplete and not stable or production-accepted. Other specialized PCCs and Central PCC are not implemented as executable PCC modules. Shared EventAudit, Shared Traffic Control and Shared Monitoring have separate infrastructure code; they must not be counted as PCC implementations. The User and commerce modules also have mixed maturity and require explicit stabilization/acceptance.
 
 This document does not authorize:
 - Production deployment or tenant cutover.
@@ -344,4 +335,4 @@ This document does not authorize:
 - Treating the existing User Role/Level model as a complete authorization engine.
 - Treating current throttling, monitoring, or event infrastructure as universal enforcement for EPCC.
 
-Implementation must begin with EPCC-00 against the current repository state. Each mission should have focused code review, independent tests, and explicit acceptance. Do not weaken or skip tests to obtain a green CI result.
+Implementation must follow the staged dependencies in [PCC Implementation Roadmap](./PCC-Implementation-Roadmap.md), beginning with architecture/evidence reconciliation and Gateway foundations. Each stage requires focused code review, meaningful independent tests and explicit acceptance. Do not weaken, skip or suppress tests to obtain a green CI result.

@@ -14,12 +14,15 @@ export class ReplaceRolePermissionsUseCase {
 
   async execute(input: {
     roleId: string;
-    permissionGrants: readonly { permissionCode:string; scope:AccessScope }[];
+    permissionGrants?: readonly { permissionCode:string; scope:AccessScope }[];
+    /** Legacy code-only input is accepted only to reject unsafe non-empty requests explicitly. */
+    permissionCodes?: readonly string[];
     actor: ActorContext;
     idempotencyKey: string;
   }): Promise<void> {
     const roleId = RoleId.create(input.roleId);
-    const grants = input.permissionGrants.map(value=>({permissionCode:PermissionCode.create(value.permissionCode),scope:value.scope}));
+    if(!input.permissionGrants?.length&&(input.permissionCodes?.length??0)>0)domainError('PCC_USERS_ROLE_PERMISSION_SCOPE_REQUIRED',PCCUsersErrorReason.INVALID_VALUE,'Role permissions must include an explicit Scope for every Permission.');
+    const grants = (input.permissionGrants??[]).map(value=>({permissionCode:PermissionCode.create(value.permissionCode),scope:value.scope}));
     const codes = grants.map(grant=>grant.permissionCode);
     const context = createPCCUserCommandContext('PCC_ROLE_PERMISSIONS_REPLACE', input.idempotencyKey, {
       roleId: roleId.getValue(),

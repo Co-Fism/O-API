@@ -175,3 +175,17 @@ test('access profile provisioning requires an explicit initial account-control s
     error => error instanceof PCCUsersDomainException && error.code === 'PCC_USERS_INVALID_INITIAL_STATUS',
   );
 });
+
+
+test('AccessPolicy keeps explicit permission/scope pairs instead of widening their Cartesian product',()=>{
+  const evaluator=new AuthorizationEvaluator();
+  const otherScope=AccessScope.create('TENANT','orders','tenant-2');
+  const policy=AccessPolicy.create({
+    id:'policy-scoped-pairs',name:'Scoped pair policy',priority:10,createdBy:'owner-1',
+    rules:[{subjectRoles:['seller'],permissionCodes:['orders.read'],permissionGrants:[{permissionCode:'orders.read',scope}],resource:'orders',effect:PermissionEffect.ALLOW,scopes:[scope,otherScope]}],
+  },actor('owner-1',{mayManageAccessPolicies:true}));
+  policy.activate(actor('owner-1',{mayManageAccessPolicies:true}));
+  const context={userId:'seller-1',roleIds:['seller'],permissionGrants:[],permissionCode:'orders.read',resource:'orders',scope:otherScope,accountStatus:AccountControlStatus.ACTIVE};
+  assert.equal(evaluator.evaluate(context,[policy]).decision,AccessDecision.DENY);
+  assert.equal(evaluator.evaluate({...context,scope},[policy]).decision,AccessDecision.ALLOW);
+});

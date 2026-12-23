@@ -141,6 +141,12 @@ test('Mongo replica-set transaction commits state and outbox together and rolls 
       permissionGrants:[PermissionGrant.create({permissionCode:'pcc.users.account-status.change',scope:AccessScope.create('PLATFORM','users'),source:'DIRECT'})],
       scopes: [AccessScope.create('PLATFORM', 'users')],
     }), new Date());
+    assert.equal(statusActor.authority.hasCapability('mayChangeAccountStatus'),true);
+    assert.equal(statusActor.authority.canGrant(
+      PermissionCode.create('pcc.users.account-status.change'),
+      AccessScope.create('RESOURCE','users','new-user-1'),
+      statusActor.authenticatedAt,
+    ),true,'PLATFORM users grant must cover the target user resource scope.');
     const changeStatus = new ChangeUserAccountControlStatusUseCase(
       profileRepository,
       new MongoPCCUserCommandIdempotencyRepository(Idempotency),

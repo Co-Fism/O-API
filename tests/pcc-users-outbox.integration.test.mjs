@@ -575,7 +575,7 @@ test('all eight Mongo repository adapters round-trip aggregates and enforce stal
     const committer = new MongoPCCUsersAggregateCommitter(models.events);
     const authority = AuthorityCeiling.create({
       maxRoleRank: 100, maxLevelRank: 100, permissionCodes: ['orders.read'],
-      permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope:AccessScope.create('PLATFORM','orders'),source:'DIRECT'})],
+      permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope:AccessScope.create('PLATFORM','orders'),source:'DIRECT'}),PermissionGrant.create({permissionCode:'pcc.users.account-status.change',scope:AccessScope.create('PLATFORM','users'),source:'DIRECT'})],
       scopes: [AccessScope.create('PLATFORM', '*')],
       mayManageRoleDefinitions: true, mayManageLevelDefinitions: true,
       mayManagePermissionCatalog: true, mayManageDelegations: true,

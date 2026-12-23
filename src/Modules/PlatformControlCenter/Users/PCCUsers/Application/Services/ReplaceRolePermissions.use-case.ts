@@ -34,7 +34,7 @@ export class ReplaceRolePermissionsUseCase {
 
     const role = await this.roles.findById(roleId);
     if (!role) domainError('PCC_USERS_ROLE_NOT_FOUND', PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND, 'Role definition was not found.');
-    await this.catalog.assertAllAssignable(codes);
+    for(const grant of grants)await this.catalog.assertAssignable(grant.permissionCode,grant.scope);
     const expectedVersion = role.version;
     role.replacePermissionGrants(grants.map(grant=>({permissionCode:grant.permissionCode.getValue(),scope:grant.scope})), input.actor);
     await this.roles.saveIdempotent(role, expectedVersion, context);

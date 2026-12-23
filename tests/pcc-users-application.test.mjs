@@ -8,11 +8,12 @@ import { GetUserAccountControlStatusHistoryUseCase } from '../src/Modules/Platfo
 import { toAccountControlStatus } from '../src/Modules/User/Application/Mappers/UserAccountControlStatus.mapper.ts';
 import { UserStatus } from '../src/Modules/User/Domain/Enums/Status.enum.ts';
 import { PermissionCatalogValidator } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/Services/PCCUsers.domain-services.ts';
-import { AccessScope, AccountControlStatus, ActorContext, AuthorityCeiling, UserAccessProfile, UserId, FixedClock, RoleDefinition, RoleKind, AccessPolicy } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
+import { AccessScope, AccountControlStatus, ActorContext, AuthorityCeiling, PermissionGrant, UserAccessProfile, UserId, FixedClock, RoleDefinition, RoleKind, AccessPolicy } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
 const userId=UserId.create('target-user');
 const actor=new ActorContext(UserId.create('admin'),AuthorityCeiling.create({
   maxRoleRank:10,maxLevelRank:10,mayGrantPermissions:true,mayProvisionUserAccessProfile:true,mayManageAccessPolicies:true,permissionCodes:['orders.read'],
+  permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope:AccessScope.create('TENANT','orders','tenant-1'),source:'DIRECT'})],
   scopes:[AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','permissions'),AccessScope.create('PLATFORM','access-policies'),AccessScope.create('TENANT','orders','tenant-1')],
 }),new Date());
 const scope=AccessScope.create('TENANT','orders','tenant-1');
@@ -39,7 +40,8 @@ test('permission grant use case validates catalog, then persists with optimistic
 
 const roleActor=new ActorContext(UserId.create('role-admin'),AuthorityCeiling.create({
   maxRoleRank:10,maxLevelRank:10,mayManageRoleDefinitions:true,mayCreateCustomRoles:true,permissionCodes:['orders.read'],
-  scopes:[AccessScope.create('PLATFORM','roles'),AccessScope.create('PLATFORM','permissions')],
+  permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope:AccessScope.create('TENANT','orders','tenant-1'),source:'DIRECT'})],
+  scopes:[AccessScope.create('PLATFORM','roles'),AccessScope.create('PLATFORM','permissions'),AccessScope.create('TENANT','orders','tenant-1')],
 }),new Date());
 
 test('Role permission replacement validates the trusted catalog before saving',async()=>{
@@ -48,7 +50,7 @@ test('Role permission replacement validates the trusted catalog before saving',a
   const repo={findById:async()=>role,saveIdempotent:async()=>{saves++;}};
   const catalog=new PermissionCatalogValidator({findActive:async()=>null});
   const usecase=new ReplaceRolePermissionsUseCase(repo,catalog,idempotency);
-  await assert.rejects(()=>usecase.execute({roleId:'role-1',permissionCodes:['orders.read'],actor:roleActor,idempotencyKey:'replace-role-test-0001'}),e=>e.code==='PCC_USERS_PERMISSION_NOT_ASSIGNABLE');
+  await assert.rejects(()=>usecase.execute({roleId:'role-1',permissionGrants:[{permissionCode:'orders.read',scope}],actor:roleActor,idempotencyKey:'replace-role-test-0001'}),e=>e.code==='PCC_USERS_PERMISSION_NOT_ASSIGNABLE');
   assert.equal(saves,0);
 });
 
@@ -130,6 +132,7 @@ test('access policy command replay restores the original generated policy identi
 
 const statusActor = new ActorContext(UserId.create('status-admin'), AuthorityCeiling.create({
   maxRoleRank: 10, maxLevelRank: 10, mayChangeAccountStatus: true, mayProvisionUserAccessProfile: true,
+  permissionGrants:[PermissionGrant.create({permissionCode:'pcc.users.account-status.change',scope:AccessScope.create('PLATFORM','users'),source:'DIRECT'})],
   scopes: [AccessScope.create('PLATFORM', 'users')],
 }), new Date());
 

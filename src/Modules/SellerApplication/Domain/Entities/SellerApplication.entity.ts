@@ -1,4 +1,4 @@
-import { AggregateRoot } from '../../../../../Shared/Domain/AggregateRoot.js';
+import { AggregateRoot } from '../../../../Shared/Domain/AggregateRoot.js';
 import { SellerApplicationStatus as Status } from '../Enums/SellerApplicationStatus.enum.js';
 import { SellerApplicationActorType as Actor } from '../Enums/SellerApplicationActorType.enum.js';
 import {

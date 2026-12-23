@@ -267,9 +267,9 @@ export class AccessPolicy extends AggregateRoot {
   static create(p:{id?:string;name:string;priority:number;rules:readonly AccessPolicyRule[];createdBy:string;now?:Date},actor:ActorContext):AccessPolicy{
     const policyId=p.id??randomUUID();
     const normalizedRules=p.rules.map(rule=>{
-      const grants=rule.permissionGrants?.length
-        ?rule.permissionGrants.map(grant=>({permissionCode:PermissionCode.create(grant.permissionCode).getValue(),scope:grant.scope}))
-        :rule.permissionCodes.flatMap(code=>rule.scopes.map(scope=>({permissionCode:PermissionCode.create(code).getValue(),scope})));
+      // Never infer a Permission/Scope pairing from two independent legacy lists.
+      // New policies must provide explicit atomic grants; legacy snapshots remain readable but inert.
+      const grants=(rule.permissionGrants??[]).map(grant=>({permissionCode:PermissionCode.create(grant.permissionCode).getValue(),scope:grant.scope}));
       const unique=[...new Map(grants.map(grant=>[[grant.permissionCode,grant.scope.type,grant.scope.resource,grant.scope.resourceId??''].join('|'),grant])).values()];
       return {...rule,permissionGrants:unique,permissionCodes:[...new Set(unique.map(grant=>grant.permissionCode))],scopes:[...new Map(unique.map(grant=>[[grant.scope.type,grant.scope.resource,grant.scope.resourceId??''].join('|'),grant.scope])).values()]};
     });
@@ -284,9 +284,9 @@ export class AccessPolicy extends AggregateRoot {
   static restore(p:{id:string;name:string;priority:number;rules:readonly {subjectRoles?:readonly string[];subjectUserIds?:readonly string[];permissionCodes:readonly string[];permissionGrants?:readonly {permissionCode:string;scope:AccessScope|{type:'PLATFORM'|'TENANT'|'RESOURCE'|'SELF'|'OWNED_RESOURCES';resource:string;resourceId:string|null}}[];resource:string;effect:PermissionEffect;scopes:readonly (AccessScope|{type:'PLATFORM'|'TENANT'|'RESOURCE'|'SELF'|'OWNED_RESOURCES';resource:string;resourceId:string|null})[];conditions?:Readonly<Record<string,string|number|boolean>>}[];status:AccessPolicyStatus;createdBy:string;version:number}):AccessPolicy{
     const rules:AccessPolicyRule[]=p.rules.map(rule=>{
       const scopes=rule.scopes.map(scope=>scope instanceof AccessScope?scope:AccessScope.create(scope.type,scope.resource,scope.resourceId));
-      const grants=rule.permissionGrants?.length
-        ?rule.permissionGrants.map(grant=>({permissionCode:PermissionCode.create(grant.permissionCode).getValue(),scope:grant.scope instanceof AccessScope?grant.scope:AccessScope.create(grant.scope.type,grant.scope.resource,grant.scope.resourceId)}))
-        :rule.permissionCodes.flatMap(code=>scopes.map(scope=>({permissionCode:PermissionCode.create(code).getValue(),scope})));
+      // Old snapshots with detached Permission and Scope arrays are retained for audit/read compatibility.
+      // They do not become executable grants until explicitly migrated with an authorized pairing.
+      const grants=(rule.permissionGrants??[]).map(grant=>({permissionCode:PermissionCode.create(grant.permissionCode).getValue(),scope:grant.scope instanceof AccessScope?grant.scope:AccessScope.create(grant.scope.type,grant.scope.resource,grant.scope.resourceId)}));
       const unique=[...new Map(grants.map(grant=>[[grant.permissionCode,grant.scope.type,grant.scope.resource,grant.scope.resourceId??''].join('|'),grant])).values()];
       return {...(rule.subjectRoles?{subjectRoles:Object.freeze([...rule.subjectRoles])}:{}),...(rule.subjectUserIds?{subjectUserIds:Object.freeze([...rule.subjectUserIds])}:{}),permissionCodes:Object.freeze([...new Set(unique.map(grant=>grant.permissionCode))]),permissionGrants:Object.freeze(unique.map(grant=>Object.freeze(grant))),resource:rule.resource,effect:rule.effect,scopes:Object.freeze([...new Map(unique.map(grant=>[[grant.scope.type,grant.scope.resource,grant.scope.resourceId??''].join('|'),grant.scope])).values()]),...(rule.conditions?{conditions:Object.freeze({...rule.conditions})}:{})};
     });

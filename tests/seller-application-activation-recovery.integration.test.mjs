@@ -67,24 +67,24 @@ test('Seller activation recovery remains fail-closed until the official User Gat
       assert.deepEqual(record.audit ?? [], []);
     });
 
-    await t.test('an active Redis lease prevents another replica from changing the application', async () => {
+    await t.test('an active Redis lease is left untouched while recovery is disabled', async () => {
       const record = await Model.findOne({ applicantUserId: ids.active });
       assert.equal(record.status, SellerApplicationStatus.ACTIVATION_IN_PROGRESS);
     });
 
-    await t.test('unpromoted account with a valid activation window returns to retryable pending state', async () => {
+    await t.test('a valid activation window is not rewritten without User Gateway authority', async () => {
       const record = await Model.findOne({ applicantUserId: ids.retry });
       assert.equal(record.status, SellerApplicationStatus.ACTIVATION_IN_PROGRESS);
       assert.deepEqual(record.audit ?? [], []);
     });
 
-    await t.test('unpromoted account whose activation window elapsed becomes EXPIRED', async () => {
+    await t.test('an elapsed activation window is not rewritten without User Gateway authority', async () => {
       const record = await Model.findOne({ applicantUserId: ids.expired });
       assert.equal(record.status, SellerApplicationStatus.ACTIVATION_IN_PROGRESS);
       assert.deepEqual(record.audit ?? [], []);
     });
 
-    await t.test('recovery is idempotent and does not rewrite terminal states', async () => {
+    await t.test('disabled recovery is idempotent and preserves the application version', async () => {
       const before = await Model.findOne({ applicantUserId: ids.seller });
       const version = before.__v;
       await service.reconcileStaleActivations();

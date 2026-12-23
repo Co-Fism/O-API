@@ -1,6 +1,21 @@
 import { Prop,Schema,SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
 export type PCCRoleDefinitionDocument=HydratedDocument<PCCRoleDefinitionSchema>;
+@Schema({_id:false,strict:'throw'})
+export class PCCRolePermissionScopeSchema {
+  @Prop({type:String,required:true,enum:['PLATFORM','TENANT','RESOURCE','SELF','OWNED_RESOURCES']}) type!:string;
+  @Prop({type:String,required:true,trim:true}) resource!:string;
+  @Prop({type:String,default:null}) resourceId!:string|null;
+}
+export const PCCRolePermissionScopeSchemaFactory=SchemaFactory.createForClass(PCCRolePermissionScopeSchema);
+
+@Schema({_id:false,strict:'throw'})
+export class PCCRolePermissionGrantSchema {
+  @Prop({type:String,required:true,trim:true}) permissionCode!:string;
+  @Prop({type:PCCRolePermissionScopeSchemaFactory,required:true}) scope!:PCCRolePermissionScopeSchema;
+}
+export const PCCRolePermissionGrantSchemaFactory=SchemaFactory.createForClass(PCCRolePermissionGrantSchema);
+
 @Schema({collection:'pcc_role_definitions',timestamps:true,versionKey:false,strict:'throw'})
 export class PCCRoleDefinitionSchema {
   @Prop({type:String,required:true,immutable:true}) id!:string;
@@ -13,7 +28,7 @@ export class PCCRoleDefinitionSchema {
   @Prop({type:Boolean,required:true,default:false}) adminRole!:boolean;
   @Prop({type:Boolean,required:true,default:true}) assignable!:boolean;
   @Prop({type:[String],required:true,default:[]}) permissions!:string[];
-  @Prop({type:[{permissionCode:{type:String,required:true},scope:{type:{type:String,required:true,enum:['PLATFORM','TENANT','RESOURCE','SELF','OWNED_RESOURCES']},resource:{type:String,required:true},resourceId:{type:String,default:null}}}],default:[]}) permissionGrants!: {permissionCode:string;scope:{type:string;resource:string;resourceId:string|null}}[];
+  @Prop({type:[PCCRolePermissionGrantSchemaFactory],default:[]}) permissionGrants!: PCCRolePermissionGrantSchema[];
   @Prop({type:String,required:true,immutable:true}) createdBy!:string;
   @Prop({type:Boolean,required:true,default:true}) active!:boolean;
   @Prop({type:Number,required:true,min:1}) version!:number;

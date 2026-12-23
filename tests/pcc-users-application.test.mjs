@@ -89,6 +89,19 @@ test('permission grant use case rejects a Scope for a different catalog resource
   assert.equal(saves,0);
 });
 
+test('AccessPolicy command rejects grants whose Scope resource differs from the catalog',async()=>{
+  let saves=0;
+  const repo={saveIdempotent:async()=>{saves++;}};
+  const catalog=new PermissionCatalogValidator({findActive:async code=>({code,resource:'users',delegable:true,risk:'LOW'})});
+  const usecase=new CreateAccessPolicyUseCase(repo,catalog,idempotency);
+  await assert.rejects(()=>usecase.execute({
+    id:'policy-resource-mismatch',name:'Mismatched policy',priority:1,createdBy:'admin',actor,
+    idempotencyKey:'create-policy-resource-mismatch-0001',
+    rules:[{permissionCodes:['orders.read'],permissionGrants:[{permissionCode:'orders.read',scope}],resource:'orders',effect:'ALLOW',scopes:[scope]}],
+  }),e=>e.code==='PCC_USERS_PERMISSION_SCOPE_RESOURCE_MISMATCH');
+  assert.equal(saves,0);
+});
+
 test('AccessPolicy command rejects legacy detached lists without persisting or inferring grants',async()=>{
   let saves=0;
   const repo={saveIdempotent:async()=>{saves++;}};

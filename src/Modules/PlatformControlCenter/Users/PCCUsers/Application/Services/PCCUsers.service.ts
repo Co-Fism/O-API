@@ -176,7 +176,7 @@ export class PCCUsersService {
       if(!this.permissionCatalog) throw new Error('Permission catalog is required to resolve effective Permission grants.');
       const normalizedCode=PermissionCode.create(code).getValue();
       const definition=await this.permissionCatalog.findActive(normalizedCode);
-      if(!definition||definition.code!==normalizedCode||!definition.resource||(scope.resource!=='*'&&scope.resource!==definition.resource)) throw new Error('PCC access profile contains an inactive Permission or Permission/Scope resource mismatch.');
+      if(!definition||definition.code!==normalizedCode||!definition.resource||(scope.resource!=='*'&&scope.resource!==definition.resource)) throw new Error('PCC access profile contains a missing or inactive Permission definition or Permission/Scope resource mismatch.');
       permissionGrants.push(PermissionGrant.create({permissionCode:normalizedCode,scope,effect:PermissionEffect.ALLOW,source,validity}));
     };
     for(let index=0;index<resolvedRoleDefinitions.length;index++){

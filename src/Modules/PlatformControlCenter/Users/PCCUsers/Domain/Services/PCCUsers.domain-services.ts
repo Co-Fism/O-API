@@ -50,6 +50,7 @@ export class PermissionCatalogValidator {
     if(scope)this.assertScopeResource(definition.resource,scope);
   }
   private assertScopeResource(permissionResource:string,scope:AccessScope):void {
+    if(!(scope instanceof AccessScope))domainError('PCC_USERS_INVALID_SCOPE',PCCUsersErrorReason.INVALID_VALUE,'Permission grants require a validated AccessScope value object.');
     if(scope.resource!=='*'&&scope.resource!==permissionResource)domainError('PCC_USERS_PERMISSION_SCOPE_RESOURCE_MISMATCH',PCCUsersErrorReason.INVALID_VALUE,'Permission resource and Scope resource do not match.');
   }
   async assertAllAssignable(codes:readonly PermissionCode[]):Promise<void>{

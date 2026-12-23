@@ -24,26 +24,28 @@ function immutablePayload(value:unknown,seen=new WeakSet<object>()):unknown{
 }
 
 export class RoleDefinition extends AggregateRoot {
-  private constructor(readonly id:RoleId,private key:string,private name:string,private description:string,readonly kind:RoleKind,private rank:number,private readonly protectedRole:boolean,private readonly adminRole:boolean,private readonly assignable:boolean,private permissions:PermissionCode[],readonly createdBy:string,private active:boolean,version=0){super(version);}
-  static create(p:{id:string;key:string;name:string;description?:string;kind:RoleKind;rank:number;protected?:boolean;adminRole?:boolean;assignable?:boolean;permissions?:string[];createdBy:string},actor:ActorContext):RoleDefinition{
+  private constructor(readonly id:RoleId,private key:string,private name:string,private description:string,readonly kind:RoleKind,private rank:number,private readonly protectedRole:boolean,private readonly adminRole:boolean,private readonly assignable:boolean,private permissions:PermissionCode[],private permissionGrants:{permissionCode:PermissionCode;scope:AccessScope}[],readonly createdBy:string,private active:boolean,version=0){super(version);}
+  static create(p:{id:string;key:string;name:string;description?:string;kind:RoleKind;rank:number;protected?:boolean;adminRole?:boolean;assignable?:boolean;permissions?:string[];permissionGrants?:readonly {permissionCode:string;scope:AccessScope}[];createdBy:string},actor:ActorContext):RoleDefinition{
     const roleId=RoleId.create(p.id);if(p.rank>actor.authority.maxRoleRank)domainError('PCC_USERS_ROLE_CEILING',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Role definition rank exceeds actor authority ceiling.');if(actor.actorId.getValue()!==p.createdBy||!actor.authority.hasCapability('mayManageRoleDefinitions')||!actor.authority.canManage(AccessScope.create('RESOURCE','roles',roleId.getValue())))domainError('PCC_USERS_ROLE_DEFINITION_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot create this Role definition.');
     if(p.kind===RoleKind.CUSTOM&&(p.protected??false))domainError('PCC_USERS_CUSTOM_ROLE_PROTECTED',PCCUsersErrorReason.PROTECTED_DEFINITION,'Custom roles cannot be marked as protected.');
     if(p.kind===RoleKind.BUILT_IN&&p.protected===false)domainError('PCC_USERS_BUILT_IN_ROLE_MUST_BE_PROTECTED',PCCUsersErrorReason.PROTECTED_DEFINITION,'Built-in Role definitions must remain protected.');
-    if((p.permissions??[]).some(code=>!actor.authority.canGrant(PermissionCode.create(code))||!actor.authority.canManage(AccessScope.create('RESOURCE','permissions',PermissionCode.create(code).getValue()))))domainError('PCC_USERS_ROLE_PERMISSION_CEILING',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Role definition contains permissions outside actor authority.');
+    if((p.permissions??[]).length>0)domainError('PCC_USERS_ROLE_PERMISSION_SCOPE_REQUIRED',PCCUsersErrorReason.INVALID_VALUE,'Role permissions must include an explicit scope for each permission.');
+    const permissionGrants=(p.permissionGrants??[]).map(item=>({permissionCode:PermissionCode.create(item.permissionCode),scope:item.scope}));
+    if(permissionGrants.some(grant=>!actor.authority.canGrant(grant.permissionCode,grant.scope)||!actor.authority.canManage(grant.scope)||!actor.authority.canManage(AccessScope.create('RESOURCE','permissions',grant.permissionCode.getValue()))))domainError('PCC_USERS_ROLE_PERMISSION_CEILING',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Role permission grants exceed actor permission/scope authority.');
     if(p.kind===RoleKind.CUSTOM&&!actor.authority.hasCapability('mayCreateCustomRoles'))domainError('PCC_USERS_CUSTOM_ROLE_UNAVAILABLE',PCCUsersErrorReason.CUSTOM_DEFINITION_NOT_SUPPORTED,'Custom roles are unavailable in this PCC standard.');
     const key=p.key?.trim().toLowerCase(),name=p.name?.trim();if(!key||!/^[a-z][a-z0-9._-]{1,63}$/.test(key)||!name||name.length>100||!Number.isInteger(p.rank)||p.rank<0||!p.createdBy?.trim())domainError('PCC_USERS_INVALID_ROLE',PCCUsersErrorReason.INVALID_VALUE,'Invalid role definition.');
     if(key==='admin'&&p.kind!==RoleKind.BUILT_IN)domainError('PCC_USERS_INVALID_ADMIN_ROLE_DEFINITION',PCCUsersErrorReason.INVALID_VALUE,'The Admin key is reserved for the canonical built-in Admin Role.');
     const standardByKey=NPCC_STANDARD_ROLES.find(item=>item.key===key);
     const standardById=NPCC_STANDARD_ROLES.find(item=>item.id===p.id);
     if((standardByKey||standardById)&&(!standardByKey||standardByKey.id!==p.id||p.kind!==RoleKind.BUILT_IN))domainError('PCC_USERS_INVALID_STANDARD_ROLE_IDENTITY',PCCUsersErrorReason.INVALID_VALUE,'A standard Role key and identifier must match the immutable NPCC catalog.');
-    if(standardByKey&&(p.rank!==standardByKey.rank||(p.permissions??[]).length>0))domainError('PCC_USERS_INVALID_STANDARD_ROLE_IDENTITY',PCCUsersErrorReason.INVALID_VALUE,'A standard Role rank and permission set must match the immutable NPCC catalog.');
+    if(standardByKey&&(p.rank!==standardByKey.rank||(p.permissions??[]).length>0||permissionGrants.length>0))domainError('PCC_USERS_INVALID_STANDARD_ROLE_IDENTITY',PCCUsersErrorReason.INVALID_VALUE,'A standard Role rank and permission set must match the immutable NPCC catalog.');
     const canonicalAdminRole=standardByKey?.adminRole??false;
     const adminRole=p.adminRole??canonicalAdminRole;
     if(adminRole!==canonicalAdminRole||(key==='admin'&&!canonicalAdminRole))domainError('PCC_USERS_INVALID_ADMIN_ROLE_DEFINITION',PCCUsersErrorReason.INVALID_VALUE,'Only the canonical built-in Admin Role may carry administrator appointment authority.');
     const assignable=standardByKey?.assignable??(p.assignable??true);
-    const role=new RoleDefinition(roleId,key,name,p.description?.trim()??'',p.kind,p.rank,p.protected??p.kind===RoleKind.BUILT_IN,adminRole,assignable,(p.permissions??[]).map(PermissionCode.create),p.createdBy,true);role.recordEvent(v=>new AggregateCreatedEvent(role.id.getValue(),v,'ROLE_DEFINITION',actor.actorId.getValue()));return role;
+    const role=new RoleDefinition(roleId,key,name,p.description?.trim()??'',p.kind,p.rank,p.protected??p.kind===RoleKind.BUILT_IN,adminRole,assignable,[],permissionGrants,p.createdBy,true);role.recordEvent(v=>new AggregateCreatedEvent(role.id.getValue(),v,'ROLE_DEFINITION',actor.actorId.getValue()));return role;
   }
-  static restore(p:{id:string;key:string;name:string;description?:string;kind:RoleKind;rank:number;protectedRole:boolean;adminRole:boolean;assignable?:boolean;permissions:string[];createdBy:string;active:boolean;version:number}):RoleDefinition{
+  static restore(p:{id:string;key:string;name:string;description?:string;kind:RoleKind;rank:number;protectedRole:boolean;adminRole:boolean;assignable?:boolean;permissions:string[];permissionGrants?:readonly {permissionCode:string;scope:{type:'PLATFORM'|'TENANT'|'RESOURCE'|'SELF'|'OWNED_RESOURCES';resource:string;resourceId:string|null}|AccessScope}[];createdBy:string;active:boolean;version:number}):RoleDefinition{
     if(!/^[a-z][a-z0-9._-]{1,63}$/.test(p.key)||!p.name?.trim()||!Number.isInteger(p.rank)||p.rank<0||!Number.isInteger(p.version)||p.version<1)domainError('PCC_USERS_INVALID_ROLE_SNAPSHOT',PCCUsersErrorReason.INVALID_VALUE,'Invalid persisted Role definition.');
     const standardByKey=NPCC_STANDARD_ROLES.find(item=>item.key===p.key);
     const standardById=NPCC_STANDARD_ROLES.find(item=>item.id===p.id);
@@ -51,24 +53,33 @@ export class RoleDefinition extends AggregateRoot {
     const canonicalAdminRole=standardByKey?.adminRole??false;
     if((p.adminRole&&!canonicalAdminRole)||(p.key==='admin'&&!canonicalAdminRole))domainError('PCC_USERS_INVALID_ADMIN_ROLE_SNAPSHOT',PCCUsersErrorReason.INVALID_VALUE,'Persisted administrator authority must belong only to the canonical built-in Admin Role.');
     const assignable=p.assignable??true;
-    if(standardByKey&&(assignable!==standardByKey.assignable||p.rank!==standardByKey.rank||p.permissions.length>0))domainError('PCC_USERS_INVALID_STANDARD_ROLE_SNAPSHOT',PCCUsersErrorReason.INVALID_VALUE,'Persisted standard Role rank, assignability or permission set differs from the immutable NPCC catalog.');
-    return new RoleDefinition(RoleId.create(p.id),p.key,p.name,p.description??'',p.kind,p.rank,p.kind===RoleKind.BUILT_IN||p.protectedRole,canonicalAdminRole||p.adminRole,assignable,p.permissions.map(PermissionCode.create),UserId.create(p.createdBy).getValue(),p.active,p.version);
+    const permissionGrants=(p.permissionGrants??[]).map(item=>({permissionCode:PermissionCode.create(item.permissionCode),scope:item.scope instanceof AccessScope?item.scope:AccessScope.create(item.scope.type,item.scope.resource,item.scope.resourceId)}));
+    if(standardByKey&&(assignable!==standardByKey.assignable||p.rank!==standardByKey.rank||p.permissions.length>0||permissionGrants.length>0))domainError('PCC_USERS_INVALID_STANDARD_ROLE_SNAPSHOT',PCCUsersErrorReason.INVALID_VALUE,'Persisted standard Role rank, assignability or permission set differs from the immutable NPCC catalog.');
+    return new RoleDefinition(RoleId.create(p.id),p.key,p.name,p.description??'',p.kind,p.rank,p.kind===RoleKind.BUILT_IN||p.protectedRole,canonicalAdminRole||p.adminRole,assignable,p.permissions.map(PermissionCode.create),permissionGrants,UserId.create(p.createdBy).getValue(),p.active,p.version);
   }
-  toSnapshot():{id:string;key:string;name:string;description:string;kind:RoleKind;rank:number;protectedRole:boolean;adminRole:boolean;assignable:boolean;permissions:string[];createdBy:string;active:boolean;version:number}{
-    return {id:this.id.getValue(),key:this.key,name:this.name,description:this.description,kind:this.kind,rank:this.rank,protectedRole:this.protectedRole,adminRole:this.adminRole,assignable:this.assignable,permissions:this.getPermissionCodes(),createdBy:this.createdBy,active:this.active,version:this.version};
+  toSnapshot():{id:string;key:string;name:string;description:string;kind:RoleKind;rank:number;protectedRole:boolean;adminRole:boolean;assignable:boolean;permissions:string[];permissionGrants:{permissionCode:string;scope:{type:string;resource:string;resourceId:string|null}}[];createdBy:string;active:boolean;version:number}{
+    return {id:this.id.getValue(),key:this.key,name:this.name,description:this.description,kind:this.kind,rank:this.rank,protectedRole:this.protectedRole,adminRole:this.adminRole,assignable:this.assignable,permissions:this.getPermissionCodes(),permissionGrants:this.getPermissionGrants().map(g=>({permissionCode:g.permissionCode.getValue(),scope:{type:g.scope.type,resource:g.scope.resource,resourceId:g.scope.resourceId}})),createdBy:this.createdBy,active:this.active,version:this.version};
   }
   replacePermissions(codes:string[],actor:ActorContext):void{
-    this.ensureMutable(actor);const next=[...new Set(codes.map(x=>PermissionCode.create(x).getValue()))];
-    if(next.some(x=>!actor.authority.canGrant(PermissionCode.create(x))||!actor.authority.canManage(AccessScope.create('RESOURCE','permissions',x))))domainError('PCC_USERS_ROLE_PERMISSION_CEILING',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Role permissions exceed actor delegation ceiling.');
-    if(next.length===this.permissions.length&&next.every(x=>this.permissions.some(p=>p.getValue()===x)))return;
-    this.permissions=next.map(PermissionCode.create);this.recordEvent(v=>new RoleDefinitionChangedEvent(this.id.getValue(),v,actor.actorId.getValue(),['permissions']));
+    if(codes.length>0)domainError('PCC_USERS_ROLE_PERMISSION_SCOPE_REQUIRED',PCCUsersErrorReason.INVALID_VALUE,'Unscoped Role permissions are not accepted.');
+    this.replacePermissionGrants([],actor);
+  }
+  replacePermissionGrants(grants:readonly {permissionCode:string;scope:AccessScope}[],actor:ActorContext):void{
+    this.ensureMutable(actor);
+    const next=grants.map(item=>({permissionCode:PermissionCode.create(item.permissionCode),scope:item.scope}));
+    if(next.some(g=>!actor.authority.canGrant(g.permissionCode,g.scope)||!actor.authority.canManage(g.scope)||!actor.authority.canManage(AccessScope.create('RESOURCE','permissions',g.permissionCode.getValue()))))domainError('PCC_USERS_ROLE_PERMISSION_CEILING',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Role permission grants exceed actor permission/scope authority.');
+    const key=(g:{permissionCode:PermissionCode;scope:AccessScope})=>g.permissionCode.getValue()+'|'+g.scope.type+'|'+g.scope.resource+'|'+(g.scope.resourceId??'');
+    const unique=[...new Map(next.map(g=>[key(g),g])).values()];
+    if(unique.length===this.permissionGrants.length&&unique.every(g=>this.permissionGrants.some(old=>key(old)===key(g)))&&this.permissions.length===0)return;
+    this.permissionGrants=unique;this.permissions=[];
+    this.recordEvent(v=>new RoleDefinitionChangedEvent(this.id.getValue(),v,actor.actorId.getValue(),['permissionGrants']));
   }
   rename(name:string,actor:ActorContext):void{
     this.ensureMutable(actor);const n=name?.trim();if(!n||n.length>100)domainError('PCC_USERS_INVALID_ROLE_NAME',PCCUsersErrorReason.INVALID_VALUE,'Invalid role name.');
     if(n===this.name)return;this.name=n;this.recordEvent(v=>new RoleDefinitionChangedEvent(this.id.getValue(),v,actor.actorId.getValue(),['name']));
   }
   deactivate(actor:ActorContext):void{this.ensureMutable(actor);if(!this.active)return;this.active=false;this.recordEvent(v=>new RoleDefinitionDeactivatedEvent(this.id.getValue(),v,actor.actorId.getValue()));}
-  getRank():number{return this.rank;} getKey():string{return this.key;} getName():string{return this.name;} getDescription():string{return this.description;} getPermissionCodes():string[]{return this.permissions.map(p=>p.getValue());} isActive():boolean{return this.active;} isAdminRole():boolean{return this.adminRole;} isAssignable():boolean{return this.assignable&&!['seller','bot','developer'].includes(this.key);}
+  getRank():number{return this.rank;} getKey():string{return this.key;} getName():string{return this.name;} getDescription():string{return this.description;} getPermissionCodes():string[]{return [...this.permissions.map(p=>p.getValue()),...this.permissionGrants.map(g=>g.permissionCode.getValue())];} getPermissionGrants():readonly {permissionCode:PermissionCode;scope:AccessScope}[]{return this.permissionGrants.map(g=>Object.freeze({...g}));} getUnscopedPermissionCodes():string[]{return this.permissions.map(p=>p.getValue());} isActive():boolean{return this.active;} isAdminRole():boolean{return this.adminRole;} isAssignable():boolean{return this.assignable&&!['seller','bot','developer'].includes(this.key);}
   private ensureMutable(actor:ActorContext):void{if(!actor.authority.hasCapability('mayManageRoleDefinitions')||!actor.authority.canManage(AccessScope.create('RESOURCE','roles',this.id.getValue())))domainError('PCC_USERS_ROLE_DEFINITION_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot manage this Role definition or its resource scope.');if(this.protectedRole)domainError('PCC_USERS_PROTECTED_ROLE',PCCUsersErrorReason.PROTECTED_DEFINITION,'Protected role definitions cannot be modified.');if(!this.active)domainError('PCC_USERS_INACTIVE_ROLE',PCCUsersErrorReason.CONFLICT,'Inactive role definitions cannot be modified.');}
 }
 

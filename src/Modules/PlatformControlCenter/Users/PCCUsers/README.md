@@ -157,6 +157,16 @@ A permission is not executable as a standalone code. Every effective grant is an
 
 Role and Direct grants use the same evaluator path. No Role Permission is implicitly converted to `PLATFORM/*`. `PCCUsersService.getEffectiveAccessProfile` and `PCCActorContextFactory` both resolve and validate the same scoped grant shape against the active Permission catalog.
 
+### Legacy Role-permission migration guard
+
+Legacy documents are not auto-converted by guessing a Scope from the Permission resource, actor role, or current platform configuration. A non-empty legacy `permissions` array without matching `permissionGrants` is retained as unscoped compatibility data and causes effective-access/ActorContext resolution to fail closed. Before enabling any legacy Role that used these entries:
+
+1. Run a read-only inventory of every affected Role and assigned User.
+2. Have the owning domain/governance authority explicitly define the intended Scope for each Permission.
+3. Apply an auditable, version-checked migration to scoped grants; never infer `PLATFORM/*`.
+4. Verify before/after counts, effective grants and denied legacy records, with a restorable snapshot.
+
+Until that migration is explicitly accepted, affected unscoped grants remain unavailable. This is a deliberate security trade-off, not silent data loss.
 This contract is intentionally extensible for Phase 5: additional grant sources, effects, validity constraints, delegation provenance, policy attributes and conflict-resolution rules can be added to the same grant/evaluation model without replacing Role or direct-assignment persistence with a different authorization architecture. Phase 5 remains responsible for advanced scope composition/hierarchy, policy precedence and conflicts, group/delegation lifecycle and the complete reusable decision engine; these are not claimed as completed here.
 ## PCC integration bridge (Phase 4.4 — partial connected slices; not stable or accepted)
 

@@ -100,3 +100,13 @@ test('effective PCC access preserves direct Permission assignment scope',async()
   assert.equal(result.permissionGrants[0].source,'DIRECT');
   assert.deepEqual(result.permissionGrants[0].scope,{type:'RESOURCE',resource:'orders',resourceId:'order-7'});
 });
+
+
+test('effective PCC access fails closed when a scoped grant has no active catalog definition',async()=>{
+  const scope=AccessScope.create('TENANT','orders','tenant-1');
+  const service=fixtures({
+    roles:[{id:'pcc.role.customer',key:'customer',rank:10,permissionGrants:[{permissionCode:PermissionCode.create('orders.read'),scope}]}],
+    permissionCatalog:{findActive:async()=>null},
+  });
+  await assert.rejects(()=>service.getEffectiveAccessProfile('user-1'),/missing or inactive Permission definition/);
+});

@@ -359,6 +359,15 @@ test('PCCUsers persistence schemas enforce strict versioned records and required
     ), `missing unique identity index: ${indexName}`);
     assert.ok(schema.path('version'), `missing aggregate version path for ${identity}`);
   }
+  const roleGrantsPath=PCCRoleDefinitionSchemaFactory.path('permissionGrants');
+  assert.ok(roleGrantsPath?.schema,'Role permissionGrants must use a typed nested schema.');
+  assert.equal(roleGrantsPath.schema.options._id,false,'Role permission grant subdocuments must not generate Mongo-only ids.');
+  assert.equal(roleGrantsPath.schema.path('scope').schema.options._id,false,'Role permission Scope subdocuments must not generate Mongo-only ids.');
+  const mappedLegacySubdocument=PCCUsersMongoMapper.fromPersistence({
+    id:'role-mapper-test',
+    permissionGrants:[{_id:new mongoose.Types.ObjectId(),permissionCode:'orders.read',scope:{_id:new mongoose.Types.ObjectId(),type:'TENANT',resource:'orders',resourceId:'tenant-1',__v:0}}],
+  });
+  assert.deepEqual(mappedLegacySubdocument.permissionGrants,[{permissionCode:'orders.read',scope:{type:'TENANT',resource:'orders',resourceId:'tenant-1'}}]);
   const policyRulesPath=PCCAccessPolicySchemaFactory.path('rules');
   assert.ok(policyRulesPath?.schema,'AccessPolicy rules must use a typed nested schema, not Mixed.');
   const policyRuleSchema=policyRulesPath.schema;

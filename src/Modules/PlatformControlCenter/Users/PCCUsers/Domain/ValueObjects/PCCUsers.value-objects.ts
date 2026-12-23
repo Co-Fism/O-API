@@ -136,6 +136,7 @@ export class AuthorityCeiling extends ValueObject {
   }):AuthorityCeiling{
     if(!Number.isInteger(p.maxRoleRank)||p.maxRoleRank<0||!Number.isInteger(p.maxLevelRank)||p.maxLevelRank<0)domainError('PCC_USERS_INVALID_CEILING',PCCUsersErrorReason.INVALID_VALUE,'Invalid authority ceiling.');
     const permissionGrants=Object.freeze([...(p.permissionGrants??[])]);
+    if(permissionGrants.some(grant=>grant.effect!==PermissionEffect.ALLOW))domainError('PCC_USERS_INVALID_AUTHORITY_GRANT',PCCUsersErrorReason.INVALID_VALUE,'Authority ceilings may contain only positive, explicitly scoped grants.');
     const permissionCodes=Object.freeze([...new Set([...(p.permissionCodes??[]).map(x=>PermissionCode.create(x).getValue()),...permissionGrants.map(x=>x.permissionCode.getValue())])]);
     const scopes=Object.freeze([...(p.scopes??[]),...permissionGrants.map(x=>x.scope)]);
     const capabilities=Object.freeze({
@@ -165,7 +166,7 @@ export class AuthorityCeiling extends ValueObject {
   get mayAppointAdmins():boolean{return this.capabilities.mayAppointAdmins;}
   get mayManageAdminLevels():boolean{return this.capabilities.mayManageAdminLevels;}
   canGrant(code:PermissionCode,scope?:AccessScope,at=new SystemClock().now()):boolean {
-    if(!scope)return this.permissionCodes.includes(code.getValue());
+    if(!scope)return false; // Code-only legacy permission lists are descriptive, never executable authority.
     return this.permissionGrants.some(grant=>grant.effect===PermissionEffect.ALLOW&&grant.appliesTo(code.getValue(),scope,at));
   }
   canManage(scope:AccessScope):boolean{return this.scopes.some(s=>s.contains(scope));}

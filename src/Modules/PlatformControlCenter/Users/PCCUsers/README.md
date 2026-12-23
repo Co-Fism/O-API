@@ -238,3 +238,15 @@ The synchronized tree includes the following code/infrastructure areas; their pr
 7. Keep authorization in staged SHADOW/ENFORCE rollout until downstream consumers, mismatch reports, rollback and recovery behavior have been reviewed.
 
 Phase 5 permission/scope expansion has not started as a complete phase. PCCUsers remains partial and not stable; the shared Gateway primitives and User Gateway prerequisites remain open. No production migration, automatic catalog seeding, Owner creation, authorization cutover, or production deployment is authorized by this synchronization.
+
+## Phase 4 closure audit
+
+The current phase-by-phase implementation and acceptance assessment is maintained in [NPCC Phase 4 — Closure Audit](./Docs/NPCC-Phase-4-Closure-Audit.md).
+
+The audit separates:
+- 4.1–4.3 technical implementation/test completion;
+- Phase 4.4 scoped Permission Grant implementation from full ActorContext integration acceptance;
+- required CI execution from workflow-level success summaries;
+- Phase 4 scope from Phase 5, User Gateway and production bootstrap/cutover work.
+
+Do not mark Phase 4 complete until every unchecked closure gate in the audit has current evidence. A successful CI conclusion with required suites skipped is not a passing Full CI acceptance gate.

@@ -359,6 +359,16 @@ test('PCCUsers persistence schemas enforce strict versioned records and required
     ), `missing unique identity index: ${indexName}`);
     assert.ok(schema.path('version'), `missing aggregate version path for ${identity}`);
   }
+  const policyRulesPath=PCCAccessPolicySchemaFactory.path('rules');
+  assert.ok(policyRulesPath?.schema,'AccessPolicy rules must use a typed nested schema, not Mixed.');
+  const policyRuleSchema=policyRulesPath.schema;
+  const policyGrantPath=policyRuleSchema.path('permissionGrants');
+  assert.ok(policyGrantPath?.schema,'AccessPolicy permissionGrants must use a typed nested schema.');
+  assert.ok(policyGrantPath.schema.path('permissionCode'));
+  assert.ok(policyGrantPath.schema.path('scope'));
+  assert.ok(policyGrantPath.schema.path('scope').schema.path('type'));
+  assert.ok(policyGrantPath.schema.path('scope').schema.path('resource'));
+  assert.ok(policyGrantPath.schema.path('scope').schema.path('resourceId'));
   const idempotencyIndexes = PCCUserCommandIdempotencySchemaFactory.indexes();
   assert.ok(idempotencyIndexes.some(([keys, options]) => keys.commandName === 1 && keys.idempotencyKey === 1 && options.unique === true));
   assert.ok(idempotencyIndexes.some(([keys, options]) => keys.expiresAt === 1 && options.expireAfterSeconds === 0));

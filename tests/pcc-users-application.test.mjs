@@ -70,7 +70,7 @@ test('Role permission replacement cannot combine a grant with an unrelated Scope
   const role=RoleDefinition.create({id:'role-3',key:'role.three',name:'Role Three',kind:RoleKind.CUSTOM,rank:1,createdBy:'role-admin'},roleActor);
   let saves=0;
   const repo={findById:async()=>role,saveIdempotent:async()=>{saves++;}};
-  const catalog=new PermissionCatalogValidator({findActive:async(code)=>({code,delegable:true,risk:'LOW'})});
+  const catalog=new PermissionCatalogValidator({findActive:async(code)=>({code,resource:'orders',delegable:true,risk:'LOW'})});
   const usecase=new ReplaceRolePermissionsUseCase(repo,catalog,idempotency);
   const otherScope=AccessScope.create('TENANT','orders','tenant-2');
   await assert.rejects(()=>usecase.execute({roleId:'role-3',permissionGrants:[{permissionCode:'orders.read',scope:otherScope}],actor:roleActor,idempotencyKey:'replace-role-test-cross-scope'}),e=>e.code==='PCC_USERS_ROLE_PERMISSION_CEILING');
@@ -92,7 +92,7 @@ test('permission grant use case rejects a Scope for a different catalog resource
 test('AccessPolicy command rejects legacy detached lists without persisting or inferring grants',async()=>{
   let saves=0;
   const repo={saveIdempotent:async()=>{saves++;}};
-  const catalog=new PermissionCatalogValidator({findActive:async code=>({code,delegable:true,risk:'LOW'})});
+  const catalog=new PermissionCatalogValidator({findActive:async code=>({code,resource:'orders',delegable:true,risk:'LOW'})});
   const usecase=new CreateAccessPolicyUseCase(repo,catalog,idempotency);
   await assert.rejects(()=>usecase.execute({
     id:'policy-unscoped',name:'Unscoped policy',priority:1,createdBy:'admin',actor,

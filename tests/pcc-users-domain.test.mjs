@@ -10,6 +10,7 @@ import {
   AuthorityCeiling,
   AuthorizationEvaluator,
   PermissionEffect,
+  PermissionGrant,
   RoleDefinition,
   RoleKind,
   UserAccessProfile,
@@ -33,6 +34,7 @@ const actor = (id = 'owner-1', overrides = {}) => new ActorContext(
     mayManageRoleDefinitions: true, mayCreateCustomRoles:true, mayCreateCustomLevels:true, mayManageLevelDefinitions:true, mayManagePermissionCatalog:true, mayProvisionUserAccessProfile:true,
     mayManageLevelDefinitions: true,
     permissionCodes: ['orders.read', 'orders.write', 'users.admin.assign'],
+    permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope,source:'DIRECT'}),PermissionGrant.create({permissionCode:'orders.write',scope,source:'DIRECT'})],
     scopes: [scope, AccessScope.create('PLATFORM','users'), AccessScope.create('PLATFORM','access-policies'), AccessScope.create('PLATFORM','roles'), AccessScope.create('PLATFORM','levels'), AccessScope.create('PLATFORM','permissions'), AccessScope.create('PLATFORM','user-groups')],
     ...overrides,
   }),
@@ -77,8 +79,7 @@ test('Admin appointment requires its dedicated delegated capability', () => {
 test('authorization fails closed for a non-active account', () => {
   const evaluator = new AuthorizationEvaluator();
   const result = evaluator.evaluate({
-    userId: 'user-1', roleIds: ['seller'], rolePermissionCodes: ['orders.read'],
-    directPermissions: [], permissionCode: 'orders.read', resource: 'orders',
+    userId: 'user-1', roleIds: ['seller'], permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope,source:'ROLE'})], permissionCode: 'orders.read', resource: 'orders',
     scope, accountStatus: AccountControlStatus.SUSPENDED,
   }, []);
   assert.equal(result.decision, AccessDecision.DENY);
@@ -95,8 +96,7 @@ test('explicit policy deny overrides Role permission grants', () => {
   }, actor('owner-1', { mayManageAccessPolicies: true }));
   policy.activate(actor('owner-1', { mayManageAccessPolicies: true }));
   const result = new AuthorizationEvaluator().evaluate({
-    userId: 'seller-1', roleIds: ['seller'], rolePermissionCodes: ['orders.read'],
-    directPermissions: [], permissionCode: 'orders.read', resource: 'orders',
+    userId: 'seller-1', roleIds: ['seller'], permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope,source:'ROLE'})], permissionCode: 'orders.read', resource: 'orders',
     scope, accountStatus: AccountControlStatus.ACTIVE,
   }, [policy]);
   assert.equal(result.decision, AccessDecision.DENY);
@@ -106,8 +106,7 @@ test('explicit policy deny overrides Role permission grants', () => {
 test('direct permission grant is limited by the assigned scope', () => {
   const evaluator = new AuthorizationEvaluator();
   const result = evaluator.evaluate({
-    userId: 'seller-1', roleIds: ['seller'], rolePermissionCodes: [],
-    directPermissions: [{ permissionCode: 'orders.read', scope }],
+    userId: 'seller-1', roleIds: ['seller'], permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope,source:'DIRECT'})],
     permissionCode: 'orders.read', resource: 'orders',
     scope: AccessScope.create('TENANT', 'orders', 'tenant-2'),
     accountStatus: AccountControlStatus.ACTIVE,

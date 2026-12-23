@@ -1,6 +1,6 @@
 # PCC Traffic Control integration boundary
 
-This folder is reserved exclusively for the future Platform Control Center (PCC) governance integration of Shared Traffic Control.
+This folder is reserved exclusively for the future Platform Control Center (PCC) governance integration of Shared Traffic Control. The staged dependency order is documented in [PCC Implementation Roadmap](../PCC-Implementation-Roadmap.md).
 
 ## Current status
 

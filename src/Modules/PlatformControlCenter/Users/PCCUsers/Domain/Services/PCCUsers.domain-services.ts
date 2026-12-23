@@ -19,7 +19,7 @@ export class AuthorizationEvaluator {
     const ordered=[...policies].filter(p=>p.getStatus()===AccessPolicyStatus.ACTIVE).sort((a,b)=>b.getPriority()-a.getPriority());
     const matches=(rule:ReturnType<AccessPolicy['getRules']>[number]):boolean=>{
       const subject=(!rule.subjectUserIds?.length||rule.subjectUserIds.includes(c.userId))&&(!rule.subjectRoles?.length||rule.subjectRoles.some(x=>c.roleIds.includes(x)));
-      return subject&&rule.permissionCodes.includes(c.permissionCode)&&(rule.resource==='*'||rule.resource===c.resource)&&rule.scopes.some(s=>s.contains(c.scope))&&Object.entries(rule.conditions??{}).every(([k,v])=>c.attributes?.[k]===v);
+      return subject&&(rule.permissionGrants??[]).some(grant=>grant.permissionCode===c.permissionCode&&grant.scope.contains(c.scope))&&(rule.resource==='*'||rule.resource===c.resource)&&Object.entries(rule.conditions??{}).every(([k,v])=>c.attributes?.[k]===v);
     };
     const matchingGrants=(c.permissionGrants??[]).filter(grant=>grant.appliesTo(c.permissionCode,c.scope,at));
     if(matchingGrants.some(grant=>grant.effect===PermissionEffect.DENY))return {decision:AccessDecision.DENY,reason:'EXPLICIT_GRANT_DENY'};

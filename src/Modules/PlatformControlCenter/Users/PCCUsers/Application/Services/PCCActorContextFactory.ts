@@ -58,7 +58,7 @@ export class PCCActorContextFactory {
     const permissionGrants: PermissionGrant[] = [];
     const add = async (code: string, scope: AccessScope, source: 'ROLE'|'DIRECT', validity: import('../../Domain/ValueObjects/PCCUsers.value-objects.js').AssignmentPeriod) => {
       const definition = await this.permissions.findActive(code);
-      if (!definition) throw new Error('PCC actor references a missing or inactive permission definition.');
+      if (!definition || definition.code!==code || !definition.resource || (scope.resource!=='*'&&scope.resource!==definition.resource)) throw new Error('PCC actor references an inactive Permission or a Permission/Scope resource mismatch.');
       permissionGrants.push(PermissionGrant.create({permissionCode:code,scope,effect:PermissionEffect.ALLOW,source,validity}));
     };
 

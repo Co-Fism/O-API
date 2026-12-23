@@ -143,14 +143,29 @@ Administrator lifecycle capabilities remain independent:
 These checks are domain-enforced and are not bypassable by calling an Application use case directly. They do not introduce self-approval, self-escalation, automatic Admin provisioning, custom NPCC definitions, or any public unauthenticated mutation endpoint. The checks use the existing optimistic concurrency, idempotency, transactional profile/outbox commit and reasoned audit-event mechanisms.
 
 
+### Permission/Scope grant contract (Phase 4.4 foundation)
+
+A permission is not executable as a standalone code. Every effective grant is an atomic tuple:
+
+- `permissionCode`: the operation being authorized.
+- `scope`: the exact resource/tenant/self/owned-resource boundary within which the operation applies.
+- `effect`: `ALLOW` or `DENY` (the current Role and direct-assignment paths emit `ALLOW`; richer conflict policy remains Phase 5).
+- `source`: `ROLE`, `DIRECT`, `DELEGATION`, `GROUP` or `POLICY`.
+- `validity`: the assignment validity window, where applicable.
+
+`RoleDefinition` stores scoped `permissionGrants`; `UserAccessProfile` direct Permission assignments already carry a Scope and are normalized into the same runtime `PermissionGrant` model. `AuthorityCeiling` retains independent rank, capability and scope-management dimensions, but permission delegation is checked against an exact Permission/Scope pair. A code-only legacy list is descriptive compatibility data and never authorizes an operation. Legacy Role documents with unscoped permission codes remain readable but their effective authorization fails closed until those grants are explicitly reissued with scopes.
+
+Role and Direct grants use the same evaluator path. No Role Permission is implicitly converted to `PLATFORM/*`. `PCCUsersService.getEffectiveAccessProfile` and `PCCActorContextFactory` both resolve and validate the same scoped grant shape against the active Permission catalog.
+
+This contract is intentionally extensible for Phase 5: additional grant sources, effects, validity constraints, delegation provenance, policy attributes and conflict-resolution rules can be added to the same grant/evaluation model without replacing Role or direct-assignment persistence with a different authorization architecture. Phase 5 remains responsible for advanced scope composition/hierarchy, policy precedence and conflicts, group/delegation lifecycle and the complete reusable decision engine; these are not claimed as completed here.
 ## PCC integration bridge (Phase 4.4 — partial connected slices; not stable or accepted)
 
 The integration layer now resolves authorization from PCC state rather than treating legacy User fields or JWT role claims as authority.
 
 ### Effective access and authenticated actor authority
 
-- `PCCUsersService.getEffectiveAccessProfile` resolves only currently effective Role/Level assignments against active persisted definitions and verifies the access-profile/account-status projection version.
-- `PCCActorContextFactory` constructs command authority from an active PCC profile, its Role/Level definitions, active Role permissions, active direct Permission assignments, the permission catalog, and their scopes. Missing/inactive definitions, permission catalog drift, inactive accounts, or profile/version inconsistency fail closed.
+- `PCCUsersService.getEffectiveAccessProfile` resolves currently effective Role/Level assignments and the complete set of currently effective, catalog-validated Permission Grants. Its result exposes each Permission with its exact Scope, source and validity; scopes are never detached from the grants they qualify.
+- `PCCActorContextFactory` constructs command authority from an active PCC profile, Role/Level definitions, scoped Role Permission Grants, scoped direct Permission assignments and the active Permission catalog. It never widens Role permissions to `PLATFORM/*`. Missing/inactive definitions, legacy unscoped Role permissions, permission catalog drift, inactive accounts, or profile/version inconsistency fail closed.
 - Account status changes require the PCC permission `pcc.users.account-status.change` and a matching target-user scope. Status-history reads require `pcc.users.account-status.history.read` and target scope. Legacy User Role/Level and admin-level fields are not used to authorize these commands.
 - The previous User-layer behavior that constructed a privileged `ActorContext` directly from the caller ID has been removed.
 

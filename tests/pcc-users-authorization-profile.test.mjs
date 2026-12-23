@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PCCUsersService } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/PCCUsers.service.ts';
-import { AccessScope, PermissionCode } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
+import { AccessScope, AssignmentPeriod, PermissionCode } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
 function fixtures({roles=[{id:'pcc.role.customer',key:'customer',rank:10}],levels=[],roleAssignments,levelAssignments,permissionAssignments=[],permissionCatalog}={}) {
   const roleMap=new Map(roles.map(role=>[role.id,{
@@ -19,7 +19,7 @@ function fixtures({roles=[{id:'pcc.role.customer',key:'customer',rank:10}],level
     getRoleKey:()=>level.roleKey,
     isActive:()=>level.active!==false,
   }]));
-  const period={isActive:()=>true};
+  const period=AssignmentPeriod.create(new Date(Date.now()-60_000),null);
   const profile={
     version:3,
     getStatus:()=> 'ACTIVE',

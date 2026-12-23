@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PCCActorContextFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/PCCActorContextFactory.ts';
-import { AccessScope } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.ts';
+import { AccessScope, AssignmentPeriod } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.ts';
 
 function fixture({ permissions=['pcc.users.account-status.change'], scopes=[{type:'RESOURCE',resource:'users',resourceId:'target-1'}], status='ACTIVE', profileVersion=2, controlVersion=2, rolePermissions=[], catalogResource }={}) {
-  const period={isActive:()=>true};
+  const period=AssignmentPeriod.create(new Date(Date.now()-60_000),null);
   const role={isActive:()=>true,getRank:()=>100,getPermissionCodes:()=>rolePermissions,getUnscopedPermissionCodes:()=>rolePermissions,getPermissionGrants:()=>[],getKey:()=> 'admin'};
   const level={isActive:()=>true,getRank:()=>30,getRoleKey:()=> 'admin'};
   const profile={

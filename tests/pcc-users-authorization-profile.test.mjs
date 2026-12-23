@@ -94,7 +94,7 @@ test('effective PCC access preserves direct Permission assignment scope',async()
   const scope=AccessScope.create('RESOURCE','orders','order-7');
   const service=fixtures({
     permissionAssignments:[{code:'orders.read',scope,status:'ACTIVE',period:AssignmentPeriod.create(new Date(Date.now()-60_000),null)}],
-    permissionCatalog:{findActive:async code=>({code,delegable:true,risk:'LOW'})},
+    permissionCatalog:{findActive:async code=>({code,resource:'orders',delegable:true,risk:'LOW'})},
   });
   const result=await service.getEffectiveAccessProfile('user-1');
   assert.equal(result.permissionGrants[0].source,'DIRECT');

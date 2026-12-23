@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AccessChangeRequest, AccessPolicy, AccessScope, ActorContext, AssignmentPeriod,
-  AuthorityCeiling, DelegationGrant, UserGroup, UserId, UserAccessProfile, RoleDefinition, PermissionDefinition, PermissionRisk, PermissionCode,
+  AuthorityCeiling, DelegationGrant, UserGroup, UserId, UserAccessProfile, RoleDefinition, PermissionDefinition, PermissionRisk, PermissionCode, PermissionGrant,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
 const actor=(id,capabilities={})=>new ActorContext(UserId.create(id),AuthorityCeiling.create({
   maxRoleRank:100,maxLevelRank:100,mayManageRoleDefinitions:true,mayManageLevelDefinitions:true,mayCreateCustomRoles:true,mayCreateCustomLevels:true,mayManagePermissionCatalog:true,mayProvisionUserAccessProfile:true,permissionCodes:['orders.read'],
+  permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope:AccessScope.create('TENANT','orders','tenant-1'),source:'DIRECT'})],
   scopes:[AccessScope.create('TENANT','orders','tenant-1'),AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','access-policies'),AccessScope.create('PLATFORM','user-groups'),AccessScope.create('PLATFORM','roles'),AccessScope.create('PLATFORM','levels'),AccessScope.create('PLATFORM','permissions')],...capabilities,
 }),new Date());
 
@@ -19,7 +20,7 @@ test('policy activation requires an explicit policy-management capability',()=>{
 });
 
 test('delegation creation binds grantor identity and explicit delegation capability',()=>{
-  const ceiling=AuthorityCeiling.create({maxRoleRank:5,maxLevelRank:5,permissionCodes:['orders.read'],scopes:[AccessScope.create('TENANT','orders','tenant-1')]});
+  const ceiling=AuthorityCeiling.create({maxRoleRank:5,maxLevelRank:5,permissionCodes:['orders.read'],permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope:AccessScope.create('TENANT','orders','tenant-1'),source:'DIRECT'})],scopes:[AccessScope.create('TENANT','orders','tenant-1')]});
   const input={grantorId:'owner',granteeId:'operator',operations:['orders.read'],targetClasses:['SELLER'],ceiling,scopes:[AccessScope.create('TENANT','orders','tenant-1')],period:AssignmentPeriod.create()};
   assert.throws(()=>DelegationGrant.create(input,actor('attacker',{mayManageDelegations:true})),e=>e.code==='PCC_USERS_INVALID_DELEGATION');
   assert.throws(()=>DelegationGrant.create(input,actor('owner')),e=>e.code==='PCC_USERS_INVALID_DELEGATION');
@@ -38,7 +39,7 @@ test('scheduled assignments become active and then expire using explicit clock v
   const end=new Date(start.getTime()+60_000);
   const period=AssignmentPeriod.create(start,end);
   const profile=UserAccessProfile.create('target',actor('system'), 'ACTIVE');
-  const admin=new ActorContext(UserId.create('admin'),AuthorityCeiling.create({maxRoleRank:10,maxLevelRank:10,mayAssignRoles:true,scopes:[AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','roles')]}),new Date());
+  const admin=new ActorContext(UserId.create('admin'),AuthorityCeiling.create({maxRoleRank:10,maxLevelRank:10,mayAssignRoles:true,permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope:AccessScope.create('TENANT','orders','tenant-1'),source:'DIRECT'})],scopes:[AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','roles'),AccessScope.create('TENANT','orders','tenant-1')]}),new Date());
   const role=RoleDefinition.create({id:'pcc.role.support',key:'support',name:'Support',kind:'BUILT_IN',rank:0,createdBy:'system'},actor('system'));
   profile.assignRole(role,admin,'Assign support role',period);
   assert.equal(profile.getRoleAssignments()[0].status,'SCHEDULED');
@@ -99,4 +100,17 @@ test('one reviewer cannot submit multiple decisions on the same access change',(
 test('access profile provisioning requires its dedicated system capability',()=>{
   assert.throws(()=>UserAccessProfile.create('unprovisioned-user',actor('operator',{mayProvisionUserAccessProfile:false}), 'ACTIVE'),e=>e.code==='PCC_USERS_PROFILE_PROVISIONING_DENIED');
   assert.doesNotThrow(()=>UserAccessProfile.create('provisioned-user',actor('provisioner',{mayProvisionUserAccessProfile:true}), 'ACTIVE'));
+});
+
+
+test('authority never combines an unrelated permission and scope into a new grant',()=>{
+  const tenantScope=AccessScope.create('TENANT','orders','tenant-1');
+  const otherScope=AccessScope.create('TENANT','orders','tenant-2');
+  const ceiling=AuthorityCeiling.create({maxRoleRank:1,maxLevelRank:1,permissionGrants:[
+    PermissionGrant.create({permissionCode:'orders.read',scope:tenantScope,source:'DIRECT'}),
+    PermissionGrant.create({permissionCode:'orders.write',scope:otherScope,source:'DIRECT'}),
+  ]});
+  assert.equal(ceiling.canGrant(PermissionCode.create('orders.read'),tenantScope),true);
+  assert.equal(ceiling.canGrant(PermissionCode.create('orders.read'),otherScope),false);
+  assert.equal(ceiling.canGrant(PermissionCode.create('orders.write'),tenantScope),false);
 });

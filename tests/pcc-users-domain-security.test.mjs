@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AccessChangeRequest, AccessPolicy, AccessScope, ActorContext, AssignmentPeriod,
-  AuthorityCeiling, DelegationGrant, UserGroup, UserId, UserAccessProfile, RoleDefinition, PermissionDefinition, PermissionRisk, PermissionCode, PermissionGrant,
+  AccessDecision, AuthorityCeiling, DelegationGrant, UserGroup, UserId, UserAccessProfile, RoleDefinition, PermissionDefinition, PermissionRisk, PermissionCode, PermissionGrant,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
+import { AuthorizationEvaluator } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/Services/PCCUsers.domain-services.ts';
 
 const actor=(id,capabilities={})=>new ActorContext(UserId.create(id),AuthorityCeiling.create({
   maxRoleRank:100,maxLevelRank:100,mayManageRoleDefinitions:true,mayManageLevelDefinitions:true,mayCreateCustomRoles:true,mayCreateCustomLevels:true,mayManagePermissionCatalog:true,mayProvisionUserAccessProfile:true,permissionCodes:['orders.read'],
@@ -113,4 +114,16 @@ test('authority never combines an unrelated permission and scope into a new gran
   assert.equal(ceiling.canGrant(PermissionCode.create('orders.read'),tenantScope),true);
   assert.equal(ceiling.canGrant(PermissionCode.create('orders.read'),otherScope),false);
   assert.equal(ceiling.canGrant(PermissionCode.create('orders.write'),tenantScope),false);
+});
+
+
+test('authorization evaluator applies the same permission/scope rule to Role and Direct grants',()=>{
+  const evaluator=new AuthorizationEvaluator();
+  const allowedScope=AccessScope.create('TENANT','orders','tenant-1');
+  const deniedScope=AccessScope.create('TENANT','orders','tenant-2');
+  const grant=PermissionGrant.create({permissionCode:'orders.read',scope:allowedScope,source:'ROLE'});
+  const context={userId:'user-1',roleIds:['role-1'],permissionGrants:[grant],permissionCode:'orders.read',resource:'orders',scope:allowedScope,accountStatus:'ACTIVE'};
+  assert.equal(evaluator.evaluate(context,[]).decision,AccessDecision.ALLOW);
+  assert.equal(evaluator.evaluate({...context,scope:deniedScope},[]).decision,AccessDecision.DENY);
+  assert.equal(evaluator.evaluate({...context,permissionGrants:[],rolePermissionCodes:['orders.read']},[]).decision,AccessDecision.DENY);
 });

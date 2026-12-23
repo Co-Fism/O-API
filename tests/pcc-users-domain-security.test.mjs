@@ -128,3 +128,12 @@ test('authorization evaluator applies the same permission/scope rule to Role and
   assert.equal(evaluator.evaluate({...context,scope:deniedScope},[]).decision,AccessDecision.DENY);
   assert.equal(evaluator.evaluate({...context,permissionGrants:[],rolePermissionCodes:['orders.read']},[]).decision,AccessDecision.DENY);
 });
+
+
+test('expired Permission Grants cannot authorize even when the code and Scope match',()=>{
+  const scope=AccessScope.create('TENANT','orders','tenant-1');
+  const now=Date.now();
+  const expired=PermissionGrant.create({permissionCode:'orders.read',scope,source:'DIRECT',validity:AssignmentPeriod.create(new Date(now-10_000),new Date(now-1_000))});
+  const ceiling=AuthorityCeiling.create({maxRoleRank:1,maxLevelRank:1,permissionGrants:[expired]});
+  assert.equal(ceiling.canGrant(PermissionCode.create('orders.read'),scope),false);
+});

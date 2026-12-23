@@ -138,6 +138,7 @@ test('Mongo replica-set transaction commits state and outbox together and rolls 
     const profileRepository = new MongoUserAccessProfileRepository(Profiles, committer);
     const statusActor = new ActorContext(UserId.create('status-owner'), AuthorityCeiling.create({
       maxRoleRank: 10, maxLevelRank: 10, mayChangeAccountStatus: true,
+      permissionGrants:[PermissionGrant.create({permissionCode:'pcc.users.account-status.change',scope:AccessScope.create('PLATFORM','users'),source:'DIRECT'})],
       scopes: [AccessScope.create('PLATFORM', 'users')],
     }), new Date());
     const changeStatus = new ChangeUserAccountControlStatusUseCase(

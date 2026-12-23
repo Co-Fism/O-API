@@ -18,7 +18,7 @@ function fixture({ permissions=['pcc.users.account-status.change'], scopes=[{typ
     {findByUserId:async()=>profile},
     {findById:async()=>role},
     {findById:async()=>level},
-    {findActive:async code=>permissions.includes(code)||rolePermissions.includes(code)?{code,delegable:true,risk:'HIGH'}:null},
+    {findActive:async code=>permissions.includes(code)||rolePermissions.includes(code)?{code,resource:code.startsWith('pcc.users.')?'users':'orders',delegable:true,risk:'HIGH'}:null},
   );
 }
 

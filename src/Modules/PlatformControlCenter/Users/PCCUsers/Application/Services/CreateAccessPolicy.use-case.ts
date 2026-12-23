@@ -47,10 +47,10 @@ export class CreateAccessPolicyUseCase {
     const existing = await this.idempotency.find(context);
     if (existing) return this.restoreResult(existing.result);
 
-    for (const {rule,grants} of normalizedRules) for (const rawCode of [...new Set(grants.map(grant=>grant.permissionCode))]) {
-      const code = PermissionCode.create(rawCode);
-      if (rule.effect === 'ALLOW') await this.catalog.assertAssignable(code);
-      else await this.catalog.assertKnown(code);
+    for (const {rule,grants} of normalizedRules) for (const grant of grants) {
+      const code = PermissionCode.create(grant.permissionCode);
+      if (rule.effect === 'ALLOW') await this.catalog.assertAssignable(code,grant.scope);
+      else await this.catalog.assertKnown(code,grant.scope);
     }
 
     const policy = AccessPolicy.create({

@@ -41,7 +41,7 @@ export class GrantUserPermissionUseCase {
 
     const profile = await this.profiles.findByUserId(userId);
     if (!profile) domainError('PCC_USERS_PROFILE_NOT_FOUND', PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND, 'User access profile was not found.');
-    await this.catalog.assertAssignable(code);
+    await this.catalog.assertAssignable(code,input.scope);
     const expectedVersion = profile.version;
     profile.grantPermission(code, input.scope, input.actor, input.period ?? AssignmentPeriod.create(this.clock.now()));
     await this.profiles.saveIdempotent(profile, expectedVersion, context);

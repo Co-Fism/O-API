@@ -83,7 +83,7 @@ export class PermissionGrant extends ValueObject {
   ){super();}
   static create(p:{permissionCode:string|PermissionCode;scope:AccessScope;effect?:PermissionEffect;source:PermissionGrantSource;validity?:AssignmentPeriod|null}):PermissionGrant {
     const code=p.permissionCode instanceof PermissionCode?p.permissionCode:PermissionCode.create(p.permissionCode);
-    if(!p.scope||!['ROLE','DIRECT','DELEGATION','GROUP','POLICY'].includes(p.source))domainError('PCC_USERS_INVALID_PERMISSION_GRANT',PCCUsersErrorReason.INVALID_VALUE,'Permission grants require a valid scope and source.');
+    if(!(p.scope instanceof AccessScope)||!['ROLE','DIRECT','DELEGATION','GROUP','POLICY'].includes(p.source)||(p.validity!==undefined&&p.validity!==null&&!(p.validity instanceof AssignmentPeriod)))domainError('PCC_USERS_INVALID_PERMISSION_GRANT',PCCUsersErrorReason.INVALID_VALUE,'Permission grants require a valid AccessScope, source and assignment period.');
     const effect=p.effect??PermissionEffect.ALLOW;
     if(!Object.values(PermissionEffect).includes(effect))domainError('PCC_USERS_INVALID_PERMISSION_GRANT',PCCUsersErrorReason.INVALID_VALUE,'Permission grant effect is invalid.');
     return new PermissionGrant(code,p.scope,effect,p.source,p.validity??null);
@@ -136,6 +136,8 @@ export class AuthorityCeiling extends ValueObject {
   }):AuthorityCeiling{
     if(!Number.isInteger(p.maxRoleRank)||p.maxRoleRank<0||!Number.isInteger(p.maxLevelRank)||p.maxLevelRank<0)domainError('PCC_USERS_INVALID_CEILING',PCCUsersErrorReason.INVALID_VALUE,'Invalid authority ceiling.');
     const permissionGrants=Object.freeze([...(p.permissionGrants??[])]);
+    if(permissionGrants.some(grant=>!(grant instanceof PermissionGrant)))domainError('PCC_USERS_INVALID_AUTHORITY_GRANT',PCCUsersErrorReason.INVALID_VALUE,'Authority ceilings require validated PermissionGrant value objects.');
+    if((p.scopes??[]).some(scope=>!(scope instanceof AccessScope)))domainError('PCC_USERS_INVALID_CEILING',PCCUsersErrorReason.INVALID_VALUE,'Authority ceilings require validated AccessScope value objects.');
     if(permissionGrants.some(grant=>grant.effect!==PermissionEffect.ALLOW))domainError('PCC_USERS_INVALID_AUTHORITY_GRANT',PCCUsersErrorReason.INVALID_VALUE,'Authority ceilings may contain only positive, explicitly scoped grants.');
     const permissionCodes=Object.freeze([...new Set([...(p.permissionCodes??[]).map(x=>PermissionCode.create(x).getValue()),...permissionGrants.map(x=>x.permissionCode.getValue())])]);
     const scopes=Object.freeze([...(p.scopes??[]),...permissionGrants.map(x=>x.scope)]);

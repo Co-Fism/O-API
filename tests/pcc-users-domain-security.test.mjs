@@ -136,6 +136,7 @@ test('authorization evaluator applies the same permission/scope rule to Role and
   assert.equal(evaluator.evaluate(context,[]).decision,AccessDecision.ALLOW);
   assert.equal(evaluator.evaluate({...context,scope:deniedScope},[]).decision,AccessDecision.DENY);
   assert.equal(evaluator.evaluate({...context,permissionGrants:[],rolePermissionCodes:['orders.read']},[]).decision,AccessDecision.DENY);
+  assert.equal(evaluator.evaluate({...context,resource:'users'},[]).decision,AccessDecision.DENY);
 });
 
 

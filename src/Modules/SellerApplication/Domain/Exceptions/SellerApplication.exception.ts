@@ -1,4 +1,4 @@
-import { DomainException } from '../../../../../Shared/Exceptions/DomainException.js';
+import { DomainException } from '../../../../Shared/Exceptions/DomainException.js';
 
 export enum SellerApplicationErrorReason {
   INVALID_ID = 'invalid-id',

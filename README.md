@@ -27,6 +27,25 @@ O-API is a **NestJS modular monolith today**, not a set of independently deploye
 
 PCC governs supported platform policies, access scopes, execution/approval modes, operational configuration, and integrations. It does **not** take ownership of business logic: the owning module remains responsible for its domain rules and execution (for example, the Coupon module validates coupon eligibility and redemption).
 
+### Expanded PCC architecture direction
+
+PCC is being developed as a deep **policy, configuration, and governance system**, not only an access-control panel. This direction aligns with O-API's four foundational pillars: **security, configurability/customization, AI, and modularity**.
+
+The architecture distinguishes independent governance authorities:
+
+- **PCCUsers** governs policies and settings only within the User module's bounded capabilities.
+- **PCCCommerce** is an organizational grouping for independent commerce-domain PCCs (Seller Application, Customers, Products, Payment, Cart, Order, and others). It is not a shared runtime or policy engine. Commerce-owned configuration also covers UI/UX, personalization/recommendation, and the use/configuration of AI and Bots. O-GMCPDE has its own PCC, organizationally grouped here.
+- **PCCTrafficControl** independently governs backend traffic security and protection, including route availability, abuse/spam controls, rate/capacity policies, and controlled traffic-failure behavior.
+- **Central PCC** governs platform-wide module registration and lifecycle, dependencies, Gateway connectivity, impact analysis, and consequence-managed changes. It does not take ownership of specialized module policies.
+
+Each module retains its own domain logic, data, and specialized PCC. Communication is through explicit, versioned contracts and Gateways; folder placement does not imply runtime coupling or a shared PCC core.
+
+**AI is optional and must never be a dependency of core platform operation.** AI may assist with analysis, ranking, recommendations, summaries, or generation, but deterministic execution and safe fallback behavior must remain available. **Bots are separate automation actors, not human User accounts and not synonymous with AI**; they can execute scheduled and bounded tasks with explicit identity, permissions, limits, and audit.
+
+For example, commerce policies may govern personalized product presentation and eligible offers for a customer interested in digital products. The owning commerce modules still enforce product truth, promotion eligibility, discount calculation, and redemption. PCC governs the policy; algorithms, Bots, AI, and UI components perform their bounded roles under that policy.
+
+This is an evolving architecture direction. The complete set of specialized PCCs, central lifecycle/consequence workflows, policy engines, and integrations is **not claimed to be implemented or production-ready**.
+
 PCC has three cumulative levels:
 
 - **NPCC — Normal:** foundational control-plane and governance capabilities.

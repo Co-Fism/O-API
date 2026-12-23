@@ -66,6 +66,17 @@ test('Role permission replacement persists only catalog-approved permissions wit
   assert.equal(role.version,2);
 });
 
+test('Role permission replacement cannot combine a grant with an unrelated Scope',async()=>{
+  const role=RoleDefinition.create({id:'role-3',key:'role.three',name:'Role Three',kind:RoleKind.CUSTOM,rank:1,createdBy:'role-admin'},roleActor);
+  let saves=0;
+  const repo={findById:async()=>role,saveIdempotent:async()=>{saves++;}};
+  const catalog=new PermissionCatalogValidator({findActive:async(code)=>({code,delegable:true,risk:'LOW'})});
+  const usecase=new ReplaceRolePermissionsUseCase(repo,catalog,idempotency);
+  const otherScope=AccessScope.create('TENANT','orders','tenant-2');
+  await assert.rejects(()=>usecase.execute({roleId:'role-3',permissionGrants:[{permissionCode:'orders.read',scope:otherScope}],actor:roleActor,idempotencyKey:'replace-role-test-cross-scope'}),e=>e.code==='PCC_USERS_ROLE_PERMISSION_CEILING');
+  assert.equal(saves,0);
+});
+
 test('AccessPolicy ALLOW rules require assignable catalog permissions before persistence',async()=>{
   let saves=0;
   const repo={save:async()=>{saves++;}};

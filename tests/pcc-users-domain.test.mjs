@@ -90,7 +90,7 @@ test('explicit policy deny overrides Role permission grants', () => {
   const policy = AccessPolicy.create({
     id: 'policy-deny-orders', name: 'Deny order reads', priority: 1, createdBy: 'owner-1',
     rules: [{
-      subjectRoles: ['seller'], permissionCodes: ['orders.read'], resource: 'orders',
+      subjectRoles: ['seller'], permissionCodes: ['orders.read'], permissionGrants:[{permissionCode:'orders.read',scope}], resource: 'orders',
       effect: PermissionEffect.DENY, scopes: [scope],
     }],
   }, actor('owner-1', { mayManageAccessPolicies: true }));

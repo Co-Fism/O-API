@@ -59,7 +59,7 @@ export class RoleDefinition extends AggregateRoot {
     const legacyPermissionCodes=p.permissions.filter(code=>!grantCodes.has(PermissionCode.create(code).getValue())).map(PermissionCode.create);
     return new RoleDefinition(RoleId.create(p.id),p.key,p.name,p.description??'',p.kind,p.rank,p.kind===RoleKind.BUILT_IN||p.protectedRole,canonicalAdminRole||p.adminRole,assignable,legacyPermissionCodes,permissionGrants,UserId.create(p.createdBy).getValue(),p.active,p.version);
   }
-  toSnapshot():{id:string;key:string;name:string;description:string;kind:RoleKind;rank:number;protectedRole:boolean;adminRole:boolean;assignable:boolean;permissions:string[];permissionGrants:{permissionCode:string;scope:{type:string;resource:string;resourceId:string|null}}[];createdBy:string;active:boolean;version:number}{
+  toSnapshot():{id:string;key:string;name:string;description:string;kind:RoleKind;rank:number;protectedRole:boolean;adminRole:boolean;assignable:boolean;permissions:string[];permissionGrants:{permissionCode:string;scope:{type:'PLATFORM'|'TENANT'|'RESOURCE'|'SELF'|'OWNED_RESOURCES';resource:string;resourceId:string|null}}[];createdBy:string;active:boolean;version:number}{
     return {id:this.id.getValue(),key:this.key,name:this.name,description:this.description,kind:this.kind,rank:this.rank,protectedRole:this.protectedRole,adminRole:this.adminRole,assignable:this.assignable,permissions:this.getPermissionCodes(),permissionGrants:this.getPermissionGrants().map(g=>({permissionCode:g.permissionCode.getValue(),scope:{type:g.scope.type,resource:g.scope.resource,resourceId:g.scope.resourceId}})),createdBy:this.createdBy,active:this.active,version:this.version};
   }
   replacePermissions(codes:string[],actor:ActorContext):void{

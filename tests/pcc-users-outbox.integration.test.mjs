@@ -565,7 +565,7 @@ test('all eight Mongo repository adapters round-trip aggregates and enforce stal
     }), new Date());
     const role = RoleDefinition.create({
       id: 'adapter-role', key: 'adapter.role', name: 'Adapter Role',
-      kind: RoleKind.CUSTOM, rank: 10, createdBy: 'owner-1',
+      kind: RoleKind.CUSTOM, rank: 10, permissionGrants:[{permissionCode:'orders.read',scope:AccessScope.create('PLATFORM','orders')}], createdBy: 'owner-1',
     }, owner);
     const level = LevelDefinition.create({
       id: 'adapter-level', key: 'adapter.level', name: 'Adapter Level',

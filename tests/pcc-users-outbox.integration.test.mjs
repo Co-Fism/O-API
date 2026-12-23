@@ -659,7 +659,7 @@ test('all eight Mongo repository adapters round-trip aggregates and enforce stal
     const duplicatePolicy = AccessPolicy.create({
       id: 'adapter-policy', name: 'Duplicate Policy', priority: 11, createdBy: 'owner-1',
       rules: [{
-        permissionCodes: ['orders.read'], resource: 'orders', effect: PermissionEffect.ALLOW,
+        permissionCodes: ['orders.read'], permissionGrants:[{permissionCode:'orders.read',scope:AccessScope.create('PLATFORM','orders')}], resource: 'orders', effect: PermissionEffect.ALLOW,
         scopes: [AccessScope.create('PLATFORM', 'orders')],
       }],
     }, owner);

@@ -1,7 +1,7 @@
 import { AccountControlStatus, AssignmentStatus, PermissionEffect } from '../../Domain/Enums/PCCUsers.enums.js';
 import { UserAccessProfileRepository, RoleDefinitionRepository, LevelDefinitionRepository, PermissionCatalogRepository } from '../../Domain/Repositories/PCCUsers.repository-ports.js';
 import { PCCUserProvisioningRepository } from '../Ports/PCCUserProvisioning.port.js';
-import { AccessScope, ActorContext, AuthorityCeiling, LevelId, PermissionGrant, RoleId, UserId } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
+import { AccessScope, ActorContext, AuthorityCeiling, LevelId, PermissionCode, PermissionGrant, RoleId, UserId } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
 
 /**
  * Builds command authority only from active PCC state. Legacy User fields and
@@ -57,9 +57,10 @@ export class PCCActorContextFactory {
 
     const permissionGrants: PermissionGrant[] = [];
     const add = async (code: string, scope: AccessScope, source: 'ROLE'|'DIRECT', validity: import('../../Domain/ValueObjects/PCCUsers.value-objects.js').AssignmentPeriod) => {
-      const definition = await this.permissions.findActive(code);
-      if (!definition || definition.code!==code || !definition.resource || (scope.resource!=='*'&&scope.resource!==definition.resource)) throw new Error('PCC actor references an inactive Permission or a Permission/Scope resource mismatch.');
-      permissionGrants.push(PermissionGrant.create({permissionCode:code,scope,effect:PermissionEffect.ALLOW,source,validity}));
+      const normalizedCode=PermissionCode.create(code).getValue();
+      const definition = await this.permissions.findActive(normalizedCode);
+      if (!definition || definition.code!==normalizedCode || !definition.resource || (scope.resource!=='*'&&scope.resource!==definition.resource)) throw new Error('PCC actor references an inactive Permission or a Permission/Scope resource mismatch.');
+      permissionGrants.push(PermissionGrant.create({permissionCode:normalizedCode,scope,effect:PermissionEffect.ALLOW,source,validity}));
     };
 
     for (let index=0; index<roles.length; index++) {

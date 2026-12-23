@@ -22,7 +22,7 @@ import { ChangeUserAccountControlStatusUseCase } from './Application/Services/Ch
 import { GetUserAccountControlStatusHistoryUseCase } from './Application/Services/GetUserAccountControlStatusHistory.use-case.js';
 import { PCC_USER_STATUS_HISTORY_REPOSITORY } from './Application/Ports/PCCUserStatusHistory.port.js';
 import { MongoPCCUserStatusHistoryRepository } from './Infrastructure/Repositories/MongoPCCUserStatusHistory.repository.js';
-import { PermissionCatalogValidator } from './Domain/Services/PCCUsers.domain-services.js';
+import { AuthorizationEvaluator, PermissionCatalogValidator } from './Domain/Services/PCCUsers.domain-services.js';
 import { PCCUserGroupSchema,PCCUserGroupSchemaFactory } from './Infrastructure/Schemas/PCCUserGroup.schema.js';
 import { MongoUserGroupRepository } from './Infrastructure/Repositories/MongoUserGroup.repository.js';
 import { PCC_USER_GROUP_REPOSITORY, PCC_ROLE_DEFINITION_REPOSITORY, PCC_LEVEL_DEFINITION_REPOSITORY, PCC_DELEGATION_GRANT_REPOSITORY, PCC_ACCESS_POLICY_REPOSITORY, PCC_ACCESS_CHANGE_REQUEST_REPOSITORY } from './Domain/Repositories/PCCUsers.repository-ports.js';
@@ -58,6 +58,7 @@ import { PCCActorContextFactory } from './Application/Services/PCCActorContextFa
     {name:PCCAccessChangeRequestSchema.name,schema:PCCAccessChangeRequestSchemaFactory},
   ])],
   providers:[
+    AuthorizationEvaluator,
     MongoPCCUsersAggregateCommitter,
     MongoPCCUserStatusHistoryRepository,
     {provide:PCC_USER_STATUS_HISTORY_REPOSITORY,useExisting:MongoPCCUserStatusHistoryRepository},
@@ -93,6 +94,6 @@ import { PCCActorContextFactory } from './Application/Services/PCCActorContextFa
     {provide:PCCActorContextFactory,useFactory:(provisioning:MongoPCCUserProvisioningRepository,profiles:MongoUserAccessProfileRepository,roles:MongoRoleDefinitionRepository,levels:MongoLevelDefinitionRepository,permissions:MongoPermissionCatalogRepository)=>new PCCActorContextFactory(provisioning,profiles,roles,levels,permissions),inject:[PCC_USER_PROVISIONING_REPOSITORY,PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_ROLE_DEFINITION_REPOSITORY,PCC_LEVEL_DEFINITION_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY]},
     {provide:PCCUsersService,useFactory:(provisioning:MongoPCCUserProvisioningRepository,profiles:MongoUserAccessProfileRepository,roles:MongoRoleDefinitionRepository,levels:MongoLevelDefinitionRepository,assignRole:AssignUserRoleUseCase,assignLevel:AssignUserLevelUseCase,permissions:MongoPermissionCatalogRepository)=>new PCCUsersService(provisioning,profiles,roles,levels,assignRole,assignLevel,permissions),inject:[PCC_USER_PROVISIONING_REPOSITORY,PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_ROLE_DEFINITION_REPOSITORY,PCC_LEVEL_DEFINITION_REPOSITORY,AssignUserRoleUseCase,AssignUserLevelUseCase,PCC_PERMISSION_CATALOG_REPOSITORY]},
   ],
-  exports:[PCCActorContextFactory,PCCUsersService,NPCCStandardCatalogSeeder,PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY,PCC_USER_GROUP_REPOSITORY,PCC_ROLE_DEFINITION_REPOSITORY,PCC_LEVEL_DEFINITION_REPOSITORY,PCC_DELEGATION_GRANT_REPOSITORY,PCC_ACCESS_POLICY_REPOSITORY,PCC_ACCESS_CHANGE_REQUEST_REPOSITORY,GrantUserPermissionUseCase,ReplaceRolePermissionsUseCase,CreateAccessPolicyUseCase,ChangeUserAccountControlStatusUseCase,GetUserAccountControlStatusHistoryUseCase,AssignUserRoleUseCase,RevokeUserRoleUseCase,AssignUserLevelUseCase,RevokeUserLevelUseCase],
+  exports:[AuthorizationEvaluator,PCCActorContextFactory,PCCUsersService,NPCCStandardCatalogSeeder,PCC_USER_ACCESS_PROFILE_REPOSITORY,PCC_PERMISSION_CATALOG_REPOSITORY,PCC_USER_GROUP_REPOSITORY,PCC_ROLE_DEFINITION_REPOSITORY,PCC_LEVEL_DEFINITION_REPOSITORY,PCC_DELEGATION_GRANT_REPOSITORY,PCC_ACCESS_POLICY_REPOSITORY,PCC_ACCESS_CHANGE_REQUEST_REPOSITORY,GrantUserPermissionUseCase,ReplaceRolePermissionsUseCase,CreateAccessPolicyUseCase,ChangeUserAccountControlStatusUseCase,GetUserAccountControlStatusHistoryUseCase,AssignUserRoleUseCase,RevokeUserRoleUseCase,AssignUserLevelUseCase,RevokeUserLevelUseCase],
 })
 export class PCCUsersModule {}

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { PCCActorContextFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/PCCActorContextFactory.ts';
 import { AccessScope } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.ts';
 
-function fixture({ permissions=['pcc.users.account-status.change'], scopes=[{type:'RESOURCE',resource:'users',resourceId:'target-1'}], status='ACTIVE', profileVersion=2, controlVersion=2, rolePermissions=[] }={}) {
+function fixture({ permissions=['pcc.users.account-status.change'], scopes=[{type:'RESOURCE',resource:'users',resourceId:'target-1'}], status='ACTIVE', profileVersion=2, controlVersion=2, rolePermissions=[], catalogResource }={}) {
   const period={isActive:()=>true};
   const role={isActive:()=>true,getRank:()=>100,getPermissionCodes:()=>rolePermissions,getKey:()=> 'admin'};
   const level={isActive:()=>true,getRank:()=>30,getRoleKey:()=> 'admin'};
@@ -18,7 +18,7 @@ function fixture({ permissions=['pcc.users.account-status.change'], scopes=[{typ
     {findByUserId:async()=>profile},
     {findById:async()=>role},
     {findById:async()=>level},
-    {findActive:async code=>permissions.includes(code)||rolePermissions.includes(code)?{code,resource:code.startsWith('pcc.users.')?'users':'orders',delegable:true,risk:'HIGH'}:null},
+    {findActive:async code=>permissions.includes(code)||rolePermissions.includes(code)?{code,resource:catalogResource??(code.startsWith('pcc.users.')?'users':'orders'),delegable:true,risk:'HIGH'}:null},
   );
 }
 
@@ -50,4 +50,10 @@ test('missing permission catalog definition fails closed',async()=>{
   const factory=fixture({permissions:['pcc.users.account-status.change']});
   factory.permissions.findActive=async()=>null;
   await assert.rejects(()=>factory.create('admin-1'),/missing or inactive permission/);
+});
+
+
+test('actor context fails closed when Permission catalog resource differs from assignment Scope',async()=>{
+  const factory=fixture({catalogResource:'orders'});
+  await assert.rejects(()=>factory.create('admin-1'),/Permission\/Scope resource mismatch/);
 });

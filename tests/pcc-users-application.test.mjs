@@ -77,6 +77,18 @@ test('Role permission replacement cannot combine a grant with an unrelated Scope
   assert.equal(saves,0);
 });
 
+test('permission grant use case rejects a Scope for a different catalog resource',async()=>{
+  const profile=UserAccessProfile.create('target-user',actor,'ACTIVE');
+  let saves=0;
+  const repo={findByUserId:async()=>profile,saveIdempotent:async()=>{saves++;}};
+  const validator=new PermissionCatalogValidator({findActive:async code=>({code,resource:'users',delegable:true,risk:'LOW'})});
+  const usecase=new GrantUserPermissionUseCase(repo,validator,idempotency);
+  await assert.rejects(()=>usecase.execute({
+    userId:'target-user',permissionCode:'orders.read',scope,actor,idempotencyKey:'grant-resource-mismatch-0001',
+  }),e=>e.code==='PCC_USERS_PERMISSION_SCOPE_RESOURCE_MISMATCH');
+  assert.equal(saves,0);
+});
+
 test('AccessPolicy command rejects legacy detached lists without persisting or inferring grants',async()=>{
   let saves=0;
   const repo={saveIdempotent:async()=>{saves++;}};

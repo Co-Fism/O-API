@@ -14,7 +14,7 @@ const actor=(id,capabilities={})=>new ActorContext(UserId.create(id),AuthorityCe
 
 test('policy activation requires an explicit policy-management capability',()=>{
   const policy=AccessPolicy.create({id:'p1',name:'Policy',priority:1,createdBy:'owner',rules:[{
-    permissionCodes:['orders.read'],resource:'orders',effect:'DENY',scopes:[AccessScope.create('TENANT','orders','tenant-1')],
+    permissionCodes:['orders.read'],permissionGrants:[{permissionCode:'orders.read',scope:AccessScope.create('TENANT','orders','tenant-1')}],resource:'orders',effect:'DENY',scopes:[AccessScope.create('TENANT','orders','tenant-1')],
   }]},actor('owner',{mayManageAccessPolicies:true}));
   assert.throws(()=>policy.activate(actor('operator')),e=>e.code==='PCC_USERS_POLICY_MANAGEMENT_DENIED');
   assert.doesNotThrow(()=>policy.activate(actor('owner',{mayManageAccessPolicies:true})));

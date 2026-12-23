@@ -23,7 +23,6 @@ export class ReplaceRolePermissionsUseCase {
     const roleId = RoleId.create(input.roleId);
     if(!input.permissionGrants?.length&&(input.permissionCodes?.length??0)>0)domainError('PCC_USERS_ROLE_PERMISSION_SCOPE_REQUIRED',PCCUsersErrorReason.INVALID_VALUE,'Role permissions must include an explicit Scope for every Permission.');
     const grants = (input.permissionGrants??[]).map(value=>({permissionCode:PermissionCode.create(value.permissionCode),scope:value.scope}));
-    const codes = grants.map(grant=>grant.permissionCode);
     const context = createPCCUserCommandContext('PCC_ROLE_PERMISSIONS_REPLACE', input.idempotencyKey, {
       roleId: roleId.getValue(),
       permissionGrants: grants.map(grant=>({permissionCode:grant.permissionCode.getValue(),scope:{type:grant.scope.type,resource:grant.scope.resource,resourceId:grant.scope.resourceId}})).sort((a,b)=>a.permissionCode.localeCompare(b.permissionCode)||a.scope.resource.localeCompare(b.scope.resource)),

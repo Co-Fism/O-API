@@ -8,7 +8,7 @@
 
 ## 1. What is PCC?
 
-PCC (Platform Control Center) is O-API's centralized governance and configuration standard for the platform.
+PCC (Platform Control Center) is O-API's standard for module-owned policy, configuration and governance capabilities across the platform. Each module owns its specialized PCC; Central PCC separately governs platform module lifecycle and dependency relationships.
 
 It provides a controlled way to manage the platform rather than relying on scattered settings, direct database changes, manual intervention, or developer changes for every operational adjustment.
 
@@ -32,7 +32,7 @@ Its intended goals are to:
 - **Preserve security boundaries:** sensitive actions are controlled by explicit policies and cannot become available merely because a user can see a setting.
 - **Support controlled customization:** each tenant can configure permitted parts of its own platform without weakening mandatory platform guardrails.
 - **Make operations traceable:** important configuration and privileged actions can be versioned, reviewed, audited, and recovered.
-- **Enable modular growth:** new O-API modules can expose supported configuration and action contracts to PCC without transferring ownership of their business logic to PCC.
+- **Enable modular growth:** every module exposes its supported domain and PCC capabilities through its own Gateway, without transferring ownership of its business logic or policy family to a central engine.
 - **Support different product needs:** the Normal, Better, and Enterprise levels provide a staged capability model while retaining the mandatory security baseline.
 
 The objective is not to turn PCC into an unrestricted settings panel. Every exposed capability must have an owner, a defined contract, validation rules, authorization, scope, and an execution policy.

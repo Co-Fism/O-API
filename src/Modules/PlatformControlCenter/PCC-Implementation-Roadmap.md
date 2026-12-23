@@ -207,7 +207,7 @@ Exit gate:
 
 ### Stage 7 — Remaining specialized PCCCommerce capabilities
 
-**Goal:** build commerce PCCs only after their owner modules and Gateway contracts are ready.
+**Goal:** complete the commerce modules' own PCC and Gateway units. The mandatory module-level PCC/Gateway boundary is designed with each module; advanced policy capabilities are implemented only when the corresponding domain behavior and enforcement contracts are ready.
 
 Candidate capabilities:
 - PCCSellerApplication, PCCCustomers, PCCProducts, PCCCart, PCCOrder, PCCPayment and other module-specific PCCs.

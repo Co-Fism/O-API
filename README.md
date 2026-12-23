@@ -44,6 +44,15 @@ The mandatory security baseline applies to every level and cannot be disabled or
 - [PCC Capability Catalogue](src/Modules/PlatformControlCenter/PCC-Roadmap.md)
 - [Module Gateway & Integration Architecture](docs/architecture/module-gateway-and-integration-architecture.md)
 
+## Module Gateways, O-MMG and O-GMCPDE
+
+Every module's PCC and Gateway belong to that same module. Its PCC governs only capabilities the module can execute, and its Gateway is the required external entry point for other modules consuming either domain operations or authorized PCC operations. Internal PCC-to-own-module integration uses explicit internal contracts rather than calling its own external Gateway.
+
+- **O-MMG — Module Management Gateway:** manages module registration, lifecycle, compatibility, dependencies and controlled adoption/transfer. It is not a universal request router.
+- **O-GMCPDE — Gateway for Managing Chained-Parallel Dependent Events:** coordinates multi-module operations that require chained or parallel approvals and verified dependent outcomes. It calls each participant through that participant's Gateway; each module retains its own decision and execution authority.
+
+See [Module Gateway & Integration Architecture](docs/architecture/module-gateway-and-integration-architecture.md) for the full design. These are architectural targets, not claims that all module Gateways, PCCs, O-MMG or O-GMCPDE are already implemented.
+
 ## Planned backend standards and package composition
 
 O-API's future product model is based on five independently selectable backend standards: **PCC** (Platform Control Center), **SA** (Seller Apps), **O-AI** (optional dedicated AI), **O-BOTS** (Bots), and **MP** (Master Product). PCC, SA, O-BOTS, and MP are intended to have **N (Normal), B (Better), and E (Enterprise)** levels. O-AI is optional and uses **NO-AI**, **BO-AI**, and **EO-AI** for its enabled levels, plus **DO-AI** when AI is disabled.

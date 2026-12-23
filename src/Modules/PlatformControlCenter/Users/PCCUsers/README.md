@@ -1,6 +1,10 @@
 
 # PCCUsers — User Governance Domain
 
+> **Current status (2026-12-23): partially implemented, incomplete and not stable/accepted.** PCCUsers is currently the only specialized PCC with a dedicated implementation codebase on this branch. Existing code and integration slices are real, but they do not constitute a complete PCCUsers product, a complete Permission/Scope decision system, a fully connected Gateway implementation, or production acceptance. The User module itself is not yet at the stability level required to accept PCCUsers.
+>
+> Follow [PCC Implementation Roadmap](../../PCC-Implementation-Roadmap.md). The platform Gateway foundation and stable User contracts are prerequisites; the PCCUsers Gateway adapter must then be implemented before PCCUsers is completed and accepted.
+
 PCCUsers is the control-plane domain for account governance and authorization. It is not the identity provider, seller workflow, Tag module, or PCC installation-tier manager.
 
 ## Ownership boundaries
@@ -52,9 +56,38 @@ N/B/E belongs to the PCC installation profile, not to PCCUsers and not to a user
 
 ## Current implementation boundary
 
-Implemented: database-independent Domain foundations for core governance aggregates, enums, value objects, events, repository ports and pure authorization/delegation services; transactional Mongo persistence and outbox; durable User provisioning and reconciliation; account-control status lifecycle/history; read-only legacy inventory; PCC-aware HTTP/optional/WebSocket authentication guards with profile-version fencing; NPCC Role/Level catalog and assignment commands; actor/scope authority checks; and connected User/Auth/Seller lifecycle slices.
+### Code present (partial; not an acceptance claim)
 
-Still incomplete: user-group lifecycle, trusted Tag-derived policy attributes, complete policy conflict/evaluation semantics, end-to-end Delegation and AccessChangeRequest workflows, complete public governance API/controller surfaces, full legacy Role/Level/status migration, and authorization integration with every downstream module. The implemented guard and lifecycle integrations are not a production cutover declaration.
+The branch contains substantial PCCUsers code, including database-independent Domain foundations, aggregates/value objects/events/repository ports, Mongo persistence and outbox paths, User provisioning/reconciliation, account-control status/history, PCC-aware HTTP/optional/WebSocket guard integration, profile-version fencing, NPCC Role/Level catalog and assignment commands, actor/scope checks, and selected User/Auth/Seller lifecycle slices.
+
+These are implementation slices, not proof that the declared PCCUsers scope is complete, stable, Gateway-integrated or production-ready. The User module is itself not yet accepted as a stable provider.
+
+### Still incomplete / not accepted
+
+- Platform PCC Gateway foundation and lifecycle-aware module contract integration.
+- PCCUsers-specific public Gateway contract/adapter and end-to-end routing through it.
+- Complete Permission definition/assignment/composition and deterministic policy evaluation semantics.
+- Complete Scope hierarchy/containment, precedence and conflict resolution.
+- User-group lifecycle and trusted Tag-derived policy attributes.
+- End-to-end Delegation and AccessChangeRequest workflows.
+- Complete authorized governance API/controller surfaces.
+- Complete downstream authorization integration and migration disposition.
+- User module stabilization and acceptance.
+- Full required operational, failure-injection, recovery and end-to-end acceptance.
+
+No production cutover, broad authorization enforcement, or production readiness is implied by the presence of the current code.
+
+## Gateway prerequisites and required implementation order
+
+PCCUsers must not be completed by adding direct imports or ad-hoc endpoints around the current partial integration.
+
+1. Complete and accept the platform-level PCC/module Gateway foundation: trusted module identity/manifest, versioned contracts, dependency declarations, lifecycle/readiness states, bounded invocation and safe unavailable/degraded behavior.
+2. Stabilize and accept the User module's identity, authentication, account lifecycle and public contracts. PCCUsers must not own User identity/profile data or depend on User internals.
+3. Define and implement the PCCUsers Gateway contract and adapter against the accepted platform Gateway and User contracts.
+4. Route the intended User/PCCUsers interactions through those contracts, with authorization, audit/correlation, idempotency, versioning and failure semantics.
+5. Complete Permission/Scope semantics, workflows, management APIs, downstream integration and acceptance gates.
+
+The existing direct Nest/module integrations are transitional implementation slices. They must be assessed and migrated deliberately; they must not be presented as the final Gateway architecture. A Gateway is not complete merely because a TypeScript service is exported or a route can call it.
 
 ## Shared primitives
 
@@ -106,7 +139,7 @@ Administrator lifecycle capabilities remain independent:
 These checks are domain-enforced and are not bypassable by calling an Application use case directly. They do not introduce self-approval, self-escalation, automatic Admin provisioning, custom NPCC definitions, or any public unauthenticated mutation endpoint. The checks use the existing optimistic concurrency, idempotency, transactional profile/outbox commit and reasoned audit-event mechanisms.
 
 
-## PCC integration bridge (Phase 4.4 — connected lifecycle slices, staged cutover)
+## PCC integration bridge (Phase 4.4 — partial connected slices; not stable or accepted)
 
 The integration layer now resolves authorization from PCC state rather than treating legacy User fields or JWT role claims as authority.
 
@@ -150,7 +183,7 @@ The Customer self-registration transition and full consumer-by-consumer legacy m
 
 The development branch `SuperFauther/UPCC-System` now contains the `main` history through commit `01254d607e06ed2c2bfc6b26be96f75c6537af0e`. The synchronization merge commit is `548a3c0ab51c2f75d35900d3b5e8d906ac32fb97`, with the prior PCCUsers head and the main head retained as its two parents. This is a one-way synchronization into the PCC development branch; PCCUsers has not been merged into `main`.
 
-The synchronized tree includes:
+The synchronized tree includes the following code/infrastructure areas; their presence does not imply that the owning modules are stable or production-accepted:
 
 - The rebuilt Address module, country JSON policy configuration, sender-name behavior, persistence and Order integration.
 - Shared Traffic Control, central route admission policies, and the shared fail-fast Redis connection factory.
@@ -160,7 +193,7 @@ The synchronized tree includes:
 ### Integration boundaries
 
 - Address remains independently operable. Its future country-policy governance connection to PCC is not implemented by this synchronization.
-- Traffic Control remains independently operable and exposes the PCC management/authorization integration seam. A live PCC authorization adapter for Traffic Control policy administration is still deferred.
+- Shared Traffic Control remains independently operable. Its runtime policy-source seam exists, but the PCC management/authorization adapter and governed policy-management routes are not implemented. PCCUsers is not treated as a completed authorization provider for this integration.
 - User/Auth and Seller have connected PCC lifecycle slices, but broad legacy migration and production enforcement cutover remain gated.
 - The PCC status-history endpoint is governed by the central Traffic Control route catalog; the old route-local Nest throttler decorator is not retained.
 
@@ -174,4 +207,4 @@ The synchronized tree includes:
 6. Seed and verify the NPCC standard catalog and perform the initial Owner bootstrap only through a separately reviewed trusted bootstrap boundary.
 7. Keep authorization in staged SHADOW/ENFORCE rollout until downstream consumers, mismatch reports, rollback and recovery behavior have been reviewed.
 
-Phase 5 permission/scope expansion has not started. No production migration, automatic catalog seeding, Owner creation, authorization cutover, or production deployment is authorized by this synchronization.
+Phase 5 permission/scope expansion has not started as a complete phase. PCCUsers remains partial and not stable; the platform Gateway and PCCUsers Gateway prerequisites remain open. No production migration, automatic catalog seeding, Owner creation, authorization cutover, or production deployment is authorized by this synchronization.

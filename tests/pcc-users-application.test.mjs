@@ -52,6 +52,7 @@ test('Role permission replacement validates the trusted catalog before saving',a
   const usecase=new ReplaceRolePermissionsUseCase(repo,catalog,idempotency);
   await assert.rejects(()=>usecase.execute({roleId:'role-1',permissionGrants:[{permissionCode:'orders.read',scope}],actor:roleActor,idempotencyKey:'replace-role-test-0001'}),e=>e.code==='PCC_USERS_PERMISSION_NOT_ASSIGNABLE');
   assert.equal(saves,0);
+  await assert.rejects(()=>usecase.execute({roleId:'role-1',permissionCodes:['orders.read'],actor:roleActor,idempotencyKey:'replace-role-test-unscoped'}),e=>e.code==='PCC_USERS_ROLE_PERMISSION_SCOPE_REQUIRED');
 });
 
 test('Role permission replacement persists only catalog-approved permissions with expected version',async()=>{

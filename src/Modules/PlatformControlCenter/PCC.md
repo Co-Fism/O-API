@@ -82,14 +82,14 @@ The foundational security requirements of PCC apply to every level and every pac
 
 ## 5. Architectural boundaries
 
-PCC coordinates platform governance and supported configuration. It must not absorb the internal business logic or data ownership of other modules.
+PCC coordinates supported policy and configuration within the bounded context of its owning module. Every O-API module has its own specialized PCC and dedicated Gateway as mandatory parts of the module. The PCC is directly integrated with its own module through internal contracts; the Gateway is the only external entry point for other modules that need either the module's domain capabilities or its PCC capabilities. PCC must not absorb another module's business logic or data ownership.
 
 | Area | Ownership boundary |
 |---|---|
-| Identity and account lifecycle | The User/Auth domain remains authoritative for identity and authentication. |
-| Authorization | The access-control capability owns permission evaluation, scopes, assignments, delegation, and authorization decisions through explicit contracts. |
+| Identity and account lifecycle | The User/Auth domain remains authoritative for identity and authentication; other modules use User Gateway for User capabilities. |
+| Authorization | The owning module's PCC owns its policy evaluation, scopes, assignments, delegation and authorization decisions; external consumers enter through that module's Gateway. |
 | Platform configuration | PCC governs registered, supported configuration and its lifecycle. |
-| Business rules and execution | The relevant business module owns its invariants, validation, and execution. |
+| Business rules and execution | The relevant business module owns its invariants, validation, and execution; its PCC cannot govern capabilities the module does not implement. |
 | AI and Bots | O-AI and O-BOTS retain their own capabilities; PCC governs whether and how their supported features may be used. |
 | Audit and events | Shared audit/event infrastructure provides the relevant durable evidence and integration contracts. |
 

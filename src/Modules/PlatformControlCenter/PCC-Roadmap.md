@@ -37,7 +37,7 @@ A shared infrastructure implementation is not its future PCC. For example, code 
 
 PCCCommerce is an organizational grouping for commerce-owned PCCs. It is not a shared runtime, shared policy engine, shared database or shared owner of commerce domain behavior.
 
-All cross-module interaction must use explicit, versioned public contracts/Gateways. No PCC may reach into another module's private repositories, collections or domain services.
+Every module is composed of its domain capability, its own specialized PCC, and its own dedicated Gateway. The PCC is directly integrated with its owning module through internal contracts. Any other module that needs either the destination's domain capability or its PCC capability must enter through that destination module's Gateway. For example, Address uses User Gateway to submit Full Name; a consumer needing PCCUsers operations also uses User Gateway. There is no separate PCCUsers Gateway parallel to User Gateway. No PCC or module may reach into another module's private repositories, collections or internal domain services.
 
 ## 3. Policy evaluation context (not a shared universal policy engine)
 
@@ -296,12 +296,12 @@ The previous EPCC-00 through EPCC-24 mission identifiers are retired as an execu
 Use [PCC Implementation Roadmap](./PCC-Implementation-Roadmap.md) as the authoritative staged order. Its key dependency chain is:
 
 1. Architecture and documentation reconciliation.
-2. Platform PCC Gateway foundation.
-3. User module stabilization.
-4. PCCUsers Gateway integration, followed by completion and acceptance of PCCUsers.
-5. General backend infrastructure (EventAudit, Traffic Control, database protection, Monitoring and other shared guards) and their public Gateways.
-6. Commerce module inventory; complete Gateways for modules already ready, then complete incomplete commerce modules and their Gateways.
-7. O-GMCPDE and its dedicated PCC-GMCPDE.
+2. Shared Gateway contract primitives and conformance standards (not a global router or a separate PCC Gateway).
+3. User module stabilization together with its mandatory User Gateway.
+4. Completion and acceptance of PCCUsers as the User module's PCC, with authorized external PCCUsers operations exposed through User Gateway (no separate PCCUsers Gateway).
+5. General backend modules (EventAudit, Traffic Control, database protection, Monitoring and other shared guards), each with its own PCC and Gateway.
+6. Commerce module inventory; complete each ready or incomplete module together with its own PCC and Gateway.
+7. O-GMCPDE and PCC-GMCPDE, using participating module Gateways for chained, parallel and collectively approved workflows.
 8. Remaining specialized PCCCommerce capabilities, including UI/UX, personalization, AI and Bot governance.
 9. Central PCC lifecycle governance.
 10. O-CMC/O-CMCPA, O-PaaP, management API routes, UI integration and platform acceptance.

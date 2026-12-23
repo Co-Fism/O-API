@@ -120,41 +120,77 @@ Its responsibilities include:
 
 Central PCC can block a requested action when its consequences violate platform safety constraints, even when the requester is a Developer or Owner. Administrative authority does not imply permission to bypass foundational platform-safety invariants.
 
-## 4. PCC boundaries and module independence
+## 4. PCC, Module, and Gateway are one module-owned unit
 
-The following rules apply across all PCCs:
+Every O-API module has three mandatory architectural parts:
+
+1. **The domain module** — owns its capabilities, domain invariants, application use cases, data, validation, and execution.
+2. **Its specialized PCC** — owns policy and configuration only for capabilities that the same module actually implements and can execute.
+3. **Its dedicated Gateway** — the module's official external entry point for consumers that need either the module's domain capabilities or its PCC-exposed capabilities.
+
+These are not three independent, parallel products. The PCC and Gateway belong to the same module and must be designed, versioned, secured, and evolved with it. A module may begin with a minimal PCC and Gateway surface, but it must not claim policies or Gateway operations for capabilities that do not exist in executable form.
+
+### 4.1 Internal ownership and direct PCC-to-module integration
+
+The specialized PCC is directly connected to its own owning module through explicit internal application contracts. It governs supported behavior and configuration; the owning module validates and executes the resulting operation. This is a direct module-internal relationship, not access to private repositories, database collections, entities, or arbitrary services.
+
+A PCC must not create a feature by defining a setting alone. Every policy/configuration item must map to a real capability owned by that module, a typed/versioned contract and schema, and an identified enforcement point in the module. If the owning module cannot execute a capability, its PCC cannot expose an active policy/configuration for that capability. A future capability may be documented as planned, but cannot be presented as operational.
+
+### 4.2 Gateway is the mandatory external entry point
+
+A module's own Gateway is the only supported entry point for another module to consume either:
+- the destination module's domain/application capabilities; or
+- the destination module's specialized PCC capabilities, including authorized policy-management or policy-query operations.
+
+For example, Address sends a Full Name update through **User Gateway**; it does not write to User storage or call User repositories. User consumes Cart capabilities through **Cart Gateway**. A module that needs an authorized PCCUsers operation also enters through **User Gateway**; there is no separate PCCUsers Gateway parallel to User Gateway.
+
+The destination Gateway exposes separate, purpose-specific, versioned operation contracts for domain capabilities and PCC capabilities. It authenticates the calling module, establishes trusted caller identity, checks the relevant operation-level capability and applicable PCC policy, validates input/evidence/version, and dispatches to the correct owning application boundary. It must not expose arbitrary repository access or generic object mutation.
+
+The Gateway is an inbound boundary of its owning module. A consumer calls the destination's Gateway; it does not use its own Gateway as a proxy to reach arbitrary modules.
+
+### 4.3 Internal calls do not loop through the module Gateway
+
+The owning module's internal components do not call their own external Gateway to reach one another. The module's PCC and domain/application layers use explicit internal contracts. The Gateway is for callers outside that module boundary. This preserves the direct PCC-to-own-module relationship while ensuring that all cross-module use passes through the destination's Gateway.
+
+### 4.4 Shared Gateway primitives do not create a global router
+
+Reusable primitives may standardize contract metadata, authenticated service identity, validation, authorization hooks, error envelopes, correlation, idempotency, telemetry, and lifecycle checks. They may be packaged as shared code or infrastructure, but they must not create a mandatory network hop or a universal central request router.
+
+O-MMG is the capability for module registration, lifecycle, compatibility, dependency, adoption, and transfer management. It is not the dedicated Gateway of every module and is not a universal business-request router.
+
+### 4.5 Independence and policy ownership
 
 1. Every domain module owns its domain behavior, data, invariants, and execution.
-2. A module's specialized PCC owns the policies and supported settings for that module's bounded context.
-3. PCCs do not share a central policy engine or transfer policy ownership to one another.
-4. Shared technical primitives may exist (contracts, schemas, audit transport, cryptographic utilities, configuration publication primitives), but shared infrastructure must not become shared domain governance.
-5. Modules and PCCs interact through explicit, versioned public contracts and adapters.
-6. No module or PCC may access another module's private domain entities, repositories, database collections, or internal services directly.
-7. Gateway presence does not make the Gateway the owner of the source or destination module's policy.
-8. Organizational folder placement does not imply runtime dependency, common lifecycle, or common data ownership.
-9. Central PCC governs platform-wide module relationships; it does not decide the domain meaning of a commerce, user, or traffic policy.
-10. A PCC may expose authorized policy-management and evaluation contracts to other modules, but the owning PCC remains authoritative for its policy family.
+2. A module's specialized PCC owns policies and supported settings only for that module's bounded capabilities.
+3. Every module has its own dedicated Gateway; the Gateway and PCC are parts of the same module boundary.
+4. Cross-module consumption of either domain capabilities or PCC capabilities must use the destination module's Gateway.
+5. The PCC is directly connected to its own module internally through explicit contracts; it does not need to call its own external Gateway.
+6. No module may access another module's private entities, repositories, database collections, or internal services.
+7. PCCs do not share a central policy engine or transfer policy ownership to one another.
+8. Central PCC governs module lifecycle and relationships; it does not decide the domain meaning of specialized policies.
+9. O-GMCPDE coordinates multi-module workflows but does not replace the authority or execution of participating modules.
+10. Organizational folder placement does not imply runtime dependency, common lifecycle, or common data ownership.
 
-A module together with its own PCC is a separately bounded governance/execution unit. It may be independently developed and may be disabled only when the dependency and platform-safety analysis permits it.
+A module together with its PCC and Gateway is one bounded governance/execution/integration unit. It may be independently developed and may be disabled only when dependency and platform-safety analysis permits it.
 
 ## 5. Module manifests, dependencies, and Gateway awareness
 
-Modules must be discoverable through explicit, trusted, versioned metadata rather than assumptions based on module names or incidental imports.
+Modules must be discoverable through explicit, trusted, versioned metadata rather than assumptions based on names or incidental imports.
 
 A future Module Manifest contract should declare at least:
-
 - stable module identifier, version, compatibility range, and lifecycle capabilities;
-- owning domain and owning specialized PCC;
-- public Gateway contracts and contract versions;
+- owning domain, its specialized PCC, and its dedicated Gateway identity;
+- versioned domain-operation and PCC-operation Gateway contracts;
 - declared dependencies and dependency type;
 - required capabilities versus optional integrations;
 - health/readiness signals and activation prerequisites;
 - supported lifecycle transitions and safe-shutdown hooks;
 - data/event contracts and compatibility constraints;
-- whether a dependency is required for the module's core operation or only for a feature.
+- whether a dependency is required for core operation or only for a feature.
+
+Every module Gateway must expose only operations the owning module actually supports. Domain operations and PCC operations must be distinguishable in the contract catalogue and have their own authorization requirements. A consumer must not infer that a PCC feature exists merely because a generic Gateway endpoint exists.
 
 Dependency categories should distinguish at least:
-
 - **Hard dependency:** the consumer cannot safely perform its core function without the provider.
 - **Soft dependency:** the consumer can continue in a documented degraded mode.
 - **Optional dependency:** the consumer's core behavior must remain functional without the provider.
@@ -445,6 +481,6 @@ As of 2026-12-23 on `SuperFauther/UPCC-System`:
 - The User module is not yet at the stability/acceptance level required to declare PCCUsers complete.
 - Commerce modules have mixed and incomplete maturity; each must be audited independently.
 
-The agreed implementation dependency order is recorded in [PCC Implementation Roadmap](./PCC-Implementation-Roadmap.md). In summary: reconcile architecture and evidence; build the platform Gateway foundation; stabilize User; build the PCCUsers Gateway integration and complete PCCUsers; harden general backend infrastructure and its Gateways; complete commerce modules and their Gateways; then implement O-GMCPDE/PCC-GMCPDE, remaining commerce PCCs (including UI/UX, AI and Bot governance), Central PCC lifecycle governance, O-CMC/O-PaaP and accepted API/UI surfaces.
+The agreed implementation dependency order is recorded in [PCC Implementation Roadmap](./PCC-Implementation-Roadmap.md). In summary: reconcile architecture and evidence; establish shared Gateway contract primitives; stabilize the User module together with its mandatory User Gateway; complete PCCUsers as the User module's PCC and expose its external operations through User Gateway; then harden general backend modules with their own PCCs and Gateways, complete commerce modules with their own PCCs and Gateways, implement O-GMCPDE/PCC-GMCPDE for multi-module coordination, and continue with Central PCC lifecycle governance, O-CMC/O-PaaP and accepted API/UI surfaces.
 
 Shared infrastructure must never be reported as its future PCC. A PCC may govern a module only through an explicit, versioned contract and authorized management boundary.

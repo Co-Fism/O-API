@@ -42,16 +42,18 @@ No other specialized PCC should be reported as implemented merely because its na
 
 ## 3. Delivery principles and ordering constraints
 
-1. **Architecture and evidence before implementation.** Inspect the current code, module boundaries, existing contracts and failure behavior before designing each stage.
-2. **Gateway before PCC integration.** Establish the platform/module Gateway foundation first. Then implement the User-specific Gateway contract/adapter and complete PCCUsers against that real boundary.
-3. **Stabilize the provider before integrating its PCC.** The User module must reach an explicitly accepted stability baseline before PCCUsers can be considered stable.
-4. **Infrastructure is not its PCC.** Shared EventAudit, Monitoring, Traffic Control, database protection and other platform capabilities are built and hardened as modules/infrastructure. Their PCC policy adapters are separate work.
-5. **One owner per policy family.** Commerce policies belong to their commerce module's PCC. PCCCommerce is a documentation/organizational grouping, not a shared policy engine.
-6. **Complete modules before expanding their orchestration.** Prefer finishing and contractually exposing already-mature modules before taking on incomplete dependent modules.
-7. **No speculative Gateway contracts.** Gateways must represent real, versioned capabilities and lifecycle behavior; they must not be empty wrappers or direct access to private repositories.
-8. **No unsafe shortcuts.** No weakening/skipping tests, no hidden bypasses, no direct cross-module database access, and no production-readiness claims based only on CI.
-9. **AI and Bots remain optional execution capabilities.** Their outage must not break deterministic core operations or security controls.
-10. **Revisit the order when dependency evidence changes.** Any reordering must record the dependency reason and impact.
+1. **Architecture and evidence before implementation.** Inspect current code, module boundaries, existing contracts and failure behavior before designing each stage.
+2. **Every module has its own PCC and Gateway.** These are mandatory parts of the module, not independent parallel products or optional add-ons.
+3. **The owning PCC is directly integrated with its own module.** It governs only capabilities that the module can actually execute; no generic policy may pretend to create a missing domain capability.
+4. **The module Gateway is the mandatory external entry point.** Other modules must use the destination module's Gateway to consume either its domain capabilities or its PCC capabilities.
+5. **No separate PCC Gateway beside the module Gateway.** For example, PCCUsers is exposed through User Gateway; it does not get a parallel PCCUsers Gateway.
+6. **Internal calls stay internal.** A module's own PCC and domain/application layers use explicit internal contracts and do not loop through their own external Gateway.
+7. **Shared Gateway primitives are not a global router.** Shared code may provide identity, contract, validation, authorization-hook, lifecycle, error, correlation and idempotency primitives without forcing every request through a central hop.
+8. **O-MMG and O-GMCPDE are distinct.** O-MMG governs module registration/lifecycle/compatibility/dependencies/adoption; O-GMCPDE coordinates multi-module chained/parallel/dependent operations using participant Gateways and verified outcomes.
+9. **Infrastructure is not its PCC.** Shared EventAudit, Monitoring, Traffic Control, database protection and other platform capabilities are built and hardened as modules/infrastructure; their PCCs and Gateways are part of the owning module boundary.
+10. **No unsafe shortcuts.** No weakening/skipping tests, hidden bypasses, direct cross-module database access, or production-readiness claims based only on CI.
+11. **AI and Bots remain optional execution capabilities.** Their outage must not break deterministic core operations or security controls.
+12. **Revisit the order when dependency evidence changes.** Any reordering must record the dependency reason and impact review.
 
 ## 4. Staged implementation sequence
 
@@ -71,63 +73,67 @@ Exit gate:
 - No contradictory PCC ownership or implementation-status claims remain in the authoritative documents.
 - A reviewed module/capability inventory and open-decision list exist.
 
-### Stage 1 — Platform PCC Gateway foundation
+### Stage 1 — Shared Gateway contract foundation
 
-**Goal:** build the reusable, versioned Gateway foundation required by PCC and modules.
+**Goal:** define and implement reusable technical primitives from which every module can provide its own mandatory Gateway. This is not a separate PCC Gateway, not a global request router, and not a replacement for module-owned Gateways.
 
 Design and implementation scope:
 - Stable module identity and trusted module registration/manifest contract.
-- Versioned public Gateway contracts and compatibility declarations.
-- Required, optional, soft, hard and critical capability dependencies.
-- Lifecycle-aware states such as activating, ready, draining, deactivating, disabled, degraded and incompatible.
-- Health/readiness and activation preconditions.
-- Safe request admission, bounded timeouts and explicit unavailable/degraded results.
-- In-flight operation handling, drain behavior and safe shutdown.
-- Contract-level authorization hooks without inventing a second authorization authority.
-- Correlation and audit metadata propagation.
+- Versioned Gateway contract metadata and compatibility declarations.
+- Separate contract namespaces for module-domain operations and module-PCC operations.
+- Authenticated module/service identity and trusted caller context.
+- Standard request validation, bounded invocation, error envelopes and retryability semantics.
+- Reusable authorization hooks that delegate policy decisions to the owning PCC; no parallel authorization authority.
+- Correlation, causation, idempotency and audit metadata propagation.
+- Lifecycle/readiness and dependency primitives that individual module Gateways can consume.
 - No direct access to another module's database, repositories or private domain services.
+- No mandatory network hop through a shared/global Gateway Core.
 
-This stage creates technical Gateway infrastructure. It does **not** create Central PCC's full lifecycle policy engine, all specialized PCCs, or a universal business-policy evaluator.
+This stage establishes shared primitives and standards only. It does not create one central Gateway through which every module request must pass, does not create Central PCC's lifecycle policy engine, and does not create any module's domain-specific Gateway or PCC capability by itself.
 
 Exit gate:
-- Gateway contracts and lifecycle state machine are versioned and tested.
+- Shared contract primitives and conformance rules are versioned and tested.
+- A module can expose its own domain and PCC operation contracts without surrendering ownership.
 - Provider absence, incompatibility, timeout, draining and deactivation produce intentional outcomes, not unexpected 500s.
 - Security-sensitive calls fail closed when required identity, authorization or integrity evidence is unavailable.
 
-### Stage 2 — User module stabilization
+### Stage 2 — User module stabilization and User Gateway
 
-**Goal:** make User/Auth a dependable provider for PCCUsers.
+**Goal:** make User/Auth a dependable module and establish its mandatory external Gateway for both User capabilities and PCCUsers capabilities.
 
 Work:
 - Audit and stabilize identity, credentials, authentication, verification, session/token lifecycle and account lifecycle boundaries.
 - Identify all User write paths and lifecycle transitions, including registration, OTP, password flows, deletion/deactivation and Seller-related transitions.
-- Define stable public User identity/profile and lifecycle contracts.
+- Define stable User identity/profile and lifecycle contracts.
+- Design and implement User Gateway as the single external entry point for User domain operations and authorized PCCUsers operations. The Gateway is part of User; it is not a separate PCCUsers Gateway.
+- Keep User's internal PCCUsers integration on explicit internal contracts; do not loop internal calls through User Gateway.
 - Remove ambiguous ownership and competing sources of truth.
 - Verify Redis/Mongo failure behavior, recovery, idempotency and security invariants.
 - Establish the operational and test evidence required for the User module's accepted baseline.
 
 Exit gate:
 - User module contracts and lifecycle behavior are reviewed and accepted.
-- PCCUsers can consume stable User contracts without importing User internals or taking ownership of identity/profile data.
+- User Gateway is versioned, authenticated, bounded, tested and exposes only real User/PCCUsers capabilities.
+- Other modules can consume User-owned capabilities only through User Gateway; User identity/profile ownership remains inside User.
 
-### Stage 3 — PCCUsers Gateway and PCCUsers completion
+### Stage 3 — PCCUsers completion through User Gateway
 
-**Goal:** connect PCCUsers to the Gateway foundation and complete the User-owned PCC.
+**Goal:** complete the User-owned PCC and expose its authorized external contract through the already established User Gateway. PCCUsers does not have a separate Gateway parallel to User Gateway.
 
 Order:
-1. Define the PCCUsers public Gateway contract and capability/version manifest.
-2. Implement the PCCUsers Gateway adapter against the stable User contracts and Stage 1 Gateway foundation.
-3. Route supported User/PCCUsers interactions through those public contracts.
+1. Define the PCCUsers capability catalogue and versioned operations that User Gateway is allowed to expose.
+2. Keep PCCUsers-to-User internal integration on explicit module-internal application contracts.
+3. Route every external consumer request for PCCUsers operations through User Gateway, with the appropriate PCCUsers authorization and audit checks.
 4. Complete PCCUsers domain and application semantics, including Permission and Scope evaluation, composition and conflict rules.
 5. Complete UserGroup, trusted Tag-attribute integration, delegation and AccessChangeRequest workflows where approved by the architecture.
-6. Complete the authorized management/query API routes and route-level security integration.
+6. Complete authorized governance/query operations and expose only accepted operations through User Gateway.
 7. Complete persistence, audit/outbox, reconciliation and downstream consumer integration.
 8. Run migration disposition, security, concurrency, failure-injection and end-to-end acceptance.
 
 PCCUsers remains responsible only for User access/account governance. It must not absorb Seller Application business policy, Tag ownership, Address policy, Order/Payment policy or other commerce behavior.
 
 Exit gate:
-- PCCUsers works through its versioned Gateway contract.
+- External PCCUsers operations are exposed through User Gateway; no separate PCCUsers Gateway exists.
 - User identity remains owned by User.
 - Permission/Scope decisions and workflows have complete deterministic semantics.
 - All required tests and operational gates pass without skips or weakened assertions.
@@ -146,10 +152,10 @@ Candidate workstreams (final order depends on dependency analysis):
 
 For each workstream:
 - Separate shared runtime infrastructure from its future PCC policy owner.
-- Complete the module's domain/contract/infrastructure boundary.
-- Add or complete its Gateway contract and lifecycle behavior.
+- Complete the module's domain/contract/infrastructure boundary together with its own PCC boundary and dedicated Gateway.
+- Ensure the module Gateway exposes only real domain operations and supported PCC operations.
 - Validate failure modes, overload, dependency outage, recovery and operational evidence.
-- Identify whether its management policies belong to Central PCC, a specialized platform PCC, or a commerce PCC. Do not decide ownership by folder location alone.
+- Identify the specialized PCC owner from domain responsibility; do not decide ownership by folder location alone.
 
 Important ownership notes:
 - EventAudit is shared evidence infrastructure; it is not the owner of every domain's audit policy.
@@ -158,8 +164,8 @@ Important ownership notes:
 - Database guards protect data infrastructure; privileged database management must be separated from User access governance and must preserve immutable platform safety constraints.
 
 Exit gate:
-- Each selected infrastructure module has a documented owner, stable contract, Gateway integration and verified operational behavior.
-- PCC integration remains explicitly absent until its dedicated PCC adapter and authorized management surface are implemented.
+- Each selected infrastructure module has a documented owner, its own PCC boundary, its own Gateway, stable contracts and verified operational behavior.
+- Its PCC is directly integrated with its owning module; other modules consume its domain/PCC capabilities only through its Gateway.
 
 ### Stage 5 — Commerce module readiness and Gateway completion
 
@@ -167,11 +173,10 @@ Exit gate:
 
 Work:
 1. Inventory commerce modules and classify each as incomplete, partially implemented, code-complete, tested, Gateway-ready or accepted.
-2. For modules that are already sufficiently complete, finish and verify their public Gateway contracts first.
-3. Ensure each Gateway exposes only stable domain operations/events and supported configuration capabilities.
-4. Then complete incomplete commerce modules, including their domain invariants, persistence, APIs, events, audit, failure handling and tests.
-5. Complete and verify each module's Gateway after its public domain contracts are stable.
-6. Only after a module's behavior and Gateway are accepted, design/implement its specialized PCC policy/configuration layer.
+2. For modules that are already sufficiently complete, verify their existing domain capability, specialized PCC boundary and dedicated Gateway as one module-owned unit.
+3. Ensure each Gateway exposes only stable domain operations/events and supported PCC capabilities that the module can execute.
+4. Then complete incomplete commerce modules together with their own PCC and Gateway, including domain invariants, persistence, APIs, events, audit, failure handling and tests.
+5. Do not postpone the Gateway or PCC as optional add-ons after module completion; their contracts must be designed with the module and implemented as the relevant capabilities become executable.
 
 Potential commerce owners include Seller Application, Customers, Products, Cart, Order, Payment and other commerce modules. The exact inventory and sequence must follow repository evidence, not assumptions.
 
@@ -179,8 +184,9 @@ PCCCommerce is only the organizational grouping for these specialized PCCs. It m
 
 Exit gate:
 - Each selected commerce module is independently accepted at its declared scope.
-- Its Gateway is versioned, lifecycle-aware and tested.
-- Its PCC ownership and policy contracts are documented before PCC code is started.
+- Its own Gateway is versioned, lifecycle-aware and tested.
+- Its PCC governs only implemented capabilities and is directly integrated with its owner module.
+- Other modules consume both domain and PCC capabilities only through that module's Gateway.
 
 ### Stage 6 — O-GMCPDE and PCC-GMCPDE
 
@@ -188,11 +194,11 @@ Exit gate:
 
 Work:
 - Define O-GMCPDE as an independent coordination capability, not a replacement for domain workflows.
-- Consume versioned module Gateway contracts and domain events; never reach into module repositories.
+- Consume the dedicated Gateways of participating modules and their verified domain events; never reach into module repositories or call a participant's PCC internals directly.
 - Define dependency graphs, ordering, parallel execution, concurrency limits, timeouts, retry, idempotency, compensation, pause/resume, drain and recovery.
 - Persist durable workflow state and provide reconciliation for interrupted executions.
 - Distinguish rollback, forward recovery, compensation and manual intervention.
-- Design PCC-GMCPDE as the dedicated owner of O-GMCPDE's coordination policies only.
+- O-GMCPDE itself has its own specialized PCC (PCC-GMCPDE) and its own Gateway, like every other module. PCC-GMCPDE governs only O-GMCPDE's coordination capabilities.
 - Keep Order, Payment, Inventory, User and Seller business decisions in their source modules/PCCs.
 
 Exit gate:

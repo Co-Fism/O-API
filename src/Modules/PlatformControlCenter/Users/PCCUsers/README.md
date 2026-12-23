@@ -1,9 +1,9 @@
 
 # PCCUsers — User Governance Domain
 
-> **Current status (2026-12-23): partially implemented, incomplete and not stable/accepted.** PCCUsers is currently the only specialized PCC with a dedicated implementation codebase on this branch. Existing code and integration slices are real, but they do not constitute a complete PCCUsers product, a complete Permission/Scope decision system, a fully connected Gateway implementation, or production acceptance. The User module itself is not yet at the stability level required to accept PCCUsers.
+> **Current status (2026-12-23): partially implemented, incomplete and not stable/accepted.** PCCUsers is currently the only specialized PCC with a dedicated implementation codebase on this branch. Existing code and integration slices are real, but they do not constitute a complete PCCUsers product, a complete Permission/Scope decision system, a fully connected User Gateway integration, or production acceptance. User Gateway is the single external entry point for both User capabilities and authorized PCCUsers capabilities; PCCUsers does not have a separate Gateway. The User module itself is not yet at the stability level required to accept PCCUsers.
 >
-> Follow [PCC Implementation Roadmap](../../PCC-Implementation-Roadmap.md). The platform Gateway foundation and stable User contracts are prerequisites; the PCCUsers Gateway adapter must then be implemented before PCCUsers is completed and accepted.
+> Follow [PCC Implementation Roadmap](../../PCC-Implementation-Roadmap.md). Shared Gateway contract primitives and stable User contracts are prerequisites. User Gateway must be implemented as part of the User module; authorized PCCUsers operations are then exposed through that same Gateway. There is no separate PCCUsers Gateway adapter.
 
 PCCUsers is the User-scoped governance domain for account control and User access authorization; it is not a platform-wide or commerce-wide policy engine. It is not the identity provider, seller workflow, Tag module, or PCC installation-tier manager.
 
@@ -64,8 +64,9 @@ These are implementation slices, not proof that the declared PCCUsers scope is c
 
 ### Still incomplete / not accepted
 
-- Platform PCC Gateway foundation and lifecycle-aware module contract integration.
-- PCCUsers-specific public Gateway contract/adapter and end-to-end routing through it.
+- Shared Gateway contract primitives and conformance implementation.
+- User module stabilization and its mandatory User Gateway.
+- Authorized PCCUsers operations exposed through User Gateway, with the correct PCCUsers policy enforcement; no separate PCCUsers Gateway.
 - Complete Permission definition/assignment/composition and deterministic policy evaluation semantics.
 - Complete Scope hierarchy/containment, precedence and conflict resolution.
 - User-group lifecycle and trusted Tag-derived policy attributes.
@@ -79,15 +80,18 @@ No production cutover, broad authorization enforcement, or production readiness 
 
 ## Gateway prerequisites and required implementation order
 
-PCCUsers must not be completed by adding direct imports or ad-hoc endpoints around the current partial integration.
+PCCUsers must not be completed by adding direct imports or ad-hoc endpoints around the current partial integration. The User module, User Gateway and PCCUsers are one module-owned unit.
 
-1. Complete and accept the platform-level PCC/module Gateway foundation: trusted module identity/manifest, versioned contracts, dependency declarations, lifecycle/readiness states, bounded invocation and safe unavailable/degraded behavior.
-2. Stabilize and accept the User module's identity, authentication, account lifecycle and public contracts. PCCUsers must not own User identity/profile data or depend on User internals.
-3. Define and implement the PCCUsers Gateway contract and adapter against the accepted platform Gateway and User contracts.
-4. Route the intended User/PCCUsers interactions through those contracts, with authorization, audit/correlation, idempotency, versioning and failure semantics.
-5. Complete Permission/Scope semantics, workflows, management APIs, downstream integration and acceptance gates.
+1. Establish shared Gateway contract primitives and conformance rules; these are reusable technical building blocks, not a global router or a separate PCC Gateway.
+2. Stabilize the User module's identity, authentication, account lifecycle and public contracts.
+3. Implement User Gateway as the mandatory external entry point for User domain operations and authorized PCCUsers operations.
+4. Keep PCCUsers-to-User internal integration on explicit, versioned module-internal contracts. Internal calls must not loop through User Gateway.
+5. Expose external PCCUsers management/query operations only through User Gateway, with PCCUsers-owned authorization, validation, audit/correlation, idempotency, versioning and failure semantics.
+6. Complete Permission/Scope semantics, workflows, management operations, downstream integration and acceptance gates.
 
-The existing direct Nest/module integrations are transitional implementation slices. They must be assessed and migrated deliberately; they must not be presented as the final Gateway architecture. A Gateway is not complete merely because a TypeScript service is exported or a route can call it.
+Other modules that need User-owned data or operations must call User Gateway; they must not access User repositories, database collections or internal services. This applies equally when a consumer needs a PCCUsers operation. The Gateway remains an inbound boundary owned by User and does not become a separate PCC policy engine.
+
+The existing direct Nest/module integrations are transitional implementation slices. They must be assessed and migrated deliberately; they must not be presented as the final external integration boundary. A Gateway is not complete merely because a TypeScript service is exported or a route can call it.
 
 ## Shared primitives
 
@@ -207,4 +211,4 @@ The synchronized tree includes the following code/infrastructure areas; their pr
 6. Seed and verify the NPCC standard catalog and perform the initial Owner bootstrap only through a separately reviewed trusted bootstrap boundary.
 7. Keep authorization in staged SHADOW/ENFORCE rollout until downstream consumers, mismatch reports, rollback and recovery behavior have been reviewed.
 
-Phase 5 permission/scope expansion has not started as a complete phase. PCCUsers remains partial and not stable; the platform Gateway and PCCUsers Gateway prerequisites remain open. No production migration, automatic catalog seeding, Owner creation, authorization cutover, or production deployment is authorized by this synchronization.
+Phase 5 permission/scope expansion has not started as a complete phase. PCCUsers remains partial and not stable; the shared Gateway primitives and User Gateway prerequisites remain open. No production migration, automatic catalog seeding, Owner creation, authorization cutover, or production deployment is authorized by this synchronization.

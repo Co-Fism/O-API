@@ -25,7 +25,7 @@ O-API is a **NestJS modular monolith today**, not a set of independently deploye
 
 **PCC (Platform Control Center)** is O-API's administrative governance and configuration standard. It is intended for platform administrators, tenant/site administrators, and authorized developers or technical operators. Support personnel, customers/buyers, and general end users use their own dedicated interfaces; they are not direct PCC management users by default.
 
-PCC governs supported platform policies, access scopes, execution/approval modes, operational configuration, and integrations. It does **not** take ownership of business logic: the owning module remains responsible for its domain rules and execution (for example, the Coupon module validates coupon eligibility and redemption).
+Every O-API module has its own specialized PCC and dedicated Gateway as mandatory parts of that module. The PCC governs only supported policies/configuration for capabilities the module can actually execute and is directly integrated with its owner module. The module Gateway is the required external entry point for other modules consuming either domain or PCC capabilities. PCC does **not** take ownership of domain execution: the owning module remains responsible for its invariants and operations.
 
 PCC has three cumulative levels:
 
@@ -39,7 +39,10 @@ The mandatory security baseline applies to every level and cannot be disabled or
 - [NPCC — Normal level](src/Modules/PlatformControlCenter/NPCC.md)
 - [BPCC — Better level](src/Modules/PlatformControlCenter/BPCC.md)
 - [EPCC — Enterprise level](src/Modules/PlatformControlCenter/EPCC.md)
-- [PCC Roadmap — architecture and mission plan](src/Modules/PlatformControlCenter/PCC-Roadmap.md)
+- [PCC Architecture & Governance Model](src/Modules/PlatformControlCenter/PCC-Architecture-and-Governance-Model.md)
+- [PCC Implementation Roadmap](src/Modules/PlatformControlCenter/PCC-Implementation-Roadmap.md)
+- [PCC Capability Catalogue](src/Modules/PlatformControlCenter/PCC-Roadmap.md)
+- [Module Gateway & Integration Architecture](docs/architecture/module-gateway-and-integration-architecture.md)
 
 ## Planned backend standards and package composition
 
@@ -216,6 +219,7 @@ Use only scripts present in `package.json`. Some integration tests require Docke
 
 - [Architecture and repository map](Structure.md)
 - [Backend standards and package composition](docs/architecture/o-api-backend-standards.md)
+- [Module Gateway & Integration Architecture](docs/architecture/module-gateway-and-integration-architecture.md)
 - [SaaS direction and implementation boundaries](docs/saas-platform-overview.md)
 - [Seller Application](src/Modules/User/SellerApplication/README.md)
 - [Enterprise Product System](src/Modules/EnterpriseProductSystem/README.md)

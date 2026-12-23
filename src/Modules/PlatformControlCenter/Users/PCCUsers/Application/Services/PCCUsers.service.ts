@@ -164,11 +164,12 @@ export class PCCUsersService {
     if (new Set(roleIds).size!==roleIds.length) throw new Error('PCC access profile contains duplicate active Role assignments.');
 
     const roleDefinitions=await Promise.all(activeRoles.map(x=>this.roles.findById(RoleId.create(x.roleId))));
-    const resolvedRoles=roleDefinitions.map(role=>{
+    const resolvedRoleDefinitions=roleDefinitions.map(role=>{
       if(!role||!role.isActive()) throw new Error('PCC access profile contains a missing or inactive Role definition.');
       if(role.getUnscopedPermissionCodes().length>0) throw new Error('PCC access profile contains legacy Role permissions without explicit scopes.');
-      return {id:role.toSnapshot().id,key:role.getKey().toUpperCase(),rank:role.getRank(),roleKey:role.getKey()};
+      return role;
     });
+    const resolvedRoles=resolvedRoleDefinitions.map(role=>({id:role.toSnapshot().id,key:role.getKey().toUpperCase(),rank:role.getRank(),roleKey:role.getKey()}));
 
     const permissionGrants:PermissionGrant[]=[];
     const addGrant=async(code:string,scope:AccessScope,source:'ROLE'|'DIRECT',validity:import('../../Domain/ValueObjects/PCCUsers.value-objects.js').AssignmentPeriod)=>{
@@ -177,8 +178,8 @@ export class PCCUsersService {
       if(!definition) throw new Error('PCC access profile contains a missing or inactive Permission definition.');
       permissionGrants.push(PermissionGrant.create({permissionCode:code,scope,effect:PermissionEffect.ALLOW,source,validity}));
     };
-    for(let index=0;index<roleDefinitions.length;index++){
-      const role=roleDefinitions[index]!;
+    for(let index=0;index<resolvedRoleDefinitions.length;index++){
+      const role=resolvedRoleDefinitions[index]!;
       const assignment=activeRoles[index]!;
       for(const grant of role.getPermissionGrants()) await addGrant(grant.permissionCode.getValue(),grant.scope,'ROLE',assignment.period);
     }

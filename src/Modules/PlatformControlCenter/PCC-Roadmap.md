@@ -1,4 +1,4 @@
-# PCC Roadmap — Architecture & Mission Plan
+# PCC Capability Catalogue — Target Architecture and Features
 
 > **Status: target capability catalogue — not the implementation sequence.** This document records capability ideas and target behavior. It does not define a monolithic EPCC/PCC runtime and does not claim that listed modules, policies, APIs, UI, integrations or workflows exist in code. Ownership and boundaries in [PCC Architecture & Governance Model](./PCC-Architecture-and-Governance-Model.md) are authoritative. The agreed staged build order is in [PCC Implementation Roadmap](./PCC-Implementation-Roadmap.md).
 

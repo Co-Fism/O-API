@@ -24,7 +24,7 @@ export interface LevelDefinitionRepository {
 export const PCC_PERMISSION_CATALOG_REPOSITORY=Symbol('PCC_PERMISSION_CATALOG_REPOSITORY');
 export interface PermissionCatalogRepository {
   findByCode(code:PermissionCode):Promise<PermissionDefinition|null>;
-  findActive(code:string):Promise<{code:string;delegable:boolean;risk:string}|null>;
+  findActive(code:string):Promise<{code:string;resource:string;delegable:boolean;risk:string}|null>;
   listActive():Promise<readonly PermissionDefinition[]>;
   save(definition:PermissionDefinition,expectedVersion?:number):Promise<void>;
 }

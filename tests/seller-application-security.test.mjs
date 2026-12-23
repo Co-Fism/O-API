@@ -202,7 +202,7 @@ test('eligible reviewers are filtered by User Gateway account-control status', a
     getGovernanceSnapshot: async userId => ({
       registered: true,
       hasAccessProfile: true,
-      accountControlStatus: userId === activeId ? 'ACTIVE' : 'LOCKED',
+      accountControlStatus: userId === '64b000000000000000000043' || userId === activeId ? 'ACTIVE' : 'LOCKED',
       version: 1,
     }),
   };

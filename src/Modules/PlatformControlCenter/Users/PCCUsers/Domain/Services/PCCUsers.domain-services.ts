@@ -40,13 +40,17 @@ export class DelegationValidator {
 }
 
 /** A trusted catalog is the only source allowed to authorize assignable permission codes. */
-export interface PermissionCatalogPort { findActive(code:string):Promise<{code:string;delegable:boolean;risk:string}|null>; }
+export interface PermissionCatalogPort { findActive(code:string):Promise<{code:string;resource:string;delegable:boolean;risk:string}|null>; }
 export class PermissionCatalogValidator {
   constructor(private readonly catalog:PermissionCatalogPort) {}
-  async assertKnown(code:PermissionCode):Promise<void>{const definition=await this.catalog.findActive(code.getValue());if(!definition||definition.code!==code.getValue())domainError('PCC_USERS_PERMISSION_UNKNOWN',PCCUsersErrorReason.INVALID_VALUE,'Permission is unknown or inactive.');}
-  async assertAssignable(code:PermissionCode):Promise<void> {
+  async assertKnown(code:PermissionCode,scope?:AccessScope):Promise<void>{const definition=await this.catalog.findActive(code.getValue());if(!definition||definition.code!==code.getValue())domainError('PCC_USERS_PERMISSION_UNKNOWN',PCCUsersErrorReason.INVALID_VALUE,'Permission is unknown or inactive.');if(scope)this.assertScopeResource(definition.resource,scope);}
+  async assertAssignable(code:PermissionCode,scope?:AccessScope):Promise<void> {
     const definition=await this.catalog.findActive(code.getValue());
     if(!definition||definition.code!==code.getValue()||!definition.delegable||definition.risk==='CRITICAL')domainError('PCC_USERS_PERMISSION_NOT_ASSIGNABLE',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Permission is unknown, inactive or non-delegable.');
+    if(scope)this.assertScopeResource(definition.resource,scope);
+  }
+  private assertScopeResource(permissionResource:string,scope:AccessScope):void {
+    if(scope.resource!=='*'&&scope.resource!==permissionResource)domainError('PCC_USERS_PERMISSION_SCOPE_RESOURCE_MISMATCH',PCCUsersErrorReason.INVALID_VALUE,'Permission resource and Scope resource do not match.');
   }
   async assertAllAssignable(codes:readonly PermissionCode[]):Promise<void>{
     const unique=[...new Map(codes.map(code=>[code.getValue(),code])).values()];

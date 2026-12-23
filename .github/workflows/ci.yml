@@ -12,6 +12,7 @@ permissions:
 on:
   push:
     branches:
+      - 'feature/pcc-users-*'
       # Address migration stack phases are gated by this full CI workflow.
       - main
       - UpMaster

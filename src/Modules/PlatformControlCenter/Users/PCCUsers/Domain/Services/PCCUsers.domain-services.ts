@@ -17,12 +17,14 @@ export class AuthorizationEvaluator {
   evaluate(c:AccessEvaluationContext,policies:readonly AccessPolicy[],at=new Date()):AccessEvaluationResult {
     if(c.accountStatus!==AccountControlStatus.ACTIVE)return {decision:AccessDecision.DENY,reason:'ACCOUNT_NOT_ACTIVE'};
     if(!c.resource||c.scope.resource!==c.resource.trim().toLowerCase())return {decision:AccessDecision.DENY,reason:'RESOURCE_SCOPE_MISMATCH'};
+    const evaluationResource=c.resource.trim().toLowerCase();
+    const evaluationPermission=PermissionCode.create(c.permissionCode).getValue();
     const ordered=[...policies].filter(p=>p.getStatus()===AccessPolicyStatus.ACTIVE).sort((a,b)=>b.getPriority()-a.getPriority());
     const matches=(rule:ReturnType<AccessPolicy['getRules']>[number]):boolean=>{
       const subject=(!rule.subjectUserIds?.length||rule.subjectUserIds.includes(c.userId))&&(!rule.subjectRoles?.length||rule.subjectRoles.some(x=>c.roleIds.includes(x)));
-      return subject&&(rule.permissionGrants??[]).some(grant=>grant.permissionCode===c.permissionCode&&grant.scope.contains(c.scope))&&(rule.resource==='*'||rule.resource===c.resource)&&Object.entries(rule.conditions??{}).every(([k,v])=>c.attributes?.[k]===v);
+      return subject&&(rule.permissionGrants??[]).some(grant=>grant.permissionCode===evaluationPermission&&grant.scope.contains(c.scope))&&(rule.resource==='*'||rule.resource===evaluationResource)&&Object.entries(rule.conditions??{}).every(([k,v])=>c.attributes?.[k]===v);
     };
-    const matchingGrants=(c.permissionGrants??[]).filter(grant=>grant.appliesTo(c.permissionCode,c.scope,at));
+    const matchingGrants=(c.permissionGrants??[]).filter(grant=>grant.appliesTo(evaluationPermission,c.scope,at));
     if(matchingGrants.some(grant=>grant.effect===PermissionEffect.DENY))return {decision:AccessDecision.DENY,reason:'EXPLICIT_GRANT_DENY'};
     for(const policy of ordered)for(const rule of policy.getRules())if(rule.effect===PermissionEffect.DENY&&matches(rule)){
       return {decision:AccessDecision.DENY,reason:'EXPLICIT_POLICY_DENY',policyId:policy.id};

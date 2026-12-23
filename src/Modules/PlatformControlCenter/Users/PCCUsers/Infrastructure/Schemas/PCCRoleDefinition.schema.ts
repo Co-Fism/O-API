@@ -13,6 +13,7 @@ export class PCCRoleDefinitionSchema {
   @Prop({type:Boolean,required:true,default:false}) adminRole!:boolean;
   @Prop({type:Boolean,required:true,default:true}) assignable!:boolean;
   @Prop({type:[String],required:true,default:[]}) permissions!:string[];
+  @Prop({type:[{permissionCode:{type:String,required:true},scope:{type:{type:String,required:true,enum:['PLATFORM','TENANT','RESOURCE','SELF','OWNED_RESOURCES']},resource:{type:String,required:true},resourceId:{type:String,default:null}}}],default:[]}) permissionGrants!: {permissionCode:string;scope:{type:string;resource:string;resourceId:string|null}}[];
   @Prop({type:String,required:true,immutable:true}) createdBy!:string;
   @Prop({type:Boolean,required:true,default:true}) active!:boolean;
   @Prop({type:Number,required:true,min:1}) version!:number;

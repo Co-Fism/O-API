@@ -1646,7 +1646,7 @@ export class SellerApplicationService {
   private async assertReviewer(actorId: string) {
     const actor = await this.userGateway.getUser(actorId);
     if (!actor) throw new ForbiddenException();
-    if (!(await this.hasActiveUserGovernanceactorId))) {
+    if (!(await this.hasActiveUserGovernance(actorId))) {
       throw new ForbiddenException('Reviewer account must have a registered, ACTIVE PCC account-control profile.');
     }
     const role = actor.role;
@@ -1765,7 +1765,7 @@ export class SellerApplicationService {
     const candidates = await this.userGateway.listReviewerCandidates();
     const reviewers = [];
     for (const candidate of candidates) {
-      if (await this.hasActiveUserGovernancecandidate.userId)) reviewers.push(candidate);
+      if (await this.hasActiveUserGovernance(candidate.userId)) reviewers.push(candidate);
     }
     return reviewers.map((reviewer) => ({
       reviewerId: reviewer.userId,

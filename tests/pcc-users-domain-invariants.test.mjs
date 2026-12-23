@@ -8,6 +8,7 @@ import {
   UserId,
   ActorContext,
   PermissionCode,
+  PermissionGrant,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
 test('resource-bound PLATFORM scope does not widen to another resource family', () => {
@@ -342,6 +343,7 @@ test('permission revocation requires authority over the target user as well as t
       maxRoleRank: 100,
       maxLevelRank: 100,
       permissionCodes: ['orders.read'],
+      permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope:permissionScope,source:'DIRECT'})],
       scopes: [
         AccessScope.create('PLATFORM', 'users'),
         AccessScope.create('PLATFORM', 'permissions'),

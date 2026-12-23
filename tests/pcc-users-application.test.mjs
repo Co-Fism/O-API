@@ -77,6 +77,19 @@ test('Role permission replacement cannot combine a grant with an unrelated Scope
   assert.equal(saves,0);
 });
 
+test('AccessPolicy command rejects legacy detached lists without persisting or inferring grants',async()=>{
+  let saves=0;
+  const repo={saveIdempotent:async()=>{saves++;}};
+  const catalog=new PermissionCatalogValidator({findActive:async code=>({code,delegable:true,risk:'LOW'})});
+  const usecase=new CreateAccessPolicyUseCase(repo,catalog,idempotency);
+  await assert.rejects(()=>usecase.execute({
+    id:'policy-unscoped',name:'Unscoped policy',priority:1,createdBy:'admin',actor,
+    idempotencyKey:'create-policy-unscoped-0001',
+    rules:[{permissionCodes:['orders.read'],resource:'orders',effect:'ALLOW',scopes:[scope]}],
+  }),e=>e.code==='PCC_USERS_INVALID_POLICY_RULE');
+  assert.equal(saves,0);
+});
+
 test('AccessPolicy ALLOW rules require assignable catalog permissions before persistence',async()=>{
   let saves=0;
   const repo={save:async()=>{saves++;}};

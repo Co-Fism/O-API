@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  AccessChangeRequest, AccessPolicy, AccessScope, ActorContext, AssignmentPeriod,
+  AccessChangeRequest, AccessPolicy, AccessPolicyStatus, AccessScope, ActorContext, AssignmentPeriod,
   AccessDecision, AuthorityCeiling, DelegationGrant, UserGroup, UserId, UserAccessProfile, RoleDefinition, PermissionDefinition, PermissionRisk, PermissionCode, PermissionGrant,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 import { AuthorizationEvaluator } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/Services/PCCUsers.domain-services.ts';
@@ -145,4 +145,31 @@ test('expired Permission Grants cannot authorize even when the code and Scope ma
   const expired=PermissionGrant.create({permissionCode:'orders.read',scope,source:'DIRECT',validity:AssignmentPeriod.create(new Date(now-10_000),new Date(now-1_000))});
   const ceiling=AuthorityCeiling.create({maxRoleRank:1,maxLevelRank:1,permissionGrants:[expired]});
   assert.equal(ceiling.canGrant(PermissionCode.create('orders.read'),scope),false);
+});
+
+
+test('legacy policies remain readable but detached permission/scope lists never authorize',()=>{
+  const legacy=AccessPolicy.restore({
+    id:'legacy-policy',name:'Legacy policy',priority:1,
+    rules:[{permissionCodes:['orders.read'],resource:'orders',effect:'ALLOW',scopes:[AccessScope.create('TENANT','orders','tenant-1')]}],
+    status:AccessPolicyStatus.ACTIVE,createdBy:'owner',version:1,
+  });
+  const rule=legacy.getRules()[0];
+  assert.deepEqual(rule.permissionCodes,['orders.read']);
+  assert.equal(rule.scopes.length,1);
+  assert.deepEqual(rule.permissionGrants,[]);
+  const result=new AuthorizationEvaluator().evaluate({
+    userId:'seller-1',roleIds:['seller'],permissionGrants:[],permissionCode:'orders.read',
+    resource:'orders',scope:AccessScope.create('TENANT','orders','tenant-1'),accountStatus:'ACTIVE',
+  },[legacy]);
+  assert.equal(result.decision,'DENY');
+  const snapshot=legacy.toSnapshot();
+  assert.deepEqual(snapshot.rules[0].permissionCodes,['orders.read']);
+});
+
+test('new policies reject detached permission and scope arrays without explicit grants',()=>{
+  assert.throws(()=>AccessPolicy.create({
+    id:'unscoped-policy',name:'Unscoped policy',priority:1,createdBy:'owner',
+    rules:[{permissionCodes:['orders.read'],resource:'orders',effect:'ALLOW',scopes:[AccessScope.create('TENANT','orders','tenant-1')]}],
+  },actor('owner',{mayManageAccessPolicies:true})),e=>e.code==='PCC_USERS_INVALID_POLICY_RULE');
 });

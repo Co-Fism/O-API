@@ -4,7 +4,7 @@ This folder is reserved exclusively for the future Platform Control Center (PCC)
 
 ## Current status
 
-This is an architecture boundary only. It is not a working PCC module, does not register Nest providers, and does not expose policy-management routes. The current branch does not contain the PCC user-role/access-level management implementation, so this boundary must not create a second authorization model or pretend that PCC authorization exists.
+This is an architecture boundary only. It is not a working PCC module, does not register Nest providers, and does not expose policy-management routes. PCCUsers code exists on this branch, but it is partial, incomplete, not stable and not yet a complete Gateway-integrated authorization/governance provider. This boundary must not create a second authorization model or treat the current PCCUsers slices as a completed authorization contract.
 
 ## Responsibilities when PCC is implemented
 
@@ -25,4 +25,4 @@ The future adapter in this folder may:
 - No unaudited HTTP endpoint, environment-variable bypass, or public policy mutation.
 - No PCC integration is enabled by merely creating this folder.
 
-When PCC is aligned with `main`, implement this adapter against the actual PCC authorization and governance capabilities available there. Until then, Shared Traffic Control continues to use its private local default policy registry.
+Implement this adapter only after the platform PCC Gateway foundation, stable User contracts and the PCCUsers Gateway integration are accepted. Until then, Shared Traffic Control continues to use its private local default policy registry; this is a transitional runtime policy source, not a substitute for PCC governance.

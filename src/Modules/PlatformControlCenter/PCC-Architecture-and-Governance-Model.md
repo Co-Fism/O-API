@@ -362,7 +362,64 @@ However, changes must preserve these invariants unless an explicit architecture 
 
 Implementation must proceed incrementally with architecture-first design, explicit contracts, failure-mode analysis, and meaningful tests. Tests must not be skipped, weakened, or suppressed to create a green result. Documentation must distinguish intended architecture, implemented code, CI evidence, and production/operational acceptance.
 
-## 15. Relationship to existing PCC documents
+## 15. O-CMC / O-CMCPA — O-API's comprehensive PCC management capability
+
+**O-CMC** is the concise name for O-API's central management and configuration capability. Its expanded architectural name is **O-CMCPA — Comprehensive Management and Configuration of Policies and Access**.
+
+O-CMC is the capability/system that provides comprehensive management and configuration across PCC policy and access surfaces. It is not another domain PCC and does not replace Central PCC or specialized PCCs. It provides the governed management model and capabilities through which the relevant PCC authorities expose, validate, configure, version, publish, and audit their own policy/access surfaces.
+
+The ownership boundaries remain:
+
+- Central PCC owns platform-wide module lifecycle, dependency, Gateway relationship, impact, and consequence governance.
+- Specialized PCCs own the policies and configurations of their respective bounded contexts.
+- O-CMC provides the comprehensive management/configuration capability across these authorities without taking over their policy ownership or creating a shared domain policy engine.
+
+O-CMC/O-CMCPA must respect authorization, scope, security invariants, approval requirements, compatibility, audit, and safe publication. A setting being manageable through O-CMC does not mean every actor can change it or that every requested value is valid.
+
+## 16. O-PaaP — Policies as a Policy
+
+**O-PaaP** is the named capability/principle **Policies as a Policy** (the user's coined expansion: "Politics as a Politics"). It makes policy mutability itself subject to policy.
+
+A policy is not freely editable merely because PCC supports configuration. The ability to create, change, override, delegate, activate, or retire a policy must itself be governed by higher-order policies and mandatory security constraints.
+
+O-PaaP establishes a policy-governance hierarchy:
+
+1. **Non-overridable security and platform invariants** — foundational constraints that no ordinary policy, tenant setting, AI output, Bot, Developer, or Owner may weaken through routine configuration.
+2. **Platform governance policies** — define platform-wide boundaries, protected capabilities, allowed policy families, and minimum requirements.
+3. **Domain/PCC governance policies** — define who may manage which policy families, at what scope, under what approval and validation rules.
+4. **Operational/domain policies** — define the actual behavior of a module or capability within the higher-level constraints.
+5. **Configuration values and runtime decisions** — concrete values and evaluated outcomes produced within the applicable policy chain.
+
+The exact hierarchy depth and inheritance/composition rules may vary by policy family, but every policy must have an explicit owner, scope, version, schema, permitted mutability, and enforcement point. Lower-level policies cannot override higher-level restrictions. Conflicts must resolve deterministically and safely; ambiguous or invalid policy state must not silently grant additional privilege.
+
+O-PaaP governs at least:
+
+- who may create, read, modify, approve, publish, delegate, disable, or retire a policy;
+- which policy attributes are mutable and which are immutable;
+- permitted value ranges, schemas, constraints, and compatibility;
+- allowed scope, inheritance, override, and precedence behavior;
+- whether a change requires review, step-up authentication, multi-party approval, or a maintenance window;
+- activation timing, versioning, rollback/forward recovery, and audit;
+- how policy changes are validated against superior policies and security invariants.
+
+**O-PaaP is not a permission to make every policy mutable.** A superior policy may declare a lower-level policy or attribute immutable, restrict its possible values, or prohibit overrides entirely. Security invariants remain non-overridable.
+
+## 17. Relationship between O-CMC and O-PaaP
+
+The concepts are complementary and must remain distinct:
+
+| Capability | Primary question | Responsibility |
+|---|---|---|
+| O-CMC / O-CMCPA | How are PCC policies and access configurations comprehensively managed? | Management/configuration workflows, versioning, validation, publication, and audit across PCC-owned surfaces |
+| O-PaaP | Under which policies may a policy itself be changed? | Meta-policy governance: mutability, authority, scope, precedence, approval, and non-overridable constraints |
+| Specialized PCC | Who owns the policy domain? | Domain-specific policy authority and evaluation |
+| Central PCC | How are platform modules and their relationships governed? | Platform module lifecycle, dependency, Gateway, impact, and consequence management |
+
+O-CMC management operations must be evaluated under O-PaaP before a change is accepted. O-PaaP does not itself become a central domain policy engine; each owning PCC remains authoritative for its policy family, while platform-level constraints remain under the appropriate platform governance authority.
+
+The names and definitions are architectural terminology. They do not claim that these capabilities are already implemented. Their contracts, storage, policy evaluation, and lifecycle mechanisms require staged design and implementation.
+
+## 18. Relationship to existing PCC documents
 
 This document consolidates the recent high-level architecture decisions. It complements rather than silently replaces:
 

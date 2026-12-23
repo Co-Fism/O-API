@@ -47,7 +47,7 @@ export interface PermissionCatalogPort { findActive(code:string):Promise<{code:s
 export class PermissionCatalogValidator {
   constructor(private readonly catalog:PermissionCatalogPort) {}
   async assertKnown(code:PermissionCode,scope?:AccessScope,resource?:string):Promise<void>{const definition=await this.catalog.findActive(code.getValue());if(!definition||definition.code!==code.getValue())domainError('PCC_USERS_PERMISSION_UNKNOWN',PCCUsersErrorReason.INVALID_VALUE,'Permission is unknown or inactive.');if(scope)this.assertScopeResource(definition.resource,scope);if(resource)this.assertRuleResource(definition.resource,resource);}
-  async assertAssignable(code:PermissionCode,scope?:AccessScope,resource?:string):Promise<void> {
+  async assertAssignable(code:PermissionCode,scope:AccessScope,resource?:string):Promise<void> {
     const definition=await this.catalog.findActive(code.getValue());
     if(!definition||definition.code!==code.getValue()||!definition.delegable||definition.risk==='CRITICAL')domainError('PCC_USERS_PERMISSION_NOT_ASSIGNABLE',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Permission is unknown, inactive or non-delegable.');
     if(scope)this.assertScopeResource(definition.resource,scope);
@@ -60,9 +60,9 @@ export class PermissionCatalogValidator {
     if(!(scope instanceof AccessScope))domainError('PCC_USERS_INVALID_SCOPE',PCCUsersErrorReason.INVALID_VALUE,'Permission grants require a validated AccessScope value object.');
     if(scope.resource!==permissionResource)domainError('PCC_USERS_PERMISSION_SCOPE_RESOURCE_MISMATCH',PCCUsersErrorReason.INVALID_VALUE,'Permission resource and Scope resource do not match.');
   }
-  async assertAllAssignable(codes:readonly PermissionCode[]):Promise<void>{
-    const unique=[...new Map(codes.map(code=>[code.getValue(),code])).values()];
-    for(const code of unique)await this.assertAssignable(code);
+  async assertAllAssignable(grants:readonly {permissionCode:PermissionCode;scope:AccessScope}[]):Promise<void>{
+    const unique=[...new Map(grants.map(grant=>[[grant.permissionCode.getValue(),grant.scope.type,grant.scope.resource,grant.scope.resourceId??''].join('|'),grant])).values()];
+    for(const grant of unique)await this.assertAssignable(grant.permissionCode,grant.scope);
   }
 }
 

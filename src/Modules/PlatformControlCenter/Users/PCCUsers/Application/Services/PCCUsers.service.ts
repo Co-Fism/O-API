@@ -12,7 +12,6 @@ export interface PCCEffectiveAccessProfile {
   readonly roles: readonly { id: string; key: string; rank: number }[];
   readonly levels: readonly { roleId: string; roleKey: string; id: string; key: string; rank: number }[];
   readonly permissionGrants: readonly ReturnType<PermissionGrant['toSnapshot']>[];
-  readonly scopes: readonly {type:string;resource:string;resourceId:string|null}[];
 }
 
 /** Application orchestration only; no NestJS, Mongoose or database model dependency. */
@@ -188,8 +187,6 @@ export class PCCUsersService {
       (x.status===AssignmentStatus.ACTIVE||x.status===AssignmentStatus.SCHEDULED)&&x.period.isActive(at));
     for(const assignment of activePermissionAssignments) await addGrant(assignment.code,assignment.scope,'DIRECT',assignment.period);
     const grantSnapshots=permissionGrants.map(grant=>grant.toSnapshot());
-    const scopeMap=new Map<string,{type:string;resource:string;resourceId:string|null}>();
-    for(const grant of grantSnapshots) scopeMap.set([grant.scope.type,grant.scope.resource,grant.scope.resourceId??''].join('|'),grant.scope);
 
     const activeLevels=profile.getLevelAssignments().filter(x =>
       (x.status===AssignmentStatus.ACTIVE||x.status===AssignmentStatus.SCHEDULED)&&x.period.isActive(at));
@@ -213,7 +210,6 @@ export class PCCUsersService {
       roles:Object.freeze(resolvedRoles.map(({id,key,rank})=>Object.freeze({id,key,rank}))),
       levels:Object.freeze(resolvedLevels.map(x=>Object.freeze(x))),
       permissionGrants:Object.freeze(grantSnapshots.map(x=>Object.freeze(x))),
-      scopes:Object.freeze([...scopeMap.values()].map(x=>Object.freeze(x))),
     });
   }
 }

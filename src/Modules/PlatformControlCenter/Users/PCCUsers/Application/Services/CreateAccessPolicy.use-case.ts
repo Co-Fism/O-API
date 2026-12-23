@@ -49,8 +49,8 @@ export class CreateAccessPolicyUseCase {
 
     for (const {rule,grants} of normalizedRules) for (const grant of grants) {
       const code = PermissionCode.create(grant.permissionCode);
-      if (rule.effect === 'ALLOW') await this.catalog.assertAssignable(code,grant.scope);
-      else await this.catalog.assertKnown(code,grant.scope);
+      if (rule.effect === 'ALLOW') await this.catalog.assertAssignable(code,grant.scope,rule.resource);
+      else await this.catalog.assertKnown(code,grant.scope,rule.resource);
     }
 
     const policy = AccessPolicy.create({

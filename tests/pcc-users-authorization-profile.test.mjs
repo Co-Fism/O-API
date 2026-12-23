@@ -82,7 +82,7 @@ test('effective PCC access returns scoped Role grants instead of widening them t
   assert.equal(result.permissionGrants.length,1);
   assert.equal(result.permissionGrants[0].permissionCode,'orders.read');
   assert.deepEqual(result.permissionGrants[0].scope,{type:'TENANT',resource:'orders',resourceId:'tenant-1'});
-  assert.deepEqual(result.scopes,[{type:'TENANT',resource:'orders',resourceId:'tenant-1'}]);
+  assert.equal(Object.hasOwn(result,'scopes'),false);
 });
 
 test('effective PCC access fails closed for legacy unscoped Role permissions',async()=>{

@@ -34,7 +34,7 @@ import { Roles } from '../../../../Shared/Decorators/Roles.decorator.js';
 import { SellerApplicationUserRole } from '../Ports/SellerApplicationUserGateway.port.js';
 import { SellerApplicationService } from '../Services/SellerApplication.service.js';
 import { UploadAdmissionGuard } from '../../../../Shared/Guards/UploadAdmission.guard.js';
-import { SellerDocumentKind } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
+import { SellerDocumentKind } from '../../PCCSellerApplication/Domain/Policies/SellerApplicationVerification.policy.js';
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const ALLOWED = new Set([

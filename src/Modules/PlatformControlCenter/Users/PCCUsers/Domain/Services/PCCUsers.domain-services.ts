@@ -1,34 +1,34 @@
 
 import { AccessDecision, AccountControlStatus, AssignmentStatus, PermissionEffect, AccessPolicyStatus } from '../Enums/PCCUsers.enums.js';
 import { AccessPolicy, DelegationGrant, LevelDefinition, RoleDefinition, UserAccessProfile } from '../Entities/PCCUsers.entities.js';
-import { AccessScope, ActorContext, PermissionCode } from '../ValueObjects/PCCUsers.value-objects.js';
+import { AccessScope, ActorContext, PermissionCode, PermissionGrant } from '../ValueObjects/PCCUsers.value-objects.js';
 import { domainError, PCCUsersErrorReason } from '../Shared/DomainCore.js';
 
-export interface DirectPermissionGrant { permissionCode:string; scope:AccessScope; }
 export interface AccessEvaluationContext {
-  userId:string; roleIds:readonly string[]; rolePermissionCodes:readonly string[];
-  directPermissions:readonly DirectPermissionGrant[];
+  userId:string; roleIds:readonly string[]; permissionGrants?:readonly PermissionGrant[];
+  /** Legacy unscoped inputs are accepted for migration only and never authorize. */
+  rolePermissionCodes?:readonly string[]; directPermissions?:readonly {permissionCode:string;scope:AccessScope}[];
   permissionCode:string; resource:string; scope:AccessScope;
   accountStatus:AccountControlStatus; attributes?:Readonly<Record<string,string|number|boolean>>;
 }
 export interface AccessEvaluationResult {decision:AccessDecision;reason:string;policyId?:string;}
 
 export class AuthorizationEvaluator {
-  evaluate(c:AccessEvaluationContext,policies:readonly AccessPolicy[]):AccessEvaluationResult {
+  evaluate(c:AccessEvaluationContext,policies:readonly AccessPolicy[],at=new Date()):AccessEvaluationResult {
     if(c.accountStatus!==AccountControlStatus.ACTIVE)return {decision:AccessDecision.DENY,reason:'ACCOUNT_NOT_ACTIVE'};
     const ordered=[...policies].filter(p=>p.getStatus()===AccessPolicyStatus.ACTIVE).sort((a,b)=>b.getPriority()-a.getPriority());
     const matches=(rule:ReturnType<AccessPolicy['getRules']>[number]):boolean=>{
       const subject=(!rule.subjectUserIds?.length||rule.subjectUserIds.includes(c.userId))&&(!rule.subjectRoles?.length||rule.subjectRoles.some(x=>c.roleIds.includes(x)));
       return subject&&rule.permissionCodes.includes(c.permissionCode)&&(rule.resource==='*'||rule.resource===c.resource)&&rule.scopes.some(s=>s.contains(c.scope))&&Object.entries(rule.conditions??{}).every(([k,v])=>c.attributes?.[k]===v);
     };
-    // Explicit deny always wins, independent of policy ordering.
+    const matchingGrants=(c.permissionGrants??[]).filter(grant=>grant.appliesTo(c.permissionCode,c.scope,at));
+    if(matchingGrants.some(grant=>grant.effect===PermissionEffect.DENY))return {decision:AccessDecision.DENY,reason:'EXPLICIT_GRANT_DENY'};
     for(const policy of ordered)for(const rule of policy.getRules())if(rule.effect===PermissionEffect.DENY&&matches(rule)){
       return {decision:AccessDecision.DENY,reason:'EXPLICIT_POLICY_DENY',policyId:policy.id};
     }
     const policyAllow=ordered.some(policy=>policy.getRules().some(rule=>rule.effect===PermissionEffect.ALLOW&&matches(rule)));
-    const roleGrant=c.rolePermissionCodes.includes(c.permissionCode);
-    const directGrant=c.directPermissions.some(grant=>grant.permissionCode===c.permissionCode&&grant.scope.contains(c.scope));
-    if(policyAllow||roleGrant||directGrant)return {decision:AccessDecision.ALLOW,reason:policyAllow?'POLICY_ALLOW':roleGrant?'ROLE_PERMISSION':'DIRECT_PERMISSION'};
+    const grantAllow=matchingGrants.some(grant=>grant.effect===PermissionEffect.ALLOW);
+    if(policyAllow||grantAllow)return {decision:AccessDecision.ALLOW,reason:policyAllow?'POLICY_ALLOW':matchingGrants.some(g=>g.source==='ROLE')?'ROLE_PERMISSION':'DIRECT_PERMISSION'};
     return {decision:AccessDecision.DENY,reason:'NO_GRANT_OR_ALLOW_POLICY'};
   }
 }

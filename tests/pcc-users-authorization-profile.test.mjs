@@ -76,7 +76,7 @@ test('effective PCC access returns scoped Role grants instead of widening them t
   const scope=AccessScope.create('TENANT','orders','tenant-1');
   const service=fixtures({
     roles:[{id:'pcc.role.customer',key:'customer',rank:10,permissionGrants:[{permissionCode:PermissionCode.create('orders.read'),scope}]}],
-    permissionCatalog:{findActive:async code=>({code,delegable:true,risk:'LOW'})},
+    permissionCatalog:{findActive:async code=>({code,resource:'orders',delegable:true,risk:'LOW'})},
   });
   const result=await service.getEffectiveAccessProfile('user-1');
   assert.equal(result.permissionGrants.length,1);

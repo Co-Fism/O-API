@@ -1549,7 +1549,7 @@ export class SellerApplicationService {
       role === SellerApplicationUserRole.SUPPORT ||
       role === SellerApplicationUserRole.BOT ||
       (role === SellerApplicationUserRole.ADMIN &&
-        [SellerApplicationAdminLevel.TRAINEE, SellerApplicationAdminLevel.STANDARD].includes(actor.adminLevel as SellerApplicationAdminLevel));
+        (actor.adminLevel === SellerApplicationAdminLevel.TRAINEE || actor.adminLevel === SellerApplicationAdminLevel.STANDARD));
 
     if (!isAllowedRole) {
       throw new ForbiddenException('This operational tracking endpoint is not available for this account.');
@@ -1654,7 +1654,7 @@ export class SellerApplicationService {
     const adminLevel = actor.adminLevel;
     const isPrivilegedAdmin =
       role === SellerApplicationUserRole.ADMIN &&
-      [SellerApplicationAdminLevel.HIGH_ACCESS, SellerApplicationAdminLevel.OWNER].includes(adminLevel as SellerApplicationAdminLevel);
+      (adminLevel === SellerApplicationAdminLevel.HIGH_ACCESS || adminLevel === SellerApplicationAdminLevel.OWNER);
 
     if (!isDeveloper && !isPrivilegedAdmin) {
       throw new ForbiddenException('Full seller application review access requires ADMIN HIGH_ACCESS/OWNER or DEVELOPER.');

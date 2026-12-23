@@ -2,8 +2,8 @@ import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Schema as MongooseSchema } from 'mongoose';
 import { SellerApplicationStatus } from '../../Domain/Enums/SellerApplicationStatus.enum.js';
 import { SellerApplicationActorType } from '../../Domain/Enums/SellerApplicationActorType.enum.js';
-import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
-import type { SellerApplicationProfile } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
+import { SellerBusinessType, SellerDocumentKind, SellerDocumentReviewStatus } from '../../PCCSellerApplication/Domain/Policies/SellerApplicationVerification.policy.js';
+import type { SellerApplicationProfile } from '../../PCCSellerApplication/Domain/Policies/SellerApplicationVerification.policy.js';
 
 @Schema({ _id: false })
 export class SellerApplicationDocumentRef {

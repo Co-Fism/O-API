@@ -46,6 +46,13 @@ For example, commerce policies may govern personalized product presentation and 
 
 This is an evolving architecture direction. The complete set of specialized PCCs, central lifecycle/consequence workflows, policy engines, and integrations is **not claimed to be implemented or production-ready**.
 
+Two named architectural capabilities further define this direction:
+
+- **O-CMC** (expanded: **O-CMCPA — Comprehensive Management and Configuration of Policies and Access**) is the comprehensive management/configuration capability across PCC-owned policy and access surfaces. It does not replace specialized PCC ownership or Central PCC's platform-lifecycle authority.
+- **O-PaaP — Policies as a Policy** (coined expansion: "Politics as a Politics") governs the mutability of policies themselves. A policy can be changed only when superior policies, scope, authorization, validation, approval, and non-overridable security constraints permit it.
+
+These are approved architectural terms/directions, not claims of completed implementation.
+
 PCC has three cumulative levels:
 
 - **NPCC — Normal:** foundational control-plane and governance capabilities.

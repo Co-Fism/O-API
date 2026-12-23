@@ -424,9 +424,27 @@ The names and definitions are architectural terminology. They do not claim that 
 This document consolidates the recent high-level architecture decisions. It complements rather than silently replaces:
 
 - `PCC.md` — PCC standard overview;
-- `PCC-Roadmap.md` — broader mission and capability roadmap;
+- `PCC-Roadmap.md` — target capability catalogue and policy/feature scope;
+- `PCC-Implementation-Roadmap.md` — agreed staged implementation dependency order;
 - `NPCC.md`, `BPCC.md`, `EPCC.md` — cumulative level boundaries;
 - `Users/PCCUsers/README.md` — User-specific PCC ownership and implementation boundary;
 - `TrafficControl/` — Traffic Control-specific architecture and policy boundary.
 
 When a detailed level or module document conflicts with this architecture, record and resolve the discrepancy explicitly; do not assume that this document proves the implementation has already changed.
+
+
+## 19. Implementation reality and delivery order
+
+The architecture above defines intended ownership and boundaries; it is not evidence that the corresponding PCCs or modules exist in code.
+
+As of 2026-12-23 on `SuperFauther/UPCC-System`:
+- PCCUsers is the only specialized PCC with a dedicated implementation codebase. Its implementation is partial and incomplete; it is not stable, fully Gateway-integrated, or production-accepted.
+- Other specialized PCCs, including PCCTrafficControl and PCC-GMCPDE, are architecture/documentation boundaries only. Their existence must not be inferred from folders, READMEs or contracts.
+- Central PCC, O-CMC/O-CMCPA and O-PaaP are architectural capabilities, not completed executable control planes.
+- Shared EventAudit, Shared Traffic Control and Shared Monitoring have code under `src/Shared`. They are infrastructure capabilities, not PCC implementations. Their completeness and operational acceptance must be assessed independently.
+- The User module is not yet at the stability/acceptance level required to declare PCCUsers complete.
+- Commerce modules have mixed and incomplete maturity; each must be audited independently.
+
+The agreed implementation dependency order is recorded in [PCC Implementation Roadmap](./PCC-Implementation-Roadmap.md). In summary: reconcile architecture and evidence; build the platform Gateway foundation; stabilize User; build the PCCUsers Gateway integration and complete PCCUsers; harden general backend infrastructure and its Gateways; complete commerce modules and their Gateways; then implement O-GMCPDE/PCC-GMCPDE, remaining commerce PCCs (including UI/UX, AI and Bot governance), Central PCC lifecycle governance, O-CMC/O-PaaP and accepted API/UI surfaces.
+
+Shared infrastructure must never be reported as its future PCC. A PCC may govern a module only through an explicit, versioned contract and authorized management boundary.

@@ -21,7 +21,7 @@ EPCC is a product-level capability, not a reason to create one oversized module.
 
 | Domain | Responsibility |
 |---|---|
-| User | Owns user identity, Role, and Level. |
+| User | Owns user identity, credentials, and profile data (including the user's Full Name). |
 | Access Control | Owns permissions, policies, scopes, groups, assignments, delegation, authorization decisions, and execution-mode assignments. |
 | Platform Control Center (PCC) | Owns tenant-configurable platform behavior, configuration registry, campaigns, experience settings, workflows, and operational configuration within allowed boundaries. |
 | Policy & Risk Engine | Evaluates configurable business/risk conditions and produces policy decisions or recommendations. |
@@ -29,7 +29,7 @@ EPCC is a product-level capability, not a reason to create one oversized module.
 | Runtime Configuration Engine | Validates, versions, resolves, publishes, distributes, and rolls back supported runtime settings. |
 | Existing business modules | Remain owners of their business invariants and execution. PCC configures them through contracts; it must not duplicate their business logic. |
 
-User remains the source of truth for Role and Level. Access Control consumes a stable identity contract and must not own or mutate User's internal Role/Level data.
+User remains the source of truth for identity, credentials, and profile data. PCCUsers, as the User-focused access-control capability within PCC, owns user access policy and governance, including Role and Level definitions and assignments, permissions, scopes, and authorization decisions. It consumes User identity through stable contracts and must not own or mutate User's identity or profile data.
 
 Coupon, Payment, Notification, Seller, EPS, Auth, Bots/AI, and other business modules remain owners of their domain behavior. EPCC provides authorized configuration and policy orchestration through explicit integration contracts.
 

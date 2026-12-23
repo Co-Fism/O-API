@@ -118,6 +118,10 @@ test('authority never combines an unrelated permission and scope into a new gran
   const restored=AuthorityCeiling.restore(ceiling.toSnapshot());
   assert.equal(restored.canGrant(PermissionCode.create('orders.read'),tenantScope),true);
   assert.equal(restored.canGrant(PermissionCode.create('orders.read'),otherScope),false);
+  const legacySnapshot=ceiling.toSnapshot();
+  delete legacySnapshot.permissionGrants;
+  const legacy=AuthorityCeiling.restore(legacySnapshot);
+  assert.equal(legacy.canGrant(PermissionCode.create('orders.read'),tenantScope),false);
   const mismatchedCeiling=AuthorityCeiling.create({maxRoleRank:1,maxLevelRank:1,permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope:otherScope,source:'DIRECT'})]});
   assert.equal(ceiling.dominates(mismatchedCeiling),false);
 });

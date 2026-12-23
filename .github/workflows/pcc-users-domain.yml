@@ -34,6 +34,8 @@ on:
       - '.github/workflows/pcc-users-domain.yml'
   pull_request:
     branches:
+      - main
+      - 'feature/pcc-users-*'
       - SuperFauther/UPCC-System
     paths:
       - 'src/Modules/PlatformControlCenter/Users/PCCUsers/**'

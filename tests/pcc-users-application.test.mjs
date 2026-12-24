@@ -11,7 +11,7 @@ import { PermissionCatalogValidator } from '../src/Modules/PlatformControlCenter
 import { AccessScope, AccountControlStatus, ActorContext, AuthorityCeiling, PermissionGrant, UserAccessProfile, UserId, FixedClock, RoleDefinition, RoleKind, AccessPolicy, PCC_USER_CAPABILITY_PERMISSION_MAP } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
 const userId=UserId.create('target-user');
-const appScopes=[AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','permissions'),AccessScope.create('PLATFORM','access-policies'),AccessScope.create('TENANT','orders','tenant-1')];
+const appScopes=[AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','permissions'),AccessScope.create('PLATFORM','access-policies'),AccessScope.create('PLATFORM','roles'),AccessScope.create('TENANT','orders','tenant-1')];
 const appCapabilities={mayGrantPermissions:true,mayProvisionUserAccessProfile:true,mayManageAccessPolicies:true};
 const appCapabilityGrants=Object.entries(PCC_USER_CAPABILITY_PERMISSION_MAP)
   .filter(([key])=>appCapabilities[key]===true)
@@ -43,9 +43,13 @@ test('permission grant use case validates catalog, then persists with optimistic
   assert.equal(profile.getPermissionAssignments().length,1);
 });
 
+const roleCapabilities={mayManageRoleDefinitions:true,mayCreateCustomRoles:true};
+const roleCapabilityGrants=Object.entries(PCC_USER_CAPABILITY_PERMISSION_MAP)
+  .filter(([key])=>roleCapabilities[key]===true)
+  .map(([key,required])=>PermissionGrant.create({permissionCode:required.code,scope:AccessScope.create('PLATFORM',required.resource),source:'DIRECT'}));
 const roleActor=new ActorContext(UserId.create('role-admin'),AuthorityCeiling.create({
-  maxRoleRank:10,maxLevelRank:10,mayManageRoleDefinitions:true,mayCreateCustomRoles:true,permissionCodes:['orders.read'],
-  permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope:AccessScope.create('TENANT','orders','tenant-1'),source:'DIRECT'})],
+  maxRoleRank:10,maxLevelRank:10,...roleCapabilities,permissionCodes:['orders.read'],
+  permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope:AccessScope.create('TENANT','orders','tenant-1'),source:'DIRECT'}),...roleCapabilityGrants],
   scopes:[AccessScope.create('PLATFORM','roles'),AccessScope.create('PLATFORM','permissions'),AccessScope.create('TENANT','orders','tenant-1')],
 }),new Date());
 

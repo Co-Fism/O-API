@@ -1,5 +1,5 @@
 import { AccountControlStatus, AssignmentStatus, PermissionEffect } from '../../Domain/Enums/PCCUsers.enums.js';
-import { UserId, RoleId, LevelId, AccessScope, ActorContext, AuthorityCeiling, PermissionCode, PermissionGrant } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
+import { UserId, RoleId, LevelId, AccessScope, ActorContext, AuthorityCeiling, PermissionCode, PermissionGrant, PCC_USER_CAPABILITY_PERMISSION_MAP } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
 import { AssignUserRoleUseCase } from './AssignUserRole.use-case.js';
 import { AssignUserLevelUseCase } from './AssignUserLevel.use-case.js';
 import { PCCUserProvisioningRepository, PCCUserRegistryRecord } from '../Ports/PCCUserProvisioning.port.js';
@@ -76,6 +76,10 @@ export class PCCUsersService {
       UserId.create('system:user-registration'),
       AuthorityCeiling.create({
         maxRoleRank:1,maxLevelRank:0,mayAssignRoles:true,
+        permissionGrants:[PermissionGrant.create({
+          permissionCode:PCC_USER_CAPABILITY_PERMISSION_MAP.mayAssignRoles.code,
+          scope:AccessScope.create('RESOURCE','users',id.getValue()),source:'DIRECT',
+        })],
         scopes:[
           AccessScope.create('RESOURCE','users',id.getValue()),
           AccessScope.create('RESOURCE','roles',role.id.getValue()),
@@ -114,6 +118,10 @@ export class PCCUsersService {
       UserId.create('system:user-registration'),
       AuthorityCeiling.create({
         maxRoleRank:1,maxLevelRank:0,mayAssignLevels:true,
+        permissionGrants:[PermissionGrant.create({
+          permissionCode:PCC_USER_CAPABILITY_PERMISSION_MAP.mayAssignLevels.code,
+          scope:AccessScope.create('RESOURCE','users',userId),source:'DIRECT',
+        })],
         scopes:[
           AccessScope.create('RESOURCE','users',userId),
           AccessScope.create('RESOURCE','roles',roleId),

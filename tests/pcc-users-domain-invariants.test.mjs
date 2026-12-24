@@ -69,6 +69,19 @@ test('AuthorityCeiling defensively freezes permission and scope collections', ()
   assert.equal(Object.isFrozen(ceiling.scopes), true);
 });
 
+test('ordinary Permission grants never become Scope Management Authority',()=>{
+  const scope=AccessScope.create('TENANT','orders','tenant-1');
+  const ceiling=AuthorityCeiling.create({
+    maxRoleRank:1,maxLevelRank:1,
+    permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope,source:'DIRECT'})],
+  });
+  assert.equal(ceiling.canGrant(PermissionCode.create('orders.read'),scope),true);
+  assert.equal(ceiling.canManage(scope),false);
+  const explicitlyManaged=AuthorityCeiling.create({maxRoleRank:1,maxLevelRank:1,scopes:[scope]});
+  assert.equal(explicitlyManaged.canManage(scope),true);
+  assert.equal(explicitlyManaged.canGrant(PermissionCode.create('orders.read'),scope),false);
+});
+
 test('ActorContext returns a defensive copy of its authentication timestamp', () => {
   const authenticatedAt = new Date('2026-01-01T00:00:00.000Z');
   const context = new ActorContext(

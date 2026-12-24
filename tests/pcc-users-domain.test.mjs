@@ -18,28 +18,29 @@ import {
   PCCUsersDomainException,
   AssignmentPeriod,
   AssignmentStatus,
+  PCC_USER_CAPABILITY_PERMISSION_MAP,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
 const scope = AccessScope.create('TENANT', 'orders', 'tenant-1');
-const actor = (id = 'owner-1', overrides = {}) => new ActorContext(
-  UserId.create(id),
-  AuthorityCeiling.create({
-    maxRoleRank: 100,
-    maxLevelRank: 100,
-    mayChangeAccountStatus: true,
-    mayAssignRoles: true,
-    mayAssignLevels: true,
-    mayGrantPermissions: true,
-    mayRevokeAccess: true,
-    mayManageRoleDefinitions: true, mayCreateCustomRoles:true, mayCreateCustomLevels:true, mayManageLevelDefinitions:true, mayManagePermissionCatalog:true, mayProvisionUserAccessProfile:true,
-    mayManageLevelDefinitions: true,
-    permissionCodes: ['orders.read', 'orders.write', 'users.admin.assign'],
-    permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope,source:'DIRECT'}),PermissionGrant.create({permissionCode:'orders.write',scope,source:'DIRECT'})],
-    scopes: [scope, AccessScope.create('PLATFORM','users'), AccessScope.create('PLATFORM','access-policies'), AccessScope.create('PLATFORM','roles'), AccessScope.create('PLATFORM','levels'), AccessScope.create('PLATFORM','permissions'), AccessScope.create('PLATFORM','user-groups')],
+const actor = (id = 'owner-1', overrides = {}) => {
+  const scopes=[scope,AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','access-policies'),AccessScope.create('PLATFORM','roles'),AccessScope.create('PLATFORM','levels'),AccessScope.create('PLATFORM','permissions'),AccessScope.create('PLATFORM','user-groups'),AccessScope.create('PLATFORM','delegations')];
+  const capabilities={
+    mayChangeAccountStatus:true,mayAssignRoles:true,mayAssignLevels:true,mayGrantPermissions:true,mayRevokeAccess:true,
+    mayManageRoleDefinitions:true,mayCreateCustomRoles:true,mayCreateCustomLevels:true,mayManageLevelDefinitions:true,
+    mayManagePermissionCatalog:true,mayProvisionUserAccessProfile:true,
     ...overrides,
-  }),
-  new Date(),
-);
+  };
+  const permissionGrants=[
+    PermissionGrant.create({permissionCode:'orders.read',scope,source:'DIRECT'}),
+    PermissionGrant.create({permissionCode:'orders.write',scope,source:'DIRECT'}),
+    ...Object.entries(PCC_USER_CAPABILITY_PERMISSION_MAP).filter(([key])=>capabilities[key]===true).map(([key,required])=>
+      PermissionGrant.create({permissionCode:required.code,scope:scopes.find(item=>item.resource===required.resource)??AccessScope.create('PLATFORM',required.resource),source:'DIRECT'})),
+  ];
+  return new ActorContext(UserId.create(id),AuthorityCeiling.create({
+    maxRoleRank:100,maxLevelRank:100,permissionCodes:['orders.read','orders.write','users.admin.assign'],
+    permissionGrants,scopes,...capabilities,
+  }),new Date());
+};
 
 test('NPCC capability rejects custom Role definitions', () => {
   assert.throws(

@@ -2,6 +2,7 @@ import { AccountControlStatus, AssignmentStatus, PermissionEffect } from '../../
 import { UserAccessProfileRepository, RoleDefinitionRepository, LevelDefinitionRepository, PermissionCatalogRepository } from '../../Domain/Repositories/PCCUsers.repository-ports.js';
 import { PCCUserProvisioningRepository } from '../Ports/PCCUserProvisioning.port.js';
 import { AccessScope, ActorContext, AuthorityCeiling, LevelId, PermissionCode, PermissionGrant, RoleId, UserId, PCC_USER_CAPABILITY_PERMISSION_MAP, PCC_SCOPE_MANAGEMENT_PERMISSION_RESOURCES } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
+import type { AuthorityCapabilities } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
 
 /**
  * Builds command authority only from active PCC state. Legacy User fields and
@@ -87,16 +88,15 @@ export class PCCActorContextFactory {
     const scopeManagementScopes = permissionGrants
       .filter(grant => PCC_SCOPE_MANAGEMENT_PERMISSION_RESOURCES[grant.permissionCode.getValue()] === grant.scope.resource)
       .map(grant => grant.scope);
-    const capabilities = Object.fromEntries(
-      Object.entries(PCC_USER_CAPABILITY_PERMISSION_MAP).map(([capability, required]) => [
-        capability,
-        permissionGrants.some(grant =>
-          grant.permissionCode.getValue() === required.code &&
-          grant.scope.resource === required.resource &&
-          grant.appliesTo(required.code, grant.scope, at),
-        ),
-      ]),
-    ) as import('../../Domain/ValueObjects/PCCUsers.value-objects.js').AuthorityCapabilities;
+    const capabilities={} as AuthorityCapabilities;
+    for(const capability of Object.keys(PCC_USER_CAPABILITY_PERMISSION_MAP) as (keyof AuthorityCapabilities)[]) {
+      const required=PCC_USER_CAPABILITY_PERMISSION_MAP[capability];
+      capabilities[capability]=permissionGrants.some(grant =>
+        grant.permissionCode.getValue()===required.code &&
+        grant.scope.resource===required.resource &&
+        grant.appliesTo(required.code,grant.scope,at),
+      );
+    }
     return new ActorContext(
       id,
       AuthorityCeiling.create({

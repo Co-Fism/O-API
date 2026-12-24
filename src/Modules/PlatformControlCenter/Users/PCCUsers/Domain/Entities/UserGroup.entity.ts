@@ -13,7 +13,7 @@ export class UserGroup extends AggregateRoot {
   static create(input:{id?:string;name:string;createdBy:string},actor:ActorContext):UserGroup {
     const name=input.name?.trim(),createdBy=UserId.create(input.createdBy).getValue();
     const id=input.id??randomUUID();if(!name||name.length>100)domainError('PCC_USERS_INVALID_GROUP',PCCUsersErrorReason.INVALID_VALUE,'Invalid user group name.');
-    if(actor.actorId.getValue()!==createdBy||!actor.authority.hasCapability('mayManageUserGroups')||!actor.authority.canManage(AccessScope.create('RESOURCE','user-groups',id)))domainError('PCC_USERS_GROUP_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot create this user group.');
+    if(actor.actorId.getValue()!==createdBy||!actor.authority.hasCapability('mayManageUserGroups',AccessScope.create('RESOURCE','user-groups',id))||!actor.authority.canManage(AccessScope.create('RESOURCE','user-groups',id)))domainError('PCC_USERS_GROUP_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot create this user group.');
     const group=new UserGroup(id,name,createdBy);group.recordEvent(v=>new AggregateCreatedEvent(group.id,v,'USER_GROUP',actor.actorId.getValue()));return group;
   }
   static restore(p:{id:string;name:string;createdBy:string;version:number;members:readonly {userId:string;addedBy:string;startsAt:Date|string;endsAt:Date|string|null;active:boolean}[]}):UserGroup {
@@ -31,7 +31,7 @@ export class UserGroup extends AggregateRoot {
   }
   addMember(userId:string,actor:ActorContext,period=AssignmentPeriod.create()):void {
     const target=UserId.create(userId).getValue();
-    if(!actor.authority.hasCapability('mayManageUserGroups')||!actor.authority.canManage(AccessScope.create('RESOURCE','user-groups',this.id))||!actor.authority.canManage(AccessScope.create('RESOURCE','users',target)))domainError('PCC_USERS_GROUP_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot manage user groups.');
+    if(!actor.authority.hasCapability('mayManageUserGroups',AccessScope.create('RESOURCE','user-groups',this.id))||!actor.authority.canManage(AccessScope.create('RESOURCE','user-groups',this.id))||!actor.authority.canManage(AccessScope.create('RESOURCE','users',target)))domainError('PCC_USERS_GROUP_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot manage user groups.');
     if(actor.actorId.getValue()===target)domainError('PCC_USERS_SELF_ESCALATION',PCCUsersErrorReason.SELF_ESCALATION,'Self-membership changes are forbidden.');
     if(this.members.has(target))domainError('PCC_USERS_GROUP_MEMBER_EXISTS',PCCUsersErrorReason.DUPLICATE_ASSIGNMENT,'User is already a group member.');
     this.members.set(target,Object.freeze({userId:target,addedBy:actor.actorId.getValue(),period,active:true}));

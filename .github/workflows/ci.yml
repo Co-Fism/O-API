@@ -12,6 +12,7 @@ permissions:
 on:
   push:
     branches:
+      - 'feature/pcc-users-*'
       # Address migration stack phases are gated by this full CI workflow.
       - main
       - UpMaster
@@ -35,6 +36,7 @@ on:
       - SuperFauther/UPCC-System
   pull_request:
     branches:
+      - 'feature/pcc-users-*'
       # Keep stacked Address migration PR bases covered by the same full CI.
       - main
       - UpMaster
@@ -311,7 +313,10 @@ jobs:
           github.base_ref == 'feature/address-controlled-cutover-v4' ||
           github.head_ref == 'feature/address-controlled-cutover-v4' ||
           github.base_ref == 'feature/address-policy-driven-country-rules' ||
-          github.head_ref == 'feature/address-policy-driven-country-rules'
+          github.head_ref == 'feature/address-policy-driven-country-rules' ||
+          startsWith(github.ref, 'refs/heads/feature/pcc-users-') ||
+          startsWith(github.base_ref, 'feature/pcc-users-') ||
+          startsWith(github.head_ref, 'feature/pcc-users-')
         shell: bash
         run: |
           node --input-type=module <<'NODE'
@@ -337,6 +342,7 @@ jobs:
               'tests/seller-application-lifecycle-audit.test.mjs',
               'tests/redis-capacity-limiter.test.mjs',
               'tests/seller-document-upload-admission.test.mjs',
+              'tests/seller-application-module-boundary.test.mjs',
             ],
             'test:seller-application-e2e': [
               'tests/seller-application-e2e.integration.test.mjs',
@@ -474,7 +480,10 @@ jobs:
           github.base_ref == 'feature/address-controlled-cutover-v4' ||
           github.head_ref == 'feature/address-controlled-cutover-v4' ||
           github.base_ref == 'feature/address-policy-driven-country-rules' ||
-          github.head_ref == 'feature/address-policy-driven-country-rules'
+          github.head_ref == 'feature/address-policy-driven-country-rules' ||
+          startsWith(github.ref, 'refs/heads/feature/pcc-users-') ||
+          startsWith(github.base_ref, 'feature/pcc-users-') ||
+          startsWith(github.head_ref, 'feature/pcc-users-')
         timeout-minutes: 4
         run: pnpm run test:enterprise-product
 
@@ -515,7 +524,10 @@ jobs:
           github.base_ref == 'feature/address-controlled-cutover-v4' ||
           github.head_ref == 'feature/address-controlled-cutover-v4' ||
           github.base_ref == 'feature/address-policy-driven-country-rules' ||
-          github.head_ref == 'feature/address-policy-driven-country-rules'
+          github.head_ref == 'feature/address-policy-driven-country-rules' ||
+          startsWith(github.ref, 'refs/heads/feature/pcc-users-') ||
+          startsWith(github.base_ref, 'feature/pcc-users-') ||
+          startsWith(github.head_ref, 'feature/pcc-users-')
         timeout-minutes: 12
         run: pnpm run test:seller-application
 
@@ -556,6 +568,9 @@ jobs:
           github.base_ref == 'feature/address-controlled-cutover-v4' ||
           github.head_ref == 'feature/address-controlled-cutover-v4' ||
           github.base_ref == 'feature/address-policy-driven-country-rules' ||
-          github.head_ref == 'feature/address-policy-driven-country-rules'
+          github.head_ref == 'feature/address-policy-driven-country-rules' ||
+          startsWith(github.ref, 'refs/heads/feature/pcc-users-') ||
+          startsWith(github.base_ref, 'feature/pcc-users-') ||
+          startsWith(github.head_ref, 'feature/pcc-users-')
         timeout-minutes: 12
         run: pnpm run test:seller-application-e2e

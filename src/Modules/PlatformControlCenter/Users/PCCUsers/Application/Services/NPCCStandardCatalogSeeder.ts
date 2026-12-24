@@ -37,13 +37,13 @@ export class NPCCStandardCatalogSeeder {
 
   async execute(actor: ActorContext): Promise<NPCCStandardCatalogSeedResult> {
     if (
-      !actor.authority.hasCapability('mayManageRoleDefinitions') ||
-      !actor.authority.hasCapability('mayManageLevelDefinitions') ||
       NPCC_STANDARD_ROLES.some((role) =>
+        !actor.authority.hasCapability('mayManageRoleDefinitions',AccessScope.create('RESOURCE','roles',role.id)) ||
         role.rank > actor.authority.maxRoleRank ||
         !actor.authority.canManage(AccessScope.create('RESOURCE', 'roles', role.id)),
       ) ||
       NPCC_STANDARD_LEVELS.some((level) =>
+        !actor.authority.hasCapability('mayManageLevelDefinitions',AccessScope.create('RESOURCE','levels',level.id)) ||
         level.authorityRank > actor.authority.maxLevelRank ||
         !actor.authority.canManage(AccessScope.create('RESOURCE', 'levels', level.id)),
       )

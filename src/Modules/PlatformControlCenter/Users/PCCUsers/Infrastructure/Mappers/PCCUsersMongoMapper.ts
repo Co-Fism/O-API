@@ -34,6 +34,18 @@ function cloneValue<T>(value: T, seen = new WeakMap<object, unknown>()): T {
   return copy as T;
 }
 
+function stripNestedPersistenceMetadata(value:unknown):unknown {
+  if(value===null||typeof value!=='object'||value instanceof Date)return value;
+  if(Array.isArray(value))return value.map(stripNestedPersistenceMetadata);
+  const prototype=Object.getPrototypeOf(value);
+  if(prototype!==Object.prototype&&prototype!==null)return value;
+  const clean:Record<string,unknown>={};
+  for(const [key,item] of Object.entries(value as Record<string,unknown>)) {
+    if(key!=='_id'&&key!=='__v')clean[key]=stripNestedPersistenceMetadata(item);
+  }
+  return clean;
+}
+
 export class PCCUsersMongoMapper {
   private static readonly persistenceMetadata = new Set(['_id', '__v', 'createdAt', 'updatedAt']);
 
@@ -47,7 +59,7 @@ export class PCCUsersMongoMapper {
     }
     const clean: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(document as Record<string, unknown>)) {
-      if (!this.persistenceMetadata.has(key)) clean[key] = value;
+      if (!this.persistenceMetadata.has(key)) clean[key] = stripNestedPersistenceMetadata(value);
     }
     return cloneValue(clean) as T;
   }

@@ -35,7 +35,7 @@ import {
   RoleDefinition, LevelDefinition, PermissionDefinition, UserAccessProfile, DelegationGrant,
   AccessPolicy, AccessChangeRequest, RoleKind, LevelKind, PermissionRisk, PermissionEffect,
   AccessPolicyStatus, DelegationStatus, AccessChangeRequestStatus, AccountControlStatus,
-  AccessScope, AssignmentPeriod, AuthorityCeiling, UserId, ActorContext, PermissionCode, LevelId, RoleId,
+  AccessScope, AssignmentPeriod, AuthorityCeiling, PermissionGrant, UserId, ActorContext, PermissionCode, LevelId, RoleId, PCC_USER_CAPABILITY_PERMISSION_MAP,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 import { UserGroup } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/Entities/UserGroup.entity.ts';
 import { MongoAccessChangeRequestRepository } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoAccessChangeRequest.repository.ts';
@@ -138,8 +138,15 @@ test('Mongo replica-set transaction commits state and outbox together and rolls 
     const profileRepository = new MongoUserAccessProfileRepository(Profiles, committer);
     const statusActor = new ActorContext(UserId.create('status-owner'), AuthorityCeiling.create({
       maxRoleRank: 10, maxLevelRank: 10, mayChangeAccountStatus: true,
+      permissionGrants:[PermissionGrant.create({permissionCode:'pcc.users.account-status.change',scope:AccessScope.create('PLATFORM','users'),source:'DIRECT'})],
       scopes: [AccessScope.create('PLATFORM', 'users')],
     }), new Date());
+    assert.equal(statusActor.authority.hasCapability('mayChangeAccountStatus'),true);
+    assert.equal(statusActor.authority.canGrant(
+      PermissionCode.create('pcc.users.account-status.change'),
+      AccessScope.create('RESOURCE','users','new-user-1'),
+      statusActor.authenticatedAt,
+    ),true,'PLATFORM users grant must cover the target user resource scope.');
     const changeStatus = new ChangeUserAccountControlStatusUseCase(
       profileRepository,
       new MongoPCCUserCommandIdempotencyRepository(Idempotency),
@@ -358,6 +365,25 @@ test('PCCUsers persistence schemas enforce strict versioned records and required
     ), `missing unique identity index: ${indexName}`);
     assert.ok(schema.path('version'), `missing aggregate version path for ${identity}`);
   }
+  const roleGrantsPath=PCCRoleDefinitionSchemaFactory.path('permissionGrants');
+  assert.ok(roleGrantsPath?.schema,'Role permissionGrants must use a typed nested schema.');
+  assert.equal(roleGrantsPath.schema.options._id,false,'Role permission grant subdocuments must not generate Mongo-only ids.');
+  assert.equal(roleGrantsPath.schema.path('scope').schema.options._id,false,'Role permission Scope subdocuments must not generate Mongo-only ids.');
+  const mappedLegacySubdocument=PCCUsersMongoMapper.fromPersistence({
+    id:'role-mapper-test',
+    permissionGrants:[{_id:new mongoose.Types.ObjectId(),permissionCode:'orders.read',scope:{_id:new mongoose.Types.ObjectId(),type:'TENANT',resource:'orders',resourceId:'tenant-1',__v:0}}],
+  });
+  assert.deepEqual(mappedLegacySubdocument.permissionGrants,[{permissionCode:'orders.read',scope:{type:'TENANT',resource:'orders',resourceId:'tenant-1'}}]);
+  const policyRulesPath=PCCAccessPolicySchemaFactory.path('rules');
+  assert.ok(policyRulesPath?.schema,'AccessPolicy rules must use a typed nested schema, not Mixed.');
+  const policyRuleSchema=policyRulesPath.schema;
+  const policyGrantPath=policyRuleSchema.path('permissionGrants');
+  assert.ok(policyGrantPath?.schema,'AccessPolicy permissionGrants must use a typed nested schema.');
+  assert.ok(policyGrantPath.schema.path('permissionCode'));
+  assert.ok(policyGrantPath.schema.path('scope'));
+  assert.ok(policyGrantPath.schema.path('scope').schema.path('type'));
+  assert.ok(policyGrantPath.schema.path('scope').schema.path('resource'));
+  assert.ok(policyGrantPath.schema.path('scope').schema.path('resourceId'));
   const idempotencyIndexes = PCCUserCommandIdempotencySchemaFactory.indexes();
   assert.ok(idempotencyIndexes.some(([keys, options]) => keys.commandName === 1 && keys.idempotencyKey === 1 && options.unique === true));
   assert.ok(idempotencyIndexes.some(([keys, options]) => keys.expiresAt === 1 && options.expireAfterSeconds === 0));
@@ -547,23 +573,30 @@ test('all eight Mongo repository adapters round-trip aggregates and enforce stal
     };
     await Promise.all(Object.values(models).map(model => model.init()));
     const committer = new MongoPCCUsersAggregateCommitter(models.events);
+    const ownerCapabilities={
+      mayManageRoleDefinitions:true,mayManageLevelDefinitions:true,mayManagePermissionCatalog:true,
+      mayManageDelegations:true,mayManageAccessPolicies:true,mayProvisionUserAccessProfile:true,
+      mayManageUserGroups:true,mayCreateCustomRoles:true,mayCreateCustomLevels:true,
+      mayChangeAccountStatus:true,mayApproveAccessChanges:true,
+    };
+    const ownerCapabilityGrants=Object.entries(PCC_USER_CAPABILITY_PERMISSION_MAP)
+      .filter(([key])=>ownerCapabilities[key]===true)
+      .map(([key,required])=>PermissionGrant.create({permissionCode:required.code,scope:AccessScope.create('PLATFORM',required.resource),source:'DIRECT'}));
     const authority = AuthorityCeiling.create({
       maxRoleRank: 100, maxLevelRank: 100, permissionCodes: ['orders.read'],
+      permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope:AccessScope.create('PLATFORM','orders'),source:'DIRECT'}),...ownerCapabilityGrants],
       scopes: [AccessScope.create('PLATFORM', '*')],
-      mayManageRoleDefinitions: true, mayManageLevelDefinitions: true,
-      mayManagePermissionCatalog: true, mayManageDelegations: true,
-      mayManageAccessPolicies: true, mayProvisionUserAccessProfile: true,
-      mayManageUserGroups: true, mayCreateCustomRoles: true, mayCreateCustomLevels: true,
-      mayChangeAccountStatus: true, mayApproveAccessChanges: true,
+      ...ownerCapabilities,
     });
     const owner = new ActorContext(UserId.create('owner-1'), authority, new Date());
+    const approverGrant=PermissionGrant.create({permissionCode:PCC_USER_CAPABILITY_PERMISSION_MAP.mayApproveAccessChanges.code,scope:AccessScope.create('PLATFORM','users'),source:'DIRECT'});
     const approver = new ActorContext(UserId.create('approver-1'), AuthorityCeiling.create({
       maxRoleRank: 100, maxLevelRank: 100, scopes: [AccessScope.create('PLATFORM', '*')],
-      mayApproveAccessChanges: true,
+      permissionGrants:[approverGrant],mayApproveAccessChanges: true,
     }), new Date());
     const role = RoleDefinition.create({
       id: 'adapter-role', key: 'adapter.role', name: 'Adapter Role',
-      kind: RoleKind.CUSTOM, rank: 10, createdBy: 'owner-1',
+      kind: RoleKind.CUSTOM, rank: 10, permissionGrants:[{permissionCode:'orders.read',scope:AccessScope.create('PLATFORM','orders')}], createdBy: 'owner-1',
     }, owner);
     const level = LevelDefinition.create({
       id: 'adapter-level', key: 'adapter.level', name: 'Adapter Level',
@@ -587,7 +620,7 @@ test('all eight Mongo repository adapters round-trip aggregates and enforce stal
     const policy = AccessPolicy.create({
       id: 'adapter-policy', name: 'Adapter Policy', priority: 10, createdBy: 'owner-1',
       rules: [{
-        permissionCodes: ['orders.read'], resource: 'orders', effect: PermissionEffect.ALLOW,
+        permissionCodes: ['orders.read'], permissionGrants:[{permissionCode:'orders.read',scope:AccessScope.create('PLATFORM','orders')}], resource: 'orders', effect: PermissionEffect.ALLOW,
         scopes: [AccessScope.create('PLATFORM', 'orders')],
       }],
     }, owner);
@@ -657,7 +690,7 @@ test('all eight Mongo repository adapters round-trip aggregates and enforce stal
     const duplicatePolicy = AccessPolicy.create({
       id: 'adapter-policy', name: 'Duplicate Policy', priority: 11, createdBy: 'owner-1',
       rules: [{
-        permissionCodes: ['orders.read'], resource: 'orders', effect: PermissionEffect.ALLOW,
+        permissionCodes: ['orders.read'], permissionGrants:[{permissionCode:'orders.read',scope:AccessScope.create('PLATFORM','orders')}], resource: 'orders', effect: PermissionEffect.ALLOW,
         scopes: [AccessScope.create('PLATFORM', 'orders')],
       }],
     }, owner);

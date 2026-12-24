@@ -2,16 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AccessScope, ActorContext, AuthorityCeiling, LevelDefinition, LevelKind,
-  PCCUsersDomainException, RoleDefinition, RoleKind, UserAccessProfile, UserId,
+  PCCUsersDomainException, RoleDefinition, RoleKind, UserAccessProfile, UserId, PermissionGrant, PCC_USER_CAPABILITY_PERMISSION_MAP,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 import { AssignUserLevelUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/AssignUserLevel.use-case.ts';
 import { RevokeUserLevelUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/RevokeUserLevel.use-case.ts';
 
-const actor = (id, overrides = {}) => new ActorContext(UserId.create(id), AuthorityCeiling.create({
-  maxRoleRank: 100, maxLevelRank: 40, scopes: [AccessScope.create('PLATFORM', '*')],
-  mayProvisionUserAccessProfile: true, mayManageRoleDefinitions: true, mayManageLevelDefinitions: true,
-  mayAssignRoles: true, mayAssignLevels: true, mayRevokeAccess: true, ...overrides,
-}), new Date());
+const actor = (id, overrides = {}) => {
+  const scopes=[AccessScope.create('PLATFORM','*')];
+  const capabilities={mayProvisionUserAccessProfile:true,mayManageRoleDefinitions:true,mayManageLevelDefinitions:true,mayAssignRoles:true,mayAssignLevels:true,mayRevokeAccess:true,...overrides};
+  const permissionGrants=Object.entries(PCC_USER_CAPABILITY_PERMISSION_MAP)
+    .filter(([key])=>capabilities[key]===true)
+    .map(([key,required])=>PermissionGrant.create({permissionCode:required.code,scope:AccessScope.create('PLATFORM',required.resource),source:'DIRECT'}));
+  return new ActorContext(UserId.create(id),AuthorityCeiling.create({maxRoleRank:100,maxLevelRank:40,scopes,permissionGrants,...capabilities}),new Date());
+};
 
 function harness({ targetUserId = 'level-target' } = {}) {
   const profileRecords = new Map(), roleRecords = new Map(), levelRecords = new Map(), receipts = new Map(), committedEvents = [];

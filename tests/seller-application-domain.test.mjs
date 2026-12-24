@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SellerApplication } from '../src/Modules/User/SellerApplication/Domain/Entities/SellerApplication.entity.ts';
-import { SellerApplicationStatus } from '../src/Modules/User/SellerApplication/Domain/Enums/SellerApplicationStatus.enum.ts';
-import { SellerApplicationActorType } from '../src/Modules/User/SellerApplication/Domain/Enums/SellerApplicationActorType.enum.ts';
-import { SellerApplicationException } from '../src/Modules/User/SellerApplication/Domain/Exceptions/SellerApplication.exception.ts';
+import { SellerApplication } from '../src/Modules/SellerApplication/Domain/Entities/SellerApplication.entity.ts';
+import { SellerApplicationStatus } from '../src/Modules/SellerApplication/Domain/Enums/SellerApplicationStatus.enum.ts';
+import { SellerApplicationActorType } from '../src/Modules/SellerApplication/Domain/Enums/SellerApplicationActorType.enum.ts';
+import { SellerApplicationException } from '../src/Modules/SellerApplication/Domain/Exceptions/SellerApplication.exception.ts';
 
 const addRequiredDocument = (app, id = '11111111-1111-4111-8111-111111111111') => {
   app.addDocument({

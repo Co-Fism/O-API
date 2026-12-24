@@ -1,7 +1,8 @@
-import { AccountControlStatus, AssignmentStatus } from '../../Domain/Enums/PCCUsers.enums.js';
+import { AccountControlStatus, AssignmentStatus, PermissionEffect } from '../../Domain/Enums/PCCUsers.enums.js';
 import { UserAccessProfileRepository, RoleDefinitionRepository, LevelDefinitionRepository, PermissionCatalogRepository } from '../../Domain/Repositories/PCCUsers.repository-ports.js';
 import { PCCUserProvisioningRepository } from '../Ports/PCCUserProvisioning.port.js';
-import { AccessScope, ActorContext, AuthorityCeiling, LevelId, RoleId, UserId } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
+import { AccessScope, ActorContext, AuthorityCeiling, LevelId, PermissionCode, PermissionGrant, RoleId, UserId, PCC_USER_CAPABILITY_PERMISSION_MAP, PCC_SCOPE_MANAGEMENT_PERMISSION_RESOURCES } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
+import type { AuthorityCapabilities } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
 
 /**
  * Builds command authority only from active PCC state. Legacy User fields and
@@ -55,37 +56,75 @@ export class PCCActorContextFactory {
       return level;
     }));
 
-    const scopedCodes = new Map<string, AccessScope[]>();
-    const add = async (code: string, scope: AccessScope) => {
-      const definition = await this.permissions.findActive(code);
-      if (!definition) throw new Error('PCC actor references a missing or inactive permission definition.');
-      const current = scopedCodes.get(code) ?? [];
-      current.push(scope);
-      scopedCodes.set(code, current);
+    const permissionGrants: PermissionGrant[] = [];
+    const add = async (code: string, scope: AccessScope, source: 'ROLE'|'DIRECT', validity: import('../../Domain/ValueObjects/PCCUsers.value-objects.js').AssignmentPeriod) => {
+      const normalizedCode=PermissionCode.create(code).getValue();
+      const definition = await this.permissions.findActive(normalizedCode);
+      if (!definition || definition.code!==normalizedCode || !definition.resource || scope.resource!==definition.resource) throw new Error('PCC actor references a missing or inactive permission definition or a Permission/Scope resource mismatch.');
+      permissionGrants.push(PermissionGrant.create({permissionCode:normalizedCode,scope,effect:PermissionEffect.ALLOW,source,validity}));
     };
 
-    for (const role of roles) {
-      for (const code of role.getPermissionCodes()) {
-        await add(code, AccessScope.create('PLATFORM', '*'));
+    for (let index=0; index<roles.length; index++) {
+      const role=roles[index]!;
+      const assignment=activeRoles[index]!;
+      if (role.getUnscopedPermissionCodes().length>0) {
+        throw new Error('PCC actor has legacy Role permissions without explicit scopes; authority resolution fails closed.');
+      }
+      for (const grant of role.getPermissionGrants()) {
+        await add(grant.permissionCode.getValue(),grant.scope,'ROLE',assignment.period);
       }
     }
     for (const assignment of profile.getPermissionAssignments()) {
       if ((assignment.status === AssignmentStatus.ACTIVE || assignment.status === AssignmentStatus.SCHEDULED)
         && assignment.period.isActive(at)) {
-        await add(assignment.code, assignment.scope);
+        await add(assignment.code, assignment.scope, 'DIRECT', assignment.period);
       }
     }
 
-    const permissionCodes = [...scopedCodes.keys()];
-    const scopes = [...scopedCodes.values()].flat();
+    const permissionCodes = [...new Set(permissionGrants.map(grant=>grant.permissionCode.getValue()))];
+    // Scope-management authority is sourced only from dedicated, resource-specific
+    // governance permissions. An ordinary permission's execution scope is never
+    // promoted into authority to manage that scope.
+    const scopeManagementScopes = permissionGrants
+      .filter(grant => PCC_SCOPE_MANAGEMENT_PERMISSION_RESOURCES[grant.permissionCode.getValue()] === grant.scope.resource)
+      .map(grant => grant.scope);
+    const capabilities: AuthorityCapabilities = {
+      mayChangeAccountStatus:false,
+      mayAssignRoles:false,
+      mayAssignLevels:false,
+      mayGrantPermissions:false,
+      mayRevokeAccess:false,
+      mayManageRoleDefinitions:false,
+      mayManageLevelDefinitions:false,
+      mayAppointAdmins:false,
+      mayManageAdminLevels:false,
+      mayManageAccessPolicies:false,
+      mayManageDelegations:false,
+      mayApproveAccessChanges:false,
+      mayManageUserGroups:false,
+      mayManagePermissionCatalog:false,
+      mayCreateCustomRoles:false,
+      mayCreateCustomLevels:false,
+      mayManageSystemPermissions:false,
+      mayProvisionUserAccessProfile:false,
+    };
+    for(const capability of Object.keys(PCC_USER_CAPABILITY_PERMISSION_MAP) as (keyof AuthorityCapabilities)[]) {
+      const required=PCC_USER_CAPABILITY_PERMISSION_MAP[capability];
+      capabilities[capability]=permissionGrants.some(grant =>
+        grant.permissionCode.getValue()===required.code &&
+        grant.scope.resource===required.resource &&
+        grant.appliesTo(required.code,grant.scope,at),
+      );
+    }
     return new ActorContext(
       id,
       AuthorityCeiling.create({
         maxRoleRank: roles.reduce((max, role) => Math.max(max, role.getRank()), 0),
         maxLevelRank: levels.reduce((max, level) => Math.max(max, level.getRank()), 0),
         permissionCodes,
-        scopes,
-        mayChangeAccountStatus: permissionCodes.includes('pcc.users.account-status.change'),
+        permissionGrants,
+        scopes: scopeManagementScopes,
+        ...capabilities,
       }),
       at,
     );

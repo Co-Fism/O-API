@@ -1,14 +1,14 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Inject, Param, ParseIntPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
-import { JwtAuthGuard } from '../../../../../Shared/Guards/JwtAuth.guard.js';
-import { RolesGuard } from '../../../../../Shared/Guards/Roles.guard.js';
-import { GetUser } from '../../../../../Shared/Decorators/GetUser.decorator.js';
-import { Roles } from '../../../../../Shared/Decorators/Roles.decorator.js';
-import { UserRole } from '../../../Domain/Enums/Role.enum.js';
+import { JwtAuthGuard } from '../../../../Shared/Guards/JwtAuth.guard.js';
+import { RolesGuard } from '../../../../Shared/Guards/Roles.guard.js';
+import { GetUser } from '../../../../Shared/Decorators/GetUser.decorator.js';
+import { Roles } from '../../../../Shared/Decorators/Roles.decorator.js';
+import { SellerApplicationUserRole } from '../Ports/SellerApplicationUserGateway.port.js';
 import { SellerApplicationService } from '../Services/SellerApplication.service.js';
 import { SaveSellerApplicationDto, RequestSellerContactOtpDto, VerifySellerContactDto, SellerApplicationDecisionDto, CompleteSellerActivationDto, AssignSellerApplicationReviewerDto } from '../Dtos/SellerApplication.dto.js';
 import { SellerApplicationStatus } from '../../Domain/Enums/SellerApplicationStatus.enum.js';
-import { SellerBusinessType } from '../../Domain/Policies/SellerApplicationVerification.policy.js';
+import { SellerBusinessType } from '../../PCCSellerApplication/Domain/Policies/SellerApplicationVerification.policy.js';
 
 @ApiTags('User / Seller Application')
 @ApiBearerAuth()
@@ -18,7 +18,7 @@ export class SellerApplicationController {
   constructor(@Inject(SellerApplicationService) private readonly service: SellerApplicationService) {}
 
   @Post('me/seller-applications')
-  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @Roles(SellerApplicationUserRole.USER, SellerApplicationUserRole.CUSTOMER)
   @ApiOperation({ summary: 'ایجاد یا بازیابی پیش‌نویس درخواست فروشندگی', description: 'برای کاربر احراز هویت‌شده USER/CUSTOMER یک پیش‌نویس ایجاد می‌کند یا پیش‌نویس قابل ویرایش موجود را به‌روزرسانی می‌کند. وجود درخواست فعال و غیرقابل‌ویرایش مانع ایجاد درخواست جدید است؛ سوابق CANCELLED_BY_APPLICANT حفظ می‌شوند اما مانع درخواست مجدد نیستند. ارسال profile اختیاری و تدریجی است.' })
   @ApiResponse({ status: 201, description: 'پیش‌نویس ایجاد/ذخیره شد.' })
   @ApiResponse({ status: 401, description: 'توکن نامعتبر یا منقضی است.' })
@@ -28,7 +28,7 @@ export class SellerApplicationController {
   }
 
   @Get('me/seller-applications')
-  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @Roles(SellerApplicationUserRole.USER, SellerApplicationUserRole.CUSTOMER)
   @ApiOperation({ summary: 'فهرست درخواست‌های فروشندگی من', description: 'درخواست متعلق به کاربر جاری را برمی‌گرداند؛ درخواست فعال و سوابق تاریخی کاربر را برمی‌گرداند. رکوردهای CANCELLED_BY_APPLICANT برای نمایش تاریخچه باقی می‌مانند. اطلاعات audit داخلی و کلیدهای ذخیره‌سازی اسناد افشا نمی‌شوند.' })
   @ApiResponse({ status: 200, description: 'فهرست درخواست‌ها.' })
   myApplications(@GetUser('sub') userId: string) {
@@ -36,7 +36,7 @@ export class SellerApplicationController {
   }
 
   @Get('me/seller-applications/:applicationId')
-  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @Roles(SellerApplicationUserRole.USER, SellerApplicationUserRole.CUSTOMER)
   @ApiOperation({ summary: 'جزئیات درخواست خودم', description: 'جزئیات درخواست متعلق به کاربر جاری را برمی‌گرداند؛ دسترسی به درخواست کاربران دیگر ممکن نیست.' })
   @ApiParam({ name: 'applicationId', description: 'شناسه MongoDB درخواست' })
   @ApiResponse({ status: 200, description: 'جزئیات درخواست.' })
@@ -46,7 +46,7 @@ export class SellerApplicationController {
   }
 
   @Delete('me/seller-applications/:applicationId')
-  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @Roles(SellerApplicationUserRole.USER, SellerApplicationUserRole.CUSTOMER)
   @ApiOperation({
     summary: 'لغو درخواست فروشندگی توسط متقاضی',
     description: 'فقط مالک درخواست می‌تواند آن را لغو کند. DRAFT بدون تاریخچه کسب‌وکاری حذف می‌شود؛ اگر فایل خصوصی داشته باشد ابتدا پاک‌سازی رمزنگاری‌شده در outbox ثبت و سپس رکورد حذف می‌شود. پس از ارسال، اطلاعات حساس پاک‌سازی و فقط رکورد حداقلی با وضعیت CANCELLED_BY_APPLICANT برای تاریخچه مدیریتی نگهداری می‌شود. درخواست REJECTED قابل لغو/حذف توسط متقاضی نیست.',
@@ -62,7 +62,7 @@ export class SellerApplicationController {
   }
 
   @Patch('me/seller-applications/:applicationId')
-  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @Roles(SellerApplicationUserRole.USER, SellerApplicationUserRole.CUSTOMER)
   @ApiOperation({ summary: 'ویرایش پیش‌نویس درخواست', description: 'فقط در وضعیت‌های DRAFT، CONTACT_VERIFICATION_PENDING و CHANGES_REQUESTED قابل استفاده است. profile به‌صورت merge سطح اول ذخیره می‌شود؛ مدارک باید از endpoint مستقل اسناد مدیریت شوند.' })
   @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
   @ApiResponse({ status: 200, description: 'پیش‌نویس به‌روزرسانی شد.' })
@@ -72,7 +72,7 @@ export class SellerApplicationController {
   }
 
   @Post('me/seller-applications/:applicationId/contact-otp')
-  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @Roles(SellerApplicationUserRole.USER, SellerApplicationUserRole.CUSTOMER)
   @ApiOperation({ summary: 'ارسال کد تأیید کانال تماس', description: 'کد یک‌بارمصرف ۶ رقمی را به کانال تماس ثبت‌شده کاربر ارسال می‌کند. اگر channel ارسال نشود اولویت سرور اعمال می‌شود؛ challenge پنج دقیقه اعتبار دارد و حداکثر پنج تلاش مجاز است.' })
   @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
   @ApiResponse({ status: 201, description: 'شناسه challenge، کانال انتخاب‌شده و مدت اعتبار.' })
@@ -83,7 +83,7 @@ export class SellerApplicationController {
   }
 
   @Post('me/seller-applications/:applicationId/submit')
-  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @Roles(SellerApplicationUserRole.USER, SellerApplicationUserRole.CUSTOMER)
   @ApiOperation({ summary: 'ارسال نهایی درخواست برای بررسی', description: 'با مصرف challenge و OTP معتبر، درخواست دارای profile را از حالت پیش‌نویس به PENDING_REVIEW می‌برد. OTP یک‌بارمصرف است.' })
   @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
   @ApiResponse({ status: 201, description: 'درخواست برای بررسی ارسال شد.' })
@@ -94,7 +94,7 @@ export class SellerApplicationController {
   }
 
   @Get('me/seller-activation')
-  @Roles(UserRole.USER, UserRole.CUSTOMER, UserRole.SELLER)
+  @Roles(SellerApplicationUserRole.USER, SellerApplicationUserRole.CUSTOMER, SellerApplicationUserRole.SELLER)
   @ApiOperation({ summary: 'وضعیت فعال‌سازی فروشندگی من', description: 'وضعیت مرحله سوم را نمایش می‌دهد. تأیید مدیر به‌تنهایی نقش کاربر را تغییر نمی‌دهد؛ فعال‌سازی باید حداکثر طی ۱۵ روز تکمیل شود.' })
   @ApiResponse({ status: 200, description: 'وضعیت، زمان انقضا و زمان تأیید؛ یا NOT_AVAILABLE.' })
   activationStatus(@GetUser('sub') userId: string) {
@@ -102,7 +102,7 @@ export class SellerApplicationController {
   }
 
   @Post('me/seller-activation/request-otp')
-  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @Roles(SellerApplicationUserRole.USER, SellerApplicationUserRole.CUSTOMER)
   @ApiOperation({
     summary: 'درخواست OTP برای فعال‌سازی فروشندگی',
     description: 'فقط برای درخواست تأییدشده و منقضی‌نشده کد شش‌رقمی یک‌بارمصرف را به کانال تماس ثبت‌شده ارسال می‌کند. applicationId از کاربر دریافت نمی‌شود؛ درخواست فعال‌سازی معتبر از حساب جاری پیدا می‌شود.',
@@ -119,7 +119,7 @@ export class SellerApplicationController {
   }
 
   @Post('me/seller-activation/complete')
-  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @Roles(SellerApplicationUserRole.USER, SellerApplicationUserRole.CUSTOMER)
   @ApiOperation({ summary: 'تکمیل فعال‌سازی و ارتقای حساب به SELLER', description: 'نیازمند درخواست تأییدشده و منقضی‌نشده، OTP مرحله فعال‌سازی و پذیرش شرایط است. username/password جدید در همین مرحله ثبت می‌شوند؛ توکن دسترسی جدید صادر می‌شود.' })
   @ApiResponse({ status: 201, description: 'حساب به SELLER ارتقا یافت و accessToken جدید صادر شد.' })
   @ApiResponse({ status: 401, description: 'OTP نامعتبر یا منقضی است.' })
@@ -129,7 +129,7 @@ export class SellerApplicationController {
   }
 
   @Post('me/seller-activation/decline')
-  @Roles(UserRole.USER, UserRole.CUSTOMER)
+  @Roles(SellerApplicationUserRole.USER, SellerApplicationUserRole.CUSTOMER)
   @ApiOperation({ summary: 'انصراف از فعال‌سازی فروشندگی', description: 'درخواست تأییدشده را به DECLINED منتقل می‌کند. کاربر همچنان USER/CUSTOMER باقی می‌ماند؛ تا زمانی که رکورد درخواست قبلی در دیتابیس وجود دارد، ثبت درخواست جدید مجاز نیست.' })
   @ApiResponse({ status: 201, description: 'فعال‌سازی لغو شد.' })
   @ApiResponse({ status: 404, description: 'درخواست فعال‌سازی معتبری وجود ندارد.' })
@@ -138,7 +138,7 @@ export class SellerApplicationController {
   }
 
   @Get('operations/seller-applications')
-  @Roles(UserRole.ADMIN, UserRole.SUPPORT, UserRole.BOT)
+  @Roles(SellerApplicationUserRole.ADMIN, SellerApplicationUserRole.SUPPORT, SellerApplicationUserRole.BOT)
   @ApiOperation({
     summary: 'پیگیری وضعیت درخواست فروشندگی',
     description: 'نمای عملیاتی حداقلی برای ADMIN سطح TRAINEE/STANDARD، SUPPORT و BOT. فقط نام متقاضی، کد ملی، شماره تماس، وضعیت و زمان‌ها برمی‌گردد؛ اطلاعات پروفایل، مدارک، یادداشت‌ها، audit و پیش‌نویس‌ها در این endpoint قابل مشاهده نیستند.',
@@ -160,7 +160,7 @@ export class SellerApplicationController {
   }
 
   @Get('admin/seller-applications')
-  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @Roles(SellerApplicationUserRole.ADMIN, SellerApplicationUserRole.DEVELOPER)
   @ApiOperation({ summary: 'فهرست درخواست‌ها برای پنل مدیریت', description: 'ADMIN/DEVELOPER. پیش‌نویس DRAFT فقط برای DEVELOPER قابل مشاهده است؛ ADMIN فقط درخواست‌های غیرپیش‌نویس را می‌بیند. امکان فیلتر وضعیت و صفحه‌بندی دارد.' })
   @ApiQuery({ name: 'status', required: false, enum: SellerApplicationStatus, description: 'فیلتر وضعیت چرخه درخواست' })
   @ApiQuery({ name: 'q', required: false, example: 'sample_user', description: 'جست‌وجوی نام کاربری، نام کامل، شماره تماس، ایمیل، کد ملی و نام کسب‌وکار؛ حداکثر ۱۰۰ نویسه.' })
@@ -172,14 +172,14 @@ export class SellerApplicationController {
   }
 
   @Get('admin/seller-applications/reviewers')
-  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @Roles(SellerApplicationUserRole.ADMIN, SellerApplicationUserRole.DEVELOPER)
   @ApiOperation({ summary: 'فهرست بررسی‌کنندگان مجاز', description: 'فقط حساب‌های ACTIVE با نقش DEVELOPER یا ADMIN سطح HIGH_ACCESS/OWNER را برای انتخاب در تخصیص نمایش می‌دهد.' })
   eligibleReviewers(@GetUser('sub') actorId: string) {
     return this.service.eligibleReviewers(actorId);
   }
 
   @Get('admin/seller-applications/queue')
-  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @Roles(SellerApplicationUserRole.ADMIN, SellerApplicationUserRole.DEVELOPER)
   @ApiOperation({ summary: 'صف بررسی و تخصیص درخواست‌ها', description: 'فقط مدیران HIGH_ACCESS/OWNER و DEVELOPER. صف شامل درخواست‌های PENDING_REVIEW و IN_REVIEW است و امکان فیلتر مسئول، بدون مسئول، وضعیت تأخیر، نوع کسب‌وکار، بازه ارسال و جست‌وجو دارد.' })
   @ApiQuery({ name: 'status', required: false, enum: [SellerApplicationStatus.PENDING_REVIEW, SellerApplicationStatus.IN_REVIEW] })
   @ApiQuery({ name: 'reviewerId', required: false })
@@ -219,7 +219,7 @@ export class SellerApplicationController {
   }
 
   @Get('admin/seller-applications/reviewer-performance')
-  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @Roles(SellerApplicationUserRole.ADMIN, SellerApplicationUserRole.DEVELOPER)
   @ApiOperation({ summary: 'گزارش عملکرد بررسی‌کنندگان', description: 'تعداد تخصیص‌ها، بررسی‌های نهایی، تأیید، رد، درخواست اصلاح و میانگین زمان بررسی را در بازه زمانی برمی‌گرداند.' })
   @ApiQuery({ name: 'from', required: false, description: 'ISO date; default is 30 days ago' })
   @ApiQuery({ name: 'to', required: false, description: 'ISO date; default is now' })
@@ -228,7 +228,7 @@ export class SellerApplicationController {
   }
 
   @Get('admin/seller-applications/alerts')
-  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @Roles(SellerApplicationUserRole.ADMIN, SellerApplicationUserRole.DEVELOPER)
   @ApiOperation({ summary: 'هشدار درخواست‌های معطل‌مانده', description: 'آستانه پیش‌فرض: ۲۴ ساعت در صف بررسی، ۴۸ ساعت در حال بررسی و ۷۲ ساعت منتظر اصلاح متقاضی. آستانه‌ها برحسب ساعت قابل تنظیم‌اند.' })
   @ApiQuery({ name: 'pendingHours', required: false, type: Number })
   @ApiQuery({ name: 'inReviewHours', required: false, type: Number })
@@ -245,7 +245,7 @@ export class SellerApplicationController {
   }
 
   @Post('admin/seller-applications/:applicationId/assign')
-  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @Roles(SellerApplicationUserRole.ADMIN, SellerApplicationUserRole.DEVELOPER)
   @ApiOperation({ summary: 'تخصیص یا واگذاری مجدد Reviewer', description: 'فقط به ADMIN سطح HIGH_ACCESS/OWNER یا DEVELOPER تخصیص داده می‌شود. تصاحب یا واگذاری مجدد درخواست در حال بررسی توسط DEVELOPER کنترل می‌شود.' })
   @ApiParam({ name: 'applicationId' })
   assignReviewer(@GetUser('sub') actorId: string, @Param('applicationId') id: string, @Body() dto: AssignSellerApplicationReviewerDto) {
@@ -254,7 +254,7 @@ export class SellerApplicationController {
 
   @Post('admin/seller-applications/:applicationId/events/:eventId/replay')
   @HttpCode(HttpStatus.OK)
-  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @Roles(SellerApplicationUserRole.ADMIN, SellerApplicationUserRole.DEVELOPER)
   @ApiOperation({
     summary: 'Replay کنترل‌شدهٔ Domain Event ناموفق',
     description: 'فقط Event با وضعیت FAILED قابل Replay است. Claim اتمیک MongoDB مانع Replay هم‌زمان می‌شود؛ eventId ثابت می‌ماند و تاریخچه تلاش‌ها ثبت می‌شود. این عملیات at-least-once است و Consumer همچنان باید Inbox یکتا بر اساس eventId داشته باشد.',
@@ -270,7 +270,7 @@ export class SellerApplicationController {
   }
 
   @Get('admin/seller-applications/:applicationId')
-  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @Roles(SellerApplicationUserRole.ADMIN, SellerApplicationUserRole.DEVELOPER)
   @ApiOperation({ summary: 'جزئیات مدیریتی درخواست', description: 'اطلاعات درخواست به‌همراه audit trail مدیریتی را نمایش می‌دهد. DRAFT برای ADMIN مخفی است و فقط DEVELOPER به آن دسترسی دارد. محتوای فایل خصوصی از endpoint دانلود مجزا دریافت می‌شود.' })
   @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
   @ApiResponse({ status: 200, description: 'جزئیات مدیریتی و audit trail.' })
@@ -279,7 +279,7 @@ export class SellerApplicationController {
   }
 
   @Get('admin/seller-applications/:applicationId/history')
-  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @Roles(SellerApplicationUserRole.ADMIN, SellerApplicationUserRole.DEVELOPER)
   @ApiOperation({ summary: 'تاریخچه کامل رویدادها و دسترسی‌های حساس', description: 'تاریخچه تغییر وضعیت، تخصیص و تصمیم‌ها را همراه با ثبت مشاهده/دانلود اطلاعات حساس نمایش می‌دهد. اطلاعات هویتی و محتوای مدارک در رویدادها بازگردانده نمی‌شود.' })
   @ApiParam({ name: 'applicationId' })
   @ApiQuery({ name: 'limit', required: false, type: Number, description: 'حداکثر ۵۰۰ رویداد از هر منبع' })
@@ -294,7 +294,7 @@ export class SellerApplicationController {
   }
 
   @Post('admin/seller-applications/:applicationId/review')
-  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @Roles(SellerApplicationUserRole.ADMIN, SellerApplicationUserRole.DEVELOPER)
   @ApiOperation({ summary: 'دریافت مسئولیت بررسی درخواست', description: 'درخواست قابل بررسی را به IN_REVIEW منتقل و شناسه مدیر بررسی‌کننده را ثبت می‌کند.' })
   @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
   @ApiResponse({ status: 201, description: 'درخواست وارد مرحله بررسی شد.' })
@@ -304,7 +304,7 @@ export class SellerApplicationController {
   }
 
   @Post('admin/seller-applications/:applicationId/request-changes')
-  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @Roles(SellerApplicationUserRole.ADMIN, SellerApplicationUserRole.DEVELOPER)
   @ApiOperation({ summary: 'بازگرداندن درخواست برای اصلاح', description: 'درخواست PENDING_REVIEW/IN_REVIEW را به CHANGES_REQUESTED می‌برد. دلیل اصلاح برای متقاضی ذخیره می‌شود.' })
   @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
   @ApiResponse({ status: 201, description: 'درخواست برای اصلاح برگشت داده شد.' })
@@ -314,7 +314,7 @@ export class SellerApplicationController {
   }
 
   @Post('admin/seller-applications/:applicationId/approve')
-  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @Roles(SellerApplicationUserRole.ADMIN, SellerApplicationUserRole.DEVELOPER)
   @ApiOperation({ summary: 'تأیید درخواست و بازکردن پنجره فعال‌سازی', description: 'درخواست را APPROVED_ACTIVATION_PENDING می‌کند و ۱۵ روز برای تکمیل فعال‌سازی فرصت می‌دهد. نقش کاربر در این مرحله تغییر نمی‌کند.' })
   @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
   @ApiResponse({ status: 201, description: 'درخواست تأیید شد و رویداد اطلاع‌رسانی به outbox پایدار افزوده شد؛ تحویل توسط worker و با retry انجام می‌شود.' })
@@ -324,7 +324,7 @@ export class SellerApplicationController {
   }
 
   @Delete('admin/seller-applications/:applicationId')
-  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @Roles(SellerApplicationUserRole.ADMIN, SellerApplicationUserRole.DEVELOPER)
   @ApiOperation({
     summary: 'درخواست مجدد فروشندگی را برای متقاضی آزاد کن',
     description: 'فقط ADMIN سطح HIGH_ACCESS/OWNER یا DEVELOPER. فقط درخواست REJECTED قابل حذف است. ابتدا پیام امکان ثبت مجدد همراه دلیل رد قبلی در outbox پایدار قرار می‌گیرد؛ پس از تحویل پیام، رکورد حذف می‌شود تا کاربر بتواند دوباره درخواست دهد.',
@@ -337,7 +337,7 @@ export class SellerApplicationController {
   }
 
   @Post('admin/seller-applications/:applicationId/reject')
-  @Roles(UserRole.ADMIN, UserRole.DEVELOPER)
+  @Roles(SellerApplicationUserRole.ADMIN, SellerApplicationUserRole.DEVELOPER)
   @ApiOperation({ summary: 'رد درخواست فروشندگی', description: 'درخواست را REJECTED می‌کند، اطلاعات پروفایل و تماس تأییدشده و ارجاعات مدارک را پاک می‌کند؛ رکورد حداقلی و audit تصمیم برای جلوگیری از درخواست تکراری باقی می‌ماند. اطلاع‌رسانی از طریق outbox با retry انجام می‌شود.' })
   @ApiParam({ name: 'applicationId', description: 'شناسه درخواست' })
   @ApiResponse({ status: 201, description: 'درخواست رد شد؛ اطلاعات پروفایل و تماس پاک شد و اطلاع‌رسانی در outbox قرار گرفت.' })

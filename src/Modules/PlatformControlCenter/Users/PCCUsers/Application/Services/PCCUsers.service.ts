@@ -1,10 +1,9 @@
-import { AccountControlStatus, AssignmentStatus } from '../../Domain/Enums/PCCUsers.enums.js';
-import { UserId, RoleId, LevelId, AccessScope, ActorContext, AuthorityCeiling } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
-import { ProvisionSellerAccessUseCase } from './ProvisionSellerAccess.use-case.js';
+import { AccountControlStatus, AssignmentStatus, PermissionEffect } from '../../Domain/Enums/PCCUsers.enums.js';
+import { UserId, RoleId, LevelId, AccessScope, ActorContext, AuthorityCeiling, PermissionCode, PermissionGrant, PCC_USER_CAPABILITY_PERMISSION_MAP } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
 import { AssignUserRoleUseCase } from './AssignUserRole.use-case.js';
 import { AssignUserLevelUseCase } from './AssignUserLevel.use-case.js';
 import { PCCUserProvisioningRepository, PCCUserRegistryRecord } from '../Ports/PCCUserProvisioning.port.js';
-import { UserAccessProfileRepository, RoleDefinitionRepository, LevelDefinitionRepository } from '../../Domain/Repositories/PCCUsers.repository-ports.js';
+import { UserAccessProfileRepository, RoleDefinitionRepository, LevelDefinitionRepository, PermissionCatalogRepository } from '../../Domain/Repositories/PCCUsers.repository-ports.js';
 
 export interface PCCEffectiveAccessProfile {
   readonly userId: string;
@@ -12,6 +11,7 @@ export interface PCCEffectiveAccessProfile {
   readonly version: number;
   readonly roles: readonly { id: string; key: string; rank: number }[];
   readonly levels: readonly { roleId: string; roleKey: string; id: string; key: string; rank: number }[];
+  readonly permissionGrants: readonly ReturnType<PermissionGrant['toSnapshot']>[];
 }
 
 /** Application orchestration only; no NestJS, Mongoose or database model dependency. */
@@ -21,9 +21,9 @@ export class PCCUsersService {
     private readonly profiles: UserAccessProfileRepository,
     private readonly roles: RoleDefinitionRepository,
     private readonly levels: LevelDefinitionRepository,
-    private readonly provisionSellerAccess?: ProvisionSellerAccessUseCase,
     private readonly assignUserRole?: AssignUserRoleUseCase,
     private readonly assignUserLevel?: AssignUserLevelUseCase,
+    private readonly permissionCatalog?: PermissionCatalogRepository,
   ) {}
 
   registerUser(userId:string,initialStatus:AccountControlStatus,actorId='system:user-provisioning',idempotencyKey?:string):Promise<PCCUserRegistryRecord> {
@@ -76,6 +76,10 @@ export class PCCUsersService {
       UserId.create('system:user-registration'),
       AuthorityCeiling.create({
         maxRoleRank:1,maxLevelRank:0,mayAssignRoles:true,
+        permissionGrants:[PermissionGrant.create({
+          permissionCode:PCC_USER_CAPABILITY_PERMISSION_MAP.mayAssignRoles.code,
+          scope:AccessScope.create('RESOURCE','users',id.getValue()),source:'DIRECT',
+        })],
         scopes:[
           AccessScope.create('RESOURCE','users',id.getValue()),
           AccessScope.create('RESOURCE','roles',role.id.getValue()),
@@ -114,6 +118,10 @@ export class PCCUsersService {
       UserId.create('system:user-registration'),
       AuthorityCeiling.create({
         maxRoleRank:1,maxLevelRank:0,mayAssignLevels:true,
+        permissionGrants:[PermissionGrant.create({
+          permissionCode:PCC_USER_CAPABILITY_PERMISSION_MAP.mayAssignLevels.code,
+          scope:AccessScope.create('RESOURCE','users',userId),source:'DIRECT',
+        })],
         scopes:[
           AccessScope.create('RESOURCE','users',userId),
           AccessScope.create('RESOURCE','roles',roleId),
@@ -126,35 +134,6 @@ export class PCCUsersService {
       userId,roleId,levelId:level.id.getValue(),
       reason:'Initial CUSTOMER.NEW Level for a newly registered identity.',
       actor,idempotencyKey:'pcc-initial-customer-level:'+userId,
-      expectedVersion:profile.version,
-    });
-  }
-
-  async provisionSellerAccessFromApprovedApplication(input:{userId:string;applicationId:string;approvedBy:string;reason:string;idempotencyKey:string}):Promise<void> {
-    if (!this.provisionSellerAccess) throw new Error('Trusted Seller provisioning use case is not configured.');
-    const userId=UserId.create(input.userId);
-    const profile=await this.profiles.findByUserId(userId);
-    if(!profile) throw new Error('Seller applicant PCC access profile is missing.');
-    const actor=new ActorContext(
-      UserId.create('system:seller-application'),
-      AuthorityCeiling.create({
-        maxRoleRank:0,maxLevelRank:0,mayProvisionSellerRole:true,
-        scopes:[
-          AccessScope.create('RESOURCE','users',userId.getValue()),
-          AccessScope.create('RESOURCE','roles','pcc.role.seller'),
-          AccessScope.create('RESOURCE','levels','pcc.level.seller.new'),
-        ],
-      }),
-      new Date(),
-      input.applicationId,
-    );
-    await this.provisionSellerAccess.execute({
-      userId:userId.getValue(),
-      applicationId:input.applicationId,
-      approvedBy:input.approvedBy,
-      reason:input.reason,
-      actor,
-      idempotencyKey:input.idempotencyKey,
       expectedVersion:profile.version,
     });
   }
@@ -192,10 +171,30 @@ export class PCCUsersService {
     if (new Set(roleIds).size!==roleIds.length) throw new Error('PCC access profile contains duplicate active Role assignments.');
 
     const roleDefinitions=await Promise.all(activeRoles.map(x=>this.roles.findById(RoleId.create(x.roleId))));
-    const resolvedRoles=roleDefinitions.map(role=>{
+    const resolvedRoleDefinitions=roleDefinitions.map(role=>{
       if(!role||!role.isActive()) throw new Error('PCC access profile contains a missing or inactive Role definition.');
-      return {id:role.toSnapshot().id,key:role.getKey().toUpperCase(),rank:role.getRank(),roleKey:role.getKey()};
+      if(role.getUnscopedPermissionCodes().length>0) throw new Error('PCC access profile contains legacy Role permissions without explicit scopes.');
+      return role;
     });
+    const resolvedRoles=resolvedRoleDefinitions.map(role=>({id:role.toSnapshot().id,key:role.getKey().toUpperCase(),rank:role.getRank(),roleKey:role.getKey()}));
+
+    const permissionGrants:PermissionGrant[]=[];
+    const addGrant=async(code:string,scope:AccessScope,source:'ROLE'|'DIRECT',validity:import('../../Domain/ValueObjects/PCCUsers.value-objects.js').AssignmentPeriod)=>{
+      if(!this.permissionCatalog) throw new Error('Permission catalog is required to resolve effective Permission grants.');
+      const normalizedCode=PermissionCode.create(code).getValue();
+      const definition=await this.permissionCatalog.findActive(normalizedCode);
+      if(!definition||definition.code!==normalizedCode||!definition.resource||scope.resource!==definition.resource) throw new Error('PCC access profile contains a missing or inactive Permission definition or Permission/Scope resource mismatch.');
+      permissionGrants.push(PermissionGrant.create({permissionCode:normalizedCode,scope,effect:PermissionEffect.ALLOW,source,validity}));
+    };
+    for(let index=0;index<resolvedRoleDefinitions.length;index++){
+      const role=resolvedRoleDefinitions[index]!;
+      const assignment=activeRoles[index]!;
+      for(const grant of role.getPermissionGrants()) await addGrant(grant.permissionCode.getValue(),grant.scope,'ROLE',assignment.period);
+    }
+    const activePermissionAssignments=profile.getPermissionAssignments().filter(x=>
+      (x.status===AssignmentStatus.ACTIVE||x.status===AssignmentStatus.SCHEDULED)&&x.period.isActive(at));
+    for(const assignment of activePermissionAssignments) await addGrant(assignment.code,assignment.scope,'DIRECT',assignment.period);
+    const grantSnapshots=permissionGrants.map(grant=>grant.toSnapshot());
 
     const activeLevels=profile.getLevelAssignments().filter(x =>
       (x.status===AssignmentStatus.ACTIVE||x.status===AssignmentStatus.SCHEDULED)&&x.period.isActive(at));
@@ -218,6 +217,7 @@ export class PCCUsersService {
       userId:id.getValue(),status:control.status,version:control.version,
       roles:Object.freeze(resolvedRoles.map(({id,key,rank})=>Object.freeze({id,key,rank}))),
       levels:Object.freeze(resolvedLevels.map(x=>Object.freeze(x))),
+      permissionGrants:Object.freeze(grantSnapshots.map(x=>Object.freeze(x))),
     });
   }
 }

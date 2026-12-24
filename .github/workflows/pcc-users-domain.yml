@@ -10,6 +10,7 @@ permissions:
 on:
   push:
     branches:
+      - 'feature/pcc-users-*'
       - SuperFauther/UPCC-System
     paths:
       - 'src/Modules/PlatformControlCenter/Users/PCCUsers/**'
@@ -25,12 +26,16 @@ on:
       - 'tests/pcc-users-migration-safety.test.mjs'
       - 'tests/pcc-users-application.test.mjs'
       - 'tests/pcc-users-domain*.test.mjs'
+      - 'tests/pcc-users-*.test.mjs'
+      - 'tests/pcc-actor-context-factory.test.mjs'
       - 'tests/pcc-users-jwt-enforcement.test.mjs'
       - 'package.json'
       - 'pnpm-lock.yaml'
       - '.github/workflows/pcc-users-domain.yml'
   pull_request:
     branches:
+      - main
+      - 'feature/pcc-users-*'
       - SuperFauther/UPCC-System
     paths:
       - 'src/Modules/PlatformControlCenter/Users/PCCUsers/**'
@@ -44,6 +49,8 @@ on:
       - 'scripts/migrate-pcc-users-aggregate-outbox.mjs'
       - 'tests/pcc-users-application.test.mjs'
       - 'tests/pcc-users-domain*.test.mjs'
+      - 'tests/pcc-users-*.test.mjs'
+      - 'tests/pcc-actor-context-factory.test.mjs'
       - 'tests/pcc-users-jwt-enforcement.test.mjs'
       - 'package.json'
       - 'pnpm-lock.yaml'

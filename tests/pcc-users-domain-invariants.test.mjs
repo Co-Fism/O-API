@@ -8,6 +8,8 @@ import {
   UserId,
   ActorContext,
   PermissionCode,
+  PermissionGrant,
+  PCC_USER_CAPABILITY_PERMISSION_MAP,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
 test('resource-bound PLATFORM scope does not widen to another resource family', () => {
@@ -67,6 +69,19 @@ test('AuthorityCeiling defensively freezes permission and scope collections', ()
   assert.equal(Object.isFrozen(ceiling.scopes), true);
 });
 
+test('ordinary Permission grants never become Scope Management Authority',()=>{
+  const scope=AccessScope.create('TENANT','orders','tenant-1');
+  const ceiling=AuthorityCeiling.create({
+    maxRoleRank:1,maxLevelRank:1,
+    permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope,source:'DIRECT'})],
+  });
+  assert.equal(ceiling.canGrant(PermissionCode.create('orders.read'),scope),true);
+  assert.equal(ceiling.canManage(scope),false);
+  const explicitlyManaged=AuthorityCeiling.create({maxRoleRank:1,maxLevelRank:1,scopes:[scope]});
+  assert.equal(explicitlyManaged.canManage(scope),true);
+  assert.equal(explicitlyManaged.canGrant(PermissionCode.create('orders.read'),scope),false);
+});
+
 test('ActorContext returns a defensive copy of its authentication timestamp', () => {
   const authenticatedAt = new Date('2026-01-01T00:00:00.000Z');
   const context = new ActorContext(
@@ -93,11 +108,25 @@ import {
   NPCC_STANDARD_LEVELS,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 
-const actor = (id = 'owner-1') => new ActorContext(
-  UserId.create(id),
-  AuthorityCeiling.create({ maxRoleRank: 100, maxLevelRank: 100, mayChangeAccountStatus: true, mayAssignRoles: true, mayAssignLevels: true, mayGrantPermissions: true, mayRevokeAccess: true, mayManageRoleDefinitions: true, mayManageLevelDefinitions: true, mayCreateCustomRoles:true, mayCreateCustomLevels:true, mayManagePermissionCatalog:true, mayProvisionUserAccessProfile:true, mayApproveAccessChanges: true, scopes:[AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','roles'),AccessScope.create('PLATFORM','levels'),AccessScope.create('PLATFORM','permissions')] }),
-  new Date(),
-);
+const actor = (id = 'owner-1', overrides = {}) => {
+  const scopes=overrides.scopes??[AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','roles'),AccessScope.create('PLATFORM','levels'),AccessScope.create('PLATFORM','permissions')];
+  const capabilities={
+    mayChangeAccountStatus:true,mayAssignRoles:true,mayAssignLevels:true,mayGrantPermissions:true,mayRevokeAccess:true,
+    mayManageRoleDefinitions:true,mayManageLevelDefinitions:true,mayCreateCustomRoles:true,mayCreateCustomLevels:true,
+    mayManagePermissionCatalog:true,mayProvisionUserAccessProfile:true,mayApproveAccessChanges:true,
+    ...overrides,
+  };
+  const permissionGrants=Object.entries(PCC_USER_CAPABILITY_PERMISSION_MAP)
+    .filter(([key])=>capabilities[key]===true)
+    .map(([key,required])=>PermissionGrant.create({
+      permissionCode:required.code,
+      scope:scopes.find(scope=>scope.resource===required.resource)??AccessScope.create('PLATFORM',required.resource),
+      source:'DIRECT',
+    }));
+  return new ActorContext(UserId.create(id),AuthorityCeiling.create({
+    maxRoleRank:100,maxLevelRank:100,permissionGrants,scopes,...capabilities,
+  }),new Date());
+};
 
 test('Role definition mutations advance aggregate version and emit domain events', () => {
   const role = RoleDefinition.create({
@@ -342,6 +371,11 @@ test('permission revocation requires authority over the target user as well as t
       maxRoleRank: 100,
       maxLevelRank: 100,
       permissionCodes: ['orders.read'],
+      permissionGrants:[
+        PermissionGrant.create({permissionCode:'orders.read',scope:permissionScope,source:'DIRECT'}),
+        PermissionGrant.create({permissionCode:PCC_USER_CAPABILITY_PERMISSION_MAP.mayGrantPermissions.code,scope:AccessScope.create('PLATFORM','users'),source:'DIRECT'}),
+        PermissionGrant.create({permissionCode:PCC_USER_CAPABILITY_PERMISSION_MAP.mayRevokeAccess.code,scope:AccessScope.create('PLATFORM','users'),source:'DIRECT'}),
+      ],
       scopes: [
         AccessScope.create('PLATFORM', 'users'),
         AccessScope.create('PLATFORM', 'permissions'),
@@ -359,6 +393,7 @@ test('permission revocation requires authority over the target user as well as t
     AuthorityCeiling.create({
       maxRoleRank: 10,
       maxLevelRank: 10,
+      permissionGrants:[PermissionGrant.create({permissionCode:PCC_USER_CAPABILITY_PERMISSION_MAP.mayRevokeAccess.code,scope:AccessScope.create('PLATFORM','users'),source:'DIRECT'})],
       scopes: [permissionScope],
       mayRevokeAccess: true,
     }),
@@ -375,6 +410,7 @@ test('permission revocation requires authority over the target user as well as t
     AuthorityCeiling.create({
       maxRoleRank: 10,
       maxLevelRank: 10,
+      permissionGrants:[PermissionGrant.create({permissionCode:PCC_USER_CAPABILITY_PERMISSION_MAP.mayRevokeAccess.code,scope:AccessScope.create('PLATFORM','users'),source:'DIRECT'})],
       scopes: [AccessScope.create('PLATFORM', 'users'), permissionScope],
       mayRevokeAccess: true,
     }),

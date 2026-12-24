@@ -11,23 +11,21 @@ import {
   RoleKind,
   LevelKind,
   PCCUsersDomainException,
+  PermissionGrant,
+  PCC_USER_CAPABILITY_PERMISSION_MAP,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 import { NPCCStandardCatalogSeeder } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/NPCCStandardCatalogSeeder.ts';
 
-const createActor = (overrides = {}) => new ActorContext(
-  UserId.create('bootstrap-owner'),
-  AuthorityCeiling.create({
-    maxRoleRank: 100,
-    maxLevelRank: 40,
-    scopes: [AccessScope.create('PLATFORM', '*')],
-    mayManageRoleDefinitions: true,
-    mayManageLevelDefinitions: true,
-    mayCreateCustomRoles: true,
-    mayCreateCustomLevels: true,
-    ...overrides,
-  }),
-  new Date(),
-);
+const createActor = (overrides = {}) => {
+  const scopes=[AccessScope.create('PLATFORM','*')];
+  const capabilities={mayManageRoleDefinitions:true,mayManageLevelDefinitions:true,mayCreateCustomRoles:true,mayCreateCustomLevels:true,...overrides};
+  const permissionGrants=Object.entries(PCC_USER_CAPABILITY_PERMISSION_MAP)
+    .filter(([key])=>capabilities[key]===true)
+    .map(([key,required])=>PermissionGrant.create({permissionCode:required.code,scope:AccessScope.create('PLATFORM',required.resource),source:'DIRECT'}));
+  return new ActorContext(UserId.create('bootstrap-owner'),AuthorityCeiling.create({
+    maxRoleRank:100,maxLevelRank:40,scopes,permissionGrants,...capabilities,
+  }),new Date());
+};
 
 function createRepositories() {
   const roleRecords = new Map();

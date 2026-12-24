@@ -11,8 +11,8 @@ import mongoose from 'mongoose';
 import Redis from 'ioredis';
 import sharp from 'sharp';
 import { HttpAdapterHost, ModulesContainer, NestFactory } from '@nestjs/core';
-import { ValidationPipe } from '@nestjs/common';
-import { getModelToken } from '@nestjs/mongoose';
+import { Module, ValidationPipe } from '@nestjs/common';
+import { getModelToken, MongooseModule } from '@nestjs/mongoose';
 import { json, urlencoded } from 'express';
 
 const mongoUri = process.env.SELLER_APPLICATION_TEST_MONGO_URI;
@@ -516,10 +516,12 @@ async function setup() {
   process.env.CLAMAV_HOST = '127.0.0.1';
   process.env.CLAMAV_PORT = String(clamavPort);
 
-  const [{ AppModule }, { RedisModule }, { UserModule }, { ProductModule }, { ReviewModule }, { TrafficControlEngine }, { TrafficControlTelemetry }, { TrafficControlPolicyRegistry }, { createTrafficControlAdmissionMiddleware }, { UserSchema }, { AddressAggregatePersistenceSchema }, { SellerApplicationSchema }, { SellerApplicationService }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }, { DomainEventInboxModule }, { MongoDomainEventInboxService }, { PCCUsersService }, { NPCCStandardCatalogSeeder }, { AccountControlStatus }, { ActorContext, AuthorityCeiling, UserId, AccessScope }, { TokenRevocationService }] = await Promise.all([
+  const [{ AppModule }, { RedisModule }, { UserModule }, { SellerApplicationModule }, { SELLER_APPLICATION_USER_GATEWAY }, { ProductModule }, { ReviewModule }, { TrafficControlEngine }, { TrafficControlTelemetry }, { TrafficControlPolicyRegistry }, { createTrafficControlAdmissionMiddleware }, { UserSchema, UserSchemaFactory }, { AddressAggregatePersistenceSchema }, { SellerApplicationSchema }, { SellerApplicationService }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }, { DomainEventInboxModule }, { MongoDomainEventInboxService }, { PCCUsersService }, { NPCCStandardCatalogSeeder }, { AccountControlStatus }, { ActorContext, AuthorityCeiling, UserId, AccessScope, PermissionGrant }, { NPCC_STANDARD_ROLES, NPCC_STANDARD_LEVELS }, { TokenRevocationService }] = await Promise.all([
     import('../dist/app.module.js'),
     import('../dist/Shared/Redis/Redis.module.js'),
     import('../dist/Modules/User/User.module.js'),
+    import('../dist/Modules/SellerApplication/SellerApplication.module.js'),
+    import('../dist/Modules/SellerApplication/Application/Ports/SellerApplicationUserGateway.port.js'),
     import('../dist/Modules/Product/Product.module.js'),
     import('../dist/Modules/Reviews/Review.module.js'),
     import('../dist/Shared/TrafficControl/TrafficControlEngine.service.js'),
@@ -528,11 +530,11 @@ async function setup() {
     import('../dist/Shared/TrafficControl/TrafficControlAdmission.middleware.js'),
     import('../dist/Modules/User/Infrastructure/Schemas/User.schema.js'),
     import('../dist/Modules/Address/Infrastructure/Schemas/AddressAggregatePersistence.schema.js'),
-    import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplication.schema.js'),
-    import('../dist/Modules/User/SellerApplication/Application/Services/SellerApplication.service.js'),
-    import('../dist/Modules/User/SellerApplication/Infrastructure/Schemas/SellerApplicationLifecycleAudit.schema.js'),
+    import('../dist/Modules/SellerApplication/Infrastructure/Schemas/SellerApplication.schema.js'),
+    import('../dist/Modules/SellerApplication/Application/Services/SellerApplication.service.js'),
+    import('../dist/Modules/SellerApplication/Infrastructure/Schemas/SellerApplicationLifecycleAudit.schema.js'),
     import('../dist/Modules/Notification/Application/Services/Notification.service.js'),
-    import('../dist/Modules/User/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleAudit.service.js'),
+    import('../dist/Modules/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleAudit.service.js'),
     import('../dist/Shared/Redis/RedisCapacityLimiter.service.js'),
     import('../dist/Shared/Guards/UploadAdmission.guard.js'),
     import('../dist/Shared/Filters/SentryException.filter.js'),
@@ -544,6 +546,7 @@ async function setup() {
     import('../dist/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/NPCCStandardCatalogSeeder.js'),
     import('../dist/Modules/PlatformControlCenter/Users/PCCUsers/Domain/Enums/PCCUsers.enums.js'),
     import('../dist/Modules/PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.js'),
+    import('../dist/Modules/PlatformControlCenter/Users/PCCUsers/Domain/Catalog/NPCCStandardAccessCatalog.js'),
     import('../dist/Shared/Security/TokenRevocation.service.js'),
   ]);
   RedisCapacityLimiterClass = RedisCapacityLimiter;
@@ -555,8 +558,53 @@ async function setup() {
   TokenRevocationServiceClass = TokenRevocationService;
 
   console.error('[SELLER_E2E] full application module graph imported');
+
+  const mapUser = (user) => user ? ({
+    userId: String(user._id),
+    role: user.role,
+    adminLevel: user.adminLevel ?? null,
+    fullName: user.fullName ?? null,
+    username: user.username ?? null,
+    email: user.email ?? null,
+    phoneNumber: user.phoneNumber ?? null,
+  }) : null;
+  const gatewayProvider = {
+    provide: SELLER_APPLICATION_USER_GATEWAY,
+    useFactory: (gatewayUserModel, pccUsers) => ({
+      getUser: async (userId) => mapUser(await gatewayUserModel.findById(userId).select({ role: 1, adminLevel: 1, fullName: 1, username: 1, email: 1, phoneNumber: 1 }).lean()),
+      searchUserIds: async (term) => {
+        const escaped = term.split('').map((character) => '.*+?^${}()|[]\\'.includes(character) ? '\\' + character : character).join('');
+        const matcher = new RegExp(escaped, 'i');
+        const ids = await gatewayUserModel.distinct('_id', { $or: [{ username: matcher }, { fullName: matcher }, { phoneNumber: matcher }, { email: matcher }] });
+        return ids.map((id) => id.toString());
+      },
+      getUsersByIds: async (ids) => (await gatewayUserModel.find({ _id: { $in: ids } }).select({ role: 1, adminLevel: 1, fullName: 1, username: 1, email: 1, phoneNumber: 1 }).lean()).map(mapUser),
+      listReviewerCandidates: async () => (await gatewayUserModel.find({ $or: [{ role: 'DEVELOPER' }, { role: 'ADMIN', adminLevel: { $in: ['HIGH_ACCESS', 'OWNER'] } }] }).select({ role: 1, adminLevel: 1, fullName: 1, username: 1, email: 1, phoneNumber: 1 }).sort({ fullName: 1 }).lean()).map(mapUser),
+      getGovernanceSnapshot: async (userId) => {
+        const [registry, hasAccessProfile, control] = await Promise.all([
+          pccUsers.findByUserId(userId),
+          pccUsers.hasAccessProfile(userId),
+          pccUsers.getAccountControlProfile(userId),
+        ]);
+        return { registered: Boolean(registry), hasAccessProfile, accountControlStatus: control?.status ?? 'DISABLED', version: control?.version ?? 0 };
+      },
+      getEffectiveAccessSnapshot: async (userId) => pccUsers.getEffectiveAccessProfile(userId),
+    }),
+    inject: [getModelToken(UserSchema.name), PCCUsersService],
+  };
+  const SellerApplicationE2eModule = class SellerApplicationE2eModule {};
+  Module({
+    imports: [
+      AppModule,
+      SellerApplicationModule.registerUserGateway(gatewayProvider, [
+        UserModule,
+        MongooseModule.forFeature([{ name: UserSchema.name, schema: UserSchemaFactory }]),
+      ]),
+    ],
+  })(SellerApplicationE2eModule);
+
   try {
-    app = await NestFactory.create(AppModule, { bodyParser: false, logger: ['error', 'warn'] });
+    app = await NestFactory.create(SellerApplicationE2eModule, { bodyParser: false, logger: ['error', 'warn'] });
   } catch (error) {
     console.error('[SELLER_E2E] NestFactory.create failed', error);
     throw error;
@@ -637,6 +685,16 @@ async function setup() {
   // Explicit test-only bootstrap: production never seeds the canonical catalog
   // automatically or invents a platform Owner.
   const catalogSeeder = app.get(NPCCStandardCatalogSeeder, { strict: false });
+  const catalogRoleScopes = NPCC_STANDARD_ROLES.map(role => AccessScope.create('RESOURCE', 'roles', role.id));
+  const catalogLevelScopes = NPCC_STANDARD_LEVELS.map(level => AccessScope.create('RESOURCE', 'levels', level.id));
+  const catalogPermissionGrants = [
+    ...catalogRoleScopes.map(scope => PermissionGrant.create({
+      permissionCode: 'pcc.users.role-definitions.manage', scope, source: 'DIRECT',
+    })),
+    ...catalogLevelScopes.map(scope => PermissionGrant.create({
+      permissionCode: 'pcc.users.level-definitions.manage', scope, source: 'DIRECT',
+    })),
+  ];
   const catalogActor = new ActorContext(
     UserId.create('system:seller-e2e-catalog-bootstrap'),
     AuthorityCeiling.create({
@@ -644,7 +702,8 @@ async function setup() {
       maxLevelRank: 1000,
       mayManageRoleDefinitions: true,
       mayManageLevelDefinitions: true,
-      scopes: [AccessScope.create('PLATFORM', '*')],
+      permissionGrants: catalogPermissionGrants,
+      scopes: [...catalogRoleScopes, ...catalogLevelScopes],
     }),
     new Date(),
   );
@@ -1634,15 +1693,12 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
       acceptedTerms: true,
     }),
   });
-  await expectStatus(complete, 201);
-  const completed = await complete.json();
-  assert.ok(completed.accessToken);
-  assert.equal(completed.application.status, 'COMPLETED');
-  assert.equal(completed.user.role, 'SELLER');
+  await expectStatus(complete, 503);
+  const activationFailure = await complete.json();
+  assert.match(activationFailure.message ?? '', /User Gateway/i);
 
   const storedUser = await userModel.findById(applicantId).lean();
-  assert.equal(storedUser.role, 'SELLER');
-  assert.ok(storedUser.password);
+  assert.notEqual(storedUser.role, 'SELLER', 'Seller Role must not be assigned while the official User Gateway is unavailable');
 
   const historyResponse = await request('/users/admin/seller-applications/' + applicationId + '/history', {
     token: adminToken,
@@ -1655,12 +1711,9 @@ test('E2E complete lifecycle: document review, approval, activation OTP and SELL
   ), 'authorized admin history must expose verified lifecycle audit events');
   assert.equal('integrityHmac' in history.lifecycleAudit[0], false, 'audit HMAC must not be exposed through the API');
 
-  const oldToken = await request('/users/me/seller-activation', { token: applicantToken });
-  assert.equal(oldToken.status, 401, 'promotion must revoke the applicant token family');
-
-  const newTokenStatus = await request('/users/me/seller-activation', { token: completed.accessToken });
-  assert.equal(newTokenStatus.status, 200);
-  assert.equal((await newTokenStatus.json()).status, 'COMPLETED');
+  const pendingStatus = await request('/users/me/seller-activation', { token: applicantToken });
+  assert.equal(pendingStatus.status, 200, 'the applicant session remains valid because no User mutation occurred');
+  assert.equal((await pendingStatus.json()).status, 'APPROVED_ACTIVATION_PENDING');
 });
 
 

@@ -16,10 +16,10 @@ export class MongoPermissionCatalogRepository implements PermissionCatalogReposi
     if(!raw)return null;const doc=PCCUsersMongoMapper.fromPersistence<any>(raw);
     return PermissionDefinition.restore({code:doc.code,resource:doc.resource,action:doc.action,risk:doc.risk as PermissionRisk,delegable:doc.delegable,systemOwned:doc.systemOwned,active:doc.active,version:doc.version});
   }
-  async findActive(code:string):Promise<{code:string;delegable:boolean;risk:string}|null>{
+  async findActive(code:string):Promise<{code:string;resource:string;delegable:boolean;risk:string}|null>{
     const raw=await this.model.findOne({code:PermissionCode.create(code).getValue(),active:true}).lean().exec();
     if(!raw)return null;const doc=PCCUsersMongoMapper.fromPersistence<any>(raw);
-    return {code:doc.code,delegable:doc.delegable,risk:doc.risk};
+    return {code:doc.code,resource:doc.resource,delegable:doc.delegable,risk:doc.risk};
   }
   async listActive():Promise<readonly PermissionDefinition[]>{
     const docs=await this.model.find({active:true}).lean().exec();

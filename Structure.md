@@ -8,8 +8,12 @@
 O-API
 ├── src/
 │   ├── Modules/
-│   │   ├── User/
-│   │   │   └── SellerApplication/       # seller onboarding, verification, documents, audit
+│   │   ├── User/                        # identity, credentials, profile and User access integration
+│   │   ├── SellerApplication/           # independent seller onboarding bounded context
+│   │   │   ├── Domain/                  # application lifecycle and invariants
+│   │   │   ├── Application/              # use cases, HTTP adapters and User Gateway port
+│   │   │   ├── Infrastructure/          # persistence, private documents, scanning and audit
+│   │   │   └── PCCSellerApplication/    # SellerApplication-owned policy boundary
 │   │   ├── EnterpriseProductSystem/
 │   │   │   ├── MasterProduct/           # implemented canonical catalog module
 │   │   │   └── Seller/                  # implemented storefront module
@@ -74,7 +78,7 @@ O-API
 ## What is actually wired
 
 - `AppModule` imports `UserModule`, `EnterpriseProductSystemModule`, `MIModule`, the legacy commerce modules, monitoring, Redis, and the shared inbox module.
-- `UserModule` registers Seller Application controllers, services, MongoDB schemas, private document storage, ClamAV adapter, and lifecycle-audit middleware.
+- `UserModule` does not register SellerApplication. The independent `SellerApplicationModule` is intentionally not imported by `AppModule` until its official User Gateway contract is implemented; activation remains disabled and fail-closed.
 - `EnterpriseProductSystemModule` currently imports and exports `MasterProductModule` and `SellerModule`.
 - EPS design folders for ProductSubmission, ProductMatching, ProductApproval, ProductAttributes, ProductContent, and SellerProduct are not all implemented/wired workflows.
 - The legacy `ProductModule` remains in the application because Cart, Order, Reviews, and existing workflows still depend on it.
@@ -109,7 +113,7 @@ The package and Swagger target is `0.32.0` for this development snapshot. No rel
 - [O-API Backend Standards & Package Composition](docs/architecture/o-api-backend-standards.md) — future product model; not yet implemented
 - [EPCC — Enhanced Platform Control Center](src/Modules/PlatformControlCenter/EPCC.md) — planned capability; architecture/scope definition in development
 - [SaaS direction and boundaries](docs/saas-platform-overview.md)
-- [Seller Application](src/Modules/User/SellerApplication/README.md)
+- [Seller Application](src/Modules/SellerApplication/README.md)
 - [Enterprise Product System](src/Modules/EnterpriseProductSystem/README.md)
 - [Shared AWS platform](docs/shared-aws-platform.md)
 - [AWS operational acceptance](docs/aws-operational-acceptance.md)

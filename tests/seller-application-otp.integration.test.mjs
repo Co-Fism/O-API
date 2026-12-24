@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
 import Redis from 'ioredis';
 import { UnauthorizedException } from '@nestjs/common';
-import { SellerApplicationService } from '../src/Modules/User/SellerApplication/Application/Services/SellerApplication.service.ts';
+import { SellerApplicationService } from '../src/Modules/SellerApplication/Application/Services/SellerApplication.service.ts';
 
 process.env.OTP_HASH_SECRET ??= 'seller-application-otp-integration-test-secret';
 const redisUrl = process.env.REDIS_URL;

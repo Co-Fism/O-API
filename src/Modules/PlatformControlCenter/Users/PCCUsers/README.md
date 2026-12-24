@@ -1,7 +1,7 @@
 
 # PCCUsers — User Governance Domain
 
-> **Current status (2026-12-23): partially implemented, incomplete and not stable/accepted.** PCCUsers is currently the only specialized PCC with a dedicated implementation codebase on this branch. Existing code and integration slices are real, but they do not constitute a complete PCCUsers product, a complete Permission/Scope decision system, a fully connected User Gateway integration, or production acceptance. User Gateway is the single external entry point for both User capabilities and authorized PCCUsers capabilities; PCCUsers does not have a separate Gateway. The User module itself is not yet at the stability level required to accept PCCUsers.
+> **Current status (2026-12-24): Phase 4 implementation complete and CI-accepted; PCCUsers as a whole remains incomplete and not production-accepted.** The audited Phase 4 code head passed Full CI and PCC Users Domain CI (207/207 domain tests, 0 failed, 0 skipped). This acceptance covers the Phase 4 Role/Level, authority hierarchy, scoped Permission Grant and catalog foundation only. It does not complete the full Permission/Scope decision engine, User Gateway integration, Phase 5 workflows, trusted production bootstrap, legacy migration or operational acceptance. User Gateway is the single external entry point for both User capabilities and authorized PCCUsers capabilities; PCCUsers does not have a separate Gateway. The User module itself is not yet accepted as a stable provider.
 >
 > Follow [PCC Implementation Roadmap](../../PCC-Implementation-Roadmap.md). Shared Gateway contract primitives and stable User contracts are prerequisites. User Gateway must be implemented as part of the User module; authorized PCCUsers operations are then exposed through that same Gateway. There is no separate PCCUsers Gateway adapter.
 
@@ -11,7 +11,7 @@ PCCUsers is the User-scoped governance domain for account control and User acces
 
 - User/Auth: identity, credentials, authentication, verification, sessions and token lifecycle.
 - PCCUsers: User-scoped account control status, Role and Level definitions/assignments, Permission references and assignments, access scopes, user groups, delegation, approval requests, access policies and User access authorization evaluation.
-- Seller module: seller application, eligibility, approval and seller-role lifecycle. Seller promotion is initiated and completed by the Seller domain; PCCUsers governs the resulting access profile.
+- SellerApplication: owns seller-application eligibility, submission, review, approval/rejection, activation workflow and its lifecycle. PCCUsers owns only User access governance; it does not orchestrate SellerApplication or provision Seller access from an approved application. Any future resulting User Role/Level change must cross the official User Gateway and remain subject to User/PCCUsers authorization contracts.
 - Tag module: owns Tag definitions, lifecycle and assignment. PCC configures Tag policies and allowed operations; PCCUsers does not define, store or own Tag entities.
 - PCC Installation: owns the selected PCC standard tier (N/B/E) and enabled capabilities. The tier is never a user field.
 - Domain modules: own business rules and enforcement for their resources. PCC policy does not replace domain execution.
@@ -56,11 +56,11 @@ N/B/E belongs to the PCC installation profile, not to PCCUsers and not to a user
 
 ## Current implementation boundary
 
-### Code present (partial; not an acceptance claim)
+### Implemented and accepted — Phase 4
 
-The branch contains substantial PCCUsers code, including database-independent Domain foundations, aggregates/value objects/events/repository ports, Mongo persistence and outbox paths, User provisioning/reconciliation, account-control status/history, PCC-aware HTTP/optional/WebSocket guard integration, profile-version fencing, NPCC Role/Level catalog and assignment commands, actor/scope checks, and selected User/Auth/Seller lifecycle slices.
+Phase 4.1–4.4 implementation is complete and CI-accepted on code SHA `5322f18167944f29fab1ad1db0d4e2483561a017`. The acceptance includes the NPCC Role/Level catalog and assignment lifecycle, strict authority hierarchy, atomic scoped Permission Grants, capability-to-Permission mapping, independent Scope Management Authority, canonical NPCC Permission catalog seeding, Mongo persistence/index checks and fail-closed regression coverage. Full CI passed all 52 job steps; PCC Users Domain CI passed 207/207 tests with 0 failed and 0 skipped.
 
-These are implementation slices, not proof that the declared PCCUsers scope is complete, stable, Gateway-integrated or production-ready. The User module is itself not yet accepted as a stable provider.
+This is a phase-specific implementation/CI acceptance, not proof that the entire PCCUsers product is complete, stable, Gateway-integrated or production-ready. The User module is itself not yet accepted as a stable provider.
 
 ### Still incomplete / not accepted
 
@@ -117,7 +117,7 @@ BOT and DEVELOPER are catalogued as non-assignable through the ordinary access-p
 The Application layer exposes dedicated command use cases for assigning and revoking a Role and a Role-owned Level. They operate on an existing `UserAccessProfile`; provisioning a profile remains a separate operation.
 
 - Every command requires a trusted `ActorContext`, a target-user scope, a non-self target, a bounded reason, an idempotency key, and the expected aggregate version.
-- Role assignment checks the Role definition, active state, assignability, rank ceiling and `mayAssignRoles`. Admin Role appointment additionally requires `mayAppointAdmins`. Seller, BOT and DEVELOPER cannot be assigned through the generic Role command; their trusted lifecycle/provisioning paths remain separate.
+- Role assignment checks the Role definition, active state, assignability, rank ceiling and `mayAssignRoles`. Admin Role appointment additionally requires `mayAppointAdmins`. Seller, BOT and DEVELOPER remain non-assignable through the generic Role command. PCCUsers does not contain a SellerApplication-specific provisioning path; any future Seller access lifecycle must be initiated outside PCCUsers and use the governed User Gateway contract.
 - Level assignment requires the corresponding Role assignment to cover the full requested Level period, an active Role and Level definition, matching `roleKey`, rank ceiling and `mayAssignLevels`.
 - A Role may have at most one active or scheduled Level over any instant. Moving between Levels requires revoking the current assignment before assigning the next; non-overlapping historical/future periods remain valid.
 - Admin Level assignment and revocation both require `mayManageAdminLevels`; this capability is independent from `mayAppointAdmins`.
@@ -143,14 +143,44 @@ Administrator lifecycle capabilities remain independent:
 These checks are domain-enforced and are not bypassable by calling an Application use case directly. They do not introduce self-approval, self-escalation, automatic Admin provisioning, custom NPCC definitions, or any public unauthenticated mutation endpoint. The checks use the existing optimistic concurrency, idempotency, transactional profile/outbox commit and reasoned audit-event mechanisms.
 
 
-## PCC integration bridge (Phase 4.4 — partial connected slices; not stable or accepted)
+### Permission/Scope grant contract (Phase 4.4 foundation)
+
+A permission is not executable as a standalone code. Every effective grant is an atomic tuple:
+
+- `permissionCode`: the operation being authorized.
+- `scope`: the exact resource/tenant/self/owned-resource boundary within which the operation applies.
+- `effect`: `ALLOW` or `DENY` (the current Role and direct-assignment paths emit `ALLOW`; richer conflict policy remains Phase 5).
+- `source`: `ROLE`, `DIRECT`, `DELEGATION`, `GROUP` or `POLICY`.
+- `validity`: the assignment validity window, where applicable.
+
+`RoleDefinition` stores scoped `permissionGrants`; `UserAccessProfile` direct Permission assignments already carry a Scope and are normalized into the same runtime `PermissionGrant` model. `AccessPolicyRule` stores explicit permission/scope pairs. Legacy rules that contain only separate Permission and Scope arrays are retained for audit/read compatibility but restored with no executable grants; they are never expanded into a Cartesian product. `AuthorityCeiling` retains independent rank, capability and scope-management dimensions, while permission delegation is checked against an exact Permission/Scope pair. A code-only legacy list is descriptive compatibility data and never authorizes an operation. Legacy Role documents with unscoped permission codes and legacy AuthorityCeiling snapshots without paired grants remain readable but cannot authorize or delegate those permissions until they are explicitly reissued with scopes.
+
+Role, Direct and AccessPolicy grants use the same permission/scope matching semantics in the evaluator. No Role Permission is implicitly converted to `PLATFORM/*`. Every executable grant Scope must match the exact resource declared by its active Permission Catalog definition; a wildcard resource boundary is not accepted for a permission grant. This is checked when grants are created and again when effective access/ActorContext is resolved. Scope wildcards remain available for non-permission scope-management boundaries, not as a way to widen a resource-specific Permission. `PCCUsersService.getEffectiveAccessProfile` and `PCCActorContextFactory` both resolve and validate the same scoped grant shape against the active Permission catalog.
+
+### Legacy AccessPolicy migration guard
+
+AccessPolicy rules are persisted with typed nested PermissionGrant/Scope subdocuments. A legacy rule containing only detached `permissionCodes` and `scopes` remains readable for audit, but its executable `permissionGrants` collection is empty and the evaluator denies it. New policy creation requires explicit Permission/Scope pairs; the application use case, domain aggregate and Mongo schema all preserve that invariant.
+
+Legacy policies are not automatically expanded into a Cartesian product. Their migration follows the same explicit, reviewed, version-checked grant-pairing process as Role permissions. Until migrated and re-approved, the old rule remains inert even if its status says `ACTIVE`.
+### Legacy Role-permission migration guard
+
+Legacy documents are not auto-converted by guessing a Scope from the Permission resource, actor role, or current platform configuration. A non-empty legacy `permissions` array without matching `permissionGrants` is retained as unscoped compatibility data and causes effective-access/ActorContext resolution to fail closed. Before enabling any legacy Role that used these entries:
+
+1. Run a read-only inventory of every affected Role and assigned User.
+2. Have the owning domain/governance authority explicitly define the intended Scope for each Permission.
+3. Apply an auditable, version-checked migration to scoped grants; never infer `PLATFORM/*`.
+4. Verify before/after counts, effective grants and denied legacy records, with a restorable snapshot.
+
+Until that migration is explicitly accepted, affected unscoped grants remain unavailable. This is a deliberate security trade-off, not silent data loss.
+This contract is intentionally extensible for Phase 5: additional grant sources, effects, validity constraints, delegation provenance, policy attributes and conflict-resolution rules can be added to the same grant/evaluation model without replacing Role or direct-assignment persistence with a different authorization architecture. Phase 5 remains responsible for advanced scope composition/hierarchy, policy precedence and conflicts, group/delegation lifecycle and the complete reusable decision engine; these are not claimed as completed here.
+## PCC integration bridge (Phase 4.4 — scoped authorization foundation; implementation and CI accepted, broader integration still gated)
 
 The integration layer now resolves authorization from PCC state rather than treating legacy User fields or JWT role claims as authority.
 
 ### Effective access and authenticated actor authority
 
-- `PCCUsersService.getEffectiveAccessProfile` resolves only currently effective Role/Level assignments against active persisted definitions and verifies the access-profile/account-status projection version.
-- `PCCActorContextFactory` constructs command authority from an active PCC profile, its Role/Level definitions, active Role permissions, active direct Permission assignments, the permission catalog, and their scopes. Missing/inactive definitions, permission catalog drift, inactive accounts, or profile/version inconsistency fail closed.
+- `PCCUsersService.getEffectiveAccessProfile` resolves currently effective Role/Level assignments and the complete set of currently effective, catalog-validated Permission Grants. Its result exposes each Permission with its exact Scope, source and validity; scopes are never detached from the grants they qualify.
+- `PCCActorContextFactory` constructs command authority from an active PCC profile, Role/Level definitions, scoped Role Permission Grants, scoped direct Permission assignments and the active Permission catalog. It never widens Role permissions to `PLATFORM/*`. Missing/inactive definitions, legacy unscoped Role permissions, permission catalog drift, inactive accounts, or profile/version inconsistency fail closed.
 - Account status changes require the PCC permission `pcc.users.account-status.change` and a matching target-user scope. Status-history reads require `pcc.users.account-status.history.read` and target scope. Legacy User Role/Level and admin-level fields are not used to authorize these commands.
 - The previous User-layer behavior that constructed a privileged `ActorContext` directly from the caller ID has been removed.
 
@@ -161,13 +191,9 @@ The integration layer now resolves authorization from PCC state rather than trea
 - The User provisioning reconciliation worker retries the same idempotent initial-USER command for records explicitly marked as pending new-user provisioning. It does not infer Roles for legacy inventory records.
 - Registration is not accepted until the canonical USER catalog is seeded. Catalog seeding remains explicit and must be completed through the trusted bootstrap process.
 
-### Seller Application activation
+### SellerApplication boundary
 
-- The Seller Application must persist the approved activation transition and consume the applicant-bound activation proof before invoking the internal PCC Seller lifecycle bridge.
-- `ProvisionSellerAccessUseCase` can assign only the canonical non-assignable Seller Role and its canonical `SELLER.NEW` Level. Its internal actor has only the Seller lifecycle capability and exact applicant/definition scopes; it has no Admin appointment, status-management, or general Role-assignment authority.
-- The legacy User record is updated only by the internal Seller activation projection after validating the active PCC account state. PCC Seller Role/Level assignment follows with an idempotency key derived from the application ID.
-- If the legacy Seller projection commits but PCC persistence is unavailable, the durable `ACTIVATION_IN_PROGRESS` application state allows the recovery worker to finish the PCC Role/Level assignment. Recovery does not create Seller access from a legacy Seller field alone; it requires the approved application evidence and committed activation workflow state.
-- Seller activation is no longer unconditionally paused in `ENFORCE`; it proceeds only when the canonical Seller Role/Level catalog and active PCC account profile are available.
+SellerApplication approval, activation, retry/recovery, and business eligibility are outside PCCUsers. The direct `ProvisionSellerAccessUseCase` bridge, Seller-specific aggregate transition and privileged actor capability have been removed from PCCUsers as part of the SellerApplication module separation. PCCUsers remains responsible for generic User Role/Level/Permission/Scope governance only; it must not receive application IDs, approval evidence, activation state, or SellerApplication-specific actor capabilities.
 
 ### Guard modes and remaining migration gates
 
@@ -176,7 +202,7 @@ The HTTP, optional HTTP and WebSocket JWT boundaries recognize `PCC_AUTHORIZATIO
 - `SHADOW` (default): PCC access is evaluated and attached as `request.user.pccRoles`, `pccLevels` and `pccAuthorizationMode`; the legacy RolesGuard decision remains authoritative for compatibility. PCC resolver errors are not silently ignored.
 - `ENFORCE`: JWT and Role guards require the token Role and every route-required Role to exist in the effective PCC profile. A missing profile, unassigned Role, stale claim, malformed definition or unavailable resolver denies the request.
 
-Legacy User Role/Level mutation endpoints remain blocked in `ENFORCE` until each operation is routed through an authenticated PCC ActorContext and its corresponding PCC command. This includes legacy promotion, direct Role changes and direct Level changes. Seller lifecycle provisioning is a dedicated trusted workflow and does not reopen those generic legacy mutation endpoints.
+Legacy User Role/Level mutation endpoints remain blocked in `ENFORCE` until each operation is routed through an authenticated PCC ActorContext and its corresponding PCC command. This includes legacy promotion, direct Role changes and direct Level changes. Seller Role remains non-assignable through generic legacy mutation endpoints; SellerApplication-specific provisioning is not a PCCUsers responsibility.
 
 The Customer self-registration transition and full consumer-by-consumer legacy migration remain separate integration work. Existing legacy users must not receive Roles merely because their old User fields or JWT claims contain those values. Inventory and explicit reconciliation are required before broad enforcement.
 
@@ -198,7 +224,7 @@ The synchronized tree includes the following code/infrastructure areas; their pr
 
 - Address remains independently operable. Its future country-policy governance connection to PCC is not implemented by this synchronization.
 - Shared Traffic Control remains independently operable. Its runtime policy-source seam exists, but the PCC management/authorization adapter and governed policy-management routes are not implemented. PCCUsers is not treated as a completed authorization provider for this integration.
-- User/Auth and Seller have connected PCC lifecycle slices, but broad legacy migration and production enforcement cutover remain gated.
+- User/Auth has selected PCC lifecycle integration slices; SellerApplication is being separated and remains dormant until its official User Gateway integration is available. Broad legacy migration and production enforcement cutover remain gated.
 - The PCC status-history endpoint is governed by the central Traffic Control route catalog; the old route-local Nest throttler decorator is not retained.
 
 ### Acceptance gates still open
@@ -212,3 +238,36 @@ The synchronized tree includes the following code/infrastructure areas; their pr
 7. Keep authorization in staged SHADOW/ENFORCE rollout until downstream consumers, mismatch reports, rollback and recovery behavior have been reviewed.
 
 Phase 5 permission/scope expansion has not started as a complete phase. PCCUsers remains partial and not stable; the shared Gateway primitives and User Gateway prerequisites remain open. No production migration, automatic catalog seeding, Owner creation, authorization cutover, or production deployment is authorized by this synchronization.
+
+## Phase 4 closure audit
+
+The current phase-by-phase implementation and acceptance assessment is maintained in [NPCC Phase 4 — Closure Audit](./Docs/NPCC-Phase-4-Closure-Audit.md).
+
+The audit separates:
+- 4.1–4.3 technical implementation/test completion;
+- Phase 4.4 scoped Permission Grant implementation from full ActorContext integration acceptance;
+- required CI execution from workflow-level success summaries;
+- Phase 4 scope from Phase 5, User Gateway and production bootstrap/cutover work.
+
+Do not mark Phase 4 complete until every unchecked closure gate in the audit has current evidence. A successful CI conclusion with required suites skipped is not a passing Full CI acceptance gate.
+
+
+## Phase 4.4 hardening — scoped capabilities and Scope Management Authority
+
+The Phase 4.4 integration contract now distinguishes three independent checks:
+
+1. **Capability Permission:** a canonical NPCC Permission code authorizes a specific operation (for example, assigning a Role).
+2. **Operation Scope:** the matching Permission Grant must contain the exact target scope for that operation. A capability boolean without the corresponding scoped grant is insufficient.
+3. **Scope Management Authority:** authority to manage a resource boundary is sourced only from an explicit resource-family-specific Permission such as `pcc.users.scope.manage.users` or `pcc.users.scope.manage.roles`. An ordinary Permission Grant's execution Scope is never copied into the managed-scope set.
+
+`PCC_USER_CAPABILITY_PERMISSION_MAP` is the canonical mapping between `AuthorityCapabilities` and Permission codes/resource families. `PCCActorContextFactory` derives capability flags from active, catalog-validated Role and direct grants; domain commands check each capability against the target Scope. Legacy unscoped Role permissions, inactive/missing catalog entries, inactive accounts, expired assignments and resource mismatches fail closed.
+
+The NPCC Permission catalog is defined by `NPCC_STANDARD_PERMISSIONS` and seeded only through `NPCCStandardPermissionCatalogSeeder`. The seeder requires a trusted ActorContext with catalog-management capability and explicit Permission-catalog Scope Management Authority; it is idempotent and stops on catalog drift. It never grants any Permission to a Role or User.
+
+Scope-management Permission codes are distinct per resource family. Their delegation is still bounded by the exact Permission/Scope pair and the grantor's existing authority ceiling. The full Scope hierarchy, precedence/conflict engine, group/delegation lifecycle and reusable decision framework remain Phase 5.
+
+## Trusted bootstrap boundary
+
+The first Owner/root-of-trust is not created by normal registration, JWT claims, environment variables or an implicit system ActorContext. The architecture and required verification contract are documented in [NPCC Trusted Bootstrap and Root of Trust](./Docs/NPCC-Trusted-Bootstrap-Root-of-Trust.md).
+
+The Permission catalog seeder is implemented, but the offline signing ceremony, deployment-specific subject verifier, one-time bootstrap receipt/transaction adapter and production rehearsal are separate platform-initialization gates. No production bootstrap or authorization cutover is claimed.

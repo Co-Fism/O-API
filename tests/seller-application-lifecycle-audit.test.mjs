@@ -3,10 +3,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { SellerApplicationLifecycleAuditService } from '../src/Modules/User/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleAudit.service.ts';
-import { SellerApplicationLifecycleAuditMiddleware } from '../src/Modules/User/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleAudit.middleware.ts';
-import { SellerApplicationService } from '../src/Modules/User/SellerApplication/Application/Services/SellerApplication.service.ts';
-import { currentSellerApplicationCorrelationId } from '../src/Modules/User/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleContext.ts';
+import { SellerApplicationLifecycleAuditService } from '../src/Modules/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleAudit.service.ts';
+import { SellerApplicationLifecycleAuditMiddleware } from '../src/Modules/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleAudit.middleware.ts';
+import { SellerApplicationService } from '../src/Modules/SellerApplication/Application/Services/SellerApplication.service.ts';
+import { currentSellerApplicationCorrelationId } from '../src/Modules/SellerApplication/Infrastructure/Audit/SellerApplicationLifecycleContext.ts';
 import { ServiceUnavailableException } from '@nestjs/common';
 
 const SECRET = 'seller-application-audit-test-secret-32-characters';

@@ -1,34 +1,37 @@
 
 import { AccessDecision, AccountControlStatus, AssignmentStatus, PermissionEffect, AccessPolicyStatus } from '../Enums/PCCUsers.enums.js';
 import { AccessPolicy, DelegationGrant, LevelDefinition, RoleDefinition, UserAccessProfile } from '../Entities/PCCUsers.entities.js';
-import { AccessScope, ActorContext, PermissionCode } from '../ValueObjects/PCCUsers.value-objects.js';
+import { AccessScope, ActorContext, PermissionCode, PermissionGrant } from '../ValueObjects/PCCUsers.value-objects.js';
 import { domainError, PCCUsersErrorReason } from '../Shared/DomainCore.js';
 
-export interface DirectPermissionGrant { permissionCode:string; scope:AccessScope; }
 export interface AccessEvaluationContext {
-  userId:string; roleIds:readonly string[]; rolePermissionCodes:readonly string[];
-  directPermissions:readonly DirectPermissionGrant[];
+  userId:string; roleIds:readonly string[]; permissionGrants?:readonly PermissionGrant[];
+  /** Legacy unscoped inputs are accepted for migration only and never authorize. */
+  rolePermissionCodes?:readonly string[]; directPermissions?:readonly {permissionCode:string;scope:AccessScope}[];
   permissionCode:string; resource:string; scope:AccessScope;
   accountStatus:AccountControlStatus; attributes?:Readonly<Record<string,string|number|boolean>>;
 }
 export interface AccessEvaluationResult {decision:AccessDecision;reason:string;policyId?:string;}
 
 export class AuthorizationEvaluator {
-  evaluate(c:AccessEvaluationContext,policies:readonly AccessPolicy[]):AccessEvaluationResult {
+  evaluate(c:AccessEvaluationContext,policies:readonly AccessPolicy[],at=new Date()):AccessEvaluationResult {
     if(c.accountStatus!==AccountControlStatus.ACTIVE)return {decision:AccessDecision.DENY,reason:'ACCOUNT_NOT_ACTIVE'};
+    if(!c.resource||c.scope.resource!==c.resource.trim().toLowerCase())return {decision:AccessDecision.DENY,reason:'RESOURCE_SCOPE_MISMATCH'};
+    const evaluationResource=c.resource.trim().toLowerCase();
+    const evaluationPermission=PermissionCode.create(c.permissionCode).getValue();
     const ordered=[...policies].filter(p=>p.getStatus()===AccessPolicyStatus.ACTIVE).sort((a,b)=>b.getPriority()-a.getPriority());
     const matches=(rule:ReturnType<AccessPolicy['getRules']>[number]):boolean=>{
       const subject=(!rule.subjectUserIds?.length||rule.subjectUserIds.includes(c.userId))&&(!rule.subjectRoles?.length||rule.subjectRoles.some(x=>c.roleIds.includes(x)));
-      return subject&&rule.permissionCodes.includes(c.permissionCode)&&(rule.resource==='*'||rule.resource===c.resource)&&rule.scopes.some(s=>s.contains(c.scope))&&Object.entries(rule.conditions??{}).every(([k,v])=>c.attributes?.[k]===v);
+      return subject&&(rule.permissionGrants??[]).some(grant=>grant.permissionCode===evaluationPermission&&grant.scope.contains(c.scope))&&(rule.resource==='*'||rule.resource===evaluationResource)&&Object.entries(rule.conditions??{}).every(([k,v])=>c.attributes?.[k]===v);
     };
-    // Explicit deny always wins, independent of policy ordering.
+    const matchingGrants=(c.permissionGrants??[]).filter(grant=>grant.appliesTo(evaluationPermission,c.scope,at));
+    if(matchingGrants.some(grant=>grant.effect===PermissionEffect.DENY))return {decision:AccessDecision.DENY,reason:'EXPLICIT_GRANT_DENY'};
     for(const policy of ordered)for(const rule of policy.getRules())if(rule.effect===PermissionEffect.DENY&&matches(rule)){
       return {decision:AccessDecision.DENY,reason:'EXPLICIT_POLICY_DENY',policyId:policy.id};
     }
     const policyAllow=ordered.some(policy=>policy.getRules().some(rule=>rule.effect===PermissionEffect.ALLOW&&matches(rule)));
-    const roleGrant=c.rolePermissionCodes.includes(c.permissionCode);
-    const directGrant=c.directPermissions.some(grant=>grant.permissionCode===c.permissionCode&&grant.scope.contains(c.scope));
-    if(policyAllow||roleGrant||directGrant)return {decision:AccessDecision.ALLOW,reason:policyAllow?'POLICY_ALLOW':roleGrant?'ROLE_PERMISSION':'DIRECT_PERMISSION'};
+    const grantAllow=matchingGrants.some(grant=>grant.effect===PermissionEffect.ALLOW);
+    if(policyAllow||grantAllow)return {decision:AccessDecision.ALLOW,reason:policyAllow?'POLICY_ALLOW':matchingGrants.some(g=>g.source==='ROLE')?'ROLE_PERMISSION':'DIRECT_PERMISSION'};
     return {decision:AccessDecision.DENY,reason:'NO_GRANT_OR_ALLOW_POLICY'};
   }
 }
@@ -40,17 +43,26 @@ export class DelegationValidator {
 }
 
 /** A trusted catalog is the only source allowed to authorize assignable permission codes. */
-export interface PermissionCatalogPort { findActive(code:string):Promise<{code:string;delegable:boolean;risk:string}|null>; }
+export interface PermissionCatalogPort { findActive(code:string):Promise<{code:string;resource:string;delegable:boolean;risk:string}|null>; }
 export class PermissionCatalogValidator {
   constructor(private readonly catalog:PermissionCatalogPort) {}
-  async assertKnown(code:PermissionCode):Promise<void>{const definition=await this.catalog.findActive(code.getValue());if(!definition||definition.code!==code.getValue())domainError('PCC_USERS_PERMISSION_UNKNOWN',PCCUsersErrorReason.INVALID_VALUE,'Permission is unknown or inactive.');}
-  async assertAssignable(code:PermissionCode):Promise<void> {
+  async assertKnown(code:PermissionCode,scope?:AccessScope,resource?:string):Promise<void>{const definition=await this.catalog.findActive(code.getValue());if(!definition||definition.code!==code.getValue())domainError('PCC_USERS_PERMISSION_UNKNOWN',PCCUsersErrorReason.INVALID_VALUE,'Permission is unknown or inactive.');if(scope)this.assertScopeResource(definition.resource,scope);if(resource)this.assertRuleResource(definition.resource,resource);}
+  async assertAssignable(code:PermissionCode,scope:AccessScope,resource?:string):Promise<void> {
     const definition=await this.catalog.findActive(code.getValue());
     if(!definition||definition.code!==code.getValue()||!definition.delegable||definition.risk==='CRITICAL')domainError('PCC_USERS_PERMISSION_NOT_ASSIGNABLE',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Permission is unknown, inactive or non-delegable.');
+    if(scope)this.assertScopeResource(definition.resource,scope);
+    if(resource)this.assertRuleResource(definition.resource,resource);
   }
-  async assertAllAssignable(codes:readonly PermissionCode[]):Promise<void>{
-    const unique=[...new Map(codes.map(code=>[code.getValue(),code])).values()];
-    for(const code of unique)await this.assertAssignable(code);
+  private assertRuleResource(permissionResource:string,resource:string):void {
+    if(resource.trim().toLowerCase()!==permissionResource)domainError('PCC_USERS_PERMISSION_SCOPE_RESOURCE_MISMATCH',PCCUsersErrorReason.INVALID_VALUE,'AccessPolicy resource and Permission Catalog resource do not match.');
+  }
+  private assertScopeResource(permissionResource:string,scope:AccessScope):void {
+    if(!(scope instanceof AccessScope))domainError('PCC_USERS_INVALID_SCOPE',PCCUsersErrorReason.INVALID_VALUE,'Permission grants require a validated AccessScope value object.');
+    if(scope.resource!==permissionResource)domainError('PCC_USERS_PERMISSION_SCOPE_RESOURCE_MISMATCH',PCCUsersErrorReason.INVALID_VALUE,'Permission resource and Scope resource do not match.');
+  }
+  async assertAllAssignable(grants:readonly {permissionCode:PermissionCode;scope:AccessScope}[]):Promise<void>{
+    const unique=[...new Map(grants.map(grant=>[[grant.permissionCode.getValue(),grant.scope.type,grant.scope.resource,grant.scope.resourceId??''].join('|'),grant])).values()];
+    for(const grant of unique)await this.assertAssignable(grant.permissionCode,grant.scope);
   }
 }
 

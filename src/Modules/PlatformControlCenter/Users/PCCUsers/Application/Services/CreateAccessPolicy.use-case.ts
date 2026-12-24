@@ -21,14 +21,17 @@ export class CreateAccessPolicyUseCase {
     actor: ActorContext;
     idempotencyKey: string;
   }): Promise<AccessPolicy> {
-    const fingerprintRules = input.rules.map(rule => ({
+    const normalizedRules=input.rules.map(rule=>{
+      const grants=rule.permissionGrants??[];
+      return {rule,grants};
+    });
+    const fingerprintRules = normalizedRules.map(({rule,grants}) => ({
       ...(rule.subjectRoles ? { subjectRoles: [...rule.subjectRoles].sort() } : {}),
       ...(rule.subjectUserIds ? { subjectUserIds: [...rule.subjectUserIds].sort() } : {}),
-      permissionCodes: [...rule.permissionCodes].map(code => PermissionCode.create(code).getValue()).sort(),
+      permissionGrants: grants.map(grant=>({permissionCode:PermissionCode.create(grant.permissionCode).getValue(),scope:{type:grant.scope.type,resource:grant.scope.resource,resourceId:grant.scope.resourceId}}))
+        .sort((a,b)=>a.permissionCode.localeCompare(b.permissionCode)||JSON.stringify(a.scope).localeCompare(JSON.stringify(b.scope))),
       resource: rule.resource,
       effect: rule.effect,
-      scopes: rule.scopes.map(scope => ({ type: scope.type, resource: scope.resource, resourceId: scope.resourceId }))
-        .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
       ...(rule.conditions ? { conditions: rule.conditions } : {}),
     }));
     const context = createPCCUserCommandContext('PCC_ACCESS_POLICY_CREATE', input.idempotencyKey, {
@@ -44,10 +47,10 @@ export class CreateAccessPolicyUseCase {
     const existing = await this.idempotency.find(context);
     if (existing) return this.restoreResult(existing.result);
 
-    for (const rule of input.rules) for (const rawCode of rule.permissionCodes) {
-      const code = PermissionCode.create(rawCode);
-      if (rule.effect === 'ALLOW') await this.catalog.assertAssignable(code);
-      else await this.catalog.assertKnown(code);
+    for (const {rule,grants} of normalizedRules) for (const grant of grants) {
+      const code = PermissionCode.create(grant.permissionCode);
+      if (rule.effect === 'ALLOW') await this.catalog.assertAssignable(code,grant.scope,rule.resource);
+      else await this.catalog.assertKnown(code,grant.scope,rule.resource);
     }
 
     const policy = AccessPolicy.create({

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { PCCActorContextFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/PCCActorContextFactory.ts';
 import { AccessScope, AssignmentPeriod, PCC_USER_CAPABILITY_PERMISSION_MAP, PCC_SCOPE_MANAGEMENT_PERMISSION_RESOURCES } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.ts';
 
-function fixture({ permissions=['pcc.users.account-status.change','pcc.users.scope.manage.users'], scopes=[{type:'RESOURCE',resource:'users',resourceId:'target-1'}], status='ACTIVE', profileVersion=2, controlVersion=2, rolePermissions=[], catalogResource }={}) {
-  const period=AssignmentPeriod.create(new Date(Date.now()-60_000),null);
+function fixture({ permissions=['pcc.users.account-status.change','pcc.users.scope.manage.users'], scopes=[{type:'RESOURCE',resource:'users',resourceId:'target-1'}], status='ACTIVE', profileVersion=2, controlVersion=2, rolePermissions=[], catalogResource, period:providedPeriod }={}) {
+  const period=providedPeriod??AssignmentPeriod.create(new Date(Date.now()-60_000),null);
   const role={isActive:()=>true,getRank:()=>100,getPermissionCodes:()=>rolePermissions,getUnscopedPermissionCodes:()=>rolePermissions,getPermissionGrants:()=>[],getKey:()=> 'admin'};
   const level={isActive:()=>true,getRank:()=>30,getRoleKey:()=> 'admin'};
   const profile={
@@ -107,4 +107,18 @@ test('Role and direct capability grants resolve only within their catalog resour
   assert.equal(actor.authority.hasCapability('mayAssignRoles',AccessScope.create('RESOURCE','users','target-2')),false);
   assert.equal(actor.authority.canManage(AccessScope.create('RESOURCE','roles','pcc.role.admin')),true);
   assert.equal(actor.authority.canManage(AccessScope.create('RESOURCE','levels','pcc.level.admin.owner')),false);
+});
+
+
+test('expired capability and Scope Management assignments produce no authority',async()=>{
+  const now=Date.now();
+  const expired=AssignmentPeriod.create(new Date(now-60_000),new Date(now-1_000));
+  const factory=fixture({
+    permissions:['pcc.users.roles.assign','pcc.users.scope.manage.roles'],
+    scopes:[{type:'PLATFORM',resource:'roles',resourceId:null}],
+    period:expired,
+  });
+  const actor=await factory.create('admin-1',new Date(now));
+  assert.equal(actor.authority.hasCapability('mayAssignRoles',AccessScope.create('RESOURCE','users','target-1')),false);
+  assert.equal(actor.authority.canManage(AccessScope.create('RESOURCE','roles','pcc.role.admin')),false);
 });

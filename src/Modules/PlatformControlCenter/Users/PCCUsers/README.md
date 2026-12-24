@@ -1,7 +1,7 @@
 
 # PCCUsers — User Governance Domain
 
-> **Current status (2026-12-23): partially implemented, incomplete and not stable/accepted.** PCCUsers is currently the only specialized PCC with a dedicated implementation codebase on this branch. Existing code and integration slices are real, but they do not constitute a complete PCCUsers product, a complete Permission/Scope decision system, a fully connected User Gateway integration, or production acceptance. User Gateway is the single external entry point for both User capabilities and authorized PCCUsers capabilities; PCCUsers does not have a separate Gateway. The User module itself is not yet at the stability level required to accept PCCUsers.
+> **Current status (2026-12-24): Phase 4 implementation complete and CI-accepted; PCCUsers as a whole remains incomplete and not production-accepted.** The audited Phase 4 code head passed Full CI and PCC Users Domain CI (207/207 domain tests, 0 failed, 0 skipped). This acceptance covers the Phase 4 Role/Level, authority hierarchy, scoped Permission Grant and catalog foundation only. It does not complete the full Permission/Scope decision engine, User Gateway integration, Phase 5 workflows, trusted production bootstrap, legacy migration or operational acceptance. User Gateway is the single external entry point for both User capabilities and authorized PCCUsers capabilities; PCCUsers does not have a separate Gateway. The User module itself is not yet accepted as a stable provider.
 >
 > Follow [PCC Implementation Roadmap](../../PCC-Implementation-Roadmap.md). Shared Gateway contract primitives and stable User contracts are prerequisites. User Gateway must be implemented as part of the User module; authorized PCCUsers operations are then exposed through that same Gateway. There is no separate PCCUsers Gateway adapter.
 
@@ -56,11 +56,11 @@ N/B/E belongs to the PCC installation profile, not to PCCUsers and not to a user
 
 ## Current implementation boundary
 
-### Code present (partial; not an acceptance claim)
+### Implemented and accepted — Phase 4
 
-The branch contains substantial PCCUsers code, including database-independent Domain foundations, aggregates/value objects/events/repository ports, Mongo persistence and outbox paths, User provisioning/reconciliation, account-control status/history, PCC-aware HTTP/optional/WebSocket guard integration, profile-version fencing, NPCC Role/Level catalog and assignment commands, actor/scope checks, and selected User/Auth/Seller lifecycle slices.
+Phase 4.1–4.4 implementation is complete and CI-accepted on code SHA `5322f18167944f29fab1ad1db0d4e2483561a017`. The acceptance includes the NPCC Role/Level catalog and assignment lifecycle, strict authority hierarchy, atomic scoped Permission Grants, capability-to-Permission mapping, independent Scope Management Authority, canonical NPCC Permission catalog seeding, Mongo persistence/index checks and fail-closed regression coverage. Full CI passed all 52 job steps; PCC Users Domain CI passed 207/207 tests with 0 failed and 0 skipped.
 
-These are implementation slices, not proof that the declared PCCUsers scope is complete, stable, Gateway-integrated or production-ready. The User module is itself not yet accepted as a stable provider.
+This is a phase-specific implementation/CI acceptance, not proof that the entire PCCUsers product is complete, stable, Gateway-integrated or production-ready. The User module is itself not yet accepted as a stable provider.
 
 ### Still incomplete / not accepted
 
@@ -173,7 +173,7 @@ Legacy documents are not auto-converted by guessing a Scope from the Permission 
 
 Until that migration is explicitly accepted, affected unscoped grants remain unavailable. This is a deliberate security trade-off, not silent data loss.
 This contract is intentionally extensible for Phase 5: additional grant sources, effects, validity constraints, delegation provenance, policy attributes and conflict-resolution rules can be added to the same grant/evaluation model without replacing Role or direct-assignment persistence with a different authorization architecture. Phase 5 remains responsible for advanced scope composition/hierarchy, policy precedence and conflicts, group/delegation lifecycle and the complete reusable decision engine; these are not claimed as completed here.
-## PCC integration bridge (Phase 4.4 — partial connected slices; not stable or accepted)
+## PCC integration bridge (Phase 4.4 — scoped authorization foundation; implementation and CI accepted, broader integration still gated)
 
 The integration layer now resolves authorization from PCC state rather than treating legacy User fields or JWT role claims as authority.
 

@@ -2,13 +2,13 @@
 
 **Audit date:** 2026-12-24  
 **Audited branch:** `feature/pcc-users-phase-4-completion`  
-**Code reviewed through:** `bbcb047735e1166db002ce92ff8baf37bcb0666d`  
+**Code reviewed through:** `5322f18167944f29fab1ad1db0d4e2483561a017`  
 **Related PR:** [#70 — PCCUsers Phase 4.4](https://github.com/Co-Fism/O-API/pull/70)  
 **Dependency:** [#69 — SellerApplication separation](https://github.com/Co-Fism/O-API/pull/69)
 
 ## Executive decision
 
-**Phase 4 implementation is ready for final CI acceptance.** It is not yet marked accepted until fresh Full CI and PCC Users Domain CI both pass on the same final head with no required test skips.
+**Phase 4 implementation is complete and CI-accepted on the audited code head.** Full CI and PCC Users Domain CI both passed on the same SHA (`5322f18167944f29fab1ad1db0d4e2483561a017`); the mandatory Full CI matrix completed all 52 steps, and the dedicated PCCUsers suite passed 207/207 tests with 0 failures and 0 skips. This acceptance is limited to Phase 4 implementation and CI evidence; it is not production or whole-PCCUsers acceptance.
 
 The implementation now covers:
 - 4.1 canonical NPCC Role/Level catalog;
@@ -25,7 +25,7 @@ The trusted first-Owner bootstrap has a documented architecture disposition. Its
 | 4.1 — NPCC Role/Level catalog | Canonical immutable IDs, role/level ownership, rank, assignability, protected definitions and idempotent seeding. | Domain, catalog, Mongo persistence and drift tests. | **Complete** |
 | 4.2 — Assignment lifecycle | Role/Level assign/revoke, target and definition scope, idempotency, expected version, rank ceilings, ownership and transactional profile/outbox/receipt updates. | Domain, use-case, concurrency, persistence and lifecycle tests. | **Complete** |
 | 4.3 — Authority hierarchy | Strict higher-than-target checks across active/scheduled Role and Level assignments; Admin appointment separated from Admin Level management. | Positive, negative, self-escalation and hierarchy regression tests. | **Complete** |
-| 4.4 — Permission/Scope integration | Atomic Permission Grants, consistent Role/Direct/Policy matching, active catalog validation, scoped capability mapping, explicit Scope Management Authority, effective profile and fail-closed legacy handling. | Factory, domain security, scope isolation, expiry, seeder, Mongo catalog and persistence tests. | **Complete in implementation; final CI acceptance pending** |
+| 4.4 — Permission/Scope integration | Atomic Permission Grants, consistent Role/Direct/Policy matching, active catalog validation, scoped capability mapping, explicit Scope Management Authority, effective profile and fail-closed legacy handling. | Factory, domain security, scope isolation, expiry, seeder, Mongo catalog and persistence tests. | **Implementation complete; CI accepted** |
 
 ## F4-01 — Capability construction
 
@@ -103,19 +103,17 @@ The accepted architecture is documented in [NPCC Trusted Bootstrap and Root of T
 
 ## F4-04 — CI matrix
 
-<badge color="success">Workflow correction verified; final-head run pending</badge>
+<badge color="success">Final-head CI accepted</badge>
 
 The CI workflow now includes `feature/pcc-users-*` in PR filters and mandatory matrix conditions. The dedicated PCCUsers workflow also runs for PRs targeting `main` and PCCUsers feature branches.
 
-The previous Full CI run **51446072299** on SHA `2792ad249de787424ef008b6233ae27c93eee777` completed successfully, and its job-step report confirmed all 52 main steps completed successfully, including:
-- required Enterprise Product/Seller Application suite verification;
-- Enterprise Product domain;
-- Seller Application domain/security/OTP/recovery;
-- Seller Application live HTTP E2E and dependency connectivity.
+Final-head evidence on code SHA `5322f18167944f29fab1ad1db0d4e2483561a017`:
 
-The previous dedicated PCCUsers run **51446072322** on the same SHA passed **196 tests, 0 failed, 0 skipped**, including persistence index audit.
+- Full CI (push) [51581963719](https://github.com/Co-Fism/O-API/actions/runs/51581963719): success; all 52 main job steps completed, including required Enterprise Product/Seller Application verification, Seller Application domain/security/OTP/recovery, and live HTTP E2E with dependency connectivity.
+- Full CI (pull request) [51581970016](https://github.com/Co-Fism/O-API/actions/runs/51581970016): success.
+- PCC Users Domain CI [51581969986](https://github.com/Co-Fism/O-API/actions/runs/51581969986): success; **207 passed, 0 failed, 0 skipped**. Mongo persistence index preparation/audit and full application TypeScript build also passed.
 
-Those are historical workflow-condition evidence, not final-head acceptance. Fresh Full CI and PCCUsers Domain CI are required on the final code/documentation head. The final PCCUsers suite must include the new capability, Scope Management, Permission catalog unit and Mongo integration tests. No tests may be skipped, weakened or removed to obtain a green result.
+The E2E bootstrap fixture now supplies explicit, exact Role-definition and Level-definition Permission/Scope grants. Production seeder authorization was not relaxed. No required suite was skipped, weakened or removed to obtain these results.
 
 ## Explicitly outside Phase 4
 
@@ -138,15 +136,15 @@ Those are historical workflow-condition evidence, not final-head acceptance. Fre
 - [x] Mongo persistence integration test for standard Permission catalog seeding and drift.
 - [x] F4-03 root-of-trust architecture and implementation disposition documented.
 - [x] Full CI workflow filters/conditions include PCCUsers feature branches.
-- [ ] Fresh Full CI on final head, with all mandatory suites executed and no required skips.
-- [ ] Fresh PCCUsers Domain CI on the same final head, with zero failed and zero skipped tests.
-- [ ] Final README/PR status and evidence reconciled with the final CI SHA.
+- [x] Full CI on audited code head; all mandatory suites executed, all 52 job steps successful.
+- [x] PCCUsers Domain CI on the same audited code head; 207 passed, 0 failed, 0 skipped.
+- [x] Phase 4 audit evidence reconciled with the tested code SHA. A documentation-only status reconciliation may follow without changing the accepted code evidence.
 
 ## Final status rule
 
-When the two final CI workflows pass on the same final SHA with all mandatory suites executed, Phase 4 may be marked **implementation complete and CI accepted**.
+The two required CI workflows have passed on the same audited code SHA with all mandatory suites executed. Phase 4 is therefore **implementation complete and CI accepted**.
 
-That does not mean production bootstrap, staging operational acceptance, `ENFORCE` cutover or production readiness are complete. Those remain explicit platform release gates.
+That does not mean production bootstrap, staging operational acceptance, `ENFORCE` cutover, User Gateway integration, Phase 5, or production readiness are complete. Those remain explicit later implementation or platform release gates.
 
 ## Branch and merge state
 

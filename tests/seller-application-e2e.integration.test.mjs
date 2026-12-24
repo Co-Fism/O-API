@@ -516,7 +516,7 @@ async function setup() {
   process.env.CLAMAV_HOST = '127.0.0.1';
   process.env.CLAMAV_PORT = String(clamavPort);
 
-  const [{ AppModule }, { RedisModule }, { UserModule }, { SellerApplicationModule }, { SELLER_APPLICATION_USER_GATEWAY }, { ProductModule }, { ReviewModule }, { TrafficControlEngine }, { TrafficControlTelemetry }, { TrafficControlPolicyRegistry }, { createTrafficControlAdmissionMiddleware }, { UserSchema, UserSchemaFactory }, { AddressAggregatePersistenceSchema }, { SellerApplicationSchema }, { SellerApplicationService }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }, { DomainEventInboxModule }, { MongoDomainEventInboxService }, { PCCUsersService }, { NPCCStandardCatalogSeeder }, { AccountControlStatus }, { ActorContext, AuthorityCeiling, UserId, AccessScope }, { TokenRevocationService }] = await Promise.all([
+  const [{ AppModule }, { RedisModule }, { UserModule }, { SellerApplicationModule }, { SELLER_APPLICATION_USER_GATEWAY }, { ProductModule }, { ReviewModule }, { TrafficControlEngine }, { TrafficControlTelemetry }, { TrafficControlPolicyRegistry }, { createTrafficControlAdmissionMiddleware }, { UserSchema, UserSchemaFactory }, { AddressAggregatePersistenceSchema }, { SellerApplicationSchema }, { SellerApplicationService }, { SellerApplicationLifecycleAuditSchema }, { NotificationService }, { SellerApplicationLifecycleAuditService }, { RedisCapacityLimiter }, { UploadAdmissionGuard }, { SentryExceptionFilter }, { DomainExceptionFilter }, { StructuredLogService }, { DomainEventInboxModule }, { MongoDomainEventInboxService }, { PCCUsersService }, { NPCCStandardCatalogSeeder }, { AccountControlStatus }, { ActorContext, AuthorityCeiling, UserId, AccessScope, PermissionGrant }, { NPCC_STANDARD_ROLES, NPCC_STANDARD_LEVELS }, { TokenRevocationService }] = await Promise.all([
     import('../dist/app.module.js'),
     import('../dist/Shared/Redis/Redis.module.js'),
     import('../dist/Modules/User/User.module.js'),
@@ -546,6 +546,7 @@ async function setup() {
     import('../dist/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/NPCCStandardCatalogSeeder.js'),
     import('../dist/Modules/PlatformControlCenter/Users/PCCUsers/Domain/Enums/PCCUsers.enums.js'),
     import('../dist/Modules/PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.js'),
+    import('../dist/Modules/PlatformControlCenter/Users/PCCUsers/Domain/Catalog/NPCCStandardAccessCatalog.js'),
     import('../dist/Shared/Security/TokenRevocation.service.js'),
   ]);
   RedisCapacityLimiterClass = RedisCapacityLimiter;
@@ -684,6 +685,16 @@ async function setup() {
   // Explicit test-only bootstrap: production never seeds the canonical catalog
   // automatically or invents a platform Owner.
   const catalogSeeder = app.get(NPCCStandardCatalogSeeder, { strict: false });
+  const catalogRoleScopes = NPCC_STANDARD_ROLES.map(role => AccessScope.create('RESOURCE', 'roles', role.id));
+  const catalogLevelScopes = NPCC_STANDARD_LEVELS.map(level => AccessScope.create('RESOURCE', 'levels', level.id));
+  const catalogPermissionGrants = [
+    ...catalogRoleScopes.map(scope => PermissionGrant.create({
+      permissionCode: 'pcc.users.role-definitions.manage', scope, source: 'DIRECT',
+    })),
+    ...catalogLevelScopes.map(scope => PermissionGrant.create({
+      permissionCode: 'pcc.users.level-definitions.manage', scope, source: 'DIRECT',
+    })),
+  ];
   const catalogActor = new ActorContext(
     UserId.create('system:seller-e2e-catalog-bootstrap'),
     AuthorityCeiling.create({
@@ -691,7 +702,8 @@ async function setup() {
       maxLevelRank: 1000,
       mayManageRoleDefinitions: true,
       mayManageLevelDefinitions: true,
-      scopes: [AccessScope.create('PLATFORM', '*')],
+      permissionGrants: catalogPermissionGrants,
+      scopes: [...catalogRoleScopes, ...catalogLevelScopes],
     }),
     new Date(),
   );

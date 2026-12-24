@@ -98,6 +98,36 @@ export class PermissionGrant extends ValueObject {
   protected components():readonly unknown[]{return [this.permissionCode.getValue(),this.scope.type,this.scope.resource,this.scope.resourceId,this.effect,this.source,this.validity?.startsAt.getTime()??null,this.validity?.endsAt?.getTime()??null];}
 }
 
+export const PCC_USER_CAPABILITY_PERMISSION_MAP:Readonly<Record<keyof AuthorityCapabilities,{code:string;resource:string}>>=Object.freeze({
+  mayChangeAccountStatus:{code:'pcc.users.account-status.change',resource:'users'},
+  mayAssignRoles:{code:'pcc.users.roles.assign',resource:'users'},
+  mayAssignLevels:{code:'pcc.users.levels.assign',resource:'users'},
+  mayGrantPermissions:{code:'pcc.users.permissions.grant',resource:'users'},
+  mayRevokeAccess:{code:'pcc.users.access.revoke',resource:'users'},
+  mayManageRoleDefinitions:{code:'pcc.users.role-definitions.manage',resource:'roles'},
+  mayManageLevelDefinitions:{code:'pcc.users.level-definitions.manage',resource:'levels'},
+  mayAppointAdmins:{code:'pcc.users.admin.appoint',resource:'users'},
+  mayManageAdminLevels:{code:'pcc.users.admin-levels.manage',resource:'levels'},
+  mayManageAccessPolicies:{code:'pcc.users.access-policies.manage',resource:'access-policies'},
+  mayManageDelegations:{code:'pcc.users.delegations.manage',resource:'delegations'},
+  mayApproveAccessChanges:{code:'pcc.users.access-changes.approve',resource:'users'},
+  mayManageUserGroups:{code:'pcc.users.groups.manage',resource:'user-groups'},
+  mayManagePermissionCatalog:{code:'pcc.users.permission-catalog.manage',resource:'permissions'},
+  mayCreateCustomRoles:{code:'pcc.users.custom-roles.create',resource:'roles'},
+  mayCreateCustomLevels:{code:'pcc.users.custom-levels.create',resource:'levels'},
+  mayManageSystemPermissions:{code:'pcc.users.system-permissions.manage',resource:'permissions'},
+  mayProvisionUserAccessProfile:{code:'pcc.users.access-profiles.provision',resource:'users'},
+});
+export const PCC_SCOPE_MANAGEMENT_PERMISSION_RESOURCES:Readonly<Record<string,string>>=Object.freeze({
+  'pcc.users.scope.manage.users':'users',
+  'pcc.users.scope.manage.roles':'roles',
+  'pcc.users.scope.manage.levels':'levels',
+  'pcc.users.scope.manage.permissions':'permissions',
+  'pcc.users.scope.manage.access-policies':'access-policies',
+  'pcc.users.scope.manage.delegations':'delegations',
+  'pcc.users.scope.manage.user-groups':'user-groups',
+});
+
 export interface AuthorityCapabilities {
   mayChangeAccountStatus:boolean;
   mayAssignRoles:boolean;
@@ -140,7 +170,8 @@ export class AuthorityCeiling extends ValueObject {
     if((p.scopes??[]).some(scope=>!(scope instanceof AccessScope)))domainError('PCC_USERS_INVALID_CEILING',PCCUsersErrorReason.INVALID_VALUE,'Authority ceilings require validated AccessScope value objects.');
     if(permissionGrants.some(grant=>grant.effect!==PermissionEffect.ALLOW))domainError('PCC_USERS_INVALID_AUTHORITY_GRANT',PCCUsersErrorReason.INVALID_VALUE,'Authority ceilings may contain only positive, explicitly scoped grants.');
     const permissionCodes=Object.freeze([...new Set([...(p.permissionCodes??[]).map(x=>PermissionCode.create(x).getValue()),...permissionGrants.map(x=>x.permissionCode.getValue())])]);
-    const scopes=Object.freeze([...(p.scopes??[]),...permissionGrants.map(x=>x.scope)]);
+    // `scopes` is the explicit Scope Management Authority set. Ordinary Permission Grants never populate it.
+    const scopes=Object.freeze([...(p.scopes??[])]);
     const capabilities=Object.freeze({
       mayChangeAccountStatus:p.mayChangeAccountStatus??false,
       mayAssignRoles:p.mayAssignRoles??false,
@@ -172,7 +203,15 @@ export class AuthorityCeiling extends ValueObject {
     return this.permissionGrants.some(grant=>grant.effect===PermissionEffect.ALLOW&&grant.appliesTo(code.getValue(),scope,at));
   }
   canManage(scope:AccessScope):boolean{return this.scopes.some(s=>s.contains(scope));}
-  hasCapability(capability:keyof AuthorityCapabilities):boolean{return this.capabilities[capability];}
+  hasCapability(capability:keyof AuthorityCapabilities,scope?:AccessScope,at=new SystemClock().now()):boolean{
+    if(!this.capabilities[capability])return false;
+    if(!scope)return true;
+    const required=PCC_USER_CAPABILITY_PERMISSION_MAP[capability];
+    return this.permissionGrants.some(grant=>grant.effect===PermissionEffect.ALLOW
+      &&grant.permissionCode.getValue()===required.code
+      &&grant.scope.resource===required.resource
+      &&grant.appliesTo(required.code,scope,at));
+  }
   dominates(other:AuthorityCeiling):boolean{
     const capabilityNames=Object.keys(this.capabilities) as (keyof AuthorityCapabilities)[];
     return this.maxRoleRank>=other.maxRoleRank&&this.maxLevelRank>=other.maxLevelRank

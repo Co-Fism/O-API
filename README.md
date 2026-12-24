@@ -75,7 +75,7 @@ Relocated to the independent `SellerApplication` module. It is intentionally dor
 - Durable notification and encrypted-document cleanup outboxes with bounded retries and recovery.
 - Dedicated lifecycle and sensitive-document access audit evidence.
 
-Domain, integration, security, and recovery test suites are maintained for this capability. Their post-separation CI verification is still pending. Persistent storage, stable encryption/audit keys, MongoDB privileges, and real notification providers still require environment-specific operational configuration. The dedicated PCC policy boundary is `PCCSellerApplication`.
+Domain, integration, security, and recovery test suites are maintained for this capability. Post-separation CI verification passed on code SHA `5322f18167944f29fab1ad1db0d4e2483561a017` (Full CI run [51581963719](https://github.com/Co-Fism/O-API/actions/runs/51581963719)); the live HTTP E2E and dependency-connectivity step completed successfully. Persistent storage, stable encryption/audit keys, MongoDB privileges, and real notification providers still require environment-specific operational configuration. The dedicated PCC policy boundary is `PCCSellerApplication`.
 
 Details: [Seller Application](src/Modules/SellerApplication/README.md).
 

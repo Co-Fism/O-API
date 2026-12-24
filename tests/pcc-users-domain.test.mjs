@@ -13,6 +13,8 @@ import {
   PermissionGrant,
   RoleDefinition,
   RoleKind,
+  LevelDefinition,
+  LevelKind,
   UserAccessProfile,
   UserId,
   PCCUsersDomainException,
@@ -75,6 +77,44 @@ test('Admin appointment requires its dedicated delegated capability', () => {
     (error) => error instanceof PCCUsersDomainException && error.code === 'PCC_USERS_ADMIN_APPOINTMENT_DENIED',
   );
   assert.doesNotThrow(() => profile.assignRole(adminRole, actor('owner-1', { mayAppointAdmins: true }), 'Appoint administrator'));
+});
+
+test('Admin Role revocation requires scoped Admin Level authority for every dependent Level', () => {
+  const profile = UserAccessProfile.create('admin-candidate', actor('system'), 'ACTIVE');
+  const adminRole = RoleDefinition.create({
+    id: 'pcc.role.admin', key: 'admin', name: 'Admin',
+    kind: RoleKind.BUILT_IN, rank: 100, adminRole: true, createdBy: 'system',
+  }, actor('system', { mayAppointAdmins: true }));
+  const adminLevel = LevelDefinition.create({
+    id: 'pcc.level.admin.audit', key: 'admin.audit', name: 'Admin Audit',
+    kind: LevelKind.BUILT_IN, rank: 10, roleKey: 'admin',
+  }, actor('system', { mayManageLevelDefinitions: true }));
+  profile.assignRole(adminRole, actor('system', { mayAppointAdmins: true }), 'Appoint administrator');
+  profile.assignLevel(adminRole, adminLevel, actor('system', { mayManageAdminLevels: true }), undefined, undefined, 'Assign admin level');
+
+  const targetScope = AccessScope.create('PLATFORM', 'users');
+  const revocationActor = new ActorContext(UserId.create('reviewer'), AuthorityCeiling.create({
+    maxRoleRank: 100,
+    maxLevelRank: 100,
+    permissionGrants: [
+      PermissionGrant.create({ permissionCode: PCC_USER_CAPABILITY_PERMISSION_MAP.mayRevokeAccess.code, scope: targetScope, source: 'DIRECT' }),
+      PermissionGrant.create({ permissionCode: PCC_USER_CAPABILITY_PERMISSION_MAP.mayAppointAdmins.code, scope: targetScope, source: 'DIRECT' }),
+    ],
+    scopes: [
+      targetScope,
+      AccessScope.create('PLATFORM', 'roles'),
+      AccessScope.create('PLATFORM', 'levels'),
+    ],
+    mayRevokeAccess: true,
+    mayAppointAdmins: true,
+    // A boolean alone must not replace the required scoped Permission Grant.
+    mayManageAdminLevels: true,
+  }), new Date());
+
+  assert.throws(
+    () => profile.revokeRole(adminRole, revocationActor, 'Remove administrator'),
+    error => error instanceof PCCUsersDomainException && error.code === 'PCC_USERS_ADMIN_LEVEL_MANAGEMENT_DENIED',
+  );
 });
 
 test('authorization fails closed for a non-active account', () => {

@@ -250,3 +250,24 @@ The audit separates:
 - Phase 4 scope from Phase 5, User Gateway and production bootstrap/cutover work.
 
 Do not mark Phase 4 complete until every unchecked closure gate in the audit has current evidence. A successful CI conclusion with required suites skipped is not a passing Full CI acceptance gate.
+
+
+## Phase 4.4 hardening — scoped capabilities and Scope Management Authority
+
+The Phase 4.4 integration contract now distinguishes three independent checks:
+
+1. **Capability Permission:** a canonical NPCC Permission code authorizes a specific operation (for example, assigning a Role).
+2. **Operation Scope:** the matching Permission Grant must contain the exact target scope for that operation. A capability boolean without the corresponding scoped grant is insufficient.
+3. **Scope Management Authority:** authority to manage a resource boundary is sourced only from an explicit resource-family-specific Permission such as `pcc.users.scope.manage.users` or `pcc.users.scope.manage.roles`. An ordinary Permission Grant's execution Scope is never copied into the managed-scope set.
+
+`PCC_USER_CAPABILITY_PERMISSION_MAP` is the canonical mapping between `AuthorityCapabilities` and Permission codes/resource families. `PCCActorContextFactory` derives capability flags from active, catalog-validated Role and direct grants; domain commands check each capability against the target Scope. Legacy unscoped Role permissions, inactive/missing catalog entries, inactive accounts, expired assignments and resource mismatches fail closed.
+
+The NPCC Permission catalog is defined by `NPCC_STANDARD_PERMISSIONS` and seeded only through `NPCCStandardPermissionCatalogSeeder`. The seeder requires a trusted ActorContext with catalog-management capability and explicit Permission-catalog Scope Management Authority; it is idempotent and stops on catalog drift. It never grants any Permission to a Role or User.
+
+Scope-management Permission codes are distinct per resource family. Their delegation is still bounded by the exact Permission/Scope pair and the grantor's existing authority ceiling. The full Scope hierarchy, precedence/conflict engine, group/delegation lifecycle and reusable decision framework remain Phase 5.
+
+## Trusted bootstrap boundary
+
+The first Owner/root-of-trust is not created by normal registration, JWT claims, environment variables or an implicit system ActorContext. The architecture and required verification contract are documented in [NPCC Trusted Bootstrap and Root of Trust](./Docs/NPCC-Trusted-Bootstrap-Root-of-Trust.md).
+
+The Permission catalog seeder is implemented, but the offline signing ceremony, deployment-specific subject verifier, one-time bootstrap receipt/transaction adapter and production rehearsal are separate platform-initialization gates. No production bootstrap or authorization cutover is claimed.

@@ -88,7 +88,26 @@ export class PCCActorContextFactory {
     const scopeManagementScopes = permissionGrants
       .filter(grant => PCC_SCOPE_MANAGEMENT_PERMISSION_RESOURCES[grant.permissionCode.getValue()] === grant.scope.resource)
       .map(grant => grant.scope);
-    const capabilities={} as AuthorityCapabilities;
+    const capabilities: AuthorityCapabilities = {
+      mayChangeAccountStatus:false,
+      mayAssignRoles:false,
+      mayAssignLevels:false,
+      mayGrantPermissions:false,
+      mayRevokeAccess:false,
+      mayManageRoleDefinitions:false,
+      mayManageLevelDefinitions:false,
+      mayAppointAdmins:false,
+      mayManageAdminLevels:false,
+      mayManageAccessPolicies:false,
+      mayManageDelegations:false,
+      mayApproveAccessChanges:false,
+      mayManageUserGroups:false,
+      mayManagePermissionCatalog:false,
+      mayCreateCustomRoles:false,
+      mayCreateCustomLevels:false,
+      mayManageSystemPermissions:false,
+      mayProvisionUserAccessProfile:false,
+    };
     for(const capability of Object.keys(PCC_USER_CAPABILITY_PERMISSION_MAP) as (keyof AuthorityCapabilities)[]) {
       const required=PCC_USER_CAPABILITY_PERMISSION_MAP[capability];
       capabilities[capability]=permissionGrants.some(grant =>

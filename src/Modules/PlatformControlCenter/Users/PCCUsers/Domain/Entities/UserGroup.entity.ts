@@ -39,7 +39,7 @@ export class UserGroup extends AggregateRoot {
   }
   removeMember(userId:string,actor:ActorContext):void {
     const target=UserId.create(userId).getValue();
-    if(!actor.authority.hasCapability('mayManageUserGroups')||!actor.authority.canManage(AccessScope.create('RESOURCE','user-groups',this.id))||!actor.authority.canManage(AccessScope.create('RESOURCE','users',target)))domainError('PCC_USERS_GROUP_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot manage user groups.');
+    if(!actor.authority.hasCapability('mayManageUserGroups',AccessScope.create('RESOURCE','user-groups',this.id))||!actor.authority.canManage(AccessScope.create('RESOURCE','user-groups',this.id))||!actor.authority.canManage(AccessScope.create('RESOURCE','users',target)))domainError('PCC_USERS_GROUP_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor cannot manage user groups.');
     if(actor.actorId.getValue()===target)domainError('PCC_USERS_SELF_ESCALATION',PCCUsersErrorReason.SELF_ESCALATION,'Self-membership changes are forbidden.');
     if(!this.members.delete(target))domainError('PCC_USERS_GROUP_MEMBER_NOT_FOUND',PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND,'Group member not found.');
     this.recordEvent(v=>new UserGroupMembershipChangedEvent(this.id,v,target,'REMOVED',actor.actorId.getValue()));

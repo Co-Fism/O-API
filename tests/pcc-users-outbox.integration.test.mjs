@@ -35,7 +35,7 @@ import {
   RoleDefinition, LevelDefinition, PermissionDefinition, UserAccessProfile, DelegationGrant,
   AccessPolicy, AccessChangeRequest, RoleKind, LevelKind, PermissionRisk, PermissionEffect,
   AccessPolicyStatus, DelegationStatus, AccessChangeRequestStatus, AccountControlStatus,
-  AccessScope, AssignmentPeriod, AuthorityCeiling, PermissionGrant, UserId, ActorContext, PermissionCode, LevelId, RoleId,
+  AccessScope, AssignmentPeriod, AuthorityCeiling, PermissionGrant, UserId, ActorContext, PermissionCode, LevelId, RoleId, PCC_USER_CAPABILITY_PERMISSION_MAP,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 import { UserGroup } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/Entities/UserGroup.entity.ts';
 import { MongoAccessChangeRequestRepository } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoAccessChangeRequest.repository.ts';
@@ -573,20 +573,26 @@ test('all eight Mongo repository adapters round-trip aggregates and enforce stal
     };
     await Promise.all(Object.values(models).map(model => model.init()));
     const committer = new MongoPCCUsersAggregateCommitter(models.events);
+    const ownerCapabilities={
+      mayManageRoleDefinitions:true,mayManageLevelDefinitions:true,mayManagePermissionCatalog:true,
+      mayManageDelegations:true,mayManageAccessPolicies:true,mayProvisionUserAccessProfile:true,
+      mayManageUserGroups:true,mayCreateCustomRoles:true,mayCreateCustomLevels:true,
+      mayChangeAccountStatus:true,mayApproveAccessChanges:true,
+    };
+    const ownerCapabilityGrants=Object.entries(PCC_USER_CAPABILITY_PERMISSION_MAP)
+      .filter(([key])=>ownerCapabilities[key]===true)
+      .map(([key,required])=>PermissionGrant.create({permissionCode:required.code,scope:AccessScope.create('PLATFORM',required.resource),source:'DIRECT'}));
     const authority = AuthorityCeiling.create({
       maxRoleRank: 100, maxLevelRank: 100, permissionCodes: ['orders.read'],
-      permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope:AccessScope.create('PLATFORM','orders'),source:'DIRECT'}),PermissionGrant.create({permissionCode:'pcc.users.account-status.change',scope:AccessScope.create('PLATFORM','users'),source:'DIRECT'})],
+      permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope:AccessScope.create('PLATFORM','orders'),source:'DIRECT'}),...ownerCapabilityGrants],
       scopes: [AccessScope.create('PLATFORM', '*')],
-      mayManageRoleDefinitions: true, mayManageLevelDefinitions: true,
-      mayManagePermissionCatalog: true, mayManageDelegations: true,
-      mayManageAccessPolicies: true, mayProvisionUserAccessProfile: true,
-      mayManageUserGroups: true, mayCreateCustomRoles: true, mayCreateCustomLevels: true,
-      mayChangeAccountStatus: true, mayApproveAccessChanges: true,
+      ...ownerCapabilities,
     });
     const owner = new ActorContext(UserId.create('owner-1'), authority, new Date());
+    const approverGrant=PermissionGrant.create({permissionCode:PCC_USER_CAPABILITY_PERMISSION_MAP.mayApproveAccessChanges.code,scope:AccessScope.create('PLATFORM','users'),source:'DIRECT'});
     const approver = new ActorContext(UserId.create('approver-1'), AuthorityCeiling.create({
       maxRoleRank: 100, maxLevelRank: 100, scopes: [AccessScope.create('PLATFORM', '*')],
-      mayApproveAccessChanges: true,
+      permissionGrants:[approverGrant],mayApproveAccessChanges: true,
     }), new Date());
     const role = RoleDefinition.create({
       id: 'adapter-role', key: 'adapter.role', name: 'Adapter Role',

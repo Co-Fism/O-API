@@ -10,7 +10,7 @@ import { PCCUsersMongoMapper } from '../Mappers/PCCUsersMongoMapper.js';
 import { PCCUserAccessProfileSchema, PCCUserAccessProfileDocument } from '../Schemas/PCCUserAccessProfile.schema.js';
 import { UserAccessProfile } from '../../Domain/Entities/PCCUsers.entities.js';
 import { AccountControlStatus } from '../../Domain/Enums/PCCUsers.enums.js';
-import { AccessScope, ActorContext, AuthorityCeiling, UserId } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
+import { AccessScope, ActorContext, AuthorityCeiling, UserId, PermissionGrant, PCC_USER_CAPABILITY_PERMISSION_MAP } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
 
 const COMMAND_NAME = 'PCC_USER_REGISTER';
 const RECEIPT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -61,7 +61,7 @@ export class MongoPCCUserProvisioningRepository implements PCCUserProvisioningRe
     const eventId = `pcc-user:registered:${userId}:v1`;
     const profileActor = new ActorContext(
       UserId.create(actorId),
-      AuthorityCeiling.create({ maxRoleRank: 0, maxLevelRank: 0, mayProvisionUserAccessProfile: true, scopes: [AccessScope.create('PLATFORM', 'users')] }),
+      AuthorityCeiling.create({ maxRoleRank: 0, maxLevelRank: 0, mayProvisionUserAccessProfile: true, permissionGrants:[PermissionGrant.create({permissionCode:PCC_USER_CAPABILITY_PERMISSION_MAP.mayProvisionUserAccessProfile.code,scope:AccessScope.create('PLATFORM','users'),source:'DIRECT'})], scopes: [AccessScope.create('PLATFORM', 'users')] }),
       new Date(),
     );
     const accessProfile = UserAccessProfile.create(userId, profileActor, initialStatus);

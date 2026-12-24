@@ -1,7 +1,7 @@
 import { AccountControlStatus, AssignmentStatus, PermissionEffect } from '../../Domain/Enums/PCCUsers.enums.js';
 import { UserAccessProfileRepository, RoleDefinitionRepository, LevelDefinitionRepository, PermissionCatalogRepository } from '../../Domain/Repositories/PCCUsers.repository-ports.js';
 import { PCCUserProvisioningRepository } from '../Ports/PCCUserProvisioning.port.js';
-import { AccessScope, ActorContext, AuthorityCeiling, LevelId, PermissionCode, PermissionGrant, RoleId, UserId } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
+import { AccessScope, ActorContext, AuthorityCeiling, LevelId, PermissionCode, PermissionGrant, RoleId, UserId, PCC_USER_CAPABILITY_PERMISSION_MAP, PCC_SCOPE_MANAGEMENT_PERMISSION_RESOURCES } from '../../Domain/ValueObjects/PCCUsers.value-objects.js';
 
 /**
  * Builds command authority only from active PCC state. Legacy User fields and
@@ -81,7 +81,22 @@ export class PCCActorContextFactory {
     }
 
     const permissionCodes = [...new Set(permissionGrants.map(grant=>grant.permissionCode.getValue()))];
-    const scopes = permissionGrants.map(grant=>grant.scope);
+    // Scope-management authority is sourced only from dedicated, resource-specific
+    // governance permissions. An ordinary permission's execution scope is never
+    // promoted into authority to manage that scope.
+    const scopeManagementScopes = permissionGrants
+      .filter(grant => PCC_SCOPE_MANAGEMENT_PERMISSION_RESOURCES[grant.permissionCode.getValue()] === grant.scope.resource)
+      .map(grant => grant.scope);
+    const capabilities = Object.fromEntries(
+      Object.entries(PCC_USER_CAPABILITY_PERMISSION_MAP).map(([capability, required]) => [
+        capability,
+        permissionGrants.some(grant =>
+          grant.permissionCode.getValue() === required.code &&
+          grant.scope.resource === required.resource &&
+          grant.appliesTo(required.code, grant.scope, at),
+        ),
+      ]),
+    ) as import('../../Domain/ValueObjects/PCCUsers.value-objects.js').AuthorityCapabilities;
     return new ActorContext(
       id,
       AuthorityCeiling.create({
@@ -89,8 +104,8 @@ export class PCCActorContextFactory {
         maxLevelRank: levels.reduce((max, level) => Math.max(max, level.getRank()), 0),
         permissionCodes,
         permissionGrants,
-        scopes,
-        mayChangeAccountStatus: permissionCodes.includes('pcc.users.account-status.change'),
+        scopes: scopeManagementScopes,
+        ...capabilities,
       }),
       at,
     );

@@ -14,26 +14,25 @@ import {
   RoleKind,
   UserAccessProfile,
   UserId,
+  PermissionGrant,
+  PCC_USER_CAPABILITY_PERMISSION_MAP,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 import { AssignUserRoleUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/AssignUserRole.use-case.ts';
 import { RevokeUserRoleUseCase } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/RevokeUserRole.use-case.ts';
 
-const actor = (id, overrides = {}) => new ActorContext(
-  UserId.create(id),
-  AuthorityCeiling.create({
-    maxRoleRank: 100,
-    maxLevelRank: 40,
-    scopes: [AccessScope.create('PLATFORM', '*')],
-    mayProvisionUserAccessProfile: true,
-    mayManageRoleDefinitions: true,
-    mayManageLevelDefinitions: true,
-    mayAssignRoles: true,
-    mayAssignLevels: true,
-    mayRevokeAccess: true,
-    ...overrides,
-  }),
-  new Date(),
-);
+const actor = (id, overrides = {}) => {
+  const scopes=[AccessScope.create('PLATFORM','*')];
+  const capabilities={
+    mayProvisionUserAccessProfile:true,mayManageRoleDefinitions:true,mayManageLevelDefinitions:true,
+    mayAssignRoles:true,mayAssignLevels:true,mayRevokeAccess:true,...overrides,
+  };
+  const permissionGrants=Object.entries(PCC_USER_CAPABILITY_PERMISSION_MAP)
+    .filter(([key])=>capabilities[key]===true)
+    .map(([key,required])=>PermissionGrant.create({permissionCode:required.code,scope:AccessScope.create('PLATFORM',required.resource),source:'DIRECT'}));
+  return new ActorContext(UserId.create(id),AuthorityCeiling.create({
+    maxRoleRank:100,maxLevelRank:40,scopes,permissionGrants,...capabilities,
+  }),new Date());
+};
 
 function harness({ targetUserId = 'target-user' } = {}) {
   const profileRecords = new Map();

@@ -2,99 +2,151 @@
 
 **Audit date:** 2026-12-24  
 **Audited branch:** `feature/pcc-users-phase-4-completion`  
-**Code reviewed through:** `0a862f280882c0d271f229ec904e0cecc68ddc99`  
+**Code reviewed through:** `bbcb047735e1166db002ce92ff8baf37bcb0666d`  
 **Related PR:** [#70 — PCCUsers Phase 4.4](https://github.com/Co-Fism/O-API/pull/70)  
 **Dependency:** [#69 — SellerApplication separation](https://github.com/Co-Fism/O-API/pull/69)
 
 ## Executive decision
 
-**Phase 4 is not ready to be formally closed yet.**
+**Phase 4 implementation is ready for final CI acceptance.** It is not yet marked accepted until fresh Full CI and PCC Users Domain CI both pass on the same final head with no required test skips.
 
-The Role/Level catalog, assignment lifecycle and authority hierarchy (4.1–4.3) have implementation and automated test evidence. The Phase 4.4 scoped Permission Grant model and effective-profile changes are also implemented, and the previous dedicated PCCUsers CI run passed. However, the current integration boundary does not yet construct the complete authorized ActorContext required by all Phase 4 commands, and the Full CI run previously reported as successful skipped mandatory matrix steps.
+The implementation now covers:
+- 4.1 canonical NPCC Role/Level catalog;
+- 4.2 Role/Level assignment and revocation lifecycle;
+- 4.3 strict authority hierarchy and separate Admin appointment/Admin Level controls;
+- 4.4 atomic Permission/Scope grants, scoped capability construction, separate Scope Management Authority, catalog validation, effective access profile and fail-closed integration.
 
-This audit distinguishes code implementation from runtime integration and operational acceptance. A green workflow summary alone is not Phase 4 acceptance.
+The trusted first-Owner bootstrap has a documented architecture disposition. Its deployment-specific signer/identity adapter and operational rehearsal remain a separate pre-production platform-initialization gate. This is not a reason to fabricate an Owner or weaken the PCCUsers domain with a fake system actor.
 
-## Phase-by-phase assessment
+## Phase assessment
 
-| Area | Implementation assessment | Test evidence | Closure status |
+| Area | Implementation | Test coverage | Status |
 |---|---|---|---|
-| 4.1 — NPCC Role/Level catalog | Canonical immutable Role/Level catalog, IDs, ownership, rank and assignability invariants are implemented. Seeding is explicit and idempotent. | Domain and Mongo catalog tests are included in the dedicated suite. | **Technically complete** |
-| 4.2 — Assignment lifecycle | Role/Level assign and revoke commands enforce ActorContext, target scope, idempotency, expected version, rank ceilings, ownership and transactional profile/outbox/receipt updates. | Domain, application and Mongo integration tests are included in the dedicated suite. | **Technically complete** |
-| 4.3 — Authority hierarchy | Strict higher-than-target checks cover active and scheduled Role/Level assignments; Admin appointment and Admin Level management remain separate capabilities. | Domain and application regression tests are included in the dedicated suite. | **Technically complete** |
-| 4.4 — Permission/Scope and integration hardening | Atomic scoped Permission Grants, catalog validation, Role/Direct/Policy evaluation semantics, fail-closed legacy handling and effective-profile integration are implemented. | Scoped-grant, cross-scope, expiry, policy, effective-profile and persistence tests are present. | **Implemented, integration acceptance open** |
+| 4.1 — NPCC Role/Level catalog | Canonical immutable IDs, role/level ownership, rank, assignability, protected definitions and idempotent seeding. | Domain, catalog, Mongo persistence and drift tests. | **Complete** |
+| 4.2 — Assignment lifecycle | Role/Level assign/revoke, target and definition scope, idempotency, expected version, rank ceilings, ownership and transactional profile/outbox/receipt updates. | Domain, use-case, concurrency, persistence and lifecycle tests. | **Complete** |
+| 4.3 — Authority hierarchy | Strict higher-than-target checks across active/scheduled Role and Level assignments; Admin appointment separated from Admin Level management. | Positive, negative, self-escalation and hierarchy regression tests. | **Complete** |
+| 4.4 — Permission/Scope integration | Atomic Permission Grants, consistent Role/Direct/Policy matching, active catalog validation, scoped capability mapping, explicit Scope Management Authority, effective profile and fail-closed legacy handling. | Factory, domain security, scope isolation, expiry, seeder, Mongo catalog and persistence tests. | **Complete in implementation; final CI acceptance pending** |
 
-## Confirmed positive evidence
+## F4-01 — Capability construction
 
-1. The dedicated PCCUsers Domain CI run **51440062317** passed on commit `6357ab220c53d474dbb67918c59c123cdcaff985`: **196 passed, 0 failed, 0 skipped**. It also completed the isolated persistence-index audit and full application build.
-2. The Full CI run **51440062346** completed with overall conclusion `success` on the same commit.
-3. The scoped Permission Grant contract binds permission code, exact Scope, effect, source and validity. Role and direct grants use the same matching semantics; a code-only legacy Role permission does not authorize.
-4. Detached legacy AccessPolicy Permission/Scope arrays remain readable for audit but do not become executable grants. No guessed Cartesian expansion or guessed Role Scope migration is allowed.
-5. The effective access profile now exposes scoped Permission Grants without a parallel detached `scopes` collection. Consumers must read each Scope from its corresponding Permission Grant.
-6. Existing JWT/HTTP, optional JWT and WebSocket tests cover Redis/PCC resolver outages and non-active account denial. The dedicated test script includes these suites.
+<badge color="success">Resolved in code</badge>
 
-## Findings that still block Phase 4 closure
+`PCC_USER_CAPABILITY_PERMISSION_MAP` defines the canonical mapping between each `AuthorityCapabilities` flag and its required NPCC Permission code/resource family.
 
-### F4-01 — Actor capability construction is incomplete
+`PCCActorContextFactory` now:
+- resolves only active Role/Level assignments and active account-control state;
+- validates Permission grants against active catalog definitions and resource matching;
+- derives capability flags only from matching canonical Permission grants;
+- keeps the Permission Grant's exact Scope attached to the capability;
+- does not infer authority from Role/Level names, JWT claims, legacy User fields or caller-provided capability flags.
 
-`PCCActorContextFactory.create()` currently derives `mayChangeAccountStatus` from the `pcc.users.account-status.change` grant, but does not derive the other `AuthorityCapabilities` from trusted PCC state. Those capabilities therefore remain false on factory-created contexts, including role/level assignment, permission grant/revocation, definition management, Admin appointment and Admin Level management.
+Domain operations call `hasCapability(capability, targetScope)`; the corresponding Permission Grant must contain that target Scope. A boolean capability without a matching scoped Permission Grant cannot authorize the operation.
 
-This means the domain commands can pass tests with manually constructed ActorContexts, while the production authority factory does not yet provide the complete governed authority needed to execute those commands.
+Internal initial USER/CUSTOMER provisioning actors now carry only their fixed, target-scoped provisioning Permission Grants. The Mongo profile-provisioning actor similarly carries the fixed profile-provisioning grant. No generic privileged caller-ID actor was introduced.
 
-**Required before closure:** define a canonical, versioned mapping between trusted Permission Catalog definitions and each supported capability; validate the mapped Permission/Scope pair and active account state; add positive, negative, wrong-scope, inactive-catalog and expiry tests for every Phase 4 capability. Do not infer authority from a Role name, Level name, JWT claim or caller-supplied flag.
+Tests cover valid capability grants, wrong target scope, missing/inactive catalog entries, resource mismatch, inactive account, profile/control version mismatch and expired assignments.
 
-### F4-02 — Scope-management authority needs an explicit source contract
+## F4-02 — Scope Management Authority
 
-`AuthorityCeiling` stores Permission Grants and scope-management scopes as separate fields, but its current creation/factory path also derives management scopes from Permission Grant scopes. This leaves the intended distinction between “may execute this Permission in this Scope” and “may manage this Scope” insufficiently explicit.
+<badge color="success">Resolved in code</badge>
 
-**Required before closure:** define the trusted source and semantics for scope-management authority, then ensure permission/scope pairs cannot be detached or recombined. Preserve the approved atomic Permission Grant model; do not solve this by flattening or cross-producting Permission and Scope lists. Add regression tests proving that a grant for one operation cannot supply unrelated management authority.
+The previous implicit expansion of all Permission Grant scopes into the `AuthorityCeiling.scopes` set has been removed.
 
-### F4-03 — Trusted first-administrator/bootstrap path is not accepted
+Scope Management Authority now comes only from explicit, resource-family-specific permissions:
+- `pcc.users.scope.manage.users`
+- `pcc.users.scope.manage.roles`
+- `pcc.users.scope.manage.levels`
+- `pcc.users.scope.manage.permissions`
+- `pcc.users.scope.manage.access-policies`
+- `pcc.users.scope.manage.delegations`
+- `pcc.users.scope.manage.user-groups`
 
-The NPCC seeder seeds the standard Role/Level definitions and requires an already trusted `ActorContext`. The audited PCCUsers module does not establish an accepted first-Owner/root-of-trust path or an initial governed Permission Catalog bootstrap path.
+The factory maps only these explicit codes into the managed-scope set. An ordinary operation Permission such as `pcc.users.account-status.change` or `orders.read` can authorize its own operation but cannot confer authority to manage that Scope.
 
-**Required before production acceptance:** document and implement the separately reviewed bootstrap boundary, including first Owner authority, Permission Catalog initialization, one-time/replay protection, audit evidence and recovery. No Owner may be synthesized from environment variables, a caller ID, a JWT Role claim or an ordinary registration flow.
+Scope-management permissions are resource-family-bound and delegable only as exact Permission/Scope pairs; grantor ceilings and scope containment remain mandatory. No permission/scope cross-product is created.
 
-This is a security/bootstrap prerequisite and must not be hidden inside ordinary Role assignment.
+Regression tests prove:
+- an ordinary Permission Grant does not grant `canManage`;
+- a Scope Management Grant for one resource family cannot manage another;
+- capability Permission and Scope must match the target;
+- expired Scope Management assignments do not remain effective.
 
-### F4-04 — Full CI matrix was not fully exercised
+## NPCC Permission catalog
 
-Full CI run **51440062346** had overall conclusion `success`, but four relevant steps were skipped:
-- mandatory Enterprise Product/Seller Application suite verification;
-- Enterprise Product domain suite;
-- Seller Application domain/security/OTP/recovery suite;
-- Seller Application live HTTP E2E suite.
+`NPCC_STANDARD_PERMISSIONS` defines the canonical Permission entries required by the capability map and Scope Management model.
 
-The cause was that the CI branch conditions did not include `feature/pcc-users-*`.
+`NPCCStandardPermissionCatalogSeeder` is separate from the Role/Level seeder. It:
+- requires a trusted ActorContext with scoped catalog-management and system-permission authority where applicable;
+- seeds definitions only, never User/Role assignments;
+- is idempotent;
+- fails closed on immutable catalog drift;
+- is registered in `PCCUsersModule`.
 
-**Correction prepared on this branch:** the Full CI workflow now includes PCCUsers branches in its pull-request filters and required-suite conditions; the dedicated PCCUsers workflow now also runs for PRs targeting `main` or `feature/pcc-users-*`.
+Unit and Mongo integration tests cover first seed, idempotent replay, catalog drift and no-overwrite behavior.
 
-**Required before closure:** obtain fresh Full CI and PCCUsers Domain CI results on the final Phase 4 head. The mandatory suites must run; a skipped required suite is not accepted as a passing gate.
+## F4-03 — Trusted bootstrap / root of trust
 
-## Deliberately outside Phase 4
+<badge color="warning">Design disposition complete; operational gate remains</badge>
 
-These items must not be pulled into Phase 4 merely to make the phase look larger:
+The first Owner must never be synthesized from a caller ID, JWT Role claim, environment variable, ordinary registration flow or fabricated system ActorContext.
 
-- User Gateway implementation and external PCCUsers operations through that Gateway. Per the agreed sequence, this follows PCCUsers stabilization and is owned by the User module.
-- PCCUser Gateway Management. This follows User Gateway implementation.
-- Complete reusable Permission decision engine, advanced Scope hierarchy/composition, policy precedence/conflict framework, full Delegation lifecycle and UserGroup lifecycle. These belong to Phase 5.
-- SellerApplication business eligibility, review and approval workflow. SellerApplication remains a separate module; PCCUsers only governs any later User access change through the official User Gateway.
-- Production migration/cutover and staging operational acceptance. These require their own explicit data and infrastructure evidence; no guessed legacy Scope migration is permitted.
+The accepted architecture is documented in [NPCC Trusted Bootstrap and Root of Trust](./NPCC-Trusted-Bootstrap-Root-of-Trust.md). It specifies:
+- offline Ed25519 signing and a deployment-pinned public trust anchor;
+- a short-lived, audience-bound, single-use signed envelope for an already existing User identity;
+- immutable `NPCC_OWNER_V1` profile, with no arbitrary caller-supplied grants;
+- unique nonce/global bootstrap receipt, transaction and majority write concern;
+- atomic catalog seeding, Owner profile/Role/Level/Permission/Scope assignments and audit/outbox;
+- replay, concurrency, unknown-commit and recovery behavior;
+- no HTTP endpoint and no automatic bootstrap.
+
+**Disposition:** the catalog and domain seeding primitives are implemented; the offline signing ceremony, deployment-specific identity-verification adapter, one-time receipt/transaction runner and production rehearsal are platform initialization/operational acceptance work. They must be completed before production bootstrap or `ENFORCE` cutover. No production bootstrap is claimed here.
+
+## F4-04 — CI matrix
+
+<badge color="success">Workflow correction verified; final-head run pending</badge>
+
+The CI workflow now includes `feature/pcc-users-*` in PR filters and mandatory matrix conditions. The dedicated PCCUsers workflow also runs for PRs targeting `main` and PCCUsers feature branches.
+
+The previous Full CI run **51446072299** on SHA `2792ad249de787424ef008b6233ae27c93eee777` completed successfully, and its job-step report confirmed all 52 main steps completed successfully, including:
+- required Enterprise Product/Seller Application suite verification;
+- Enterprise Product domain;
+- Seller Application domain/security/OTP/recovery;
+- Seller Application live HTTP E2E and dependency connectivity.
+
+The previous dedicated PCCUsers run **51446072322** on the same SHA passed **196 tests, 0 failed, 0 skipped**, including persistence index audit.
+
+Those are historical workflow-condition evidence, not final-head acceptance. Fresh Full CI and PCCUsers Domain CI are required on the final code/documentation head. The final PCCUsers suite must include the new capability, Scope Management, Permission catalog unit and Mongo integration tests. No tests may be skipped, weakened or removed to obtain a green result.
+
+## Explicitly outside Phase 4
+
+- User Gateway implementation and User Gateway stabilization.
+- PCCUser Gateway Management (after User Gateway).
+- Full reusable Permission decision engine, advanced Scope hierarchy/composition, policy precedence/conflict framework, full Delegation lifecycle and UserGroup lifecycle. These belong to Phase 5.
+- SellerApplication business eligibility, review and approval workflow. SellerApplication remains a separate module; PCCUsers governs only future User access changes through the official User Gateway.
+- Deployment-specific root bootstrap runner and production operational rehearsal.
+- Production legacy migration/cutover and staging backup/restore acceptance.
 
 ## Closure checklist
 
-- [x] 4.1 Role/Level catalog implementation and automated tests.
-- [x] 4.2 Role/Level assignment and revocation implementation and automated tests.
-- [x] 4.3 strict authority hierarchy and Admin capability separation.
-- [x] Scoped Permission Grant model, Role/Direct/Policy binding and fail-closed legacy behavior implemented.
-- [x] Effective-profile output no longer exposes detached Scope projections.
-- [x] Dedicated PCCUsers suite has a recorded 196/0/0 successful run on the previous reviewed commit.
-- [x] CI workflow filters/conditions corrected on the working branch.
-- [ ] F4-01: complete trusted capability mapping and tests.
-- [ ] F4-02: explicit scope-management authority source and anti-recombination tests.
-- [ ] F4-03: trusted bootstrap/root-of-trust design and implementation disposition approved.
+- [x] 4.1 Role/Level catalog implementation and tests.
+- [x] 4.2 Role/Level assignment and revocation implementation and tests.
+- [x] 4.3 authority hierarchy and Admin capability separation.
+- [x] atomic Permission Grant model and consistent Role/Direct/Policy evaluation.
+- [x] F4-01 canonical scoped capability mapping and target-scope tests.
+- [x] F4-02 explicit resource-family Scope Management Authority and anti-recombination tests.
+- [x] canonical NPCC Permission catalog and guarded idempotent seeder.
+- [x] Mongo persistence integration test for standard Permission catalog seeding and drift.
+- [x] F4-03 root-of-trust architecture and implementation disposition documented.
+- [x] Full CI workflow filters/conditions include PCCUsers feature branches.
 - [ ] Fresh Full CI on final head, with all mandatory suites executed and no required skips.
 - [ ] Fresh PCCUsers Domain CI on the same final head, with zero failed and zero skipped tests.
-- [ ] README and PR description reconciled with the final evidence and remaining out-of-scope work.
+- [ ] Final README/PR status and evidence reconciled with the final CI SHA.
+
+## Final status rule
+
+When the two final CI workflows pass on the same final SHA with all mandatory suites executed, Phase 4 may be marked **implementation complete and CI accepted**.
+
+That does not mean production bootstrap, staging operational acceptance, `ENFORCE` cutover or production readiness are complete. Those remain explicit platform release gates.
 
 ## Branch and merge state
 

@@ -358,7 +358,11 @@ test('permission revocation requires authority over the target user as well as t
       maxRoleRank: 100,
       maxLevelRank: 100,
       permissionCodes: ['orders.read'],
-      permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope:permissionScope,source:'DIRECT'})],
+      permissionGrants:[
+        PermissionGrant.create({permissionCode:'orders.read',scope:permissionScope,source:'DIRECT'}),
+        PermissionGrant.create({permissionCode:PCC_USER_CAPABILITY_PERMISSION_MAP.mayGrantPermissions.code,scope:AccessScope.create('PLATFORM','users'),source:'DIRECT'}),
+        PermissionGrant.create({permissionCode:PCC_USER_CAPABILITY_PERMISSION_MAP.mayRevokeAccess.code,scope:AccessScope.create('PLATFORM','users'),source:'DIRECT'}),
+      ],
       scopes: [
         AccessScope.create('PLATFORM', 'users'),
         AccessScope.create('PLATFORM', 'permissions'),
@@ -376,6 +380,7 @@ test('permission revocation requires authority over the target user as well as t
     AuthorityCeiling.create({
       maxRoleRank: 10,
       maxLevelRank: 10,
+      permissionGrants:[PermissionGrant.create({permissionCode:PCC_USER_CAPABILITY_PERMISSION_MAP.mayRevokeAccess.code,scope:AccessScope.create('PLATFORM','users'),source:'DIRECT'})],
       scopes: [permissionScope],
       mayRevokeAccess: true,
     }),
@@ -392,6 +397,7 @@ test('permission revocation requires authority over the target user as well as t
     AuthorityCeiling.create({
       maxRoleRank: 10,
       maxLevelRank: 10,
+      permissionGrants:[PermissionGrant.create({permissionCode:PCC_USER_CAPABILITY_PERMISSION_MAP.mayRevokeAccess.code,scope:AccessScope.create('PLATFORM','users'),source:'DIRECT'})],
       scopes: [AccessScope.create('PLATFORM', 'users'), permissionScope],
       mayRevokeAccess: true,
     }),

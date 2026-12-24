@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { PCCActorContextFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/PCCActorContextFactory.ts';
 import { AccessScope, AssignmentPeriod } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.ts';
 
-function fixture({ permissions=['pcc.users.account-status.change'], scopes=[{type:'RESOURCE',resource:'users',resourceId:'target-1'}], status='ACTIVE', profileVersion=2, controlVersion=2, rolePermissions=[], catalogResource }={}) {
+function fixture({ permissions=['pcc.users.account-status.change','pcc.users.scope.manage.users'], scopes=[{type:'RESOURCE',resource:'users',resourceId:'target-1'}], status='ACTIVE', profileVersion=2, controlVersion=2, rolePermissions=[], catalogResource }={}) {
   const period=AssignmentPeriod.create(new Date(Date.now()-60_000),null);
   const role={isActive:()=>true,getRank:()=>100,getPermissionCodes:()=>rolePermissions,getUnscopedPermissionCodes:()=>rolePermissions,getPermissionGrants:()=>[],getKey:()=> 'admin'};
   const level={isActive:()=>true,getRank:()=>30,getRoleKey:()=> 'admin'};
@@ -26,8 +26,10 @@ test('actor authority is derived from active PCC permission assignments and boun
   const factory=fixture();
   const actor=await factory.create('admin-1');
   assert.equal(actor.authority.hasCapability('mayChangeAccountStatus'),true);
+  assert.equal(actor.authority.hasCapability('mayChangeAccountStatus',AccessScope.create('RESOURCE','users','target-1')),true);
   assert.equal(actor.authority.canManage((await import('../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.ts')).AccessScope.create('RESOURCE','users','target-1')),true);
-  assert.equal(actor.authority.canManage((await import('../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.ts')).AccessScope.create('RESOURCE','users','target-2')),false);
+  assert.equal(actor.authority.canManage(AccessScope.create('RESOURCE','users','target-2')),false);
+  assert.equal(actor.authority.hasCapability('mayChangeAccountStatus',AccessScope.create('RESOURCE','users','target-2')),false);
 });
 
 test('legacy role presence cannot grant status authority without the PCC permission',async()=>{
@@ -56,4 +58,26 @@ test('missing permission catalog definition fails closed',async()=>{
 test('actor context fails closed when Permission catalog resource differs from assignment Scope',async()=>{
   const factory=fixture({catalogResource:'orders'});
   await assert.rejects(()=>factory.create('admin-1'),/Permission\/Scope resource mismatch/);
+});
+
+
+test('ordinary operation Permission grants do not create Scope Management Authority',async()=>{
+  const factory=fixture({permissions:['pcc.users.account-status.change']});
+  const actor=await factory.create('admin-1');
+  const target=AccessScope.create('RESOURCE','users','target-1');
+  assert.equal(actor.authority.hasCapability('mayChangeAccountStatus',target),true);
+  assert.equal(actor.authority.canManage(target),false);
+});
+
+test('scope-management Permission is resource-specific and cannot manage another family',async()=>{
+  const factory=fixture({permissions:['pcc.users.scope.manage.users']});
+  const actor=await factory.create('admin-1');
+  assert.equal(actor.authority.canManage(AccessScope.create('RESOURCE','users','target-1')),true);
+  assert.equal(actor.authority.canManage(AccessScope.create('RESOURCE','roles','pcc.role.admin')),false);
+});
+
+test('capability Permission is bounded to its assigned scope',async()=>{
+  const factory=fixture({permissions:['pcc.users.account-status.change','pcc.users.scope.manage.users']});
+  const actor=await factory.create('admin-1');
+  assert.equal(actor.authority.hasCapability('mayChangeAccountStatus',AccessScope.create('RESOURCE','users','target-2')),false);
 });

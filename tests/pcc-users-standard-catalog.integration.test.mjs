@@ -10,6 +10,8 @@ import {
   UserId,
   RoleId,
   LevelId,
+  PermissionGrant,
+  PCC_USER_CAPABILITY_PERMISSION_MAP,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 import { NPCCStandardCatalogSeeder } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/NPCCStandardCatalogSeeder.ts';
 import { MongoPCCUsersAggregateCommitter } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Infrastructure/Repositories/MongoPCCUsersAggregateCommitter.ts';
@@ -25,15 +27,16 @@ if (!uri) {
 }
 
 function createActor() {
+  const scopes=[AccessScope.create('PLATFORM','*')];
+  const permissionGrants=[
+    PermissionGrant.create({permissionCode:PCC_USER_CAPABILITY_PERMISSION_MAP.mayManageRoleDefinitions.code,scope:AccessScope.create('PLATFORM','roles'),source:'DIRECT'}),
+    PermissionGrant.create({permissionCode:PCC_USER_CAPABILITY_PERMISSION_MAP.mayManageLevelDefinitions.code,scope:AccessScope.create('PLATFORM','levels'),source:'DIRECT'}),
+  ];
   return new ActorContext(
     UserId.create('npcc-catalog-integration-owner'),
     AuthorityCeiling.create({
-      maxRoleRank: 100,
-      maxLevelRank: 40,
-      scopes: [AccessScope.create('PLATFORM', '*')],
-      mayManageRoleDefinitions: true,
-      mayManageLevelDefinitions: true,
-      mayAppointAdmins: false,
+      maxRoleRank:100,maxLevelRank:40,scopes,permissionGrants,
+      mayManageRoleDefinitions:true,mayManageLevelDefinitions:true,mayAppointAdmins:false,
     }),
     new Date(),
   );

@@ -184,7 +184,7 @@ export class UserAccessProfile extends AggregateRoot {
     if(assignments.length===0)domainError('PCC_USERS_ROLE_ASSIGNMENT_NOT_FOUND',PCCUsersErrorReason.ASSIGNMENT_NOT_FOUND,'Active role assignment not found.');
     const dependentLevels=this.levels.filter(x=>x.roleId===roleId&&(x.status===AssignmentStatus.ACTIVE||x.status===AssignmentStatus.SCHEDULED));
     if(role.isAdminRole()&&!actor.authority.hasCapability('mayAppointAdmins',AccessScope.create('RESOURCE','users',this.userId.getValue())))domainError('PCC_USERS_ADMIN_APPOINTMENT_REVOCATION_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Actor is not authorized to remove administrator appointments.');
-    if(role.isAdminRole()&&dependentLevels.length>0&&!actor.authority.mayManageAdminLevels)domainError('PCC_USERS_ADMIN_LEVEL_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Removing this administrator also revokes Admin Levels and requires Admin Level management authority.');
+    if(role.isAdminRole()&&dependentLevels.some(level=>!actor.authority.hasCapability('mayManageAdminLevels',AccessScope.create('RESOURCE','levels',level.levelId))))domainError('PCC_USERS_ADMIN_LEVEL_MANAGEMENT_DENIED',PCCUsersErrorReason.INSUFFICIENT_DELEGATION,'Removing this administrator also revokes Admin Levels and requires scoped Admin Level management authority for every affected Level.');
     const validatedReason=ChangeReason.create(reason).getValue();
     assignments.forEach(assignment=>assignment.status=AssignmentStatus.REVOKED);
     for(const level of dependentLevels){

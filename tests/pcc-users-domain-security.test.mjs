@@ -2,15 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AccessChangeRequest, AccessPolicy, AccessPolicyStatus, AccessScope, ActorContext, AssignmentPeriod,
-  AccessDecision, AuthorityCeiling, DelegationGrant, UserGroup, UserId, UserAccessProfile, RoleDefinition, PermissionDefinition, PermissionRisk, PermissionCode, PermissionGrant,
+  AccessDecision, AuthorityCeiling, DelegationGrant, UserGroup, UserId, UserAccessProfile, RoleDefinition, PermissionDefinition, PermissionRisk, PermissionCode, PermissionGrant, PCC_USER_CAPABILITY_PERMISSION_MAP,
 } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/index.ts';
 import { AuthorizationEvaluator } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/Services/PCCUsers.domain-services.ts';
 
-const actor=(id,capabilities={})=>new ActorContext(UserId.create(id),AuthorityCeiling.create({
-  maxRoleRank:100,maxLevelRank:100,mayManageRoleDefinitions:true,mayManageLevelDefinitions:true,mayCreateCustomRoles:true,mayCreateCustomLevels:true,mayManagePermissionCatalog:true,mayProvisionUserAccessProfile:true,permissionCodes:['orders.read'],
-  permissionGrants:[PermissionGrant.create({permissionCode:'orders.read',scope:AccessScope.create('TENANT','orders','tenant-1'),source:'DIRECT'})],
-  scopes:[AccessScope.create('TENANT','orders','tenant-1'),AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','access-policies'),AccessScope.create('PLATFORM','user-groups'),AccessScope.create('PLATFORM','roles'),AccessScope.create('PLATFORM','levels'),AccessScope.create('PLATFORM','permissions')],...capabilities,
-}),new Date());
+const actor=(id,overrides={})=>{
+  const scopes=[AccessScope.create('TENANT','orders','tenant-1'),AccessScope.create('PLATFORM','users'),AccessScope.create('PLATFORM','access-policies'),AccessScope.create('PLATFORM','user-groups'),AccessScope.create('PLATFORM','roles'),AccessScope.create('PLATFORM','levels'),AccessScope.create('PLATFORM','permissions'),AccessScope.create('PLATFORM','delegations')];
+  const capabilities={mayManageRoleDefinitions:true,mayManageLevelDefinitions:true,mayCreateCustomRoles:true,mayCreateCustomLevels:true,mayManagePermissionCatalog:true,mayProvisionUserAccessProfile:true,...overrides};
+  const permissionGrants=[
+    PermissionGrant.create({permissionCode:'orders.read',scope:AccessScope.create('TENANT','orders','tenant-1'),source:'DIRECT'}),
+    ...Object.entries(PCC_USER_CAPABILITY_PERMISSION_MAP).filter(([key])=>capabilities[key]===true).map(([key,required])=>PermissionGrant.create({
+      permissionCode:required.code,scope:scopes.find(scope=>scope.resource===required.resource)??AccessScope.create('PLATFORM',required.resource),source:'DIRECT',
+    })),
+  ];
+  return new ActorContext(UserId.create(id),AuthorityCeiling.create({maxRoleRank:100,maxLevelRank:100,permissionCodes:['orders.read'],permissionGrants,scopes,...capabilities}),new Date());
+};
 
 test('policy activation requires an explicit policy-management capability',()=>{
   const policy=AccessPolicy.create({id:'p1',name:'Policy',priority:1,createdBy:'owner',rules:[{

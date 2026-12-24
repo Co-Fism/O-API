@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PCCActorContextFactory } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Application/Services/PCCActorContextFactory.ts';
-import { AccessScope, AssignmentPeriod } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.ts';
+import { AccessScope, AssignmentPeriod, PCC_USER_CAPABILITY_PERMISSION_MAP, PCC_SCOPE_MANAGEMENT_PERMISSION_RESOURCES } from '../src/Modules/PlatformControlCenter/Users/PCCUsers/Domain/ValueObjects/PCCUsers.value-objects.ts';
 
 function fixture({ permissions=['pcc.users.account-status.change','pcc.users.scope.manage.users'], scopes=[{type:'RESOURCE',resource:'users',resourceId:'target-1'}], status='ACTIVE', profileVersion=2, controlVersion=2, rolePermissions=[], catalogResource }={}) {
   const period=AssignmentPeriod.create(new Date(Date.now()-60_000),null);
@@ -11,14 +11,25 @@ function fixture({ permissions=['pcc.users.account-status.change','pcc.users.sco
     version:profileVersion,getStatus:()=>status,
     getRoleAssignments:()=>[{roleId:'pcc.role.admin',status:'ACTIVE',period}],
     getLevelAssignments:()=>[{roleId:'pcc.role.admin',levelId:'pcc.level.admin.owner',status:'ACTIVE',period}],
-    getPermissionAssignments:()=>permissions.map(code=>({code,scope:AccessScope.create(scopes[0].type,scopes[0].resource,scopes[0].resourceId),status:'ACTIVE',period})),
+    getPermissionAssignments:()=>permissions.map(code=>{
+      const required=Object.values(PCC_USER_CAPABILITY_PERMISSION_MAP).find(item=>item.code===code);
+      const managedResource=PCC_SCOPE_MANAGEMENT_PERMISSION_RESOURCES[code];
+      const resource=required?.resource??managedResource??(code.startsWith('pcc.users.')?'users':'orders');
+      const selected=scopes.find(scope=>scope.resource===resource)??scopes[0];
+      return {code,scope:AccessScope.create(selected.type,selected.resource,selected.resourceId),status:'ACTIVE',period};
+    }),
   };
   return new PCCActorContextFactory(
     {getAccountControlProfile:async()=>({status:'ACTIVE',version:controlVersion})},
     {findByUserId:async()=>profile},
     {findById:async()=>role},
     {findById:async()=>level},
-    {findActive:async code=>permissions.includes(code)||rolePermissions.includes(code)?{code,resource:catalogResource??(code.startsWith('pcc.users.')?'users':'orders'),delegable:true,risk:'HIGH'}:null},
+    {findActive:async code=>{
+      const required=Object.values(PCC_USER_CAPABILITY_PERMISSION_MAP).find(item=>item.code===code);
+      const managedResource=PCC_SCOPE_MANAGEMENT_PERMISSION_RESOURCES[code];
+      const resource=required?.resource??managedResource??(code.startsWith('pcc.users.')?'users':'orders');
+      return permissions.includes(code)||rolePermissions.includes(code)?{code,resource:catalogResource??resource,delegable:true,risk:'HIGH'}:null;
+    }},
   );
 }
 
@@ -80,4 +91,20 @@ test('capability Permission is bounded to its assigned scope',async()=>{
   const factory=fixture({permissions:['pcc.users.account-status.change','pcc.users.scope.manage.users']});
   const actor=await factory.create('admin-1');
   assert.equal(actor.authority.hasCapability('mayChangeAccountStatus',AccessScope.create('RESOURCE','users','target-2')),false);
+});
+
+
+test('Role and direct capability grants resolve only within their catalog resource and assigned scope',async()=>{
+  const factory=fixture({
+    permissions:['pcc.users.roles.assign','pcc.users.scope.manage.roles'],
+    scopes:[
+      {type:'RESOURCE',resource:'users',resourceId:'target-1'},
+      {type:'PLATFORM',resource:'roles',resourceId:null},
+    ],
+  });
+  const actor=await factory.create('admin-1');
+  assert.equal(actor.authority.hasCapability('mayAssignRoles',AccessScope.create('RESOURCE','users','target-1')),true);
+  assert.equal(actor.authority.hasCapability('mayAssignRoles',AccessScope.create('RESOURCE','users','target-2')),false);
+  assert.equal(actor.authority.canManage(AccessScope.create('RESOURCE','roles','pcc.role.admin')),true);
+  assert.equal(actor.authority.canManage(AccessScope.create('RESOURCE','levels','pcc.level.admin.owner')),false);
 });

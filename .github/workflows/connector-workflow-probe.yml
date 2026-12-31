@@ -1,0 +1,22 @@
+name: Connector Workflow Creation Probe
+
+on:
+  push:
+    branches:
+      - validation/workflow-creation-probe-2026-12-31
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  connector-probe:
+    name: Verify newly created workflow execution
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm workflow was created and triggered
+        run: |
+          echo "New workflow file was created through the GitHub connector."
+          echo "Event: ${{ github.event_name }}"
+          echo "Ref: ${{ github.ref }}"
+          echo "Commit: ${{ github.sha }}"

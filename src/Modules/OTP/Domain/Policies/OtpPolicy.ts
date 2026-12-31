@@ -2,6 +2,7 @@ import { invariant } from '../Exceptions/OtpDomainError.js';
 import type { OtpPolicySnapshot } from '../OtpDomainTypes.js';
 
 function normalizeCatalog<T extends string>(values: readonly T[], label: string, allowEmpty = false): readonly T[] {
+  invariant(Array.isArray(values) && values.every(value => typeof value === 'string'), 'POLICY_INVALID', `${label} must be a string array.`);
   const normalized = values.map(value => value.trim() as T);
   invariant((allowEmpty || normalized.length > 0) && normalized.every(value => value.length > 0 && value.length <= 256), 'POLICY_INVALID', `${label} contains an invalid entry.`);
   invariant(new Set(normalized).size === normalized.length, 'POLICY_INVALID', `${label} contains duplicate entries.`);
@@ -13,6 +14,7 @@ export class OtpPolicy {
   private constructor(private readonly snapshot: OtpPolicySnapshot) {}
 
   public static create(snapshot: OtpPolicySnapshot): OtpPolicy {
+    invariant(typeof snapshot.enabled === 'boolean', 'POLICY_INVALID', 'Policy enabled flag must be boolean.');
     const version = snapshot.version.trim();
     invariant(version.length > 0 && version.length <= 256, 'POLICY_INVALID', 'Policy version is required.');
     invariant(Number.isInteger(snapshot.maxTtlSeconds) && snapshot.maxTtlSeconds > 0, 'POLICY_INVALID', 'Maximum TTL must be a positive integer.');
@@ -22,6 +24,8 @@ export class OtpPolicy {
     invariant(Number.isInteger(snapshot.resendCooldownSeconds) && snapshot.resendCooldownSeconds >= 0, 'POLICY_INVALID', 'Resend cooldown is invalid.');
     invariant(Number.isInteger(snapshot.receiptTtlSeconds) && snapshot.receiptTtlSeconds > 0, 'POLICY_INVALID', 'Receipt TTL must be positive.');
     invariant(Number.isInteger(snapshot.maxConcurrentTransactionsPerFlow) && snapshot.maxConcurrentTransactionsPerFlow > 0, 'POLICY_INVALID', 'Concurrency limit must be positive.');
+    invariant(snapshot.allowedChannels.every(value => value === 'email' || value === 'sms'), 'POLICY_INVALID', 'Allowed channel catalog contains an unsupported channel.');
+    invariant(snapshot.allowedAssurance.every(value => value === 'standard' || value === 'elevated' || value === 'high'), 'POLICY_INVALID', 'Allowed assurance catalog contains an unsupported level.');
 
     return new OtpPolicy(Object.freeze({
       ...snapshot,

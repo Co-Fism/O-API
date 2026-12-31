@@ -42,6 +42,7 @@ export class OtpDomainService {
     metadata: OtpEventMetadata,
   ): OtpVerificationReceipt {
     invariant(transaction.status === 'VERIFIED', 'TRANSACTION_NOT_CONSUMABLE', 'Receipt requires a verified transaction.');
+    const created = OtpVerificationReceipt.issue(receipt, metadata);
     policy.assertCanIssue({
       consumerId: transaction.consumerId,
       purpose: transaction.purpose,
@@ -49,19 +50,19 @@ export class OtpDomainService {
       assurance: transaction.assurance,
       ...(transaction.assertionKind === undefined ? {} : { assertionKind: transaction.assertionKind }),
     });
-    invariant(receipt.transactionId === transaction.id, 'BINDING_MISMATCH', 'Receipt transaction binding mismatch.');
-    invariant(receipt.consumerId === transaction.consumerId, 'BINDING_MISMATCH', 'Receipt consumer binding mismatch.');
-    invariant(receipt.purpose === transaction.purpose, 'BINDING_MISMATCH', 'Receipt purpose binding mismatch.');
-    invariant(receipt.flowId === transaction.flowId, 'BINDING_MISMATCH', 'Receipt flow binding mismatch.');
-    invariant(receipt.targetBinding === transaction.targetBinding, 'BINDING_MISMATCH', 'Receipt target binding mismatch.');
-    invariant(receipt.correlationId === transaction.correlationId, 'BINDING_MISMATCH', 'Receipt correlation binding mismatch.');
-    invariant(receipt.assurance === transaction.assurance, 'BINDING_MISMATCH', 'Receipt assurance mismatch.');
-    invariant(receipt.assertionKind === transaction.assertionKind, 'BINDING_MISMATCH', 'Receipt assertion kind mismatch.');
-    invariant(receipt.issuedAt >= (transaction.verifiedAt ?? Number.POSITIVE_INFINITY), 'INVALID_ARGUMENT', 'Receipt cannot predate verification.');
-    invariant(receipt.issuedAt < transaction.expiresAt, 'TRANSACTION_EXPIRED', 'Receipt cannot be issued after its source transaction expires.');
-    invariant(receipt.expiresAt <= receipt.issuedAt + policy.receiptTtlSeconds * 1000, 'POLICY_INVALID', 'Receipt lifetime exceeds policy.');
-    invariant(receipt.policyVersion === policy.version && receipt.policyVersion === transaction.policyVersion, 'POLICY_INVALID', 'Receipt policy version mismatch.');
+    invariant(created.transactionId === transaction.id, 'BINDING_MISMATCH', 'Receipt transaction binding mismatch.');
+    invariant(created.consumerId === transaction.consumerId, 'BINDING_MISMATCH', 'Receipt consumer binding mismatch.');
+    invariant(created.purpose === transaction.purpose, 'BINDING_MISMATCH', 'Receipt purpose binding mismatch.');
+    invariant(created.flowId === transaction.flowId, 'BINDING_MISMATCH', 'Receipt flow binding mismatch.');
+    invariant(created.targetBinding === transaction.targetBinding, 'BINDING_MISMATCH', 'Receipt target binding mismatch.');
+    invariant(created.correlationId === transaction.correlationId, 'BINDING_MISMATCH', 'Receipt correlation binding mismatch.');
+    invariant(created.assurance === transaction.assurance, 'BINDING_MISMATCH', 'Receipt assurance mismatch.');
+    invariant(created.assertionKind === transaction.assertionKind, 'BINDING_MISMATCH', 'Receipt assertion kind mismatch.');
+    invariant(created.issuedAt >= (transaction.verifiedAt ?? Number.POSITIVE_INFINITY), 'INVALID_ARGUMENT', 'Receipt cannot predate verification.');
+    invariant(created.issuedAt < transaction.expiresAt, 'TRANSACTION_EXPIRED', 'Receipt cannot be issued after its source transaction expires.');
+    invariant(created.expiresAt <= created.issuedAt + policy.receiptTtlSeconds * 1000, 'POLICY_INVALID', 'Receipt lifetime exceeds policy.');
+    invariant(created.policyVersion === policy.version && created.policyVersion === transaction.policyVersion, 'POLICY_INVALID', 'Receipt policy version mismatch.');
     invariant(metadata.correlationId === transaction.correlationId, 'BINDING_MISMATCH', 'Receipt event correlation does not match its transaction.');
-    return OtpVerificationReceipt.issue(receipt, metadata);
+    return created;
   }
 }

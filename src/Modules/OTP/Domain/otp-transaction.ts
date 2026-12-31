@@ -34,7 +34,7 @@ export class OtpTransaction extends OtpAggregateRoot<OtpTransactionId> {
       this.expire(now, metadata);
       invariant(false, 'TRANSACTION_EXPIRED', 'Transaction expired before delivery acceptance.');
     }
-    this.assertCanRecordEvent(metadata, now);
+    this.assertEventContext(metadata, now);
     this.statusValue = 'ISSUED';
     this.lastTransitionAtValue = now;
     this.recordEvent('Otp.TransactionIssued', now, metadata, this.eventPayload());
@@ -55,7 +55,7 @@ export class OtpTransaction extends OtpAggregateRoot<OtpTransactionId> {
     this.assertTime(input.now);
     if (input.now >= this.data.expiresAt) { this.expire(input.now, metadata); return false; }
     if (!input.codeMatches) {
-      this.assertCanRecordEvent(metadata, input.now);
+      this.assertEventContext(metadata, input.now);
       this.attemptsValue += 1;
       if (this.attemptsValue >= this.data.maxAttempts) this.statusValue = 'LOCKED';
       this.lastTransitionAtValue = input.now;
@@ -113,6 +113,11 @@ export class OtpTransaction extends OtpAggregateRoot<OtpTransactionId> {
       attempts: this.attemptsValue,
       policyVersion: this.policyVersion,
     };
+  }
+
+  private assertEventContext(metadata: OtpEventMetadata, now: number): void {
+    invariant(metadata.correlationId === this.data.correlationId, 'BINDING_MISMATCH', 'Event correlation does not match transaction.');
+    this.assertCanRecordEvent(metadata, now);
   }
 
   private assertTime(now: number): void {

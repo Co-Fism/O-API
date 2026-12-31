@@ -1,0 +1,15 @@
+export type {
+  OtpAssuranceLevel,
+  OtpAssertionRequest,
+  OtpChannel,
+  OtpFailure,
+  OtpFailureCode,
+  OtpIssueCommand,
+  OtpIssueResult,
+  OtpPurpose,
+  OtpRequestContext,
+  OtpTarget,
+  OtpVerificationReceipt,
+  OtpVerifyCommand,
+  OtpVerifyResult,
+} from './otp.contract.js';

@@ -1,0 +1,80 @@
+import { invariant } from './otp-domain.error.js';
+import { OtpPolicy } from './otp-policy.js';
+import { OtpTransaction } from './otp-transaction.js';
+
+export interface OtpFlowIdentity {
+  readonly consumerId: string;
+  readonly purpose: string;
+  readonly flowId: string;
+  readonly targetBinding: string;
+  readonly createdAt: number;
+}
+
+const ACTIVE_STATUSES = new Set(['PENDING_DELIVERY', 'ISSUED', 'VERIFIED']);
+
+/**
+ * Aggregate for one consumer-owned OTP flow. Enforces flow binding,
+ * idempotency-key uniqueness, resend cooldown and active transaction limits.
+ *
+ * Durable adapters must persist this aggregate with atomic compare-and-set
+ * semantics; this in-memory model alone cannot serialize concurrent processes.
+ */
+export class OtpFlow {
+  private readonly transactions = new Map<string, OtpTransaction>();
+  private readonly idempotencyIndex = new Map<string, string>();
+  private lastIssuedAtValue: number | null = null;
+
+  private constructor(private readonly identity: OtpFlowIdentity) {}
+
+  public static create(identity: OtpFlowIdentity): OtpFlow {
+    invariant(identity.consumerId.trim().length > 0, 'INVALID_ARGUMENT', 'Flow consumer is required.');
+    invariant(identity.purpose.trim().length > 0, 'INVALID_ARGUMENT', 'Flow purpose is required.');
+    invariant(identity.flowId.trim().length > 0, 'INVALID_ARGUMENT', 'Flow ID is required.');
+    invariant(identity.targetBinding.trim().length > 0, 'INVALID_ARGUMENT', 'Flow target binding is required.');
+    invariant(Number.isFinite(identity.createdAt), 'INVALID_ARGUMENT', 'Flow creation time is invalid.');
+    return new OtpFlow(Object.freeze({ ...identity }));
+  }
+
+  public register(transaction: OtpTransaction, now: number, policy: OtpPolicy): OtpTransaction {
+    invariant(Number.isFinite(now) && now >= this.identity.createdAt, 'INVALID_ARGUMENT', 'Flow operation time is invalid.');
+    invariant(transaction.consumerId === this.identity.consumerId
+      && transaction.purpose === this.identity.purpose
+      && transaction.flowId === this.identity.flowId
+      && transaction.targetBinding === this.identity.targetBinding,
+    'BINDING_MISMATCH', 'Transaction does not belong to this OTP flow.');
+
+    const existingId = this.idempotencyIndex.get(transaction.idempotencyKey);
+    if (existingId !== undefined) {
+      const existing = this.transactions.get(existingId);
+      invariant(existing !== undefined, 'IDEMPOTENCY_CONFLICT', 'Idempotency index is inconsistent.');
+      invariant(existing.id === transaction.id, 'IDEMPOTENCY_CONFLICT', 'Idempotency key was reused for a different transaction.');
+      return existing;
+    }
+
+    const activeCount = [...this.transactions.values()].filter(item => ACTIVE_STATUSES.has(item.status)).length;
+    invariant(activeCount < policy.maxConcurrentTransactionsPerFlow, 'FLOW_CONCURRENCY_LIMIT', 'Maximum active OTP transactions for this flow reached.');
+    if (this.lastIssuedAtValue !== null) {
+      invariant(now >= this.lastIssuedAtValue + policy.resendCooldownSeconds * 1000, 'RESEND_COOLDOWN', 'OTP resend cooldown has not elapsed.');
+    }
+
+    this.transactions.set(transaction.id, transaction);
+    this.idempotencyIndex.set(transaction.idempotencyKey, transaction.id);
+    this.lastIssuedAtValue = now;
+    return transaction;
+  }
+
+  public getTransactionByIdempotencyKey(key: string): OtpTransaction | undefined {
+    const id = this.idempotencyIndex.get(key);
+    return id === undefined ? undefined : this.transactions.get(id);
+  }
+
+  public get activeTransactionCount(): number {
+    return [...this.transactions.values()].filter(item => ACTIVE_STATUSES.has(item.status)).length;
+  }
+
+  public get lastIssuedAt(): number | null { return this.lastIssuedAtValue; }
+  public get consumerId(): string { return this.identity.consumerId; }
+  public get purpose(): string { return this.identity.purpose; }
+  public get flowId(): string { return this.identity.flowId; }
+  public get targetBinding(): string { return this.identity.targetBinding; }
+}

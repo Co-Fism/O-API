@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { OtpDomainError, OtpDomainService, OtpPolicy, OtpTransaction, OtpVerificationReceipt } from '../src/Modules/OTP/Domain/index.js';
+import { OtpDomainError, OtpDomainService, OtpFlow, OtpPolicy, OtpTransaction, OtpVerificationReceipt } from '../src/Modules/OTP/Domain/index.js';
 import type { OtpIssueSnapshot, OtpPolicySnapshot, OtpReceiptSnapshot } from '../src/Modules/OTP/Domain/index.js';
 
 const policySnapshot: OtpPolicySnapshot = {
@@ -216,4 +216,55 @@ test('domain snapshots and policy inputs do not expose mutable policy arrays', (
   expectDomainError(() => policy.assertCanIssue({
     consumerId: 'untrusted', purpose: 'AUTH_LOGIN', channel: 'sms', assurance: 'high',
   }), 'CONSUMER_NOT_ALLOWED');
+});
+
+
+test('flow enforces idempotency, resend cooldown and active transaction limits', () => {
+  const policy = makePolicy();
+  const flow = OtpFlow.create({
+    consumerId: 'auth', purpose: 'AUTH_LOGIN', flowId: 'login-flow-1',
+    targetBinding: 'target-hmac-v1', createdAt: 1_000,
+  });
+  const first = makeTransaction();
+  assert.equal(flow.register(first, 1_000, policy), first);
+  assert.equal(flow.register(first, 1_000, policy), first);
+  assert.equal(flow.activeTransactionCount, 1);
+
+  expectDomainError(() => flow.register(makeTransaction({
+    transactionId: 'otp-transaction-2',
+    idempotencyKey: 'issue-key-2',
+    createdAt: 2_000,
+    expiresAt: 122_000,
+    resendNotBefore: 32_000,
+  }), 31_000, policy), 'FLOW_CONCURRENCY_LIMIT');
+
+  first.markDeliveryAccepted(1_000);
+  first.cancel(31_000);
+  const second = makeTransaction({
+    transactionId: 'otp-transaction-2',
+    idempotencyKey: 'issue-key-2',
+    createdAt: 30_999,
+    expiresAt: 150_999,
+    resendNotBefore: 60_999,
+  });
+  expectDomainError(() => flow.register(second, 60_999, policy), 'RESEND_COOLDOWN');
+  assert.equal(flow.register(second, 61_000, policy), second);
+  assert.equal(flow.activeTransactionCount, 1);
+});
+
+test('flow rejects idempotency-key reuse and cross-flow transaction binding', () => {
+  const policy = makePolicy();
+  const flow = OtpFlow.create({
+    consumerId: 'auth', purpose: 'AUTH_LOGIN', flowId: 'login-flow-1',
+    targetBinding: 'target-hmac-v1', createdAt: 1_000,
+  });
+  flow.register(makeTransaction(), 1_000, policy);
+  expectDomainError(() => flow.register(makeTransaction({
+    transactionId: 'different-transaction',
+  }), 1_000, policy), 'IDEMPOTENCY_CONFLICT');
+  expectDomainError(() => flow.register(makeTransaction({
+    transactionId: 'other-flow-transaction',
+    idempotencyKey: 'other-key',
+    flowId: 'another-flow',
+  }), 1_000, policy), 'BINDING_MISMATCH');
 });

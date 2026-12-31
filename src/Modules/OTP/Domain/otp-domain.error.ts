@@ -21,11 +21,13 @@ export type OtpDomainErrorCode =
   | 'RECEIPT_REVOKED'
   | 'RECEIPT_ALREADY_CONSUMED'
   | 'BINDING_MISMATCH'
+  | 'IDEMPOTENCY_CONFLICT'
+  | 'FLOW_CONCURRENCY_LIMIT'
+  | 'RESEND_COOLDOWN'
   | 'TIME_NOT_MONOTONIC';
 
 export class OtpDomainError extends Error {
   public readonly code: OtpDomainErrorCode;
-
   public constructor(code: OtpDomainErrorCode, message: string) {
     super(message);
     this.name = 'OtpDomainError';
@@ -33,12 +35,6 @@ export class OtpDomainError extends Error {
   }
 }
 
-export function invariant(
-  condition: unknown,
-  code: OtpDomainErrorCode,
-  message: string,
-): asserts condition {
-  if (!condition) {
-    throw new OtpDomainError(code, message);
-  }
+export function invariant(condition: unknown, code: OtpDomainErrorCode, message: string): asserts condition {
+  if (!condition) throw new OtpDomainError(code, message);
 }

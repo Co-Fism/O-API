@@ -13,6 +13,8 @@ randomness, keyed digesting, constant-time comparison, persistence and atomicity
 ## Domain model
 
 - `OtpPolicy`: immutable validated policy snapshot and authorization guard.
+- `OtpFlow`: consumer/purpose/flow/target aggregate; idempotency, resend
+  cooldown and active transaction limits.
 - `OtpTransaction`: aggregate root for delivery and OTP lifecycle.
 - `OtpVerificationReceipt`: short-lived, one-time proof with strict bindings.
 - `OtpDomainService`: pure factory/orchestration rules joining policy,
@@ -49,13 +51,14 @@ Expiry is evaluated against explicit time at every relevant transition.
 
 ## Important concurrency requirement
 
-These entities enforce deterministic in-memory invariants. They do not claim
-cross-process atomicity. Persistence adapters must implement compare-and-set
-or transactional state transitions so simultaneous verification/consumption
-cannot exceed attempt limits or consume a receipt twice.
+Flow aggregates enforce configured limits within one loaded aggregate.
+Persistence adapters must use atomic compare-and-set or transactions so
+simultaneous processes cannot exceed active transaction, resend or attempt
+limits, and cannot consume a receipt twice. The domain does not claim
+cross-process atomicity.
 
 ## Deliberately deferred
 
 No persistence, hashing, cryptography, code generation, delivery, scheduling,
-rate-limit counters, consumer authentication, transport, logging or framework
-composition exists in this domain layer.
+consumer authentication, transport, logging or framework composition exists
+in this domain layer.

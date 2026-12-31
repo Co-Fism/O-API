@@ -244,7 +244,7 @@ test('flow identity validates transaction ownership and flow admission from a co
     activeTransactionCount: 0, lastIssuedAt: null,
   }));
   expectDomainError(() => service.assertFlowRegistration(flow, first, 1_000, policy, {
-    activeTransactionCount: 1, lastIssuedAt: null,
+    activeTransactionCount: 1, lastIssuedAt: 1_000,
   }), 'FLOW_CONCURRENCY_LIMIT');
   expectDomainError(() => service.assertFlowRegistration(flow, first, 30_999, policy, {
     activeTransactionCount: 0, lastIssuedAt: 1_000,

@@ -75,6 +75,7 @@ export class OtpEventAuditAdapter {
         payload,
       });
       const audit = createAuditRecord({
+        auditId: event.eventId,
         operationId: event.operationId,
         correlationId: event.correlationId,
         module: 'OTP',

@@ -46,6 +46,7 @@ export abstract class OtpAggregateRoot<TId extends OtpStringValueObject> extends
       occurredAt,
       correlationId: metadata.correlationId,
       ...(metadata.causationId === undefined ? {} : { causationId: metadata.causationId }),
+      ...(metadata.compensatesEventId === undefined ? {} : { compensatesEventId: metadata.compensatesEventId }),
       payload: { aggregateVersion: sequence, ...payload },
     });
     this.pendingEvents.push(event);

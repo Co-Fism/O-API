@@ -5,7 +5,7 @@ import type { OtpEventMetadata, OtpIssueSnapshot, OtpTransactionStatus, OtpVerif
 
 function normalizeRequired(value: string, label: string): string {
   const normalized = value.trim();
-  invariant(normalized.length > 0 && normalized.length <= 512, 'INVALID_ARGUMENT', `${label} is invalid.`);
+  invariant(normalized.length > 0 && normalized.length <= 256, 'INVALID_ARGUMENT', `${label} is invalid.`);
   return normalized;
 }
 

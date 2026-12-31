@@ -1,10 +1,10 @@
 # NPCC Phase 4 — Closure Audit
 
-**Audit date:** 2026-12-24  
-**Audited branch:** `feature/pcc-users-phase-4-completion`  
-**Code reviewed through:** `5322f18167944f29fab1ad1db0d4e2483561a017`  
-**Related PR:** [#70 — PCCUsers Phase 4.4](https://github.com/Co-Fism/O-API/pull/70)  
-**Dependency:** [#69 — SellerApplication separation](https://github.com/Co-Fism/O-API/pull/69)
+**Documentation reconciliation date:** 2026-12-31  
+**Merged target branch:** `SuperFauther/UPCC-System`  
+**Merge commit:** `9b11df10f98f95024ef12eb3fc04868d8c287305`  
+**Phase 4 implementation PR:** [#70 — PCCUsers Phase 4.4](https://github.com/Co-Fism/O-API/pull/70) — merged  
+**SellerApplication separation PR:** [#69](https://github.com/Co-Fism/O-API/pull/69) — closed as redundant because its changes were included in PR #70
 
 ## Executive decision
 
@@ -107,11 +107,13 @@ The accepted architecture is documented in [NPCC Trusted Bootstrap and Root of T
 
 The CI workflow now includes `feature/pcc-users-*` in PR filters and mandatory matrix conditions. The dedicated PCCUsers workflow also runs for PRs targeting `main` and PCCUsers feature branches.
 
-Final-head evidence on code SHA `5322f18167944f29fab1ad1db0d4e2483561a017`:
+Pre-merge final-head evidence was collected on Phase 4 PR head `b5e23f04e49ae9c7cfa67c3f428466b678f21fa3`. The PR-head runs remain the original implementation acceptance evidence. In addition, GitHub Actions ran again on the actual merge commit `9b11df10f98f95024ef12eb3fc04868d8c287305`:
 
-- Full CI (push) [51581963719](https://github.com/Co-Fism/O-API/actions/runs/51581963719): success; all 52 main job steps completed, including required Enterprise Product/Seller Application verification, Seller Application domain/security/OTP/recovery, and live HTTP E2E with dependency connectivity.
-- Full CI (pull request) [51581970016](https://github.com/Co-Fism/O-API/actions/runs/51581970016): success.
-- PCC Users Domain CI [51581969986](https://github.com/Co-Fism/O-API/actions/runs/51581969986): success; **207 passed, 0 failed, 0 skipped**. Mongo persistence index preparation/audit and full application TypeScript build also passed.
+- Full CI (pre-merge push) [51633353706](https://github.com/Co-Fism/O-API/actions/runs/51633353706): success; all 52 main job steps completed.
+- Full CI (pre-merge pull request) [51633359305](https://github.com/Co-Fism/O-API/actions/runs/51633359305): success.
+- PCC Users Domain CI (pre-merge) [51633359321](https://github.com/Co-Fism/O-API/actions/runs/51633359321): success; **207 passed, 0 failed, 0 skipped**; Mongo persistence index preparation/audit and full application TypeScript build passed.
+- Full CI (merge-commit push) [51640226420](https://github.com/Co-Fism/O-API/actions/runs/51640226420): success on the actual merge commit; build and all required test/build steps in the job completed successfully (52 primary workflow steps).
+- PCC Users Domain CI (merge-commit push) [51640226417](https://github.com/Co-Fism/O-API/actions/runs/51640226417): success on the actual merge commit; domain/persistence tests, index audit and full application build/type-check all completed successfully. The current run summary confirms job success; the exact 207-test count is evidenced by the pre-merge dedicated run above.
 
 The E2E bootstrap fixture now supplies explicit, exact Role-definition and Level-definition Permission/Scope grants. Production seeder authorization was not relaxed. No required suite was skipped, weakened or removed to obtain these results.
 
@@ -138,7 +140,9 @@ The E2E bootstrap fixture now supplies explicit, exact Role-definition and Level
 - [x] Full CI workflow filters/conditions include PCCUsers feature branches.
 - [x] Full CI on audited code head; all mandatory suites executed, all 52 job steps successful.
 - [x] PCCUsers Domain CI on the same audited code head; 207 passed, 0 failed, 0 skipped.
-- [x] Phase 4 audit evidence reconciled with the tested code SHA. A documentation-only status reconciliation may follow without changing the accepted code evidence.
+- [x] Phase 4 audit evidence retained against its exact pre-merge tested head.
+- [x] PR #70 merge and PR #69 inclusion/closure state reconciled.
+- [x] Full CI and PCCUsers Domain CI re-ran successfully on the actual merge commit.
 
 ## Final status rule
 
@@ -148,4 +152,4 @@ That does not mean production bootstrap, staging operational acceptance, `ENFORC
 
 ## Branch and merge state
 
-PR #70 remains Draft and depends on PR #69. Neither PR is merged. This audit does not authorize merging either PR or enabling production enforcement.
+PR #70 is merged into `SuperFauther/UPCC-System` as merge commit `9b11df10f98f95024ef12eb3fc04868d8c287305`. PR #69 was closed as redundant because its SellerApplication separation changes were included in PR #70. The merge does not authorize production enforcement, production bootstrap or whole-PCCUsers acceptance.

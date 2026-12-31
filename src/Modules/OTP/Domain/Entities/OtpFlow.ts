@@ -70,6 +70,13 @@ export class OtpFlow extends OtpEntity<OtpFlowId> {
       'INVALID_ARGUMENT', 'Flow registration time is invalid.');
     invariant(now < transaction.expiresAt, 'TRANSACTION_EXPIRED', 'Expired transaction cannot be registered.');
     invariant(transaction.policyVersion === policy.version, 'POLICY_INVALID', 'Transaction policy version mismatch.');
+    const ttlSeconds = (transaction.expiresAt - transaction.createdAt) / 1000;
+    invariant(ttlSeconds >= policy.minTtlSeconds && ttlSeconds <= policy.maxTtlSeconds,
+      'POLICY_INVALID', 'Transaction TTL is outside policy bounds.');
+    invariant(transaction.maxAttempts === policy.maxAttempts,
+      'POLICY_INVALID', 'Transaction attempt limit does not match policy.');
+    invariant(transaction.resendNotBefore >= transaction.createdAt + policy.resendCooldownSeconds * 1000,
+      'POLICY_INVALID', 'Transaction resend cooldown is shorter than policy.');
     policy.assertCanIssue({
       consumerId: transaction.consumerId,
       purpose: transaction.purpose,

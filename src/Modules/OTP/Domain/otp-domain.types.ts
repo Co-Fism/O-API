@@ -21,6 +21,8 @@ export interface OtpEventMetadata {
   readonly correlationId: string;
   readonly occurredAt: number;
   readonly causationId?: string;
+  /** Original event being compensated; compensation is append-only, never deletion. */
+  readonly compensatesEventId?: string;
 }
 
 export interface OtpIssueSnapshot {

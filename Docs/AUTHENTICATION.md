@@ -21,7 +21,7 @@ Email and phone identifiers are supported. New customer registration can be emai
 | Method | Endpoint | Purpose |
 |---|---|---|
 | POST | /auth/otp/request | Request an authentication OTP |
-| POST | /auth/otp/verify | Verify an OTP and continue the login flow |
+| POST | /auth/otp/verify | Verify/consume the requested OTP; current login continuation is transitional and target orchestration belongs to User |
 | POST | /users/login/check-identifier | Determine whether the identifier belongs to an account and whether password is required |
 | POST | /users/login/email-password | Complete login with email and password |
 | POST | /users/login/phone-password | Complete login with phone and password |
@@ -35,7 +35,7 @@ Confirm the live Swagger document at /api for exact DTO schemas and response exa
 
 The client submits an email address or phone number. The API:
 
-1. Validates the identifier and account flow.
+1. Validates the request shape, declared purpose and delivery destination. (The current v0.32.0 path also performs account-flow checks; target Auth must not own User account lookup or eligibility.)
 2. Generates a cryptographically secure code.
 3. Creates a backend-generated UUID requestId.
 4. Stores request-bound OTP state in Redis with a limited lifetime.

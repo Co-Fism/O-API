@@ -72,6 +72,8 @@ export class OtpFlow extends OtpEntity<OtpFlowId> {
     invariant(transaction.status === 'PENDING_DELIVERY', 'TRANSACTION_NOT_ISSUABLE', 'Only a new pending transaction can be registered.');
     invariant(Number.isInteger(state.activeTransactionCount) && state.activeTransactionCount >= 0,
       'INVALID_ARGUMENT', 'Flow active transaction count is invalid.');
+    invariant(state.activeTransactionCount === 0 || state.lastIssuedAt !== null,
+      'INVALID_ARGUMENT', 'Active flow transactions require a last issue timestamp.');
     invariant(state.activeTransactionCount < policy.maxConcurrentTransactionsPerFlow,
       'FLOW_CONCURRENCY_LIMIT', 'Maximum active OTP transactions for this flow reached.');
     if (state.lastIssuedAt !== null) {

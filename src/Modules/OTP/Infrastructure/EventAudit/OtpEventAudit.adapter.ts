@@ -67,6 +67,7 @@ export class OtpEventAuditAdapter {
         ...(event.compensatesEventId === undefined ? {} : { compensatesEventId: event.compensatesEventId }),
       }) as Record<string, JsonValue>;
       const occurredAt = new Date(event.occurredAt);
+      const causationId = event.causationId ?? event.compensatesEventId;
       const envelope = createDomainEventEnvelope({
         module: 'OTP',
         eventName,
@@ -74,7 +75,7 @@ export class OtpEventAuditAdapter {
         eventId: event.eventId,
         operationId: event.operationId,
         correlationId: event.correlationId,
-        ...((event.causationId ?? event.compensatesEventId) === undefined ? {} : { causationId: event.causationId ?? event.compensatesEventId }),
+        ...(causationId === undefined ? {} : { causationId }),
         occurredAt,
         payload,
       });

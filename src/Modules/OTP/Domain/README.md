@@ -7,7 +7,7 @@
 - `ValueObjects/`: immutable typed identifiers and value semantics.
 - `Entities/otp-entity.ts`: entity identity and aggregate event buffer (kept together to avoid a redundant base file).
 - `Events/otp-domain-event.ts`: immutable OTP domain facts.
-- `Repositories/otp-aggregate-repository.ts`: persistence ports only.
+- `Repositories/otp-aggregate-repository.ts`: aggregate-state persistence port only; event persistence belongs to Shared/EventAudit.
 - `Exceptions/otp-domain.error.ts`: stable domain error codes.
 - Root files: policy, flow, transaction, receipt and domain orchestration.
 
@@ -58,9 +58,11 @@ not yet wired into a running OTP module.
 
 ## Persistence and concurrency
 
-Repository implementations must atomically compare expected aggregate version,
-persist the state snapshot and append all pending events in one transaction.
-They must reject stale writes and duplicate event IDs idempotently. Flow
+Repository implementations must atomically compare expected aggregate version
+and persist the state snapshot. The application must append pending domain
+events through the shared EventAudit adapter using the exact same transaction.
+A stale aggregate write or failed Outbox/Audit append aborts the whole transaction.
+The OTP module must not create a second event store. Flow
 cooldown and concurrency limits, attempt counts and one-time receipt consumption
 must be enforced with cross-process atomicity; in-memory aggregate checks alone
 do not provide that guarantee.

@@ -1,11 +1,11 @@
 import type { ClientSession } from 'mongoose';
 import { z } from 'zod';
-import { createAuditRecord } from '../../../Shared/EventAudit/Contracts/AuditRecord.js';
-import { createDomainEventEnvelope } from '../../../Shared/EventAudit/Contracts/DomainEventEnvelope.js';
-import type { EventRetentionPolicy } from '../../../Shared/EventAudit/Contracts/EventRetentionPolicy.js';
-import { DomainEventSchemaRegistry } from '../../../Shared/EventAudit/Registry/DomainEventSchemaRegistry.js';
-import { TransactionalEventAuditAppender } from '../../../Shared/EventAudit/Operations/TransactionalEventAuditAppender.js';
-import type { OtpDomainEvent } from '../Domain/Events/otp-domain-event.js';
+import { createAuditRecord } from '../../../../Shared/EventAudit/Contracts/AuditRecord.js';
+import { createDomainEventEnvelope } from '../../../../Shared/EventAudit/Contracts/DomainEventEnvelope.js';
+import type { EventRetentionPolicy } from '../../../../Shared/EventAudit/Contracts/EventRetentionPolicy.js';
+import { DomainEventSchemaRegistry } from '../../../../Shared/EventAudit/Registry/DomainEventSchemaRegistry.js';
+import { TransactionalEventAuditAppender } from '../../../../Shared/EventAudit/Operations/TransactionalEventAuditAppender.js';
+import type { OtpDomainEvent } from '../../Domain/Events/otp-domain-event.js';
 
 const OTP_EVENT_NAMES = [
   'Otp.TransactionIssued',

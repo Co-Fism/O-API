@@ -1,4 +1,4 @@
-import { invariant } from '../otp-domain.error.js';
+import { invariant } from '../Exceptions/otp-domain.error.js';
 
 /** Base for immutable, normalized domain value objects. */
 export abstract class OtpStringValueObject {

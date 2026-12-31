@@ -53,17 +53,18 @@ export class OtpTransaction extends OtpAggregateRoot<OtpTransactionId> {
     return new OtpTransaction(normalized);
   }
 
-  public markDeliveryAccepted(now: number, metadata: OtpEventMetadata): void {
+  public markDeliveryAccepted(now: number, metadata: OtpEventMetadata): boolean {
     invariant(this.statusValue === 'PENDING_DELIVERY', 'TRANSACTION_NOT_ISSUABLE', 'Transaction is not awaiting delivery.');
     this.assertTime(now);
     if (now >= this.data.expiresAt) {
       this.expire(now, metadata);
-      invariant(false, 'TRANSACTION_EXPIRED', 'Transaction expired before delivery acceptance.');
+      return false;
     }
     this.assertEventContext(metadata, now);
     this.statusValue = 'ISSUED';
     this.lastTransitionAtValue = now;
     this.recordEvent('Otp.TransactionIssued', now, metadata, this.eventPayload());
+    return true;
   }
 
   public markDeliveryFailed(now: number, metadata: OtpEventMetadata): void {
@@ -97,15 +98,16 @@ export class OtpTransaction extends OtpAggregateRoot<OtpTransactionId> {
     return true;
   }
 
-  public consume(now: number, metadata: OtpEventMetadata): void {
+  public consume(now: number, metadata: OtpEventMetadata): boolean {
     invariant(this.statusValue === 'VERIFIED', 'TRANSACTION_NOT_CONSUMABLE', 'Only a verified transaction can be consumed.');
     this.assertTime(now);
-    if (now >= this.data.expiresAt) { this.expire(now, metadata); invariant(false, 'TRANSACTION_EXPIRED', 'Transaction expired before consumption.'); }
+    if (now >= this.data.expiresAt) { this.expire(now, metadata); return false; }
     this.assertEventContext(metadata, now);
     this.statusValue = 'CONSUMED';
     this.consumedAtValue = now;
     this.lastTransitionAtValue = now;
     this.recordEvent('Otp.TransactionConsumed', now, metadata, this.eventPayload());
+    return true;
   }
 
   public cancel(now: number, metadata: OtpEventMetadata): void {

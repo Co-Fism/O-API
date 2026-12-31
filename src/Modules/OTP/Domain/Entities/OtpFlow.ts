@@ -85,7 +85,7 @@ export class OtpFlow extends OtpEntity<OtpFlowId> {
       ...(transaction.assertionKind === undefined ? {} : { assertionKind: transaction.assertionKind }),
     });
     invariant(transaction.status === 'PENDING_DELIVERY', 'TRANSACTION_NOT_ISSUABLE', 'Only a new pending transaction can be registered.');
-    invariant(Number.isInteger(state.activeTransactionCount) && state.activeTransactionCount >= 0,
+    invariant(Number.isSafeInteger(state.activeTransactionCount) && state.activeTransactionCount >= 0,
       'INVALID_ARGUMENT', 'Flow active transaction count is invalid.');
     invariant(state.activeTransactionCount === 0 || state.lastIssuedAt !== null,
       'INVALID_ARGUMENT', 'Active flow transactions require a last issue timestamp.');

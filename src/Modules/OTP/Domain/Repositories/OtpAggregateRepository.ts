@@ -29,7 +29,12 @@ export interface OtpTransactionIdempotencyScope {
 
 export interface OtpIdempotentAggregate<TState> {
   readonly snapshot: OtpAggregateSnapshot<TState>;
-  /** Opaque, application-computed fingerprint of the normalized issue request. */
+  /**
+   * Opaque, application-computed fingerprint of normalized caller intent.
+   * Exclude generated transaction IDs, OTP/code digests, event IDs and timestamps.
+   * Include consumer, purpose, flow, target binding, channel, assurance,
+   * assertion kind and requested policy-relevant parameters.
+   */
   readonly requestFingerprint: string;
 }
 
@@ -56,6 +61,7 @@ export interface OtpTransactionRepository<TState, TTransaction = unknown>
 
   createIdempotent(input: {
     readonly scope: OtpTransactionIdempotencyScope;
+    /** Fingerprint of caller intent, not generated OTP/code or event material. */
     readonly requestFingerprint: string;
     readonly aggregateId: string;
     readonly state: TState;

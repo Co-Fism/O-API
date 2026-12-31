@@ -2,6 +2,8 @@
 ### Documentation snapshot: main — v0.32.0 development snapshot
 
 > Package and Swagger metadata target `v0.32.0` for this active-development snapshot. This is not a Git tag or GitHub Release; O-API is not production-ready.
+>
+> **Ownership note (2026-12-31):** The flow descriptions below summarize current v0.32.0 behavior, not the final module ownership boundary. Auth supplies OTP mechanics only; User owns password/login continuation, sessions and JWT/token lifecycle; PCCUsers owns User account-control and access-governance decisions. See [Auth/User/PCCUsers ownership and transition contract](../src/Modules/PlatformControlCenter/Users/PCCUsers/Docs/Auth-User-PCCUsers-Ownership-and-Transition.md).
 ### Co-Fism
 
 ## Overview
@@ -25,7 +27,7 @@ Role names and operation-specific permissions are enforced by the relevant guard
 
 ## Authentication vs Authorization
 
-All protected roles require two authentication steps:
+Under the current v0.32.0 login flow, protected roles require OTP verification followed by User-owned password authentication:
 
 1. Verify an OTP sent to the account's registered email or phone.
 2. Complete password authentication using a short-lived, backend-issued challenge.
@@ -36,7 +38,7 @@ Accounts that have a password also follow the password challenge flow. Passwordl
 
 ## Account Status
 
-A valid credential or role does not guarantee that an account may log in. Authentication checks the account's current login eligibility before issuing a token.
+A valid credential or role does not guarantee that an account may log in. User orchestrates login eligibility checks and token issuance, while PCCUsers is the authority for account-control status and governed access decisions. Legacy User status/role fields must not become a second independently mutable authority.
 
 Authorization decisions should also consider:
 - Current account status.
@@ -46,7 +48,7 @@ Authorization decisions should also consider:
 
 ## Role Management and Credential Safety
 
-Role changes must preserve credential invariants:
+Role/Level governance belongs to PCCUsers; User executes User-owned credential and identity effects required by an authorized transition. Role changes must preserve credential invariants:
 
 - Demoting an elevated account to CUSTOMER clears its username and password credentials.
 - The demoted customer can later set a new password through the OTP-protected initial-password flow.
@@ -58,7 +60,7 @@ Do not assume that a client-side role selector is authoritative. The server must
 
 ## Session and Challenge Revocation
 
-Revoking a user's sessions must also invalidate outstanding login challenges. This prevents a previously verified OTP challenge from being used after a security-sensitive account change.
+User owns session revocation; revoking a user's sessions must also invalidate outstanding User-owned login challenges. This prevents a previously verified OTP challenge from being used after a security-sensitive account change.
 
 A challenge must be treated as temporary authentication state, not as an access token.
 

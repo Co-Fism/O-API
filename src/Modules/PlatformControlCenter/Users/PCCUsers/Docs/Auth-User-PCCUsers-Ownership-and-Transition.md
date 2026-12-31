@@ -75,7 +75,7 @@ The following is observed code, not the target design:
 | Concern | Current code evidence | Assessment |
 |---|---|---|
 | Auth module dependencies | `AuthModule` imports `UserModule` and `AuthSharedModule`. | Auth is coupled to User and shared security composition. |
-| Auth service | `AuthService` injects `IUserRepository`, `PCCUsersService`, `JwtService`, token revocation and security logging in addition to OTP repository and notification delivery. | Auth exceeds OTP ownership. |
+| Auth service | `AuthService` injects `IUserRepository`, `PCCUsersService`, `JwtService`, token revocation and security logging in addition to OTP repository and notification delivery; it also imports User-owned Email/Phone value objects and User entity/role/status types. | Auth exceeds OTP ownership and directly depends on User/PCCUsers implementation details. |
 | OTP verification | Auth verifies/consumes OTP, looks up or creates User, provisions PCCUsers and may issue JWT or create a login challenge. | User lifecycle and access governance decisions are embedded in Auth. |
 | Logout/session | Auth exposes logout and logout-all and revokes tokens. | Session/token lifecycle is split across Auth and User. |
 | User service | User handles password login/credentials, JWT/session behavior, PCC checks and account workflows. | User is already the main owner for these concerns, but responsibilities overlap with Auth. |

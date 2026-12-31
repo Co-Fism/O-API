@@ -40,8 +40,10 @@ export interface OtpIdempotentAggregate<TState> {
  * scope, compare requestFingerprint on conflict, and perform lookup/create in
  * the caller's transaction. Same key + same fingerprint returns the existing
  * aggregate; same key + different fingerprint is an idempotency conflict.
- * Mongo implementations should back this with a unique compound index rather
- * than process-local maps or read-then-write checks.
+ * Flow admission (active-count and cooldown) must also be reserved atomically
+ * with creation; the supplied limits are not permission to rely on a stale
+ * process-local snapshot. Mongo implementations should use transactional
+ * conditional updates/unique indexes rather than read-then-write checks.
  */
 export interface OtpTransactionRepository<TState, TTransaction = unknown>
   extends OtpAggregateRepository<TState, TTransaction> {
@@ -55,6 +57,11 @@ export interface OtpTransactionRepository<TState, TTransaction = unknown>
     readonly requestFingerprint: string;
     readonly aggregateId: string;
     readonly state: TState;
+    readonly flowAdmission: {
+      readonly now: number;
+      readonly maxConcurrentTransactions: number;
+      readonly resendCooldownMs: number;
+    };
     readonly transaction: TTransaction;
   }): Promise<
     | { readonly outcome: 'CREATED'; readonly snapshot: OtpAggregateSnapshot<TState> }

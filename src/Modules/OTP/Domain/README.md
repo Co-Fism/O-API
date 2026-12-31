@@ -2,7 +2,7 @@
 
 **Status:** Pure domain foundation. No runtime adapter or external dependency.
 
-## Dependency rule
+## Dependency and folder rules
 
 This layer is framework-agnostic TypeScript. It imports no NestJS, database,
 Redis, Notification, Auth, User, PCCOTP, clock, random generator or crypto
@@ -10,12 +10,21 @@ provider. Time, identifiers, policy snapshots and cryptographic match outcomes
 are explicit inputs. Infrastructure adapters are responsible for secure
 randomness, keyed digesting, constant-time comparison, persistence and atomicity.
 
+- `ValueObjects/`: immutable typed identifiers and value semantics.
+- `Entities/`: identity-bearing domain entity base.
+- `Events/`: immutable, versioned domain events.
+- `Repositories/`: persistence and event-stream ports only; no adapter code.
+- `Exceptions/`: stable domain error surface; infrastructure errors are
+  translated at the application boundary.
+- Existing aggregate and policy classes remain in the Domain root for
+  compatibility during this foundation step. They are not persistence models.
+
 ## Domain model
 
 - `OtpPolicy`: immutable validated policy snapshot and authorization guard.
 - `OtpFlow`: consumer/purpose/flow/target aggregate; idempotency, resend
   cooldown and active transaction limits.
-- `OtpTransaction`: aggregate root for delivery and OTP lifecycle.
+- `OtpTransaction`: entity/aggregate root for delivery and OTP lifecycle.
 - `OtpVerificationReceipt`: short-lived, one-time proof with strict bindings.
 - `OtpDomainService`: pure factory/orchestration rules joining policy,
   transaction and receipt invariants.
@@ -35,6 +44,22 @@ PENDING_DELIVERY ──accepted──> ISSUED ──valid──> VERIFIED ──
 A failed code increments attempts. Reaching the policy limit locks the
 transaction. Delivery failure never becomes an issued/verified transaction.
 Expiry is evaluated against explicit time at every relevant transition.
+
+## Events, reversibility and persistence
+
+Domain events are immutable and append-only. Each event carries a stable event
+ID, aggregate identity, schema version, sequence, occurrence time, correlation
+and optional causation metadata. A correction or reversal MUST be a new
+compensating event referencing `compensatesEventId`; historical events are
+never edited or deleted. Compensation is a business/domain decision and does
+not imply every event is automatically reversible.
+
+Repository ports expose optimistic version/sequence checks. Implementations
+must atomically compare the expected version, persist aggregate state and append
+events; duplicate event IDs must be idempotent. A failed compare-and-set must
+surface a concurrency conflict at the application boundary and must not
+partially persist state or events. Snapshots are rebuildable projections, not
+the authoritative event history when event sourcing is enabled.
 
 ## Security boundary
 

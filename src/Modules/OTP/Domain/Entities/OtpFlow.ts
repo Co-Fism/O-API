@@ -39,7 +39,7 @@ export class OtpFlow extends OtpEntity<OtpFlowId> {
   }
 
   public static create(identity: OtpFlowIdentity): OtpFlow {
-    invariant(Number.isFinite(identity.createdAt), 'INVALID_ARGUMENT', 'Flow creation time is invalid.');
+    invariant(Number.isFinite(identity.createdAt) && identity.createdAt >= 0, 'INVALID_ARGUMENT', 'Flow creation time is invalid.');
     const normalized = Object.freeze({
       consumerId: normalizeRequired(identity.consumerId, 'Flow consumer'),
       purpose: normalizeRequired(identity.purpose, 'Flow purpose'),

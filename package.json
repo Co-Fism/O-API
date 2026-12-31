@@ -8,7 +8,7 @@
   "main": "src/main.ts",
   "packageManager": "pnpm@10.16.0",
   "scripts": {
-    "test:otp-domain": "tsx --test tests/otp-domain.test.ts tests/otp-domain-architecture.test.ts",
+    "test:otp-domain": "tsx --test tests/otp-domain.test.ts tests/otp-domain-comprehensive.test.ts tests/otp-domain-architecture.test.ts",
     "dev": "tsx watch src/main.ts",
     "build": "tsc",
     "start": "node dist/main.js",
@@ -70,7 +70,8 @@
     "test:address-production-restore-drill": "node --test tests/address-production-restore-drill.test.mjs",
     "test:shared-traffic-control": "tsx --test tests/shared-traffic-control.test.mjs tests/shared-redis-connection.factory.test.mjs",
     "test:shared-redis-connection": "tsx --test tests/shared-redis-connection.factory.test.mjs",
-    "test:otp-domain:comprehensive": "tsx --test tests/otp-domain.test.ts tests/otp-domain-comprehensive.test.ts"
+    "test:otp-domain:comprehensive": "tsx --test tests/otp-domain.test.ts tests/otp-domain-comprehensive.test.ts",
+    "test:otp-domain:architecture": "tsx --test tests/otp-domain-architecture.test.ts"
   },
   "dependencies": {
     "@aws-sdk/client-kms": "^3.1185.0",

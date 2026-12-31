@@ -35,7 +35,7 @@ export class OtpFlow {
 
   public register(transaction: OtpTransaction, now: number, policy: OtpPolicy): OtpTransaction {
     invariant(Number.isFinite(now) && now >= this.identity.createdAt, 'INVALID_ARGUMENT', 'Flow operation time is invalid.');
-    invariant(transaction.createdAt <= now, 'INVALID_ARGUMENT', 'Transaction cannot be registered before its creation.');
+    invariant(transaction.createdAt >= this.identity.createdAt && transaction.createdAt <= now, 'INVALID_ARGUMENT', 'Transaction creation must fall within this flow lifetime.');
     invariant(transaction.consumerId === this.identity.consumerId
       && transaction.purpose === this.identity.purpose
       && transaction.flowId === this.identity.flowId

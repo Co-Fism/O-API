@@ -4,8 +4,11 @@ import type { OtpReceiptSnapshot, OtpReceiptStatus } from './otp-domain.types.js
 /** One-time proof that a specific consumer/purpose/flow target was verified. */
 export class OtpVerificationReceipt {
   private statusValue: OtpReceiptStatus = 'ACTIVE';
+  private lastObservedAtValue: number;
 
-  private constructor(private readonly data: OtpReceiptSnapshot) {}
+  private constructor(private readonly data: OtpReceiptSnapshot) {
+    this.lastObservedAtValue = data.issuedAt;
+  }
 
   public static issue(data: OtpReceiptSnapshot): OtpVerificationReceipt {
     invariant(data.receiptId.trim().length > 0, 'INVALID_ARGUMENT', 'Receipt ID is required.');
@@ -14,7 +17,7 @@ export class OtpVerificationReceipt {
     invariant(data.purpose.trim().length > 0, 'INVALID_ARGUMENT', 'Purpose is required.');
     invariant(data.flowId.trim().length > 0, 'INVALID_ARGUMENT', 'Flow ID is required.');
     invariant(data.targetBinding.trim().length > 0, 'INVALID_ARGUMENT', 'Target binding is required.');
-    invariant(data.expiresAt > data.issuedAt, 'INVALID_ARGUMENT', 'Receipt expiry must follow issue time.');
+    invariant(Number.isFinite(data.issuedAt) && Number.isFinite(data.expiresAt) && data.expiresAt > data.issuedAt, 'INVALID_ARGUMENT', 'Receipt expiry must follow issue time.');
     invariant(data.policyVersion.trim().length > 0, 'INVALID_ARGUMENT', 'Policy version is required.');
     return new OtpVerificationReceipt(Object.freeze({ ...data }));
   }
@@ -25,8 +28,10 @@ export class OtpVerificationReceipt {
     flowId: string;
     targetBinding: string;
   }, now: number): void {
-    invariant(this.statusValue === 'ACTIVE', this.statusValue === 'CONSUMED' ? 'RECEIPT_ALREADY_CONSUMED' : this.statusValue === 'REVOKED' ? 'RECEIPT_REVOKED' : 'RECEIPT_EXPIRED', 'Receipt is not active.');
     invariant(Number.isFinite(now) && now >= this.data.issuedAt, 'INVALID_ARGUMENT', 'Receipt validation time is invalid.');
+    invariant(now >= this.lastObservedAtValue, 'TIME_NOT_MONOTONIC', 'Receipt time cannot move backwards.');
+    this.lastObservedAtValue = now;
+    invariant(this.statusValue === 'ACTIVE', this.statusValue === 'CONSUMED' ? 'RECEIPT_ALREADY_CONSUMED' : this.statusValue === 'REVOKED' ? 'RECEIPT_REVOKED' : 'RECEIPT_EXPIRED', 'Receipt is not active.');
     if (now >= this.data.expiresAt) {
       this.statusValue = 'EXPIRED';
       invariant(false, 'RECEIPT_EXPIRED', 'Receipt has expired.');
@@ -46,7 +51,12 @@ export class OtpVerificationReceipt {
 
   public revoke(now: number): void {
     invariant(this.statusValue === 'ACTIVE', 'RECEIPT_INVALID', 'Only an active receipt can be revoked.');
-    invariant(Number.isFinite(now) && now >= this.data.issuedAt, 'INVALID_ARGUMENT', 'Revocation time is invalid.');
+    invariant(Number.isFinite(now) && now >= this.lastObservedAtValue, 'TIME_NOT_MONOTONIC', 'Receipt time cannot move backwards.');
+    this.lastObservedAtValue = now;
+    if (now >= this.data.expiresAt) {
+      this.statusValue = 'EXPIRED';
+      invariant(false, 'RECEIPT_EXPIRED', 'Expired receipt cannot be revoked.');
+    }
     this.statusValue = 'REVOKED';
   }
 

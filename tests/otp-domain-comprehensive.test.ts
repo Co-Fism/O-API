@@ -131,6 +131,21 @@ test('domain service enforces policy TTL, attempt, cooldown and version limits',
   assert.equal(service.createTransaction(policy(), issueInput).status, 'PENDING_DELIVERY');
 });
 
+test('domain service evaluates policy against normalized transaction identity', () => {
+  const service = new OtpDomainService();
+  const normalized = service.createTransaction(policy(), {
+    ...issueInput,
+    consumerId: ' auth ',
+    purpose: ' AUTH_LOGIN ',
+    flowId: ' flow-1 ',
+    targetBinding: ' opaque-target-binding ',
+  });
+  assert.equal(normalized.consumerId, 'auth');
+  assert.equal(normalized.purpose, 'AUTH_LOGIN');
+  assert.equal(normalized.flowId, 'flow-1');
+  assert.equal(normalized.targetBinding, 'opaque-target-binding');
+});
+
 test('transaction validates identity, timestamps and immutable input snapshot', () => {
   expectCode(() => transaction({ transactionId: '  ' }), 'INVALID_ARGUMENT');
   expectCode(() => transaction({ expiresAt: issueInput.createdAt }), 'INVALID_ARGUMENT');
@@ -240,6 +255,12 @@ test('flow admission checks consistent state while idempotency remains a reposit
   expectCode(() => service.assertFlowRegistration(instance, candidate, 30_999, policy(), {
     activeTransactionCount: 0, lastIssuedAt: 1_000,
   }), 'RESEND_COOLDOWN');
+  expectCode(() => service.assertFlowRegistration(instance, candidate, 31_000, policy(), {
+    activeTransactionCount: 1, lastIssuedAt: null,
+  }), 'INVALID_ARGUMENT');
+  expectCode(() => service.assertFlowRegistration(instance, candidate, 31_000, policy(), {
+    activeTransactionCount: 0, lastIssuedAt: 32_000,
+  }), 'INVALID_ARGUMENT');
   assert.doesNotThrow(() => service.assertFlowRegistration(instance, candidate, 31_000, policy(), {
     activeTransactionCount: 0, lastIssuedAt: 1_000,
   }));
@@ -260,6 +281,7 @@ test('receipt creation requires a verified transaction and exact immutable bindi
   const receipt = service.createReceipt(item, receiptData, policy(), metadata(3_000));
   assert.equal(receipt.status, 'ACTIVE');
   assert.equal(receipt.uncommittedEvents[0]?.eventType, 'Otp.VerificationReceiptIssued');
+  assert.equal(receipt.aggregateVersion, 1);
   expectCode(() => service.createReceipt(item, { ...receiptData, targetBinding: 'other' }, policy(), metadata(3_000)), 'BINDING_MISMATCH');
   expectCode(() => service.createReceipt(item, { ...receiptData, expiresAt: 200_000 }, policy(), metadata(3_000)), 'POLICY_INVALID');
 });
@@ -287,6 +309,10 @@ test('receipt binding, expiry, revoke and one-time consume reject replay', () =>
   assert.equal(expired.status, 'ACTIVE');
   assert.equal(expired.expire(2_000, metadata(2_000)), true);
   assert.equal(expired.status, 'EXPIRED');
+  assert.deepEqual(expired.uncommittedEvents.map(event => event.eventType), [
+    'Otp.VerificationReceiptIssued',
+    'Otp.VerificationReceiptExpired',
+  ]);
 });
 
 test('aggregate event buffer advances versions and clears only after explicit commit', () => {

@@ -12,8 +12,8 @@ NPCC is the baseline capability profile of PCCUsers. It is not a separate author
 
 ## 2. Confirmed ownership boundaries
 
-- **User/Auth** owns identity, credentials, authentication, verification, sessions and token lifecycle.
-- **PCCUsers** owns account control status, Role/Level definitions and assignments, Permission assignments, Access Scope, delegated authority, access-change requests and policy evaluation.
+- **User** owns identity/profile, credentials/passwords, login orchestration and continuation, sessions and token lifecycle. **Auth** owns OTP mechanics only (request/issue, delivery, verification and consumption); User decides the lifecycle transition after OTP verification.
+- **PCCUsers** owns User account-control status, Role/Level definitions and assignments, Permission/Scope grants, delegated authority, access-change requests and User access-policy evaluation.
 - **PCC Installation** owns the active N/B/E standard and capability profile. Tier is installation-level state, never user-level state.
 - **Seller** owns seller application, eligibility, approval and seller lifecycle. PCCUsers governs the access profile after the Seller workflow changes the user's business role.
 - **Tag** owns Tag definitions, lifecycle and assignment. PCCUsers may consume trusted Tag-derived attributes through an integration contract; it must not own Tag entities or persistence.

@@ -1,9 +1,8 @@
-import { invariant } from './otp-domain.error.js';
-import { OtpAggregateRoot } from './Entities/otp-aggregate-root.js';
+import { invariant } from './Exceptions/otp-domain.error.js';
+import { OtpAggregateRoot } from './Entities/otp-entity.js';
 import { OtpTransactionId } from './ValueObjects/otp-identifiers.js';
-import type { OtpIssueSnapshot, OtpTransactionStatus, OtpVerificationInput } from './otp-domain.types.js';
+import type { OtpEventMetadata, OtpIssueSnapshot, OtpTransactionStatus, OtpVerificationInput } from './otp-domain.types.js';
 
-/** Entity for one OTP issuance lifecycle. All time is explicit. */
 export class OtpTransaction extends OtpAggregateRoot<OtpTransactionId> {
   private statusValue: OtpTransactionStatus = 'PENDING_DELIVERY';
   private attemptsValue = 0;
@@ -17,94 +16,96 @@ export class OtpTransaction extends OtpAggregateRoot<OtpTransactionId> {
   }
 
   public static issue(data: OtpIssueSnapshot): OtpTransaction {
-    invariant(data.transactionId.trim().length > 0, 'INVALID_ARGUMENT', 'Transaction ID is required.');
-    invariant(data.consumerId.trim().length > 0, 'INVALID_ARGUMENT', 'Consumer ID is required.');
-    invariant(data.purpose.trim().length > 0, 'INVALID_ARGUMENT', 'Purpose is required.');
-    invariant(data.targetBinding.trim().length > 0, 'INVALID_ARGUMENT', 'Target binding is required.');
-    invariant(data.flowId.trim().length > 0, 'INVALID_ARGUMENT', 'Flow ID is required.');
-    invariant(data.correlationId.trim().length > 0, 'INVALID_ARGUMENT', 'Correlation ID is required.');
-    invariant(data.idempotencyKey.trim().length > 0, 'INVALID_ARGUMENT', 'Idempotency key is required.');
-    invariant(data.codeDigest.trim().length > 0, 'INVALID_ARGUMENT', 'Code digest is required.');
-    invariant(Number.isFinite(data.createdAt) && Number.isFinite(data.expiresAt), 'INVALID_ARGUMENT', 'Timestamps must be finite.');
-    invariant(data.expiresAt > data.createdAt, 'INVALID_ARGUMENT', 'Expiry must be after creation.');
+    invariant(data.transactionId.trim().length > 0 && data.consumerId.trim().length > 0 &&
+      data.purpose.trim().length > 0 && data.targetBinding.trim().length > 0 &&
+      data.flowId.trim().length > 0 && data.correlationId.trim().length > 0 &&
+      data.idempotencyKey.trim().length > 0 && data.codeDigest.trim().length > 0,
+    'INVALID_ARGUMENT', 'Required transaction identity and binding fields must be non-empty.');
+    invariant(Number.isFinite(data.createdAt) && Number.isFinite(data.expiresAt) && data.expiresAt > data.createdAt, 'INVALID_ARGUMENT', 'Transaction expiry must follow creation.');
     invariant(Number.isInteger(data.maxAttempts) && data.maxAttempts > 0, 'INVALID_ARGUMENT', 'Attempt limit must be positive.');
-    invariant(data.resendNotBefore >= data.createdAt, 'INVALID_ARGUMENT', 'Resend time cannot precede creation.');
-    invariant(data.policyVersion.trim().length > 0, 'INVALID_ARGUMENT', 'Policy version is required.');
+    invariant(data.resendNotBefore >= data.createdAt && data.policyVersion.trim().length > 0, 'INVALID_ARGUMENT', 'Transaction policy metadata is invalid.');
     return new OtpTransaction(Object.freeze({ ...data }));
   }
 
-  public markDeliveryAccepted(now: number): void {
+  public markDeliveryAccepted(now: number, metadata: OtpEventMetadata): void {
     invariant(this.statusValue === 'PENDING_DELIVERY', 'TRANSACTION_NOT_ISSUABLE', 'Transaction is not awaiting delivery.');
     this.assertTime(now);
     if (now >= this.data.expiresAt) {
-      this.expire(now);
+      this.expire(now, metadata);
       invariant(false, 'TRANSACTION_EXPIRED', 'Transaction expired before delivery acceptance.');
     }
     this.statusValue = 'ISSUED';
     this.lastTransitionAtValue = now;
+    this.recordEvent('Otp.TransactionIssued', now, metadata, this.eventPayload());
   }
 
-  public markDeliveryFailed(now: number): void {
+  public markDeliveryFailed(now: number, metadata: OtpEventMetadata): void {
     invariant(this.statusValue === 'PENDING_DELIVERY', 'TRANSACTION_NOT_ISSUABLE', 'Transaction is not awaiting delivery.');
     this.assertTime(now);
-    if (now >= this.data.expiresAt) {
-      this.expire(now);
-      return;
-    }
+    if (now >= this.data.expiresAt) { this.expire(now, metadata); return; }
     this.statusValue = 'DELIVERY_FAILED';
     this.lastTransitionAtValue = now;
+    this.recordEvent('Otp.TransactionDeliveryFailed', now, metadata, this.eventPayload());
   }
 
-  public recordVerification(input: OtpVerificationInput): boolean {
+  public recordVerification(input: OtpVerificationInput, metadata: OtpEventMetadata): boolean {
     invariant(this.statusValue === 'ISSUED', 'TRANSACTION_NOT_VERIFIABLE', 'Transaction is not in an issued state.');
     this.assertTime(input.now);
-    if (input.now >= this.data.expiresAt) {
-      this.expire(input.now);
-      return false;
-    }
+    if (input.now >= this.data.expiresAt) { this.expire(input.now, metadata); return false; }
     if (!input.codeMatches) {
       this.attemptsValue += 1;
       if (this.attemptsValue >= this.data.maxAttempts) this.statusValue = 'LOCKED';
       this.lastTransitionAtValue = input.now;
+      this.recordEvent(this.statusValue === 'LOCKED' ? 'Otp.TransactionLocked' : 'Otp.TransactionVerificationRejected', input.now, metadata, this.eventPayload());
       return false;
     }
     this.statusValue = 'VERIFIED';
     this.verifiedAtValue = input.now;
     this.lastTransitionAtValue = input.now;
+    this.recordEvent('Otp.TransactionVerified', input.now, metadata, this.eventPayload());
     return true;
   }
 
-  public consume(now: number): void {
+  public consume(now: number, metadata: OtpEventMetadata): void {
     invariant(this.statusValue === 'VERIFIED', 'TRANSACTION_NOT_CONSUMABLE', 'Only a verified transaction can be consumed.');
     this.assertTime(now);
-    if (now >= this.data.expiresAt) {
-      this.expire(now);
-      invariant(false, 'TRANSACTION_EXPIRED', 'Transaction expired before consumption.');
-    }
+    if (now >= this.data.expiresAt) { this.expire(now, metadata); invariant(false, 'TRANSACTION_EXPIRED', 'Transaction expired before consumption.'); }
     this.statusValue = 'CONSUMED';
     this.consumedAtValue = now;
     this.lastTransitionAtValue = now;
+    this.recordEvent('Otp.TransactionConsumed', now, metadata, this.eventPayload());
   }
 
-  public cancel(now: number): void {
+  public cancel(now: number, metadata: OtpEventMetadata): void {
     invariant(this.statusValue === 'PENDING_DELIVERY' || this.statusValue === 'ISSUED', 'TRANSACTION_NOT_CANCELLABLE', 'Transaction cannot be cancelled in its current state.');
     this.assertTime(now);
-    if (now >= this.data.expiresAt) {
-      this.expire(now);
-      return;
-    }
+    if (now >= this.data.expiresAt) { this.expire(now, metadata); return; }
     this.statusValue = 'CANCELLED';
     this.lastTransitionAtValue = now;
+    this.recordEvent('Otp.TransactionCancelled', now, metadata, this.eventPayload());
   }
 
-  public expire(now: number): boolean {
+  public expire(now: number, metadata: OtpEventMetadata): boolean {
     this.assertTime(now);
     if ((this.statusValue === 'PENDING_DELIVERY' || this.statusValue === 'ISSUED' || this.statusValue === 'VERIFIED') && now >= this.data.expiresAt) {
       this.statusValue = 'EXPIRED';
       this.lastTransitionAtValue = now;
+      this.recordEvent('Otp.TransactionExpired', now, metadata, this.eventPayload());
       return true;
     }
     return false;
+  }
+
+  private eventPayload(): Readonly<Record<string, unknown>> {
+    return {
+      transactionId: this.id,
+      consumerId: this.consumerId,
+      purpose: this.purpose,
+      flowId: this.flowId,
+      status: this.statusValue,
+      attempts: this.attemptsValue,
+      policyVersion: this.policyVersion,
+    };
   }
 
   private assertTime(now: number): void {

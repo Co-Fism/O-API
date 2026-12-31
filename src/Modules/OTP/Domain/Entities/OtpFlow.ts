@@ -15,11 +15,14 @@ export interface OtpFlowIdentity {
 
 const ACTIVE_STATUSES = new Set(['PENDING_DELIVERY', 'ISSUED', 'VERIFIED']);
 
-/**
- * Aggregate for one consumer-owned OTP flow. Enforces binding, idempotency,
- * resend cooldown and active transaction limits. Durable adapters must commit
- * updates atomically across processes.
- */
+function normalizeRequired(value: string, label: string): string {
+  const normalized = value.trim();
+  invariant(normalized.length > 0 && normalized.length <= 256, 'INVALID_ARGUMENT', `${label} is invalid.`);
+  return normalized;
+}
+
+/** Aggregate for one consumer-owned OTP flow. Durable adapters must commit
+ * flow and transaction changes atomically across processes. */
 export class OtpFlow extends OtpAggregateRoot<OtpFlowId> {
   private readonly transactions = new Map<string, OtpTransaction>();
   private readonly idempotencyIndex = new Map<string, string>();
@@ -30,12 +33,33 @@ export class OtpFlow extends OtpAggregateRoot<OtpFlowId> {
   }
 
   public static create(identity: OtpFlowIdentity): OtpFlow {
-    invariant(identity.consumerId.trim().length > 0, 'INVALID_ARGUMENT', 'Flow consumer is required.');
-    invariant(identity.purpose.trim().length > 0, 'INVALID_ARGUMENT', 'Flow purpose is required.');
-    invariant(identity.flowId.trim().length > 0, 'INVALID_ARGUMENT', 'Flow ID is required.');
-    invariant(identity.targetBinding.trim().length > 0, 'INVALID_ARGUMENT', 'Flow target binding is required.');
     invariant(Number.isFinite(identity.createdAt), 'INVALID_ARGUMENT', 'Flow creation time is invalid.');
-    return new OtpFlow(Object.freeze({ ...identity }));
+    return new OtpFlow(Object.freeze({
+      consumerId: normalizeRequired(identity.consumerId, 'Flow consumer'),
+      purpose: normalizeRequired(identity.purpose, 'Flow purpose'),
+      flowId: normalizeRequired(identity.flowId, 'Flow ID'),
+      targetBinding: normalizeRequired(identity.targetBinding, 'Flow target binding'),
+      createdAt: identity.createdAt,
+    }));
+  }
+
+  private isSameRequest(left: OtpTransaction, right: OtpTransaction): boolean {
+    return left.id === right.id
+      && left.consumerId === right.consumerId
+      && left.purpose === right.purpose
+      && left.channel === right.channel
+      && left.targetBinding === right.targetBinding
+      && left.flowId === right.flowId
+      && left.correlationId === right.correlationId
+      && left.idempotencyKey === right.idempotencyKey
+      && left.codeDigest === right.codeDigest
+      && left.createdAt === right.createdAt
+      && left.expiresAt === right.expiresAt
+      && left.maxAttempts === right.maxAttempts
+      && left.resendNotBefore === right.resendNotBefore
+      && left.assurance === right.assurance
+      && left.assertionKind === right.assertionKind
+      && left.policyVersion === right.policyVersion;
   }
 
   public register(transaction: OtpTransaction, now: number, policy: OtpPolicy, metadata: OtpEventMetadata): OtpTransaction {
@@ -50,8 +74,7 @@ export class OtpFlow extends OtpAggregateRoot<OtpFlowId> {
     const existingId = this.idempotencyIndex.get(transaction.idempotencyKey);
     if (existingId !== undefined) {
       const existing = this.transactions.get(existingId);
-      invariant(existing !== undefined, 'IDEMPOTENCY_CONFLICT', 'Idempotency index is inconsistent.');
-      invariant(existing.id === transaction.id, 'IDEMPOTENCY_CONFLICT', 'Idempotency key was reused for a different transaction.');
+      invariant(existing !== undefined && this.isSameRequest(existing, transaction), 'IDEMPOTENCY_CONFLICT', 'Idempotency key was reused with a different issue request.');
       return existing;
     }
 

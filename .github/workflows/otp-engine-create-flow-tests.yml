@@ -1,0 +1,99 @@
+name: otp engine create flow tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      change_kind:
+        description: "Architectural change category"
+        required: true
+        type: choice
+        options:
+          - module_creation
+          - module_separation
+          - breaking_change
+          - architecture_refactor
+      module_name:
+        description: "Affected module or subsystem"
+        required: true
+        type: string
+      test_script:
+        description: "Existing package.json script (must start with test:)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: major-change-${{ github.workflow }}-${{ github.ref }}-${{ inputs.module_name }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Build and test ${{ inputs.module_name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.16.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --config.strict-peer-dependencies=false --config.dangerously-allow-all-builds=true
+
+      - name: Validate selected test script
+        env:
+          TEST_SCRIPT: ${{ inputs.test_script }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+
+          const scriptName = process.env.TEST_SCRIPT ?? '';
+          const { scripts = {} } = JSON.parse(readFileSync('package.json', 'utf8'));
+
+          if (!/^test:[a-z0-9][a-z0-9:-]*$/.test(scriptName)) {
+            throw new Error(`Invalid test script name: ${scriptName}`);
+          }
+          if (typeof scripts[scriptName] !== 'string') {
+            throw new Error(`No package.json script named "${scriptName}" exists.`);
+          }
+
+          console.log(`Validated package script: ${scriptName}`);
+          NODE
+
+      - name: Build
+        run: pnpm run build
+
+      - name: Run selected test suite
+        env:
+          TEST_SCRIPT: ${{ inputs.test_script }}
+        run: pnpm run "$TEST_SCRIPT"
+
+      - name: Publish validation metadata
+        if: always()
+        env:
+          CHANGE_KIND: ${{ inputs.change_kind }}
+          MODULE_NAME: ${{ inputs.module_name }}
+          TEST_SCRIPT: ${{ inputs.test_script }}
+        run: |
+          {
+            echo "## Major Change Validation"
+            echo
+            echo "- Category: `$CHANGE_KIND`"
+            echo "- Module: `$MODULE_NAME`"
+            echo "- Test script: `$TEST_SCRIPT`"
+            echo "- Commit: `$GITHUB_SHA`"
+            echo
+            echo "This is a focused validation gate. It does not replace the required repository CI matrix."
+            echo "Suites requiring MongoDB, Redis, or LocalStack need a workflow that provisions those services."
+          } >> "$GITHUB_STEP_SUMMARY"

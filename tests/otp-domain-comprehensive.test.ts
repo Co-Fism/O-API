@@ -208,7 +208,7 @@ test('expiry is enforced at delivery, verification and consumption boundaries', 
   atConsume.recordVerification({ now: 3_000, codeMatches: true }, metadata(3_000));
   assert.equal(atConsume.consume(issueInput.expiresAt, metadata(issueInput.expiresAt)), false);
   assert.equal(atConsume.status, 'EXPIRED');
-  assert.equal(atConsume.uncommittedEvents.at(-1)?.eventType, 'Otp.TransactionExpired');
+  assert.equal(atConsume.uncommittedEvents[2]?.eventType, 'Otp.TransactionExpired');
 });
 
 test('transaction rejects time reversal and correlation mismatch without invalid transition', () => {

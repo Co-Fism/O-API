@@ -49,6 +49,7 @@ test('aggregate event buffer retains events until atomic commit acknowledgement'
   });
   aggregate.record(event);
   assert.equal(aggregate.uncommittedEvents.length, 1);
+  assert.throws(() => aggregate.record(event), OtpDomainError);
   assert.throws(() => aggregate.markCommitted(0), OtpDomainError);
   assert.equal(aggregate.uncommittedEvents.length, 1);
   aggregate.markCommitted(1);

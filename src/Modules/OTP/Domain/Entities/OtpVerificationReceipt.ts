@@ -3,6 +3,12 @@ import { OtpAggregateRoot } from './OtpEntity.js';
 import { OtpReceiptId } from '../ValueObjects/OtpIdentifiers.js';
 import type { OtpEventMetadata, OtpReceiptSnapshot, OtpReceiptStatus } from '../OtpDomainTypes.js';
 
+function normalizeRequired(value: string, label: string): string {
+  const normalized = value.trim();
+  invariant(normalized.length > 0 && normalized.length <= 512, 'INVALID_ARGUMENT', `${label} is invalid.`);
+  return normalized;
+}
+
 /** Independently persisted one-time proof with its own concurrency/version boundary. */
 export class OtpVerificationReceipt extends OtpAggregateRoot<OtpReceiptId> {
   private statusValue: OtpReceiptStatus = 'ACTIVE';
@@ -14,17 +20,27 @@ export class OtpVerificationReceipt extends OtpAggregateRoot<OtpReceiptId> {
   }
 
   public static issue(data: OtpReceiptSnapshot, metadata: OtpEventMetadata): OtpVerificationReceipt {
-    invariant(data.receiptId.trim().length > 0, 'INVALID_ARGUMENT', 'Receipt ID is required.');
-    invariant(data.transactionId.trim().length > 0, 'INVALID_ARGUMENT', 'Transaction ID is required.');
-    invariant(data.consumerId.trim().length > 0, 'INVALID_ARGUMENT', 'Consumer ID is required.');
-    invariant(data.purpose.trim().length > 0, 'INVALID_ARGUMENT', 'Purpose is required.');
-    invariant(data.flowId.trim().length > 0, 'INVALID_ARGUMENT', 'Flow ID is required.');
-    invariant(data.targetBinding.trim().length > 0, 'INVALID_ARGUMENT', 'Target binding is required.');
-    invariant(Number.isFinite(data.issuedAt) && Number.isFinite(data.expiresAt) && data.expiresAt > data.issuedAt, 'INVALID_ARGUMENT', 'Receipt expiry must follow issue time.');
-    invariant(data.policyVersion.trim().length > 0, 'INVALID_ARGUMENT', 'Policy version is required.');
+    invariant(Number.isFinite(data.issuedAt) && data.issuedAt >= 0
+      && Number.isFinite(data.expiresAt) && data.expiresAt > data.issuedAt,
+    'INVALID_ARGUMENT', 'Receipt expiry must follow a valid issue time.');
+    invariant(data.assurance === 'standard' || data.assurance === 'elevated' || data.assurance === 'high',
+      'INVALID_ARGUMENT', 'Receipt assurance is invalid.');
     invariant(metadata.occurredAt === data.issuedAt, 'INVALID_ARGUMENT', 'Receipt issue event time must match issue time.');
 
-    const receipt = new OtpVerificationReceipt(Object.freeze({ ...data }));
+    const normalized: OtpReceiptSnapshot = Object.freeze({
+      receiptId: normalizeRequired(data.receiptId, 'Receipt ID'),
+      transactionId: normalizeRequired(data.transactionId, 'Transaction ID'),
+      consumerId: normalizeRequired(data.consumerId, 'Consumer ID'),
+      purpose: normalizeRequired(data.purpose, 'Purpose'),
+      flowId: normalizeRequired(data.flowId, 'Flow ID'),
+      targetBinding: normalizeRequired(data.targetBinding, 'Target binding'),
+      assurance: data.assurance,
+      ...(data.assertionKind === undefined ? {} : { assertionKind: normalizeRequired(data.assertionKind, 'Assertion kind') }),
+      issuedAt: data.issuedAt,
+      expiresAt: data.expiresAt,
+      policyVersion: normalizeRequired(data.policyVersion, 'Policy version'),
+    });
+    const receipt = new OtpVerificationReceipt(normalized);
     receipt.assertCanRecordEvent(metadata, data.issuedAt);
     receipt.recordEvent('Otp.VerificationReceiptIssued', data.issuedAt, metadata, receipt.eventPayload());
     return receipt;

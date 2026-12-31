@@ -19,9 +19,9 @@ export interface OtpFlowRegistrationState {
   readonly lastIssuedAt: number | null;
 }
 
-function normalizeRequired(value: string, label: string): string {
+function normalizeRequired(value: string, label: string, maxLength = 256): string {
   const normalized = value.trim();
-  invariant(normalized.length > 0 && normalized.length <= 256, 'INVALID_ARGUMENT', `${label} is invalid.`);
+  invariant(normalized.length > 0 && normalized.length <= maxLength, 'INVALID_ARGUMENT', `${label} is invalid.`);
   return normalized;
 }
 
@@ -41,9 +41,9 @@ export class OtpFlow extends OtpEntity<OtpFlowId> {
   public static create(identity: OtpFlowIdentity): OtpFlow {
     invariant(Number.isFinite(identity.createdAt) && identity.createdAt >= 0, 'INVALID_ARGUMENT', 'Flow creation time is invalid.');
     const normalized = Object.freeze({
-      consumerId: normalizeRequired(identity.consumerId, 'Flow consumer'),
-      purpose: normalizeRequired(identity.purpose, 'Flow purpose'),
-      flowId: normalizeRequired(identity.flowId, 'Flow ID'),
+      consumerId: normalizeRequired(identity.consumerId, 'Flow consumer', 128),
+      purpose: normalizeRequired(identity.purpose, 'Flow purpose', 128),
+      flowId: normalizeRequired(identity.flowId, 'Flow ID', 128),
       targetBinding: normalizeRequired(identity.targetBinding, 'Flow target binding'),
       createdAt: identity.createdAt,
     });

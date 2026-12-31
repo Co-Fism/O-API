@@ -34,6 +34,7 @@ export class OtpVerificationReceipt extends OtpAggregateRoot<OtpReceiptId> {
       purpose: normalizeRequired(data.purpose, 'Purpose'),
       flowId: normalizeRequired(data.flowId, 'Flow ID'),
       targetBinding: normalizeRequired(data.targetBinding, 'Target binding'),
+      correlationId: normalizeRequired(data.correlationId, 'Correlation ID'),
       assurance: data.assurance,
       ...(data.assertionKind === undefined ? {} : { assertionKind: normalizeRequired(data.assertionKind, 'Assertion kind') }),
       issuedAt: data.issuedAt,
@@ -105,7 +106,7 @@ export class OtpVerificationReceipt extends OtpAggregateRoot<OtpReceiptId> {
   }
 
   private assertEventContext(metadata: OtpEventMetadata, now: number): void {
-    invariant(metadata.correlationId.trim().length > 0, 'INVALID_ARGUMENT', 'Receipt event correlation is required.');
+    invariant(metadata.correlationId === this.data.correlationId, 'BINDING_MISMATCH', 'Receipt event correlation does not match its transaction.');
     this.assertCanRecordEvent(metadata, now);
   }
 

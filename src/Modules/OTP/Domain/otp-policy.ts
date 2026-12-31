@@ -1,4 +1,4 @@
-import { invariant } from './otp-domain.error.js';
+import { invariant } from './Exceptions/otp-domain.error.js';
 import type { OtpPolicySnapshot } from './otp-domain.types.js';
 
 /** Immutable, validated policy snapshot and authorization guard. */

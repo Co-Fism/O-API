@@ -129,6 +129,7 @@ export class OtpVerificationReceipt extends OtpAggregateRoot<OtpReceiptId> {
   public get purpose(): string { return this.data.purpose; }
   public get flowId(): string { return this.data.flowId; }
   public get targetBinding(): string { return this.data.targetBinding; }
+  public get correlationId(): string { return this.data.correlationId; }
   public get assurance(): OtpReceiptSnapshot['assurance'] { return this.data.assurance; }
   public get assertionKind(): string | undefined { return this.data.assertionKind; }
   public get issuedAt(): number { return this.data.issuedAt; }

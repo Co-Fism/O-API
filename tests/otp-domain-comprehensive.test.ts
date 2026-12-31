@@ -194,11 +194,12 @@ test('expiry is enforced at delivery, verification and consumption boundaries', 
   assert.equal(atConsume.status, 'EXPIRED');
 });
 
-test('transaction rejects time reversal, correlation mismatch and duplicate event IDs', () => {
+test('transaction rejects time reversal and correlation mismatch without invalid transition', () => {
   const item = transaction();
   item.markDeliveryAccepted(2_000, metadata(2_000));
   expectCode(() => item.recordVerification({ now: 1_999, codeMatches: true }, metadata(1_999)), 'TIME_NOT_MONOTONIC');
   expectCode(() => item.recordVerification({ now: 3_000, codeMatches: true }, metadata(3_000, 'wrong-correlation')), 'BINDING_MISMATCH');
+  assert.equal(item.status, 'ISSUED');
 });
 
 test('domain events are immutable and exclude OTP secrets and target binding', () => {
@@ -299,7 +300,9 @@ test('aggregate event buffer advances versions and clears only after explicit co
     }
   }
   const aggregate = new Aggregate();
-  aggregate.record(metadata(10));
+  const eventMeta = metadata(10);
+  aggregate.record(eventMeta);
+  expectCode(() => aggregate.record(eventMeta), 'EVENT_ID_CONFLICT');
   assert.equal(aggregate.aggregateVersion, 1);
   assert.equal(aggregate.uncommittedEvents.length, 1);
   expectCode(() => aggregate.markCommitted(0), 'CONCURRENCY_CONFLICT');

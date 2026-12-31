@@ -35,6 +35,7 @@ The transaction repository port requires:
 - Same scope + same fingerprint returns the original transaction.
 - Same scope + different fingerprint is an idempotency conflict.
 - Lookup and creation happen in the caller's transaction.
+- Idempotency lookup is evaluated before flow admission: an identical retry returns the original transaction even when the flow is currently at capacity or inside cooldown.
 - Active-flow capacity and resend cooldown are reserved atomically with transaction creation.
 
 The Mongo implementation in Phase 3 must enforce these rules with database constraints and transactional conditional updates, not process-local maps or read-then-write checks.

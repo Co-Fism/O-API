@@ -24,6 +24,8 @@ export abstract class OtpAggregateRoot<TId extends OtpStringValueObject> extends
     invariant(uuid.test(metadata.eventId) && uuid.test(metadata.operationId), 'INVALID_ARGUMENT', 'Event and operation IDs must be UUIDs.');
     invariant(metadata.occurredAt === occurredAt && Number.isFinite(occurredAt), 'INVALID_ARGUMENT', 'Event occurrence time must match the domain transition time.');
     invariant(metadata.correlationId.trim().length > 0, 'INVALID_ARGUMENT', 'Event correlation ID is required.');
+    if (metadata.causationId !== undefined) invariant(metadata.causationId.trim().length > 0, 'INVALID_ARGUMENT', 'Event causation ID is invalid.');
+    if (metadata.compensatesEventId !== undefined) invariant(uuid.test(metadata.compensatesEventId), 'INVALID_ARGUMENT', 'Compensated event ID must be a UUID.');
     invariant(!this.pendingEventIds.has(metadata.eventId), 'EVENT_ID_CONFLICT', 'Event ID is already pending.');
   }
 

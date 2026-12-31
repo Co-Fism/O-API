@@ -25,7 +25,7 @@ export class OtpTransaction extends OtpAggregateRoot<OtpTransactionId> {
     invariant(Number.isSafeInteger(data.createdAt) && data.createdAt >= 0
       && Number.isSafeInteger(data.expiresAt) && data.expiresAt > data.createdAt,
     'INVALID_ARGUMENT', 'Transaction expiry must follow a valid creation time.');
-    invariant(Number.isInteger(data.maxAttempts) && data.maxAttempts > 0, 'INVALID_ARGUMENT', 'Attempt limit must be positive.');
+    invariant(Number.isSafeInteger(data.maxAttempts) && data.maxAttempts > 0, 'INVALID_ARGUMENT', 'Attempt limit must be positive.');
     invariant(Number.isSafeInteger(data.resendNotBefore) && data.resendNotBefore >= data.createdAt,
       'INVALID_ARGUMENT', 'Transaction resend time is invalid.');
     invariant(data.channel === 'email' || data.channel === 'sms', 'INVALID_ARGUMENT', 'Transaction channel is invalid.');

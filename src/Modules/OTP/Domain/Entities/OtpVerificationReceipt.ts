@@ -34,7 +34,7 @@ export class OtpVerificationReceipt extends OtpAggregateRoot<OtpReceiptId> {
       purpose: normalizeRequired(data.purpose, 'Purpose', 128),
       flowId: normalizeRequired(data.flowId, 'Flow ID', 128),
       targetBinding: normalizeRequired(data.targetBinding, 'Target binding'),
-      correlationId: normalizeRequired(data.correlationId, 'Correlation ID'),
+      correlationId: normalizeRequired(data.correlationId, 'Correlation ID', 128),
       assurance: data.assurance,
       ...(data.assertionKind === undefined ? {} : { assertionKind: normalizeRequired(data.assertionKind, 'Assertion kind') }),
       issuedAt: data.issuedAt,

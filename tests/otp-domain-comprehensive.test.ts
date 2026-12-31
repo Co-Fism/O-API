@@ -239,6 +239,8 @@ test('flow is immutable identity and verifies ownership without owning transacti
   assert.equal(instance.flowId, 'flow-1');
   assert.equal(instance.targetBinding, 'opaque-target-binding');
   assert.equal(instance.createdAt, 1_000);
+  assert.equal(instance instanceof OtpAggregateRoot, false);
+  assert.equal(transaction() instanceof OtpAggregateRoot, true);
   assert.equal('register' in instance, false);
   expectCode(() => instance.assertOwns(transaction({ flowId: 'different-flow' })), 'BINDING_MISMATCH');
   expectCode(() => instance.assertOwns(transaction({ targetBinding: 'other-target' })), 'BINDING_MISMATCH');
@@ -295,6 +297,7 @@ test('receipt creation requires a verified transaction and exact immutable bindi
   item.recordVerification({ now: 3_000, codeMatches: true }, metadata(3_000));
   const receipt = service.createReceipt(item, receiptData, policy(), metadata(3_000));
   assert.equal(receipt.status, 'ACTIVE');
+  assert.equal(receipt instanceof OtpAggregateRoot, true);
   assert.equal(receipt.uncommittedEvents[0]?.eventType, 'Otp.VerificationReceiptIssued');
   assert.equal(receipt.aggregateVersion, 1);
   expectCode(() => service.createReceipt(item, receiptData, policy({ enabled: false }), metadata(3_000)), 'POLICY_DISABLED');

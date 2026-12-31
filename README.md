@@ -53,6 +53,8 @@ Two named architectural capabilities further define this direction:
 
 These are approved architectural terms/directions, not claims of completed implementation.
 
+- **O-MDIDCM — Managing the Disruption or Intentional Disconnection of Critical Modules:** the Central PCC / O-CMC-governed capability for handling unplanned disruption and authorized intentional disconnection of critical modules, including impact analysis, safe degraded modes, controlled recovery, and authentication resilience. It is documented as an approved architectural direction; implementation is deferred. See [O-MDIDCM architecture](docs/architecture/o-mdidcm-critical-module-disruption-management.md).
+
 PCC has three cumulative levels:
 
 - **NPCC — Normal:** foundational control-plane and governance capabilities.

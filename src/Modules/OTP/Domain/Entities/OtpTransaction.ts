@@ -3,9 +3,9 @@ import { OtpAggregateRoot } from './OtpEntity.js';
 import { OtpTransactionId } from '../ValueObjects/OtpIdentifiers.js';
 import type { OtpEventMetadata, OtpIssueSnapshot, OtpTransactionStatus, OtpVerificationInput } from '../OtpDomainTypes.js';
 
-function normalizeRequired(value: string, label: string): string {
+function normalizeRequired(value: string, label: string, maxLength = 256): string {
   const normalized = value.trim();
-  invariant(normalized.length > 0 && normalized.length <= 256, 'INVALID_ARGUMENT', `${label} is invalid.`);
+  invariant(normalized.length > 0 && normalized.length <= maxLength, 'INVALID_ARGUMENT', `${label} is invalid.`);
   return normalized;
 }
 
@@ -33,12 +33,12 @@ export class OtpTransaction extends OtpAggregateRoot<OtpTransactionId> {
       'INVALID_ARGUMENT', 'Transaction assurance is invalid.');
 
     const normalized: OtpIssueSnapshot = Object.freeze({
-      transactionId: normalizeRequired(data.transactionId, 'Transaction ID'),
-      consumerId: normalizeRequired(data.consumerId, 'Consumer ID'),
-      purpose: normalizeRequired(data.purpose, 'Purpose'),
+      transactionId: normalizeRequired(data.transactionId, 'Transaction ID', 128),
+      consumerId: normalizeRequired(data.consumerId, 'Consumer ID', 128),
+      purpose: normalizeRequired(data.purpose, 'Purpose', 128),
       channel: data.channel,
       targetBinding: normalizeRequired(data.targetBinding, 'Target binding'),
-      flowId: normalizeRequired(data.flowId, 'Flow ID'),
+      flowId: normalizeRequired(data.flowId, 'Flow ID', 128),
       correlationId: normalizeRequired(data.correlationId, 'Correlation ID'),
       idempotencyKey: normalizeRequired(data.idempotencyKey, 'Idempotency key'),
       codeDigest: normalizeRequired(data.codeDigest, 'Code digest'),
@@ -48,7 +48,7 @@ export class OtpTransaction extends OtpAggregateRoot<OtpTransactionId> {
       resendNotBefore: data.resendNotBefore,
       assurance: data.assurance,
       ...(data.assertionKind === undefined ? {} : { assertionKind: normalizeRequired(data.assertionKind, 'Assertion kind') }),
-      policyVersion: normalizeRequired(data.policyVersion, 'Policy version'),
+      policyVersion: normalizeRequired(data.policyVersion, 'Policy version', 128),
     });
     return new OtpTransaction(normalized);
   }

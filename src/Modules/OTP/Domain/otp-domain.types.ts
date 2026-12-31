@@ -15,6 +15,14 @@ export type OtpReceiptStatus = 'ACTIVE' | 'CONSUMED' | 'EXPIRED' | 'REVOKED';
 export type OtpAssurance = 'standard' | 'elevated' | 'high';
 export type OtpChannel = 'email' | 'sms';
 
+export interface OtpEventMetadata {
+  readonly eventId: string;
+  readonly operationId: string;
+  readonly correlationId: string;
+  readonly occurredAt: number;
+  readonly causationId?: string;
+}
+
 export interface OtpIssueSnapshot {
   readonly transactionId: string;
   readonly consumerId: string;

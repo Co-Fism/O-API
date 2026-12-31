@@ -1,12 +1,20 @@
 import { invariant } from '../Exceptions/OtpDomainError.js';
 import type { OtpPolicySnapshot } from '../OtpDomainTypes.js';
 
+function normalizeCatalog<T extends string>(values: readonly T[], label: string): readonly T[] {
+  const normalized = values.map(value => value.trim() as T);
+  invariant(normalized.length > 0 && normalized.every(value => value.length > 0 && value.length <= 256), 'POLICY_INVALID', `${label} contains an invalid entry.`);
+  invariant(new Set(normalized).size === normalized.length, 'POLICY_INVALID', `${label} contains duplicate entries.`);
+  return Object.freeze(normalized);
+}
+
 /** Immutable, validated policy snapshot and authorization guard. */
 export class OtpPolicy {
   private constructor(private readonly snapshot: OtpPolicySnapshot) {}
 
   public static create(snapshot: OtpPolicySnapshot): OtpPolicy {
-    invariant(snapshot.version.trim().length > 0, 'POLICY_INVALID', 'Policy version is required.');
+    const version = snapshot.version.trim();
+    invariant(version.length > 0 && version.length <= 256, 'POLICY_INVALID', 'Policy version is required.');
     invariant(Number.isInteger(snapshot.maxTtlSeconds) && snapshot.maxTtlSeconds > 0, 'POLICY_INVALID', 'Maximum TTL must be a positive integer.');
     invariant(Number.isInteger(snapshot.minTtlSeconds) && snapshot.minTtlSeconds > 0, 'POLICY_INVALID', 'Minimum TTL must be a positive integer.');
     invariant(snapshot.minTtlSeconds <= snapshot.maxTtlSeconds, 'POLICY_INVALID', 'Minimum TTL exceeds maximum TTL.');
@@ -14,17 +22,15 @@ export class OtpPolicy {
     invariant(Number.isInteger(snapshot.resendCooldownSeconds) && snapshot.resendCooldownSeconds >= 0, 'POLICY_INVALID', 'Resend cooldown is invalid.');
     invariant(Number.isInteger(snapshot.receiptTtlSeconds) && snapshot.receiptTtlSeconds > 0, 'POLICY_INVALID', 'Receipt TTL must be positive.');
     invariant(Number.isInteger(snapshot.maxConcurrentTransactionsPerFlow) && snapshot.maxConcurrentTransactionsPerFlow > 0, 'POLICY_INVALID', 'Concurrency limit must be positive.');
-    invariant(snapshot.allowedConsumers.length > 0, 'POLICY_INVALID', 'At least one consumer must be registered.');
-    invariant(snapshot.allowedPurposes.length > 0, 'POLICY_INVALID', 'At least one purpose must be registered.');
-    invariant(snapshot.allowedChannels.length > 0, 'POLICY_INVALID', 'At least one channel must be registered.');
-    invariant(snapshot.allowedAssurance.length > 0, 'POLICY_INVALID', 'At least one assurance level must be registered.');
+
     return new OtpPolicy(Object.freeze({
       ...snapshot,
-      allowedConsumers: Object.freeze([...snapshot.allowedConsumers]),
-      allowedPurposes: Object.freeze([...snapshot.allowedPurposes]),
-      allowedChannels: Object.freeze([...snapshot.allowedChannels]),
-      allowedAssertionKinds: Object.freeze([...snapshot.allowedAssertionKinds]),
-      allowedAssurance: Object.freeze([...snapshot.allowedAssurance]),
+      version,
+      allowedConsumers: normalizeCatalog(snapshot.allowedConsumers, 'Allowed consumers'),
+      allowedPurposes: normalizeCatalog(snapshot.allowedPurposes, 'Allowed purposes'),
+      allowedChannels: normalizeCatalog(snapshot.allowedChannels, 'Allowed channels'),
+      allowedAssertionKinds: Object.freeze(snapshot.allowedAssertionKinds.map(value => value.trim()).filter(Boolean)),
+      allowedAssurance: normalizeCatalog(snapshot.allowedAssurance, 'Allowed assurance levels'),
     }));
   }
 

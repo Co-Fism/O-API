@@ -252,13 +252,13 @@ test('flow admission checks consistent state while idempotency remains a reposit
     activeTransactionCount: 0, lastIssuedAt: null,
   }));
   expectCode(() => service.assertFlowRegistration(instance, candidate, 1_000, policy(), {
-    activeTransactionCount: 1, lastIssuedAt: null,
+    activeTransactionCount: 1, lastIssuedAt: 1_000,
   }), 'FLOW_CONCURRENCY_LIMIT');
   expectCode(() => service.assertFlowRegistration(instance, candidate, 30_999, policy(), {
     activeTransactionCount: 0, lastIssuedAt: 1_000,
   }), 'RESEND_COOLDOWN');
   expectCode(() => service.assertFlowRegistration(instance, candidate, 31_000, policy(), {
-    activeTransactionCount: 1, lastIssuedAt: null,
+    activeTransactionCount: 1, lastIssuedAt: 1_000,
   }), 'INVALID_ARGUMENT');
   expectCode(() => service.assertFlowRegistration(instance, candidate, 31_000, policy(), {
     activeTransactionCount: 0, lastIssuedAt: 32_000,

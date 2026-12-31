@@ -39,7 +39,7 @@ export class OtpFlow extends OtpEntity<OtpFlowId> {
   }
 
   public static create(identity: OtpFlowIdentity): OtpFlow {
-    invariant(Number.isFinite(identity.createdAt) && identity.createdAt >= 0, 'INVALID_ARGUMENT', 'Flow creation time is invalid.');
+    invariant(Number.isSafeInteger(identity.createdAt) && identity.createdAt >= 0, 'INVALID_ARGUMENT', 'Flow creation time is invalid.');
     const normalized = Object.freeze({
       consumerId: normalizeRequired(identity.consumerId, 'Flow consumer', 128),
       purpose: normalizeRequired(identity.purpose, 'Flow purpose', 128),
@@ -66,7 +66,7 @@ export class OtpFlow extends OtpEntity<OtpFlowId> {
     state: OtpFlowRegistrationState,
   ): void {
     this.assertOwns(transaction);
-    invariant(Number.isFinite(now) && now >= this.flowIdentity.createdAt && now >= transaction.createdAt,
+    invariant(Number.isSafeInteger(now) && now >= this.flowIdentity.createdAt && now >= transaction.createdAt,
       'INVALID_ARGUMENT', 'Flow registration time is invalid.');
     invariant(now < transaction.expiresAt, 'TRANSACTION_EXPIRED', 'Expired transaction cannot be registered.');
     invariant(transaction.policyVersion === policy.version, 'POLICY_INVALID', 'Transaction policy version mismatch.');
@@ -92,7 +92,7 @@ export class OtpFlow extends OtpEntity<OtpFlowId> {
     invariant(state.activeTransactionCount < policy.maxConcurrentTransactionsPerFlow,
       'FLOW_CONCURRENCY_LIMIT', 'Maximum active OTP transactions for this flow reached.');
     if (state.lastIssuedAt !== null) {
-      invariant(Number.isFinite(state.lastIssuedAt)
+      invariant(Number.isSafeInteger(state.lastIssuedAt)
         && state.lastIssuedAt >= this.flowIdentity.createdAt
         && state.lastIssuedAt <= now,
       'INVALID_ARGUMENT', 'Flow last issue timestamp is invalid.');

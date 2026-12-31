@@ -61,6 +61,7 @@ export interface OtpReceiptSnapshot {
   readonly purpose: string;
   readonly flowId: string;
   readonly targetBinding: string;
+  readonly correlationId: string;
   readonly assurance: OtpAssurance;
   readonly assertionKind?: string;
   readonly issuedAt: number;

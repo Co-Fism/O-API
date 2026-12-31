@@ -141,7 +141,7 @@ Never commit real SMTP credentials, JWT secrets, or OTP secrets.
 
 ## Swagger
 
-Auth operations are grouped under Auth - OTP and Auth - Sessions. User authentication and credential operations are grouped under the relevant User sections. Open /api for the live OpenAPI schema.
+The current Swagger grouping includes Auth - OTP and Auth - Sessions, and User authentication/credential sections. These are existing transport/documentation groupings, not the approved ownership boundary: session and token lifecycle must be User-owned. Open /api for the live OpenAPI schema.
 
 ## Responsibility Boundaries
 

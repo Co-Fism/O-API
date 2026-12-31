@@ -47,6 +47,7 @@ export class OtpDomainService {
     invariant(receipt.purpose === transaction.purpose, 'BINDING_MISMATCH', 'Receipt purpose binding mismatch.');
     invariant(receipt.flowId === transaction.flowId, 'BINDING_MISMATCH', 'Receipt flow binding mismatch.');
     invariant(receipt.targetBinding === transaction.targetBinding, 'BINDING_MISMATCH', 'Receipt target binding mismatch.');
+    invariant(receipt.correlationId === transaction.correlationId, 'BINDING_MISMATCH', 'Receipt correlation binding mismatch.');
     invariant(receipt.assurance === transaction.assurance, 'BINDING_MISMATCH', 'Receipt assurance mismatch.');
     invariant(receipt.assertionKind === transaction.assertionKind, 'BINDING_MISMATCH', 'Receipt assertion kind mismatch.');
     invariant(receipt.issuedAt >= (transaction.verifiedAt ?? Number.POSITIVE_INFINITY), 'INVALID_ARGUMENT', 'Receipt cannot predate verification.');

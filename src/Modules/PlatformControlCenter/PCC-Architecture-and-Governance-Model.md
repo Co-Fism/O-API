@@ -481,7 +481,7 @@ When a detailed level or module document conflicts with this architecture, recor
 
 The architecture above defines intended ownership and boundaries; it is not evidence that the corresponding PCCs or modules exist in code.
 
-As of 2026-12-23 on `SuperFauther/UPCC-System`:
+As of 2026-12-31 on `SuperFauther/UPCC-System` at merge commit `9b11df10f98f95024ef12eb3fc04868d8c287305`:
 - PCCUsers is the only specialized PCC with a dedicated implementation codebase. Its implementation is partial and incomplete; it is not stable, fully Gateway-integrated, or production-accepted.
 - Other specialized PCCs, including PCCTrafficControl and PCC-GMCPDE, are architecture/documentation boundaries only. Their existence must not be inferred from folders, READMEs or contracts.
 - Central PCC, O-CMC/O-CMCPA and O-PaaP are architectural capabilities, not completed executable control planes.

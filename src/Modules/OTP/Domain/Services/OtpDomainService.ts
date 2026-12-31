@@ -50,6 +50,7 @@ export class OtpDomainService {
     invariant(receipt.assurance === transaction.assurance, 'BINDING_MISMATCH', 'Receipt assurance mismatch.');
     invariant(receipt.assertionKind === transaction.assertionKind, 'BINDING_MISMATCH', 'Receipt assertion kind mismatch.');
     invariant(receipt.issuedAt >= (transaction.verifiedAt ?? Number.POSITIVE_INFINITY), 'INVALID_ARGUMENT', 'Receipt cannot predate verification.');
+    invariant(receipt.issuedAt < transaction.expiresAt, 'TRANSACTION_EXPIRED', 'Receipt cannot be issued after its source transaction expires.');
     invariant(receipt.expiresAt <= receipt.issuedAt + policy.receiptTtlSeconds * 1000, 'POLICY_INVALID', 'Receipt lifetime exceeds policy.');
     invariant(receipt.policyVersion === policy.version && receipt.policyVersion === transaction.policyVersion, 'POLICY_INVALID', 'Receipt policy version mismatch.');
     invariant(metadata.correlationId === transaction.correlationId, 'BINDING_MISMATCH', 'Receipt event correlation does not match its transaction.');

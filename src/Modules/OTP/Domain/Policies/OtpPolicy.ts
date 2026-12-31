@@ -4,7 +4,7 @@ import type { OtpPolicySnapshot } from '../OtpDomainTypes.js';
 function normalizeCatalog<T extends string>(values: readonly T[], label: string, allowEmpty = false): readonly T[] {
   invariant(Array.isArray(values) && values.every(value => typeof value === 'string'), 'POLICY_INVALID', `${label} must be a string array.`);
   const normalized = values.map(value => value.trim() as T);
-  invariant((allowEmpty || normalized.length > 0) && normalized.every(value => value.length > 0 && value.length <= 256), 'POLICY_INVALID', `${label} contains an invalid entry.`);
+  invariant((allowEmpty || normalized.length > 0) && normalized.every(value => value.length > 0 && value.length <= 128), 'POLICY_INVALID', `${label} contains an invalid entry.`);
   invariant(new Set(normalized).size === normalized.length, 'POLICY_INVALID', `${label} contains duplicate entries.`);
   return Object.freeze(normalized);
 }
@@ -17,7 +17,7 @@ export class OtpPolicy {
     invariant(typeof snapshot.enabled === 'boolean', 'POLICY_INVALID', 'Policy enabled flag must be boolean.');
     invariant(typeof snapshot.version === 'string', 'POLICY_INVALID', 'Policy version must be a string.');
     const version = snapshot.version.trim();
-    invariant(version.length > 0 && version.length <= 256, 'POLICY_INVALID', 'Policy version is required.');
+    invariant(version.length > 0 && version.length <= 128, 'POLICY_INVALID', 'Policy version is required.');
     invariant(Number.isInteger(snapshot.maxTtlSeconds) && snapshot.maxTtlSeconds > 0, 'POLICY_INVALID', 'Maximum TTL must be a positive integer.');
     invariant(Number.isInteger(snapshot.minTtlSeconds) && snapshot.minTtlSeconds > 0, 'POLICY_INVALID', 'Minimum TTL must be a positive integer.');
     invariant(snapshot.minTtlSeconds <= snapshot.maxTtlSeconds, 'POLICY_INVALID', 'Minimum TTL exceeds maximum TTL.');

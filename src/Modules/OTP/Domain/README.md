@@ -33,11 +33,13 @@ PENDING_DELIVERY -> ISSUED -> VERIFIED -> CONSUMED
                       +-> LOCKED / CANCELLED / EXPIRED
 ```
 
-Every state-changing transaction/flow operation records an immutable domain
-event. Event IDs and operation IDs must be UUIDs supplied by the application;
+Transaction lifecycle transitions and successful flow registrations record
+immutable domain events. Event IDs and operation IDs must be UUIDs supplied by the application;
 the domain does not generate identifiers or read the system clock. Event
-correlation is bound to the originating transaction. Raw OTP, code digest and
-raw destination are never included in event payloads.
+correlation is bound to the originating transaction. Corrections are represented
+by a new compensating event referencing the original event; history is never
+rewritten or deleted. Raw OTP, code digest and raw destination are never included
+in event payloads.
 
 ## Shared EventAudit integration
 
@@ -54,7 +56,8 @@ transaction commits, via `markCommitted`.
 
 The OTP module composition root and Mongo repository are not yet implemented
 in this foundation branch, so the adapter is available and contract-tested but
-not yet wired into a running OTP module.
+not yet wired into a running OTP module. Receipt-specific lifecycle events are
+also deferred until receipt persistence and its transaction boundary are added.
 
 ## Persistence and concurrency
 

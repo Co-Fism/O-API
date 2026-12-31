@@ -39,7 +39,8 @@ export interface OtpIdempotentAggregate<TState> {
  * Implementations MUST enforce a unique compound key over the idempotency
  * scope, compare requestFingerprint on conflict, and perform lookup/create in
  * the caller's transaction. Same key + same fingerprint returns the existing
- * aggregate; same key + different fingerprint is an idempotency conflict.
+ * aggregate; same key + different fingerprint MUST throw IDEMPOTENCY_CONFLICT
+ * and must never return an existing aggregate as a successful replay.
  * Flow admission (active-count and cooldown) must also be reserved atomically
  * with creation; the supplied limits are not permission to rely on a stale
  * process-local snapshot. Mongo implementations should use transactional

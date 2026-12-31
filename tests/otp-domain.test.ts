@@ -175,6 +175,7 @@ test('receipt enforces consumer, purpose, flow and target binding', () => {
   const receipt = OtpVerificationReceipt.issue({
     receiptId: 'receipt-1', transactionId: 'tx-1', consumerId: 'auth',
     purpose: 'AUTH_LOGIN', flowId: 'flow-1', targetBinding: 'target-1',
+    correlationId: 'correlation-1',
     assurance: 'high', issuedAt: 1_000, expiresAt: 91_000, policyVersion: 'policy-v1',
   }, eventMeta(1_000));
   expectDomainError(() => receipt.assertBinding({
@@ -189,6 +190,7 @@ test('receipt consumption is one-time and replay is rejected', () => {
   const receipt = OtpVerificationReceipt.issue({
     receiptId: 'receipt-1', transactionId: 'tx-1', consumerId: 'auth',
     purpose: 'AUTH_LOGIN', flowId: 'flow-1', targetBinding: 'target-1',
+    correlationId: 'correlation-1',
     assurance: 'high', issuedAt: 1_000, expiresAt: 91_000, policyVersion: 'policy-v1',
   }, eventMeta(1_000));
   const binding = { consumerId: 'auth', purpose: 'AUTH_LOGIN', flowId: 'flow-1', targetBinding: 'target-1' };
@@ -201,6 +203,7 @@ test('expired and revoked receipts cannot be consumed', () => {
   const expired = OtpVerificationReceipt.issue({
     receiptId: 'receipt-expired', transactionId: 'tx-1', consumerId: 'auth',
     purpose: 'AUTH_LOGIN', flowId: 'flow-1', targetBinding: 'target-1',
+    correlationId: 'correlation-1',
     assurance: 'high', issuedAt: 1_000, expiresAt: 2_000, policyVersion: 'policy-v1',
   }, eventMeta(1_000));
   const binding = { consumerId: 'auth', purpose: 'AUTH_LOGIN', flowId: 'flow-1', targetBinding: 'target-1' };
@@ -212,6 +215,7 @@ test('expired and revoked receipts cannot be consumed', () => {
   const revoked = OtpVerificationReceipt.issue({
     receiptId: 'receipt-revoked', transactionId: 'tx-2', consumerId: 'auth',
     purpose: 'AUTH_LOGIN', flowId: 'flow-1', targetBinding: 'target-1',
+    correlationId: 'correlation-1',
     assurance: 'high', issuedAt: 1_000, expiresAt: 9_000, policyVersion: 'policy-v1',
   }, eventMeta(1_000));
   revoked.revoke(1_500, eventMeta(1_500));

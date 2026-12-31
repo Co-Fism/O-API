@@ -301,6 +301,7 @@ test('receipt binding, expiry, revoke and one-time consume reject replay', () =>
     assurance: 'high', issuedAt: 1_000, expiresAt: 91_000, policyVersion: 'policy-v1',
   };
   const binding = { consumerId: 'auth', purpose: 'AUTH_LOGIN', flowId: 'flow-1', targetBinding: 'target-1' };
+  expectCode(() => OtpVerificationReceipt.issue(data, metadata(1_000, 'different-correlation')), 'BINDING_MISMATCH');
   const receipt = OtpVerificationReceipt.issue(data, metadata(1_000));
   expectCode(() => receipt.assertBinding({ ...binding, consumerId: 'user' }, 2_000), 'BINDING_MISMATCH');
   assert.doesNotThrow(() => receipt.assertBinding(binding, 1_500));

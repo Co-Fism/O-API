@@ -68,6 +68,7 @@ export class OtpFlow extends OtpEntity<OtpFlowId> {
     this.assertOwns(transaction);
     invariant(Number.isFinite(now) && now >= this.flowIdentity.createdAt && now >= transaction.createdAt,
       'INVALID_ARGUMENT', 'Flow registration time is invalid.');
+    invariant(now < transaction.expiresAt, 'TRANSACTION_EXPIRED', 'Expired transaction cannot be registered.');
     invariant(transaction.policyVersion === policy.version, 'POLICY_INVALID', 'Transaction policy version mismatch.');
     policy.assertCanIssue({
       consumerId: transaction.consumerId,

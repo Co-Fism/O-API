@@ -1,0 +1,68 @@
+name: OTP Engine CI
+
+# Runs independently from the repository-wide CI. This workflow deliberately
+# executes only the OTP module's dedicated domain and architecture test suite.
+
+concurrency:
+  group: otp-engine-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches:
+      - feature/central-otp-engine-foundation
+  pull_request:
+    branches:
+      - main
+      - feature/central-otp-engine-foundation
+    paths:
+      - "src/Modules/OTP/**"
+      - "tests/otp-*.test.ts"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/otp-engine.yml"
+  workflow_dispatch:
+
+jobs:
+  otp-engine:
+    name: OTP Engine domain and architecture tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.16.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        timeout-minutes: 8
+        run: pnpm install --frozen-lockfile --config.strict-peer-dependencies=false --config.dangerously-allow-all-builds=true
+
+      - name: Run OTP Engine dedicated test suite
+        timeout-minutes: 5
+        run: pnpm run test:otp-domain
+
+      - name: Publish OTP validation summary
+        if: always()
+        run: |
+          {
+            echo "## OTP Engine CI"
+            echo
+            echo "- Scope: OTP module domain, comprehensive invariants and architecture boundaries"
+            echo "- Command: `pnpm run test:otp-domain`"
+            echo "- Commit: `$GITHUB_SHA`"
+            echo
+            echo "The repository-wide CI remains a separate required validation path."
+          } >> "$GITHUB_STEP_SUMMARY"

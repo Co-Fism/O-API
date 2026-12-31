@@ -325,21 +325,21 @@ test('receipt binding, expiry, revoke and one-time consume reject replay', () =>
   };
   const binding = { consumerId: 'auth', purpose: 'AUTH_LOGIN', flowId: 'flow-1', targetBinding: 'target-1' };
   expectCode(() => OtpVerificationReceipt.issue(data, metadata(1_000, 'different-correlation')), 'BINDING_MISMATCH');
-  const receipt = OtpVerificationReceipt.issue(data, metadata(1_000));
+  const receipt = OtpVerificationReceipt.issue(data, metadata(1_000, 'correlation-1'));
   expectCode(() => receipt.assertBinding({ ...binding, consumerId: 'user' }, 2_000), 'BINDING_MISMATCH');
   assert.doesNotThrow(() => receipt.assertBinding(binding, 1_500));
-  receipt.consume(binding, 2_000, metadata(2_000));
+  receipt.consume(binding, 2_000, metadata(2_000, 'correlation-1'));
   assert.equal(receipt.status, 'CONSUMED');
-  expectCode(() => receipt.consume(binding, 3_000, metadata(3_000)), 'RECEIPT_ALREADY_CONSUMED');
+  expectCode(() => receipt.consume(binding, 3_000, metadata(3_000, 'correlation-1')), 'RECEIPT_ALREADY_CONSUMED');
 
-  const revoked = OtpVerificationReceipt.issue({ ...data, receiptId: 'receipt-2' }, metadata(1_000));
-  revoked.revoke(2_000, metadata(2_000));
+  const revoked = OtpVerificationReceipt.issue({ ...data, receiptId: 'receipt-2' }, metadata(1_000, 'correlation-1'));
+  revoked.revoke(2_000, metadata(2_000, 'correlation-1'));
   expectCode(() => revoked.assertBinding(binding, 3_000), 'RECEIPT_REVOKED');
 
-  const expired = OtpVerificationReceipt.issue({ ...data, receiptId: 'receipt-3', expiresAt: 2_000 }, metadata(1_000));
+  const expired = OtpVerificationReceipt.issue({ ...data, receiptId: 'receipt-3', expiresAt: 2_000 }, metadata(1_000, 'correlation-1'));
   expectCode(() => expired.assertBinding(binding, 2_000), 'RECEIPT_EXPIRED');
   assert.equal(expired.status, 'ACTIVE');
-  assert.equal(expired.expire(2_000, metadata(2_000)), true);
+  assert.equal(expired.expire(2_000, metadata(2_000, 'correlation-1')), true);
   assert.equal(expired.status, 'EXPIRED');
   assert.deepEqual(expired.uncommittedEvents.map(event => event.eventType), [
     'Otp.VerificationReceiptIssued',

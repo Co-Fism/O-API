@@ -1,15 +1,16 @@
 
 # PCCUsers — User Governance Domain
 
-> **Current status (2026-12-24): Phase 4 implementation complete and CI-accepted; PCCUsers as a whole remains incomplete and not production-accepted.** The audited Phase 4 code head passed Full CI and PCC Users Domain CI (207/207 domain tests, 0 failed, 0 skipped). This acceptance covers the Phase 4 Role/Level, authority hierarchy, scoped Permission Grant and catalog foundation only. It does not complete the full Permission/Scope decision engine, User Gateway integration, Phase 5 workflows, trusted production bootstrap, legacy migration or operational acceptance. User Gateway is the single external entry point for both User capabilities and authorized PCCUsers capabilities; PCCUsers does not have a separate Gateway. The User module itself is not yet accepted as a stable provider.
+> **Current status (2026-12-31): Phase 4 implementation is merged and CI-accepted; PCCUsers as a whole remains incomplete and not production-accepted.** Phase 4 PR #70 was merged into `SuperFauther/UPCC-System` at `9b11df10f98f95024ef12eb3fc04868d8c287305`. Full CI and PCC Users Domain CI both ran successfully on that merge commit. The pre-merge PCCUsers run on the exact PR head recorded 207/207 domain tests, 0 failed and 0 skipped. This acceptance covers the Phase 4 Role/Level, authority hierarchy, scoped Permission Grant and catalog foundation only. It does not complete the full Permission/Scope decision engine, User Gateway integration, Phase 5 workflows, trusted production bootstrap, legacy migration or operational acceptance. User Gateway is the single external entry point for both User capabilities and authorized PCCUsers capabilities; PCCUsers does not have a separate Gateway. The User module itself is not yet accepted as a stable provider.
 >
 > Follow [PCC Implementation Roadmap](../../PCC-Implementation-Roadmap.md). Shared Gateway contract primitives and stable User contracts are prerequisites. User Gateway must be implemented as part of the User module; authorized PCCUsers operations are then exposed through that same Gateway. There is no separate PCCUsers Gateway adapter.
 
-PCCUsers is the User-scoped governance domain for account control and User access authorization; it is not a platform-wide or commerce-wide policy engine. It is not the identity provider, seller workflow, Tag module, or PCC installation-tier manager.
+PCCUsers is the User-scoped governance domain for account control and User access authorization; it is not a platform-wide or commerce-wide policy engine. See [Auth, User and PCCUsers — Ownership and Transition Contract](./Docs/Auth-User-PCCUsers-Ownership-and-Transition.md) for the approved ownership direction, observed implementation gaps and migration sequence. It is not the identity provider, seller workflow, Tag module, or PCC installation-tier manager.
 
 ## Ownership boundaries
 
-- User/Auth: identity, credentials, authentication, verification, sessions and token lifecycle.
+- Auth: OTP mechanics only — request/issue, delivery, verification and consumption. Auth must not own User lookup/creation, password/login continuation, PCC provisioning or sessions/JWT.
+- User: identity/profile, credentials/password lifecycle, login orchestration and continuation, privileged-login challenges, sessions/JWT/token lifecycle and User-owned account workflows. User uses Auth for OTP mechanics and PCCUsers for access-governance decisions.
 - PCCUsers: User-scoped account control status, Role and Level definitions/assignments, Permission references and assignments, access scopes, user groups, delegation, approval requests, access policies and User access authorization evaluation.
 - SellerApplication: owns seller-application eligibility, submission, review, approval/rejection, activation workflow and its lifecycle. PCCUsers owns only User access governance; it does not orchestrate SellerApplication or provision Seller access from an approved application. Any future resulting User Role/Level change must cross the official User Gateway and remain subject to User/PCCUsers authorization contracts.
 - Tag module: owns Tag definitions, lifecycle and assignment. PCC configures Tag policies and allowed operations; PCCUsers does not define, store or own Tag entities.
@@ -73,7 +74,6 @@ This is a phase-specific implementation/CI acceptance, not proof that the entire
 - End-to-end Delegation and AccessChangeRequest workflows.
 - Complete authorized governance API/controller surfaces.
 - Complete downstream authorization integration and migration disposition.
-- User module stabilization and acceptance.
 - Full required operational, failure-injection, recovery and end-to-end acceptance.
 
 No production cutover, broad authorization enforcement, or production readiness is implied by the presence of the current code.

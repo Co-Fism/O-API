@@ -2,7 +2,9 @@ import { invariant } from '../Exceptions/OtpDomainError.js';
 import { OtpPolicy } from '../Policies/OtpPolicy.js';
 import { OtpTransaction } from '../Entities/OtpTransaction.js';
 import { OtpVerificationReceipt } from '../Entities/OtpVerificationReceipt.js';
-import type { OtpIssueSnapshot, OtpReceiptSnapshot } from '../OtpDomainTypes.js';
+import { OtpFlow } from '../Entities/OtpFlow.js';
+import type { OtpFlowRegistrationState } from '../Entities/OtpFlow.js';
+import type { OtpEventMetadata, OtpIssueSnapshot, OtpReceiptSnapshot } from '../OtpDomainTypes.js';
 
 /** Pure domain factory/orchestrator; no clock, randomness, crypto or storage. */
 export class OtpDomainService {
@@ -22,7 +24,22 @@ export class OtpDomainService {
     return OtpTransaction.issue(input);
   }
 
-  public createReceipt(transaction: OtpTransaction, receipt: OtpReceiptSnapshot, policy: OtpPolicy): OtpVerificationReceipt {
+  public assertFlowRegistration(
+    flow: OtpFlow,
+    transaction: OtpTransaction,
+    now: number,
+    policy: OtpPolicy,
+    state: OtpFlowRegistrationState,
+  ): void {
+    flow.assertCanRegister(transaction, now, policy, state);
+  }
+
+  public createReceipt(
+    transaction: OtpTransaction,
+    receipt: OtpReceiptSnapshot,
+    policy: OtpPolicy,
+    metadata: OtpEventMetadata,
+  ): OtpVerificationReceipt {
     invariant(transaction.status === 'VERIFIED', 'TRANSACTION_NOT_CONSUMABLE', 'Receipt requires a verified transaction.');
     invariant(receipt.transactionId === transaction.id, 'BINDING_MISMATCH', 'Receipt transaction binding mismatch.');
     invariant(receipt.consumerId === transaction.consumerId, 'BINDING_MISMATCH', 'Receipt consumer binding mismatch.');
@@ -34,6 +51,6 @@ export class OtpDomainService {
     invariant(receipt.issuedAt >= (transaction.verifiedAt ?? Number.POSITIVE_INFINITY), 'INVALID_ARGUMENT', 'Receipt cannot predate verification.');
     invariant(receipt.expiresAt <= receipt.issuedAt + policy.receiptTtlSeconds * 1000, 'POLICY_INVALID', 'Receipt lifetime exceeds policy.');
     invariant(receipt.policyVersion === policy.version && receipt.policyVersion === transaction.policyVersion, 'POLICY_INVALID', 'Receipt policy version mismatch.');
-    return OtpVerificationReceipt.issue(receipt);
+    return OtpVerificationReceipt.issue(receipt, metadata);
   }
 }

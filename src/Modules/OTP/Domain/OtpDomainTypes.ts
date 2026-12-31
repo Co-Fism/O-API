@@ -50,8 +50,6 @@ export interface OtpVerificationInput {
   readonly now: number;
   /** Produced by the trusted cryptographic adapter; never by a consumer. */
   readonly codeMatches: boolean;
-  readonly receiptId?: string;
-  readonly receiptExpiresAt?: number;
 }
 
 export interface OtpReceiptSnapshot {

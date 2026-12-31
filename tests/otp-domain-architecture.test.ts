@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { OtpAggregateRoot, OtpConsumerId, OtpDomainError, OtpFlowId, OtpTransaction } from '../src/Modules/OTP/Domain/index.js';
+import { OtpAggregateRoot, OtpConsumerId, OtpDomainError, OtpFlowId, OtpTransaction, OtpVerificationReceipt } from '../src/Modules/OTP/Domain/index.js';
 import { DomainEventSchemaRegistry } from '../src/Shared/EventAudit/Registry/DomainEventSchemaRegistry.js';
 import { OtpEventAuditAdapter, registerOtpDomainEvents } from '../src/Modules/OTP/Infrastructure/EventAudit/OtpEventAuditAdapter.js';
 import type { TransactionalEventAuditAppender } from '../src/Shared/EventAudit/Operations/TransactionalEventAuditAppender.js';
@@ -63,6 +63,35 @@ test('OTP domain events map to the central EventAudit envelope and transactional
     occurredAt: 2_000,
   });
 
+  const receipt = OtpVerificationReceipt.issue({
+    receiptId: 'receipt-central-1',
+    transactionId: transaction.id,
+    consumerId: transaction.consumerId,
+    purpose: transaction.purpose,
+    flowId: transaction.flowId,
+    targetBinding: transaction.targetBinding,
+    assurance: transaction.assurance,
+    issuedAt: 2_000,
+    expiresAt: 92_000,
+    policyVersion: transaction.policyVersion,
+  }, {
+    eventId: '00000000-0000-4000-8000-000000000021',
+    operationId: '00000000-0000-4000-8000-000000000022',
+    correlationId: 'corr-central-1',
+    occurredAt: 2_000,
+  });
+  receipt.consume({
+    consumerId: transaction.consumerId,
+    purpose: transaction.purpose,
+    flowId: transaction.flowId,
+    targetBinding: transaction.targetBinding,
+  }, 3_000, {
+    eventId: '00000000-0000-4000-8000-000000000023',
+    operationId: '00000000-0000-4000-8000-000000000024',
+    correlationId: 'corr-central-1',
+    occurredAt: 3_000,
+  });
+
   const registry = new DomainEventSchemaRegistry();
   registerOtpDomainEvents(registry, {
     policyId: 'otp-events', policyVersion: 1, mode: 'PERMANENT',
@@ -77,13 +106,19 @@ test('OTP domain events map to the central EventAudit envelope and transactional
   } as unknown as TransactionalEventAuditAppender;
   const adapter = new OtpEventAuditAdapter(appender);
   const session = { inTransaction: () => true };
-  await adapter.append(transaction.uncommittedEvents, session as never);
+  await adapter.append([...transaction.uncommittedEvents, ...receipt.uncommittedEvents], session as never);
 
-  assert.equal(persisted.length, 1);
+  assert.equal(persisted.length, 3);
   const item = persisted[0] as { envelope: { module: string; eventName: string; payload: { transactionId: string } }; audit: { module: string; evidenceType: string } };
   assert.equal(item.envelope.module, 'OTP');
   assert.equal(item.envelope.eventName, 'Otp.TransactionIssued');
   assert.equal(item.envelope.payload.transactionId, transaction.id);
   assert.equal(item.audit.module, 'OTP');
   assert.equal(item.audit.evidenceType, 'COMMITTED');
+  const receiptIssued = persisted[1] as { envelope: { eventName: string; payload: { status: string } } };
+  const receiptConsumed = persisted[2] as { envelope: { eventName: string; payload: { status: string } } };
+  assert.equal(receiptIssued.envelope.eventName, 'Otp.VerificationReceiptIssued');
+  assert.equal(receiptIssued.envelope.payload.status, 'ACTIVE');
+  assert.equal(receiptConsumed.envelope.eventName, 'Otp.VerificationReceiptConsumed');
+  assert.equal(receiptConsumed.envelope.payload.status, 'CONSUMED');
 });

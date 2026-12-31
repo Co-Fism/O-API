@@ -1,9 +1,9 @@
 import { invariant } from '../Exceptions/OtpDomainError.js';
 import type { OtpPolicySnapshot } from '../OtpDomainTypes.js';
 
-function normalizeCatalog<T extends string>(values: readonly T[], label: string): readonly T[] {
+function normalizeCatalog<T extends string>(values: readonly T[], label: string, allowEmpty = false): readonly T[] {
   const normalized = values.map(value => value.trim() as T);
-  invariant(normalized.length > 0 && normalized.every(value => value.length > 0 && value.length <= 256), 'POLICY_INVALID', `${label} contains an invalid entry.`);
+  invariant((allowEmpty || normalized.length > 0) && normalized.every(value => value.length > 0 && value.length <= 256), 'POLICY_INVALID', `${label} contains an invalid entry.`);
   invariant(new Set(normalized).size === normalized.length, 'POLICY_INVALID', `${label} contains duplicate entries.`);
   return Object.freeze(normalized);
 }
@@ -29,7 +29,7 @@ export class OtpPolicy {
       allowedConsumers: normalizeCatalog(snapshot.allowedConsumers, 'Allowed consumers'),
       allowedPurposes: normalizeCatalog(snapshot.allowedPurposes, 'Allowed purposes'),
       allowedChannels: normalizeCatalog(snapshot.allowedChannels, 'Allowed channels'),
-      allowedAssertionKinds: Object.freeze(snapshot.allowedAssertionKinds.map(value => value.trim()).filter(Boolean)),
+      allowedAssertionKinds: normalizeCatalog(snapshot.allowedAssertionKinds, 'Allowed assertion kinds', true),
       allowedAssurance: normalizeCatalog(snapshot.allowedAssurance, 'Allowed assurance levels'),
     }));
   }

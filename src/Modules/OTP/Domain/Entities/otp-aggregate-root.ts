@@ -10,11 +10,14 @@ import type { OtpStringValueObject } from '../ValueObjects/otp-value-object.js';
 export abstract class OtpAggregateRoot<TId extends OtpStringValueObject> extends OtpEntity<TId> {
   private versionValue = 0;
   private readonly pendingEvents: OtpDomainEvent[] = [];
+  private readonly pendingEventIds = new Set<string>();
 
-  protected recordDomainEvent(event: OtpDomainEvent): void {
+  public recordDomainEvent(event: OtpDomainEvent): void {
     invariant(event.aggregateId === this.identity.toString(), 'BINDING_MISMATCH', 'Event belongs to another aggregate.');
+    invariant(!this.pendingEventIds.has(event.eventId), 'EVENT_ID_CONFLICT', 'Event ID is already pending on this aggregate.');
     invariant(event.sequence === this.versionValue + this.pendingEvents.length + 1, 'EVENT_SEQUENCE_CONFLICT', 'Event sequence is not contiguous.');
     this.pendingEvents.push(event);
+    this.pendingEventIds.add(event.eventId);
   }
 
   public get aggregateVersion(): number { return this.versionValue; }
@@ -25,6 +28,7 @@ export abstract class OtpAggregateRoot<TId extends OtpStringValueObject> extends
     const expected = this.versionValue + this.pendingEvents.length;
     invariant(Number.isInteger(committedVersion) && committedVersion === expected, 'CONCURRENCY_CONFLICT', 'Committed aggregate version does not match pending event count.');
     this.pendingEvents.length = 0;
+    this.pendingEventIds.clear();
     this.versionValue = committedVersion;
   }
 }

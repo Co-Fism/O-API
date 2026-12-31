@@ -8,7 +8,7 @@
 
 ## Executive decision
 
-**Phase 4 implementation is complete and CI-accepted on the audited code head.** Full CI and PCC Users Domain CI both passed on the same SHA (`5322f18167944f29fab1ad1db0d4e2483561a017`); the mandatory Full CI matrix completed all 52 steps, and the dedicated PCCUsers suite passed 207/207 tests with 0 failures and 0 skips. This acceptance is limited to Phase 4 implementation and CI evidence; it is not production or whole-PCCUsers acceptance.
+**Phase 4 implementation is merged and CI-accepted.** The exact pre-merge PR head was `b5e23f04e49ae9c7cfa67c3f428466b678f21fa3`; Full CI push [51633353706](https://github.com/Co-Fism/O-API/actions/runs/51633353706), Full CI pull request [51633359305](https://github.com/Co-Fism/O-API/actions/runs/51633359305), and PCC Users Domain CI [51633359321](https://github.com/Co-Fism/O-API/actions/runs/51633359321) passed on that head. The PCCUsers run recorded 207 passed, 0 failed and 0 skipped. PR #70 was merged as `9b11df10f98f95024ef12eb3fc04868d8c287305`; Full CI [51640226420](https://github.com/Co-Fism/O-API/actions/runs/51640226420) and PCC Users Domain CI [51640226417](https://github.com/Co-Fism/O-API/actions/runs/51640226417) then passed on the actual merge commit. The 207-test count is specifically evidenced by the pre-merge dedicated run, not inferred from the merge run summary. This acceptance is limited to Phase 4 implementation and CI evidence; it is not production or whole-PCCUsers acceptance.
 
 The implementation now covers:
 - 4.1 canonical NPCC Role/Level catalog;

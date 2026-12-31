@@ -4,6 +4,8 @@
 **Status:** Design baseline — implementation must follow the gates below.  
 **Scope:** Account-control profile provisioning, status transitions, status history, legacy/new-user lifecycle integration, and enforcement readiness.
 
+> **Ownership terminology update (2026-12-31):** Any historical reference below to `User/Auth` or to tokens issued by Auth describes the transitional code observed when this phase was documented. It is not the approved target boundary. The current target is explicit: Auth owns OTP mechanics only; User owns identity, credentials, login continuation, sessions and JWT/token lifecycle. See [Auth, User and PCCUsers — Ownership and Transition Contract](./Auth-User-PCCUsers-Ownership-and-Transition.md).
+
 ## 1. Non-negotiable ownership boundary
 
 - **User remains the source of truth for identity and its authentication lifecycle:** identity/profile, credentials/passwords, login orchestration and continuation, sessions, and token issuance/revocation. **Auth owns OTP mechanics only**; User owns the workflow and decides the next transition after OTP verification.

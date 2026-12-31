@@ -1,2 +1,2 @@
 export { OtpEntity } from './otp-entity.js';
-export { OtpAggregateRoot } from './otp-aggregate-root.js';
+export { OtpAggregateRoot } from './otp-entity.js';

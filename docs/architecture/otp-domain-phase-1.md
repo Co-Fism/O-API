@@ -31,7 +31,8 @@ Flow-wide limits are evaluated in Domain and must be reserved atomically by the 
 The transaction repository port requires:
 
 - A unique idempotency scope over consumerId + purpose + flowId + idempotencyKey.
-- An application-computed opaque request fingerprint over the normalized issue request.
+- An application-computed opaque request fingerprint over normalized caller intent: consumer, purpose, flow, target binding, channel, assurance, assertion kind and policy-relevant requested parameters.
+- Exclude generated transaction IDs, OTP/code digests, event IDs and timestamps from the fingerprint. Resolve idempotency before generating a new OTP or invoking a provider.
 - Same scope + same fingerprint returns the original transaction.
 - Same scope + different fingerprint is an idempotency conflict.
 - Lookup and creation happen in the caller's transaction.

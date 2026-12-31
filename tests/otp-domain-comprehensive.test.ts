@@ -215,42 +215,34 @@ test('domain events are immutable and exclude OTP secrets and target binding', (
   assert.equal('otp' in event.payload, false);
 });
 
-test('flow normalizes its identity and enforces binding and event correlation', () => {
+test('flow is immutable identity and verifies ownership without owning transaction state', () => {
   const instance = flow();
   assert.equal(instance.consumerId, 'auth');
   assert.equal(instance.purpose, 'AUTH_LOGIN');
-  expectCode(() => instance.register(transaction({ flowId: 'different-flow' }), 1_000, policy(), metadata(1_000)), 'BINDING_MISMATCH');
-  expectCode(() => instance.register(transaction(), 1_000, policy(), metadata(1_000, 'other-correlation')), 'BINDING_MISMATCH');
+  assert.equal(instance.flowId, 'flow-1');
+  assert.equal(instance.targetBinding, 'opaque-target-binding');
+  assert.equal(instance.createdAt, 1_000);
+  assert.equal('register' in instance, false);
+  expectCode(() => instance.assertOwns(transaction({ flowId: 'different-flow' })), 'BINDING_MISMATCH');
+  expectCode(() => instance.assertOwns(transaction({ targetBinding: 'other-target' })), 'BINDING_MISMATCH');
 });
 
-test('flow idempotency returns the original only for an identical issue request', () => {
+test('flow admission checks consistent state while idempotency remains a repository invariant', () => {
+  const service = new OtpDomainService();
   const instance = flow();
-  const original = transaction();
-  assert.equal(instance.register(original, 1_000, policy(), metadata(1_000)), original);
-  assert.equal(instance.register(transaction(), 1_000, policy(), metadata(1_000)), original);
-  expectCode(() => instance.register(transaction({ codeDigest: 'different-digest' }), 1_000, policy(), metadata(1_000)), 'IDEMPOTENCY_CONFLICT');
-  expectCode(() => instance.register(transaction({ expiresAt: 120_000 }), 1_000, policy(), metadata(1_000)), 'IDEMPOTENCY_CONFLICT');
-  assert.equal(instance.activeTransactionCount, 1);
-});
-
-test('flow enforces active concurrency and resend cooldown', () => {
-  const instance = flow();
-  const first = transaction();
-  instance.register(first, 1_000, policy(), metadata(1_000));
-  expectCode(() => instance.register(transaction({
-    transactionId: 'tx-2', idempotencyKey: 'issue-key-2',
-    createdAt: 2_000, expiresAt: 122_000, resendNotBefore: 32_000,
-  }), 31_000, policy(), metadata(31_000)), 'FLOW_CONCURRENCY_LIMIT');
-  first.cancel(30_999, metadata(30_999));
-  expectCode(() => instance.register(transaction({
-    transactionId: 'tx-2', idempotencyKey: 'issue-key-2',
-    createdAt: 30_999, expiresAt: 150_999, resendNotBefore: 60_999,
-  }), 30_999, policy(), metadata(30_999)), 'RESEND_COOLDOWN');
-  const next = transaction({
-    transactionId: 'tx-2', idempotencyKey: 'issue-key-2',
-    createdAt: 31_000, expiresAt: 151_000, resendNotBefore: 61_000,
-  });
-  assert.equal(instance.register(next, 31_000, policy(), metadata(31_000)), next);
+  const candidate = transaction();
+  assert.doesNotThrow(() => service.assertFlowRegistration(instance, candidate, 1_000, policy(), {
+    activeTransactionCount: 0, lastIssuedAt: null,
+  }));
+  expectCode(() => service.assertFlowRegistration(instance, candidate, 1_000, policy(), {
+    activeTransactionCount: 1, lastIssuedAt: null,
+  }), 'FLOW_CONCURRENCY_LIMIT');
+  expectCode(() => service.assertFlowRegistration(instance, candidate, 30_999, policy(), {
+    activeTransactionCount: 0, lastIssuedAt: 1_000,
+  }), 'RESEND_COOLDOWN');
+  assert.doesNotThrow(() => service.assertFlowRegistration(instance, candidate, 31_000, policy(), {
+    activeTransactionCount: 0, lastIssuedAt: 1_000,
+  }));
 });
 
 test('receipt creation requires a verified transaction and exact immutable bindings', () => {
@@ -265,9 +257,11 @@ test('receipt creation requires a verified transaction and exact immutable bindi
   expectCode(() => service.createReceipt(item, receiptData, policy()), 'TRANSACTION_NOT_CONSUMABLE');
   item.markDeliveryAccepted(2_000, metadata(2_000));
   item.recordVerification({ now: 3_000, codeMatches: true }, metadata(3_000));
-  assert.equal(service.createReceipt(item, receiptData, policy()).status, 'ACTIVE');
-  expectCode(() => service.createReceipt(item, { ...receiptData, targetBinding: 'other' }, policy()), 'BINDING_MISMATCH');
-  expectCode(() => service.createReceipt(item, { ...receiptData, expiresAt: 200_000 }, policy()), 'POLICY_INVALID');
+  const receipt = service.createReceipt(item, receiptData, policy(), metadata(3_000));
+  assert.equal(receipt.status, 'ACTIVE');
+  assert.equal(receipt.uncommittedEvents[0]?.eventType, 'Otp.VerificationReceiptIssued');
+  expectCode(() => service.createReceipt(item, { ...receiptData, targetBinding: 'other' }, policy(), metadata(3_000)), 'BINDING_MISMATCH');
+  expectCode(() => service.createReceipt(item, { ...receiptData, expiresAt: 200_000 }, policy(), metadata(3_000)), 'POLICY_INVALID');
 });
 
 test('receipt binding, expiry, revoke and one-time consume reject replay', () => {
@@ -277,18 +271,21 @@ test('receipt binding, expiry, revoke and one-time consume reject replay', () =>
     assurance: 'high', issuedAt: 1_000, expiresAt: 91_000, policyVersion: 'policy-v1',
   };
   const binding = { consumerId: 'auth', purpose: 'AUTH_LOGIN', flowId: 'flow-1', targetBinding: 'target-1' };
-  const receipt = OtpVerificationReceipt.issue(data);
+  const receipt = OtpVerificationReceipt.issue(data, metadata(1_000));
   expectCode(() => receipt.assertBinding({ ...binding, consumerId: 'user' }, 2_000), 'BINDING_MISMATCH');
   assert.doesNotThrow(() => receipt.assertBinding(binding, 1_500));
-  receipt.consume(binding, 2_000);
-  expectCode(() => receipt.consume(binding, 3_000), 'RECEIPT_ALREADY_CONSUMED');
+  receipt.consume(binding, 2_000, metadata(2_000));
+  assert.equal(receipt.status, 'CONSUMED');
+  expectCode(() => receipt.consume(binding, 3_000, metadata(3_000)), 'RECEIPT_ALREADY_CONSUMED');
 
-  const revoked = OtpVerificationReceipt.issue({ ...data, receiptId: 'receipt-2' });
-  revoked.revoke(2_000);
+  const revoked = OtpVerificationReceipt.issue({ ...data, receiptId: 'receipt-2' }, metadata(1_000));
+  revoked.revoke(2_000, metadata(2_000));
   expectCode(() => revoked.assertBinding(binding, 3_000), 'RECEIPT_REVOKED');
 
-  const expired = OtpVerificationReceipt.issue({ ...data, receiptId: 'receipt-3', expiresAt: 2_000 });
+  const expired = OtpVerificationReceipt.issue({ ...data, receiptId: 'receipt-3', expiresAt: 2_000 }, metadata(1_000));
   expectCode(() => expired.assertBinding(binding, 2_000), 'RECEIPT_EXPIRED');
+  assert.equal(expired.status, 'ACTIVE');
+  assert.equal(expired.expire(2_000, metadata(2_000)), true);
   assert.equal(expired.status, 'EXPIRED');
 });
 

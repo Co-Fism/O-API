@@ -16,7 +16,7 @@ class TestAggregate extends OtpAggregateRoot<OtpConsumerId> {
 const metadata: OtpEventMetadata = {
   eventId: '00000000-0000-4000-8000-000000000001',
   operationId: '00000000-0000-4000-8000-000000000002',
-  correlationId: 'corr-central-1',
+  correlationId: 'correlation-1',
   occurredAt: 100,
 };
 
@@ -70,7 +70,7 @@ test('OTP domain events map to the central EventAudit envelope and transactional
     purpose: transaction.purpose,
     flowId: transaction.flowId,
     targetBinding: transaction.targetBinding,
-    correlationId: 'correlation-1',
+    correlationId: 'corr-central-1',
     assurance: transaction.assurance,
     issuedAt: 2_000,
     expiresAt: 92_000,

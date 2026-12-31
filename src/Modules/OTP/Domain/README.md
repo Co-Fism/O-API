@@ -22,9 +22,10 @@ randomness, keyed digesting, constant-time comparison, persistence and atomicity
 ## Domain model
 
 - `OtpPolicy`: immutable validated policy snapshot and authorization guard.
-- `OtpFlow`: consumer/purpose/flow/target aggregate; idempotency, resend
+- `OtpFlow`: aggregate root for consumer/purpose/flow/target; idempotency, resend
   cooldown and active transaction limits.
-- `OtpTransaction`: entity/aggregate root for delivery and OTP lifecycle.
+- `OtpTransaction`: aggregate root/entity for delivery and OTP lifecycle.
+- `OtpAggregateRoot`: buffers domain events until the repository confirms an atomic commit.
 - `OtpVerificationReceipt`: short-lived, one-time proof with strict bindings.
 - `OtpDomainService`: pure factory/orchestration rules joining policy,
   transaction and receipt invariants.

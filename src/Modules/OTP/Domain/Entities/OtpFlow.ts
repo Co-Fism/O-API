@@ -25,8 +25,8 @@ export class OtpFlow extends OtpAggregateRoot<OtpFlowId> {
   private readonly idempotencyIndex = new Map<string, string>();
   private lastIssuedAtValue: number | null = null;
 
-  private constructor(private readonly identity: OtpFlowIdentity) {
-    super(new OtpFlowId(identity.flowId));
+  private constructor(private readonly flowIdentity: OtpFlowIdentity) {
+    super(new OtpFlowId(flowIdentity.flowId));
   }
 
   public static create(identity: OtpFlowIdentity): OtpFlow {
@@ -39,12 +39,12 @@ export class OtpFlow extends OtpAggregateRoot<OtpFlowId> {
   }
 
   public register(transaction: OtpTransaction, now: number, policy: OtpPolicy, metadata: OtpEventMetadata): OtpTransaction {
-    invariant(Number.isFinite(now) && now >= this.identity.createdAt, 'INVALID_ARGUMENT', 'Flow operation time is invalid.');
-    invariant(transaction.createdAt >= this.identity.createdAt && transaction.createdAt <= now, 'INVALID_ARGUMENT', 'Transaction creation must fall within this flow lifetime.');
-    invariant(transaction.consumerId === this.identity.consumerId
-      && transaction.purpose === this.identity.purpose
-      && transaction.flowId === this.identity.flowId
-      && transaction.targetBinding === this.identity.targetBinding,
+    invariant(Number.isFinite(now) && now >= this.flowIdentity.createdAt, 'INVALID_ARGUMENT', 'Flow operation time is invalid.');
+    invariant(transaction.createdAt >= this.flowIdentity.createdAt && transaction.createdAt <= now, 'INVALID_ARGUMENT', 'Transaction creation must fall within this flow lifetime.');
+    invariant(transaction.consumerId === this.flowIdentity.consumerId
+      && transaction.purpose === this.flowIdentity.purpose
+      && transaction.flowId === this.flowIdentity.flowId
+      && transaction.targetBinding === this.flowIdentity.targetBinding,
     'BINDING_MISMATCH', 'Transaction does not belong to this OTP flow.');
 
     const existingId = this.idempotencyIndex.get(transaction.idempotencyKey);
@@ -91,8 +91,8 @@ export class OtpFlow extends OtpAggregateRoot<OtpFlowId> {
   }
 
   public get lastIssuedAt(): number | null { return this.lastIssuedAtValue; }
-  public get consumerId(): string { return this.identity.consumerId; }
-  public get purpose(): string { return this.identity.purpose; }
-  public get flowId(): string { return this.identity.flowId; }
-  public get targetBinding(): string { return this.identity.targetBinding; }
+  public get consumerId(): string { return this.flowIdentity.consumerId; }
+  public get purpose(): string { return this.flowIdentity.purpose; }
+  public get flowId(): string { return this.flowIdentity.flowId; }
+  public get targetBinding(): string { return this.flowIdentity.targetBinding; }
 }

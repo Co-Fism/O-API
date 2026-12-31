@@ -17,7 +17,10 @@ const OTP_EVENT_NAMES = [
   'Otp.TransactionConsumed',
   'Otp.TransactionExpired',
   'Otp.TransactionCancelled',
-  'Otp.FlowTransactionRegistered',
+  'Otp.VerificationReceiptIssued',
+  'Otp.VerificationReceiptConsumed',
+  'Otp.VerificationReceiptRevoked',
+  'Otp.VerificationReceiptExpired',
 ] as const;
 
 const otpEventPayloadSchema = z.object({

@@ -9,19 +9,20 @@ import type { OtpEventMetadata, OtpIssueSnapshot, OtpReceiptSnapshot } from '../
 /** Pure domain factory/orchestrator; no clock, randomness, crypto or storage. */
 export class OtpDomainService {
   public createTransaction(policy: OtpPolicy, input: OtpIssueSnapshot): OtpTransaction {
+    const transaction = OtpTransaction.issue(input);
     policy.assertCanIssue({
-      consumerId: input.consumerId,
-      purpose: input.purpose,
-      channel: input.channel,
-      assurance: input.assurance,
-      ...(input.assertionKind === undefined ? {} : { assertionKind: input.assertionKind }),
+      consumerId: transaction.consumerId,
+      purpose: transaction.purpose,
+      channel: transaction.channel,
+      assurance: transaction.assurance,
+      ...(transaction.assertionKind === undefined ? {} : { assertionKind: transaction.assertionKind }),
     });
-    const ttlSeconds = (input.expiresAt - input.createdAt) / 1000;
+    const ttlSeconds = (transaction.expiresAt - transaction.createdAt) / 1000;
     invariant(ttlSeconds >= policy.minTtlSeconds && ttlSeconds <= policy.maxTtlSeconds, 'POLICY_INVALID', 'Requested TTL is outside policy bounds.');
-    invariant(input.maxAttempts === policy.maxAttempts, 'POLICY_INVALID', 'Attempt limit must match the effective policy.');
-    invariant(input.resendNotBefore >= input.createdAt + policy.resendCooldownSeconds * 1000, 'POLICY_INVALID', 'Resend cooldown is shorter than policy.');
-    invariant(input.policyVersion === policy.version, 'POLICY_INVALID', 'Transaction policy version does not match the evaluated policy.');
-    return OtpTransaction.issue(input);
+    invariant(transaction.maxAttempts === policy.maxAttempts, 'POLICY_INVALID', 'Attempt limit must match the effective policy.');
+    invariant(transaction.resendNotBefore >= transaction.createdAt + policy.resendCooldownSeconds * 1000, 'POLICY_INVALID', 'Resend cooldown is shorter than policy.');
+    invariant(transaction.policyVersion === policy.version, 'POLICY_INVALID', 'Transaction policy version does not match the evaluated policy.');
+    return transaction;
   }
 
   public assertFlowRegistration(

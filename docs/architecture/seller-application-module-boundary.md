@@ -1,10 +1,10 @@
 # SellerApplication Module Boundary and Separation Plan
 
-**Status:** Architecture decision accepted; source separation is in progress on `feature/pcc-users-seller-application-separation`. This document does not claim that the module has already been moved, decoupled, tested, or activated.
+**Status (2026-12-31):** Source separation is merged into `SuperFauther/UPCC-System` at `9b11df10f98f95024ef12eb3fc04868d8c287305` and CI-verified. SellerApplication remains intentionally dormant/unregistered. Its dedicated inbound Gateway and the User Gateway contracts are not yet implemented/accepted; production/operational acceptance and enabled status are not claimed.
 
-## Implementation progress on this branch
+## Implementation and verification status
 
-The following source changes have been made on `feature/pcc-users-seller-application-separation`:
+The following source changes are present in the merged target branch:
 
 - The complete former `src/Modules/User/SellerApplication` tree has been relocated to `src/Modules/SellerApplication`.
 - UserModule no longer registers SellerApplication controllers, schemas, providers or lifecycle middleware.
@@ -15,7 +15,9 @@ The following source changes have been made on `feature/pcc-users-seller-applica
 - UserService and User Entity no longer expose SellerApplication-specific credential-validation or approved-application promotion methods.
 - Activation completion and stale activation recovery remain disabled until the official User Gateway exists.
 
-**Not yet accepted:** complete test/CI verification, review of all historical SellerApplication test coverage, production/operational acceptance, dynamic PCC policy persistence and management, and final inbound SellerApplication Gateway contract. The source relocation and policy extraction must not be reported as production-ready or enabled.
+**CI evidence:** Full CI on the actual merge commit [51640226420](https://github.com/Co-Fism/O-API/actions/runs/51640226420) passed, including the required SellerApplication domain/security/OTP/recovery and HTTP E2E checks. PCC Users Domain CI [51640226417](https://github.com/Co-Fism/O-API/actions/runs/51640226417) also passed on the merge commit. These runs validate the merged code tree; they do not establish production/operational acceptance.
+
+**Still not accepted/implemented:** the dedicated inbound SellerApplication Gateway contract and runtime integration, the User Gateway and its consumer contracts, dynamic PCC policy persistence/management, production/operational acceptance, and enabling SellerApplication in the root application composition. The source relocation and policy extraction must not be reported as production-ready or enabled.
 
 ## 1. Ownership
 
@@ -30,7 +32,7 @@ The following source changes have been made on `feature/pcc-users-seller-applica
 
 `PCCSellerApplication` is the specialized policy/configuration component owned by SellerApplication. It governs SellerApplication policy only (eligibility criteria, required documents, verification rules, review/approval workflow, reviewer policy, activation constraints, retention and operational limits). It does not own User identity or User access authorization.
 
-The module's own Gateway is its formal inbound boundary. External modules must not import its repositories, schemas, application services or domain internals.
+The module's own dedicated Gateway is its required future formal inbound boundary; it is not yet implemented/accepted in this dormant snapshot. External modules must not import its repositories, schemas, application services or domain internals.
 
 ## 2. Target module layout
 
@@ -91,6 +93,8 @@ The module domain remains authoritative for validating and executing its invaria
 
 The canonical User access catalog may retain protected/non-assignable Seller Role/Level definitions. That does not make PCCUsers the owner of SellerApplication approval or activation. PCCUsers must not receive SellerApplication IDs, approval evidence, activation workflow state or a SellerApplication-specific privileged actor capability.
 
+After SellerApplication approval, Seller Role/Level governance remains a separate User access concern. The future User Gateway Management contract must require both the configured administrative approval and explicit applicant consent, and must let PCCUsers policy choose between (a) an authorized automatic Role transition through User Gateway or (b) recording durable eligibility for a later authorized promotion. Application approval alone must never directly mutate User Role/Level. The exact policy mode, proof of consent, idempotency, retry/recovery and audit contract remain future design/implementation gates.
+
 The existing `EnterpriseProductSystem/Seller` module is the Seller storefront/runtime domain. It is not SellerApplication and must not be moved or conflated with seller onboarding.
 
 ## 6. Runtime and migration constraints
@@ -105,14 +109,17 @@ The existing `EnterpriseProductSystem/Seller` module is the Seller storefront/ru
 
 ## 7. Required separation gates
 
-1. Move the complete SellerApplication implementation out of `src/Modules/User`.
-2. Remove all SellerApplication registrations, providers, schemas, controllers and middleware from UserModule.
-3. Remove SellerApplication-specific provisioning workflow and actor capabilities from PCCUsers while preserving generic User access governance.
-4. Replace direct User/PCCUsers dependencies with explicit, versioned Gateway contracts that remain unimplemented/unwired until User Gateway is ready.
-5. Keep SellerApplication dormant and absent from the root application composition.
-6. Update every affected import, test, architecture document and package/test script.
-7. Add boundary tests proving that UserModule does not register SellerApplication, PCCUsers has no SellerApplication provisioning path, and SellerApplication internals do not import User/PCCUsers implementation details.
-8. Run the full required CI matrix and dedicated relevant test suites with zero skipped tests. CI success is necessary but does not by itself establish production acceptance.
+1. [x] Move the complete SellerApplication implementation out of `src/Modules/User`.
+2. [x] Remove all SellerApplication registrations, providers, schemas, controllers and middleware from UserModule.
+3. [x] Remove SellerApplication-specific provisioning workflow and actor capabilities from PCCUsers while preserving generic User access governance.
+4. [x] Replace direct User/PCCUsers dependencies with explicit, versioned Gateway ports/contracts that remain unimplemented/unwired until User Gateway is ready.
+5. [x] Keep SellerApplication dormant and absent from the root application composition.
+6. [x] Update affected imports, tests, architecture documents and package/test scripts in the merged separation work.
+7. [x] Add boundary tests proving that UserModule does not register SellerApplication, PCCUsers has no SellerApplication provisioning path, and SellerApplication internals do not import User/PCCUsers implementation details.
+8. [x] Run the full required CI matrix and dedicated relevant test suites with zero skipped tests for the merged code tree.
+9. [ ] Implement and accept the User Gateway and User Gateway Management contract.
+10. [ ] Implement and accept SellerApplication's own inbound Gateway and PCC policy-management surface.
+11. [ ] Complete operational/production acceptance before enabling the module.
 
 ## 8. Acceptance status vocabulary
 

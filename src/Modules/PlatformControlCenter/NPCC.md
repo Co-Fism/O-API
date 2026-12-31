@@ -27,7 +27,7 @@ NPCC provides the essential control surface. The following capabilities form its
 - **Basic role-based access control (RBAC)**
   <small>Assign and revoke predefined roles; a role grants only the permissions explicitly associated with it.</small>
 - **Administrator and developer account status management**
-  <small>Enable or disable eligible management identities without taking ownership of the User/Auth identity lifecycle.</small>
+  <small>Enable or disable eligible management identities without taking ownership of the User identity and account lifecycle.</small>
 - **Subject, Action, Resource, and Scope context**
   <small>Evaluate each protected request against the actor, requested action, target resource, and authorized boundary.</small>
 - **Allow / Deny authorization with Default Deny**
@@ -95,6 +95,8 @@ NPCC provides the essential control surface. The following capabilities form its
   <small>Manage permitted connection options while keeping credentials in a dedicated secret boundary.</small>
 
 ### 2.7 Session and baseline security
+
+Session policies are defined by the applicable PCC level, but User owns session creation, validation, expiry execution, JWT issuance and revocation. PCC policy does not create a parallel session store or token lifecycle.
 
 - **Session expiry and forced logout**
   <small>Apply baseline session lifecycle controls and revoke sessions when authorized.</small>

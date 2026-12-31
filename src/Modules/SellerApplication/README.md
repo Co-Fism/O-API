@@ -2,7 +2,7 @@
 
 > **O-API v0.32.0 development snapshot.** SellerApplication has been relocated to its own module and removed from `UserModule`, but it is intentionally dormant: `SellerApplicationModule` is not imported by `AppModule`. Applicant identity, authentication, account-control and User access integration must wait for the official User Gateway. Seller activation is fail-closed while that Gateway is unavailable. This source snapshot is not a production-readiness or enabled-runtime claim.
 
-A three-stage seller onboarding workflow. Its business lifecycle belongs to SellerApplication; any User identity/access transition must be performed later through the official User Gateway.
+A three-stage seller onboarding workflow. Its business lifecycle belongs to SellerApplication; any User identity/access transition must be performed later through the official User Gateway. SellerApplication's own dedicated Gateway is also a required future module boundary and is not implemented/registered in this dormant snapshot.
 
 1. Applicant: draft, private documents, contact OTP, submit.
 2. Admin/Developer: review, request changes, approve, reject.
@@ -11,6 +11,8 @@ A three-stage seller onboarding workflow. Its business lifecycle belongs to Sell
 The applicant remains USER/CUSTOMER until a separately governed activation operation completes. Rejected, declined, or expired applications do not promote the account. No Seller Role/Level provisioning is performed by PCCUsers.
 
 ## Current separation and runtime status
+
+> **Contract qualification:** The `/users/.../seller-applications` route strings documented in this historical v0.32.0 source snapshot are not an accepted external Gateway contract. The module is dormant and these endpoints are not exposed by the running API. When enabled, applicant/reviewer operations must be exposed through the SellerApplication-owned Gateway; User identity, credential and access transitions must use the User Gateway. Do not preserve a `/users/...` route prefix as an architectural ownership shortcut.
 
 - Source ownership is `src/Modules/SellerApplication`; the User module no longer registers SellerApplication controllers, schemas, providers or middleware.
 - `SellerApplicationModule` is deliberately absent from `AppModule`; endpoints described below are not exposed by the running API while the module is dormant.

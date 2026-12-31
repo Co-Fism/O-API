@@ -55,6 +55,14 @@ User owns identity and personal profile data, including identity attributes, ful
 
 User validates and executes changes to its own data. Another module cannot update User collections, repositories, entities, or persistence models directly.
 
+#### Auth and OTP ownership
+
+Auth is a reusable OTP capability, not the owner of User identity or the login/session lifecycle. Auth owns purpose-bound OTP request/issue, delivery, verification and consumption, including expiry, attempt limits, replay protection and a verifiable result bound to the declared purpose.
+
+User owns the workflow that uses OTP: identifier resolution, registration and User creation, password setup, contact ownership changes, login continuation and decisions after verification. User invokes Auth through a narrow internal OTP contract. Auth must not look up/create Users, provision/query PCCUsers, decide login continuation, issue JWTs, or manage User sessions. Other modules that need a User-owned transition must call User Gateway; they must not call Auth to bypass User orchestration. If a future module needs an independent OTP capability for its own domain, that must be an explicitly scoped Auth contract, not an implicit User workflow.
+
+**Current implementation qualification:** the v0.32.0 code still has AuthService performing User/PCCUsers lookup/provisioning and token/session behavior, while User contains separate OTP storage/verification for some purposes. These are documented migration gaps, not the target architecture.
+
 ### 3.2 PCCUsers
 
 PCCUsers owns the general governance and access-control policy surface for the User capability, including account-control state and the applicable role, level, permission, and authorization decisions.
@@ -73,6 +81,20 @@ It does not:
 - Implement User domain rules a second time.
 - Accept arbitrary repository updates, generic object patches, or caller-supplied claims of authority.
 - Report success before User confirms the operation's durable outcome.
+
+#### User Gateway Management (future stage)
+
+User Gateway is the only external entry point for authorized consumer operations against User and PCCUsers. **PCCUser Gateway Management** is a later governance/integration stage, not a separate Gateway and not a current implementation claim. It defines the controlled contract by which an approved consumer workflow can request a User Role/Level access transition through User Gateway, with PCCUsers remaining the policy authority.
+
+For SellerApplication, the responsibilities remain separate:
+- SellerApplication owns application submission, evidence, review, approval/rejection and application lifecycle.
+- PCCSellerApplication owns policies for that application workflow only.
+- PCCUsers owns Seller Role/Level governance and the applicable access policy; it does not own seller application eligibility or review.
+- After the required administrative approval and explicit applicant consent, the configured PCCUsers policy may either authorize an automatic Seller Role transition through User Gateway or create a durable eligibility/ready-for-promotion record for a later authorized action. The policy must not silently assume one mode.
+- The User Gateway contract must verify consumer identity/capability, application outcome evidence, consent, policy decision, idempotency and current User/PCC state. It must return the actual durable outcome.
+- Failure, timeout or unavailable policy dependencies must leave a recoverable pending/rejected result; no direct User/PCCUsers repository or service bridge is allowed.
+
+This stage depends on stable User lifecycle contracts and an accepted User Gateway. It must not be implemented as a temporary direct integration while SellerApplication is dormant.
 
 ### 3.4 PCC and its owning module
 

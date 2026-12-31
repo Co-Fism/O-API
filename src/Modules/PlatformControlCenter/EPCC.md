@@ -102,6 +102,8 @@ The capabilities below are enterprise additions; they do not replace or weaken t
 
 ### 3.7 Enterprise device and session trust
 
+EPCC governs enterprise device/session trust policy and assurance requirements. It does not become the owner of User sessions, credentials or JWT lifecycle: User executes those lifecycle operations and Auth supplies OTP mechanics only.
+
 - **Trusted Device & Session Security**
   <small>Manage device registration, trust state, and session lifecycle through a platform-wide model that applies to all users.</small>
 - **Stronger privileged identity profiles**

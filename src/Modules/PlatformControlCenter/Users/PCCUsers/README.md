@@ -1,15 +1,16 @@
 
 # PCCUsers — User Governance Domain
 
-> **Current status (2026-12-24): Phase 4 implementation complete and CI-accepted; PCCUsers as a whole remains incomplete and not production-accepted.** The audited Phase 4 code head passed Full CI and PCC Users Domain CI (207/207 domain tests, 0 failed, 0 skipped). This acceptance covers the Phase 4 Role/Level, authority hierarchy, scoped Permission Grant and catalog foundation only. It does not complete the full Permission/Scope decision engine, User Gateway integration, Phase 5 workflows, trusted production bootstrap, legacy migration or operational acceptance. User Gateway is the single external entry point for both User capabilities and authorized PCCUsers capabilities; PCCUsers does not have a separate Gateway. The User module itself is not yet accepted as a stable provider.
+> **Current status (2026-12-31): Phase 4 implementation is merged and CI-accepted; PCCUsers as a whole remains incomplete and not production-accepted.** Phase 4 PR #70 was merged into `SuperFauther/UPCC-System` at `9b11df10f98f95024ef12eb3fc04868d8c287305`. Full CI and PCC Users Domain CI both ran successfully on that merge commit. The pre-merge PCCUsers run on the exact PR head recorded 207/207 domain tests, 0 failed and 0 skipped. This acceptance covers the Phase 4 Role/Level, authority hierarchy, scoped Permission Grant and catalog foundation only. It does not complete the full Permission/Scope decision engine, User Gateway integration, Phase 5 workflows, trusted production bootstrap, legacy migration or operational acceptance. User Gateway is the single external entry point for both User capabilities and authorized PCCUsers capabilities; PCCUsers does not have a separate Gateway. The User module itself is not yet accepted as a stable provider.
 >
 > Follow [PCC Implementation Roadmap](../../PCC-Implementation-Roadmap.md). Shared Gateway contract primitives and stable User contracts are prerequisites. User Gateway must be implemented as part of the User module; authorized PCCUsers operations are then exposed through that same Gateway. There is no separate PCCUsers Gateway adapter.
 
-PCCUsers is the User-scoped governance domain for account control and User access authorization; it is not a platform-wide or commerce-wide policy engine. It is not the identity provider, seller workflow, Tag module, or PCC installation-tier manager.
+PCCUsers is the User-scoped governance domain for account control and User access authorization; it is not a platform-wide or commerce-wide policy engine. See [Auth, User and PCCUsers — Ownership and Transition Contract](./Docs/Auth-User-PCCUsers-Ownership-and-Transition.md) for the approved ownership direction, observed implementation gaps and migration sequence. It is not the identity provider, seller workflow, Tag module, or PCC installation-tier manager.
 
 ## Ownership boundaries
 
-- User/Auth: identity, credentials, authentication, verification, sessions and token lifecycle.
+- Auth: OTP mechanics only — request/issue, delivery, verification and consumption. Auth must not own User lookup/creation, password/login continuation, PCC provisioning or sessions/JWT.
+- User: identity/profile, credentials/password lifecycle, login orchestration and continuation, privileged-login challenges, sessions/JWT/token lifecycle and User-owned account workflows. User uses Auth for OTP mechanics and PCCUsers for access-governance decisions.
 - PCCUsers: User-scoped account control status, Role and Level definitions/assignments, Permission references and assignments, access scopes, user groups, delegation, approval requests, access policies and User access authorization evaluation.
 - SellerApplication: owns seller-application eligibility, submission, review, approval/rejection, activation workflow and its lifecycle. PCCUsers owns only User access governance; it does not orchestrate SellerApplication or provision Seller access from an approved application. Any future resulting User Role/Level change must cross the official User Gateway and remain subject to User/PCCUsers authorization contracts.
 - Tag module: owns Tag definitions, lifecycle and assignment. PCC configures Tag policies and allowed operations; PCCUsers does not define, store or own Tag entities.
@@ -58,7 +59,7 @@ N/B/E belongs to the PCC installation profile, not to PCCUsers and not to a user
 
 ### Implemented and accepted — Phase 4
 
-Phase 4.1–4.4 implementation is complete and CI-accepted on code SHA `5322f18167944f29fab1ad1db0d4e2483561a017`. The acceptance includes the NPCC Role/Level catalog and assignment lifecycle, strict authority hierarchy, atomic scoped Permission Grants, capability-to-Permission mapping, independent Scope Management Authority, canonical NPCC Permission catalog seeding, Mongo persistence/index checks and fail-closed regression coverage. Full CI passed all 52 job steps; PCC Users Domain CI passed 207/207 tests with 0 failed and 0 skipped.
+Phase 4.1–4.4 implementation was validated before merge on PR head `b5e23f04e49ae9c7cfa67c3f428466b678f21fa3`, including 207/207 PCCUsers domain tests (0 failed, 0 skipped) and successful Full CI. The changes were merged as `9b11df10f98f95024ef12eb3fc04868d8c287305`; Full CI and PCC Users Domain CI were then rerun successfully on that actual merge commit (runs [51640226420](https://github.com/Co-Fism/O-API/actions/runs/51640226420) and [51640226417](https://github.com/Co-Fism/O-API/actions/runs/51640226417)). The accepted scope includes the NPCC Role/Level catalog and assignment lifecycle, strict authority hierarchy, atomic scoped Permission Grants, capability-to-Permission mapping, independent Scope Management Authority, canonical NPCC Permission catalog seeding, Mongo persistence/index checks and fail-closed regression coverage.
 
 This is a phase-specific implementation/CI acceptance, not proof that the entire PCCUsers product is complete, stable, Gateway-integrated or production-ready. The User module is itself not yet accepted as a stable provider.
 
@@ -73,7 +74,6 @@ This is a phase-specific implementation/CI acceptance, not proof that the entire
 - End-to-end Delegation and AccessChangeRequest workflows.
 - Complete authorized governance API/controller surfaces.
 - Complete downstream authorization integration and migration disposition.
-- User module stabilization and acceptance.
 - Full required operational, failure-injection, recovery and end-to-end acceptance.
 
 No production cutover, broad authorization enforcement, or production readiness is implied by the presence of the current code.
@@ -83,11 +83,12 @@ No production cutover, broad authorization enforcement, or production readiness 
 PCCUsers must not be completed by adding direct imports or ad-hoc endpoints around the current partial integration. The User module, User Gateway and PCCUsers are one module-owned unit.
 
 1. Establish shared Gateway contract primitives and conformance rules; these are reusable technical building blocks, not a global router or a separate PCC Gateway.
-2. Stabilize the User module's identity, authentication, account lifecycle and public contracts.
+2. Stabilize User and make Auth OTP-only: User owns identity, credentials/passwords, login continuation, challenges, sessions and JWT/token lifecycle; User uses Auth for OTP mechanics and PCCUsers for access-governance decisions.
 3. Implement User Gateway as the mandatory external entry point for User domain operations and authorized PCCUsers operations.
 4. Keep PCCUsers-to-User internal integration on explicit, versioned module-internal contracts. Internal calls must not loop through User Gateway.
-5. Expose external PCCUsers management/query operations only through User Gateway, with PCCUsers-owned authorization, validation, audit/correlation, idempotency, versioning and failure semantics.
-6. Complete Permission/Scope semantics, workflows, management operations, downstream integration and acceptance gates.
+5. Define and implement the later **PCCUser Gateway Management** stage through User Gateway: PCCUsers policy governs whether a fully approved SellerApplication with explicit applicant consent triggers an authorized automatic Seller Role transition or creates durable eligibility for later authorized action. This is not a separate Gateway and is not implemented yet.
+6. Expose external PCCUsers management/query operations only through User Gateway, with PCCUsers-owned authorization, validation, audit/correlation, idempotency, versioning and failure semantics.
+7. Complete Permission/Scope semantics, workflows, management operations, downstream integration and acceptance gates.
 
 Other modules that need User-owned data or operations must call User Gateway; they must not access User repositories, database collections or internal services. This applies equally when a consumer needs a PCCUsers operation. The Gateway remains an inbound boundary owned by User and does not become a separate PCC policy engine.
 
@@ -209,35 +210,33 @@ The Customer self-registration transition and full consumer-by-consumer legacy m
 **Cutover is still staged.** The current integration does not automatically seed the catalog, migrate existing users, or enable `ENFORCE`. Before production cutover, seed and verify the standard catalog, provision the initial Owner through a separately reviewed trusted bootstrap boundary, assign and verify the required permission catalog and scopes, review the legacy inventory, migrate approved records, and test every downstream consumer. No database mutation is performed automatically by this integration bridge.
 
 
-## Integration status after main synchronization — 2026-12-20
+## Historical integration context — 2026-12-20 (superseded)
 
-The development branch `SuperFauther/UPCC-System` now contains the `main` history through commit `01254d607e06ed2c2bfc6b26be96f75c6537af0e`. The synchronization merge commit is `548a3c0ab51c2f75d35900d3b5e8d906ac32fb97`, with the prior PCCUsers head and the main head retained as its two parents. This is a one-way synchronization into the PCC development branch; PCCUsers has not been merged into `main`.
+The synchronization notes below were written before the Phase 4/SellerApplication separation merge. They are retained only as historical context; their branch/acceptance statements must not be read as current status.
 
-The synchronized tree includes the following code/infrastructure areas; their presence does not imply that the owning modules are stable or production-accepted:
+The relevant later source separation and PCCUsers Phase 4 changes were merged through PR #70 into `SuperFauther/UPCC-System` at `9b11df10f98f95024ef12eb3fc04868d8c287305`. Full CI and PCC Users Domain CI were both rerun successfully on that actual merge commit ([Full CI](https://github.com/Co-Fism/O-API/actions/runs/51640226420), [PCCUsers Domain CI](https://github.com/Co-Fism/O-API/actions/runs/51640226417)). Phase 4 implementation/CI acceptance is recorded in the [Phase 4 closure audit](./Docs/NPCC-Phase-4-Closure-Audit.md); this does not establish whole-PCCUsers, User Gateway, production bootstrap or operational acceptance.
 
-- The rebuilt Address module, country JSON policy configuration, sender-name behavior, persistence and Order integration.
-- Shared Traffic Control, central route admission policies, and the shared fail-fast Redis connection factory.
-- The latest User/Auth full-name and address-sender changes, PCC provisioning/status integration, and Seller lifecycle authorization changes.
-- The latest shared infrastructure and full main CI workflow.
+### Current integration boundaries
 
-### Integration boundaries
-
-- Address remains independently operable. Its future country-policy governance connection to PCC is not implemented by this synchronization.
-- Shared Traffic Control remains independently operable. Its runtime policy-source seam exists, but the PCC management/authorization adapter and governed policy-management routes are not implemented. PCCUsers is not treated as a completed authorization provider for this integration.
-- User/Auth has selected PCC lifecycle integration slices; SellerApplication is being separated and remains dormant until its official User Gateway integration is available. Broad legacy migration and production enforcement cutover remain gated.
-- The PCC status-history endpoint is governed by the central Traffic Control route catalog; the old route-local Nest throttler decorator is not retained.
+- Address remains independently operable; its future country-policy governance connection to PCC is not implemented.
+- Shared Traffic Control remains independently operable; its PCC management/authorization adapter and governed policy-management routes are not implemented as a complete PCC.
+- Auth currently exceeds its intended OTP-only boundary and User still contains purpose-specific OTP implementation. Their refactoring and contract migration remain open; see the [Auth/User/PCCUsers ownership contract](./Docs/Auth-User-PCCUsers-Ownership-and-Transition.md).
+- SellerApplication has been separated from User and PCCUsers, is absent from the root application composition and remains dormant until User Gateway Management and its own dedicated Gateway/contracts are accepted.
+- Broad legacy migration, trusted production bootstrap and production authorization enforcement remain gated.
 
 ### Acceptance gates still open
 
-1. The synchronized merge commit must pass the full main CI matrix and the dedicated PCCUsers domain workflow. Required Enterprise Product and Seller Application jobs must run rather than be skipped.
-2. Run the PCCUsers domain/build/failover suites with zero failed and zero skipped tests.
-3. Execute the local Redis/MongoDB failure-injection checks for HTTP, optional JWT, WebSocket, logout and account reactivation.
-4. Run and review the read-only legacy inventory against an isolated replica-set database before any migration design or apply operation. No legacy records have been migrated by this synchronization.
-5. Complete the isolated Staging backup/restore and migration rehearsals required by Phase 2 before production operational acceptance.
-6. Seed and verify the NPCC standard catalog and perform the initial Owner bootstrap only through a separately reviewed trusted bootstrap boundary.
-7. Keep authorization in staged SHADOW/ENFORCE rollout until downstream consumers, mismatch reports, rollback and recovery behavior have been reviewed.
+1. Implement and accept shared Gateway contract primitives and User Gateway; no external consumer may bypass it for User/PCCUsers operations.
+2. Complete Auth/User ownership refactoring and verify OTP purpose binding, login continuation, credentials, session/token lifecycle and recovery.
+3. Define and implement PCCUser Gateway Management with explicit applicant consent, configurable automatic-promotion versus eligibility-only mode, durable idempotency and audit.
+4. Implement and accept SellerApplication's own Gateway and formal PCC policy-management surface before enabling the module.
+5. Execute local Redis/MongoDB failure-injection checks for HTTP, optional JWT, WebSocket, logout and account reactivation.
+6. Run and review the read-only legacy inventory against an isolated replica-set database before any migration design or apply operation.
+7. Complete the isolated Staging backup/restore and migration rehearsals required by Phase 2 before production operational acceptance.
+8. Seed and verify the NPCC standard catalog and perform the initial Owner bootstrap only through a separately reviewed trusted bootstrap boundary.
+9. Keep authorization in staged SHADOW/ENFORCE rollout until downstream consumers, mismatch reports, rollback and recovery behavior have been reviewed.
 
-Phase 5 permission/scope expansion has not started as a complete phase. PCCUsers remains partial and not stable; the shared Gateway primitives and User Gateway prerequisites remain open. No production migration, automatic catalog seeding, Owner creation, authorization cutover, or production deployment is authorized by this synchronization.
+Phase 5 permission/scope expansion has not started as a complete phase. PCCUsers remains partial and not stable. No production migration, automatic catalog seeding, Owner creation, authorization cutover, or production deployment is authorized by the merge or CI evidence above.
 
 ## Phase 4 closure audit
 

@@ -21,7 +21,7 @@ PCC is a family of specialized policy/configuration authorities plus platform-wi
 
 | Area | Owner | Boundary |
 |---|---|---|
-| Identity, credentials, authentication, sessions and profile data | User/Auth | Remains the source of truth for human identity and authentication. |
+| Identity/profile, credentials/passwords, login orchestration, sessions and token lifecycle | User; Auth provides OTP mechanics only | User is the source of truth for human identity and its lifecycle. Auth issues, delivers, verifies and consumes OTPs; User owns the workflow and decides what follows verification. |
 | User account/access governance | PCCUsers | User-scoped account control, Role/Level/Permission/Scope governance and User authorization capabilities. It does not own commerce policy. |
 | Traffic admission and backend traffic protection | Shared Traffic Control runtime; future PCCTrafficControl policy authority | Shared runtime executes traffic protection. PCCTrafficControl will govern supported traffic policies through a dedicated adapter; it is not implemented yet. |
 | Durable audit/event infrastructure | Shared EventAudit | Shared technical evidence and event infrastructure; it does not own every domain's policy. |

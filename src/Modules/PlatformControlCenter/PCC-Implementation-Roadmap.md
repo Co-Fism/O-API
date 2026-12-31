@@ -14,13 +14,14 @@ Use these documents together:
 - [PCC standard overview](./PCC.md) — standard and N/B/E levels.
 - [PCC capability catalogue](./PCC-Roadmap.md) — intended capability families; not the implementation sequence.
 - [PCCUsers](./Users/PCCUsers/README.md) — User-specific PCC boundary and current partial implementation.
+- [Auth, User and PCCUsers ownership contract](./Users/PCCUsers/Docs/Auth-User-PCCUsers-Ownership-and-Transition.md) — approved target ownership, current code divergence and migration sequence.
 - [Traffic Control integration boundary](./TrafficControl/README.md) — future PCC adapter boundary.
 
 The four O-API pillars remain equally foundational: security, configurability/customization, AI, and modularity. AI is optional to core execution. PCC policy ownership must remain with the relevant bounded domain. Central PCC governs module lifecycle and relationships; it does not absorb specialized policy ownership.
 
-## 2. Current repository reality (2026-12-23)
+## 2. Current repository reality (2026-12-31)
 
-The following is the current planning baseline for the `SuperFauther/UPCC-System` development branch. It must be refreshed against the repository before each implementation stage.
+The following baseline was refreshed against `SuperFauther/UPCC-System` at merge commit `9b11df10f98f95024ef12eb3fc04868d8c287305`. Phase 4 is merged and both Full CI and PCCUsers Domain CI passed on that merge commit. This does not imply whole-PCCUsers or production acceptance; refresh this inventory before each implementation stage.
 
 | Area | Evidence in the current tree | Correct status |
 |---|---|---|
@@ -29,7 +30,7 @@ The following is the current planning baseline for the `SuperFauther/UPCC-System
 | Central PCC | Architecture and governance documentation exists. | **Architecture/design only.** Do not describe it as an implemented control plane. |
 | PCC-GMCPDE | Architecture and ownership are documented. | **Architecture/design only.** O-GMCPDE and its dedicated PCC are not accepted as implemented capabilities. |
 | PCCCommerce | Organizational grouping and ownership boundaries are documented. | **Not an implemented shared PCC engine or complete PCC family.** Each future commerce PCC must be separately owned and implemented. |
-| User module | User/Auth and Seller-related code and integration slices exist. | **Not yet at platform-stability/acceptance level.** PCCUsers depends on stable User identity, authentication, lifecycle and public integration contracts. |
+| User and Auth modules | User/Auth code and integration slices exist; current Auth service still performs User lookup/creation, PCCUsers provisioning, JWT issuance and logout/session revocation, while User also owns password login and contains separate purpose-specific OTP logic. | **Transitional and not architecture-conformant.** Auth must become OTP-only; User must own identity, credentials, login continuation, sessions and tokens. User Gateway is not yet implemented/accepted. |
 | Shared EventAudit | Code exists under `src/Shared/EventAudit`. | Shared infrastructure exists; its maturity and operational acceptance must be assessed separately. It is not a PCC and does not itself provide policy governance. |
 | Shared Traffic Control | Code exists under `src/Shared/TrafficControl`; a separate PCC integration README exists. | Shared traffic-protection infrastructure exists; the PCC policy-management adapter and governed management routes are not implemented as a complete PCC. |
 | Shared Monitoring | Code exists under `src/Shared/Monitoring`. | Shared observability/monitoring infrastructure exists; it is not Central PCC or a monitoring PCC. Its completeness and operational guarantees require separate review. |
@@ -63,11 +64,13 @@ No other specialized PCC should be reported as implemented merely because its na
 
 Work:
 - Reconcile PCC overview, architecture, level documents, capability catalogue, PCCUsers documentation and module-specific PCC boundaries.
+- Reconcile Auth/User/PCCUsers ownership against the explicit [ownership and transition contract](./Users/PCCUsers/Docs/Auth-User-PCCUsers-Ownership-and-Transition.md).
 - Record which PCCs have code, which have documentation only, and which have no dedicated boundary yet.
 - Separate Designed, Code-present, Tested, Integrated, Operationally accepted and Production accepted.
 - Inventory current User, Shared infrastructure and commerce module maturity without assuming folder presence means completeness.
 - Record the current main/feature-branch documentation divergence; do not silently merge or cherry-pick unrelated history.
 - Confirm module ownership, public contracts, dependency types and Gateway responsibilities.
+- Record current-versus-target Auth/User/PCCUsers behavior without describing the target as implemented.
 
 Exit gate:
 - No contradictory PCC ownership or implementation-status claims remain in the authoritative documents.
@@ -99,12 +102,15 @@ Exit gate:
 
 ### Stage 2 — User module stabilization and User Gateway
 
-**Goal:** make User/Auth a dependable module and establish its mandatory external Gateway for both User capabilities and PCCUsers capabilities.
+**Goal:** stabilize the Auth OTP capability and User lifecycle ownership, then establish User's mandatory external Gateway for both User capabilities and authorized PCCUsers capabilities.
 
 Work:
-- Audit and stabilize identity, credentials, authentication, verification, session/token lifecycle and account lifecycle boundaries.
+- Refactor Auth to own OTP mechanics only (purpose-bound issue/delivery/verification/consumption); move User lookup/creation, login continuation, password and credential workflows, challenges, sessions and JWT/token lifecycle behind User-owned orchestration.
+- Replace User's duplicated purpose-specific OTP mechanics with the shared Auth OTP contract while keeping User as owner of password setup and contact-ownership workflows.
+- Remove Auth's direct User/PCCUsers lifecycle dependencies and remove PCCUsers from generic shared Auth infrastructure.
 - Identify all User write paths and lifecycle transitions, including registration, OTP, password flows, deletion/deactivation and Seller-related transitions.
 - Define stable User identity/profile and lifecycle contracts.
+- Formalize narrow internal User-to-Auth OTP and User-to-PCCUsers access-governance contracts; internal calls do not pass through User Gateway.
 - Design and implement User Gateway as the single external entry point for User domain operations and authorized PCCUsers operations. The Gateway is part of User; it is not a separate PCCUsers Gateway.
 - Keep User's internal PCCUsers integration on explicit internal contracts; do not loop internal calls through User Gateway.
 - Remove ambiguous ownership and competing sources of truth.
@@ -115,6 +121,25 @@ Exit gate:
 - User module contracts and lifecycle behavior are reviewed and accepted.
 - User Gateway is versioned, authenticated, bounded, tested and exposes only real User/PCCUsers capabilities.
 - Other modules can consume User-owned capabilities only through User Gateway; User identity/profile ownership remains inside User.
+
+### Stage 2B — PCCUser Gateway Management contract and governed User access transitions
+
+**Goal:** define the post-User-Gateway management contract for controlled Role/Level and access-governance transitions. This is a named future stage, not a separate Gateway and not a claim that the feature exists today.
+
+Work:
+- Define the versioned User Gateway operations for authorized consumers to request a User Role/Level transition or record eligibility for a later authorized transition.
+- Keep PCCUsers as the policy authority for Role/Level assignment, authority ceilings, Permission/Scope checks and the configurable promotion mode.
+- For Seller promotion, require both the configured administrative approval and explicit applicant consent; application approval alone must not mutate User access.
+- Define the configurable policy outcome: either an authorized automatic Role transition through User Gateway or a durable eligibility/ready-for-promotion record for a later authorized action.
+- Define evidence verification, caller capability, consent binding, idempotency, duplicate handling, pending/retry/recovery, audit and versioned result semantics.
+- Keep SellerApplication independent: its Gateway owns application workflow; it calls User Gateway only for authorized User access transitions. No direct User/PCCUsers service or repository bridge is allowed.
+
+Exit gate:
+- The User Gateway contract and PCCUsers policy mode are versioned and reviewed.
+- Administrative approval and explicit consent are independently verifiable.
+- Automatic transition and eligibility-only modes are deterministic, auditable and idempotent.
+- Failure and retry behavior cannot create an unauthorized or duplicate Role/Level transition.
+- No SellerApplication activation is enabled until its own Gateway and the User Gateway Management contract are accepted.
 
 ### Stage 3 — PCCUsers completion through User Gateway
 

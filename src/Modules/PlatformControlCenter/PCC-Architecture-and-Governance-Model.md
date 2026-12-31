@@ -44,7 +44,15 @@ PCCUsers owns policies and settings strictly within the capabilities and bounded
 - user account-control status and applicable lifecycle policy;
 - other configurable behavior that belongs to the User module.
 
-User remains the owner of identity, credentials, authentication, and profile data (including Full Name). PCCUsers consumes identity through stable contracts; it must not become the owner of identity/profile data or absorb Seller Application, Order, Payment, Product, or other commerce-domain policies merely because those domains refer to users.
+User remains the owner of identity/profile data (including Full Name), credentials/passwords, login orchestration and continuation, sessions and token lifecycle. Auth supplies OTP mechanics only; User decides the workflow and next lifecycle transition after OTP verification. PCCUsers consumes identity through stable contracts; it must not become the owner of identity/profile data or absorb Seller Application, Order, Payment, Product, or other commerce-domain policies merely because those domains refer to users.
+
+#### Auth, User and PCCUsers ownership
+
+The User module owns identity/profile, credentials and passwords, login orchestration and continuation, privileged-login challenges, sessions, JWT issuance/revocation and User account lifecycle. Auth is a shared OTP capability only: it issues, delivers, verifies and consumes purpose-bound one-time codes. Auth does not create or look up Users, provision PCCUsers, decide login continuation, or own sessions/JWT. User invokes Auth through an OTP contract and decides the next User-owned transition after verification.
+
+PCCUsers owns User access governance, including account-control status, Role/Level, Permission/Scope, delegation and access-policy decisions. It does not own identity, credentials, OTP or login/session lifecycle. User may integrate with PCCUsers through narrow internal application contracts; this is not an external Gateway call. External consumers use the future User Gateway for both User operations and authorized PCCUsers operations. There is no separate PCCUsers Gateway.
+
+**Current-code qualification:** this is the approved target ownership, not a claim that the current code conforms. At the 2026-12-31 baseline, AuthService still accesses User and PCCUsers, provisions identities, issues JWTs and revokes sessions; User also implements separate purpose-specific OTP storage/verification. The current dependency and migration gaps are documented in [Auth, User and PCCUsers — Ownership and Transition Contract](./Users/PCCUsers/Docs/Auth-User-PCCUsers-Ownership-and-Transition.md).
 
 ### 3.2 PCCCommerce
 
@@ -473,7 +481,7 @@ When a detailed level or module document conflicts with this architecture, recor
 
 The architecture above defines intended ownership and boundaries; it is not evidence that the corresponding PCCs or modules exist in code.
 
-As of 2026-12-23 on `SuperFauther/UPCC-System`:
+As of 2026-12-31 on `SuperFauther/UPCC-System` at merge commit `9b11df10f98f95024ef12eb3fc04868d8c287305`:
 - PCCUsers is the only specialized PCC with a dedicated implementation codebase. Its implementation is partial and incomplete; it is not stable, fully Gateway-integrated, or production-accepted.
 - Other specialized PCCs, including PCCTrafficControl and PCC-GMCPDE, are architecture/documentation boundaries only. Their existence must not be inferred from folders, READMEs or contracts.
 - Central PCC, O-CMC/O-CMCPA and O-PaaP are architectural capabilities, not completed executable control planes.

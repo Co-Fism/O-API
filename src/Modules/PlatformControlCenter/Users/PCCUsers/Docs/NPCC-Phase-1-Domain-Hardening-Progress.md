@@ -60,6 +60,6 @@ The command requires `MONGO_URI`, verifies transaction-capable MongoDB topology,
 
 ## Explicitly outside this completed Domain foundation
 
-- Legacy User/Auth field migration, JWT/Role guard replacement and authorization cutover remain separate controlled work. Existing authorization paths have not been switched over.
+- Legacy User compatibility-field migration, JWT/Role guard replacement and authorization cutover remain separate controlled work; Auth OTP ownership is a separate contract migration. Existing authorization paths have not been switched over.
 - Production rollout must wait until the outbox index migration is run and deployment-specific data/backfill checks are completed.
 - The grouped Domain source files are retained for now; splitting them into one file per type is a maintainability refactor, not a missing domain invariant or runtime capability.

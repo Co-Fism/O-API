@@ -17,7 +17,7 @@ Confirmed domain foundation:
 - The transactional committer writes aggregate state and outbox events atomically.
 
 Not included in Phase 1:
-- Legacy User/Auth migration and authorization cutover.
+- Legacy User compatibility-field migration, Auth/User OTP contract migration and authorization cutover.
 - Production data migration and deployment verification.
 - Full application/API lifecycle and operational integration.
 

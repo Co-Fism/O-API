@@ -46,7 +46,7 @@ Before mutation, the runner must prove:
 - MongoDB is a healthy replica set and transaction/write-concern requirements are satisfied;
 - the immutable NPCC Role, Level and Permission catalog definitions do not conflict with persisted definitions.
 
-The bootstrap runner does not create an identity or credentials. User remains the owner of identity and authentication. The runner provisions only PCC access-governance state.
+The bootstrap runner does not create an identity or credentials. User remains the owner of identity, credentials, login orchestration and session/token lifecycle; Auth supplies OTP mechanics only. The runner provisions only PCC access-governance state.
 
 ## Fixed bootstrap transaction
 

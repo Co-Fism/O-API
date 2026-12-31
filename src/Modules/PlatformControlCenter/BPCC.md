@@ -98,6 +98,8 @@ BPCC includes **all NPCC capabilities and mandatory security requirements**. The
 
 ### 3.7 Advanced session and security profiles
 
+BPCC may govern advanced session/login requirements and risk thresholds; User remains the owner and executor of User session, challenge and token lifecycle. Step-up verification mechanics are provided by Auth OTP contracts where applicable, while User orchestrates the workflow.
+
 - **Configurable security profiles**
   <small>Apply approved security profiles to defined user or tenant categories without weakening mandatory platform minimums.</small>
 - **Advanced login and session controls**

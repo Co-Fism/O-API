@@ -26,5 +26,5 @@ A policy/configuration value never creates an execution capability that the Sell
 
 - The existing SellerApplication verification rules are located in `Domain/Policies/SellerApplicationVerification.policy.ts` under this PCC boundary.
 - The current rules are code-backed and deterministic. Dynamic policy persistence, policy version lifecycle, authorized policy-management commands and policy-change audit are not claimed as implemented.
-- SellerApplication remains dormant until its official User Gateway integration is available.
+- SellerApplication remains dormant until both its own dedicated inbound Gateway and the official User Gateway/User Gateway Management contracts are implemented and accepted.
 - No PCCUsers-to-SellerApplication bridge or temporary direct User integration is permitted.

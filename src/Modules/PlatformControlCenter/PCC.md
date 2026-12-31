@@ -86,7 +86,7 @@ PCC coordinates supported policy and configuration within the bounded context of
 
 | Area | Ownership boundary |
 |---|---|
-| Identity and account lifecycle | The User/Auth domain remains authoritative for identity and authentication; other modules use User Gateway for User capabilities. |
+| Identity and account lifecycle | User owns identity/profile, credentials, login orchestration, sessions and token lifecycle; Auth provides OTP mechanics only. Other modules use User Gateway for User capabilities. |
 | Authorization | The owning module's PCC owns its policy evaluation, scopes, assignments, delegation and authorization decisions; external consumers enter through that module's Gateway. |
 | Platform configuration | PCC governs registered, supported configuration and its lifecycle. |
 | Business rules and execution | The relevant business module owns its invariants, validation, and execution; its PCC cannot govern capabilities the module does not implement. |
@@ -117,7 +117,7 @@ The exact implementation and capability depth may vary by level, but these found
 
 ## 7. Status and implementation boundary
 
-As of 2026-12-23 on `SuperFauther/UPCC-System`, PCCUsers is the only specialized PCC with a dedicated codebase, and that implementation is partial, incomplete and not stable or production-accepted. Other specialized PCCs and Central PCC are not implemented as executable PCC modules. Shared EventAudit, Traffic Control and Monitoring code exists separately under `src/Shared`; shared infrastructure must not be counted as a PCC implementation. The User module is not yet at the stability level required to accept PCCUsers.
+As of 2026-12-31 on `SuperFauther/UPCC-System` at merge commit `9b11df10f98f95024ef12eb3fc04868d8c287305`, PCCUsers is the only specialized PCC with a dedicated codebase, and that implementation is partial, incomplete and not stable or production-accepted. Other specialized PCCs and Central PCC are not implemented as executable PCC modules. Shared EventAudit, Traffic Control and Monitoring code exists separately under `src/Shared`; shared infrastructure must not be counted as a PCC implementation. The User module is not yet at the stability level required to accept PCCUsers.
 
 This document describes the PCC standard and intended product architecture. It is not evidence that every PCC capability is implemented.
 

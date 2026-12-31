@@ -1,23 +1,23 @@
-export { OtpDomainError, invariant } from './Exceptions/otp-domain.error.js';
-export type { OtpDomainErrorCode } from './Exceptions/otp-domain.error.js';
-export { OtpPolicy } from './otp-policy.js';
-export { OtpTransaction } from './otp-transaction.js';
-export { OtpFlow } from './otp-flow.js';
-export type { OtpFlowIdentity } from './otp-flow.js';
-export { OtpVerificationReceipt } from './otp-verification-receipt.js';
-export { OtpDomainService } from './otp-domain.service.js';
-export { OtpStringValueObject } from './ValueObjects/otp-value-object.js';
+export { OtpDomainError, invariant } from './Exceptions/OtpDomainError.js';
+export type { OtpDomainErrorCode } from './Exceptions/OtpDomainError.js';
+export { OtpPolicy } from './OtpPolicy.js';
+export { OtpTransaction } from './OtpTransaction.js';
+export { OtpFlow } from './OtpFlow.js';
+export type { OtpFlowIdentity } from './OtpFlow.js';
+export { OtpVerificationReceipt } from './OtpVerificationReceipt.js';
+export { OtpDomainService } from './OtpDomainService.js';
+export { OtpStringValueObject } from './ValueObjects/OtpValueObject.js';
 export {
   OtpTransactionId, OtpReceiptId, OtpConsumerId, OtpPurpose, OtpFlowId,
   OtpTargetBinding, OtpCorrelationId, OtpIdempotencyKey, OtpCodeDigest,
   OtpPolicyVersion,
-} from './ValueObjects/otp-identifiers.js';
-export { OtpEntity } from './Entities/otp-entity.js';
-export { OtpAggregateRoot } from './Entities/otp-entity.js';
-export { OtpDomainEvent } from './Events/otp-domain-event.js';
-export type { OtpDomainEventInput } from './Events/otp-domain-event.js';
-export type { OtpAggregateRepository, OtpAggregateSnapshot } from './Repositories/otp-aggregate-repository.js';
+} from './ValueObjects/OtpIdentifiers.js';
+export { OtpEntity } from './Entities/OtpEntity.js';
+export { OtpAggregateRoot } from './Entities/OtpEntity.js';
+export { OtpDomainEvent } from './Events/OtpDomainEvent.js';
+export type { OtpDomainEventInput } from './Events/OtpDomainEvent.js';
+export type { OtpAggregateRepository, OtpAggregateSnapshot } from './Repositories/OtpAggregateRepository.js';
 export type {
   OtpAssurance, OtpChannel, OtpEventMetadata, OtpIssueSnapshot, OtpPolicySnapshot,
   OtpReceiptSnapshot, OtpReceiptStatus, OtpTransactionStatus, OtpVerificationInput,
-} from './otp-domain.types.js';
+} from './OtpDomainTypes.js';

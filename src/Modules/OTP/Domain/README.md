@@ -5,10 +5,10 @@
 ## Structure
 
 - `ValueObjects/`: immutable typed identifiers and value semantics.
-- `Entities/otp-entity.ts`: entity identity and aggregate event buffer (kept together to avoid a redundant base file).
-- `Events/otp-domain-event.ts`: immutable OTP domain facts.
-- `Repositories/otp-aggregate-repository.ts`: aggregate-state persistence port only; event persistence belongs to Shared/EventAudit.
-- `Exceptions/otp-domain.error.ts`: stable domain error codes.
+- `Entities/OtpEntity.ts`: entity identity and aggregate event buffer (kept together to avoid a redundant base file).
+- `Events/OtpDomainEvent.ts`: immutable OTP domain facts.
+- `Repositories/OtpAggregateRepository.ts`: aggregate-state persistence port only; event persistence belongs to Shared/EventAudit.
+- `Exceptions/OtpDomainError.ts`: stable domain error codes.
 - Root files: policy, flow, transaction, receipt and domain orchestration.
 
 The Domain imports no NestJS, MongoDB, Redis, Auth, User, Notification, clock,
@@ -43,7 +43,7 @@ in event payloads.
 
 ## Shared EventAudit integration
 
-`Infrastructure/EventAudit/OtpEventAudit.adapter.ts` is the only bridge to the
+`Infrastructure/EventAudit/OtpEventAuditAdapter.ts` is the only bridge to the
 central `Shared/EventAudit` engine. It registers versioned OTP event schemas,
 maps domain facts to the canonical `DomainEventEnvelope`, and appends both
 Outbox and COMMITTED audit evidence through `TransactionalEventAuditAppender`

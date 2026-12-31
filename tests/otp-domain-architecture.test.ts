@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OtpAggregateRoot, OtpConsumerId, OtpDomainError, OtpFlowId, OtpTransaction } from '../src/Modules/OTP/Domain/index.js';
 import { DomainEventSchemaRegistry } from '../src/Shared/EventAudit/Registry/DomainEventSchemaRegistry.js';
-import { OtpEventAuditAdapter, registerOtpDomainEvents } from '../src/Modules/OTP/Infrastructure/EventAudit/OtpEventAudit.adapter.js';
+import { OtpEventAuditAdapter, registerOtpDomainEvents } from '../src/Modules/OTP/Infrastructure/EventAudit/OtpEventAuditAdapter.js';
 import type { TransactionalEventAuditAppender } from '../src/Shared/EventAudit/Operations/TransactionalEventAuditAppender.js';
 import type { OtpEventMetadata } from '../src/Modules/OTP/Domain/index.js';
 

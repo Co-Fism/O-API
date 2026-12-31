@@ -1,5 +1,5 @@
-import { invariant } from '../Exceptions/otp-domain.error.js';
-import { OtpDomainEvent } from '../Events/otp-domain-event.js';
+import { invariant } from '../Exceptions/OtpDomainError.js';
+import { OtpDomainEvent } from '../Events/OtpDomainEvent.js';
 import type { OtpEventMetadata } from '../otp-domain.types.js';
 import { OtpStringValueObject } from '../ValueObjects/otp-value-object.js';
 

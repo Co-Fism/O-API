@@ -6,7 +6,7 @@ import type { EventRetentionPolicy } from '../../../../Shared/EventAudit/Contrac
 import { DomainEventSchemaRegistry } from '../../../../Shared/EventAudit/Registry/DomainEventSchemaRegistry.js';
 import { TransactionalEventAuditAppender } from '../../../../Shared/EventAudit/Operations/TransactionalEventAuditAppender.js';
 import type { JsonValue } from '../../../../Shared/EventAudit/Contracts/JsonValue.js';
-import type { OtpDomainEvent } from '../../Domain/Events/otp-domain-event.js';
+import type { OtpDomainEvent } from '../../Domain/Events/OtpDomainEvent.js';
 
 const OTP_EVENT_NAMES = [
   'Otp.TransactionIssued',

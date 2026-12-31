@@ -1,4 +1,4 @@
-import { OtpStringValueObject } from './otp-value-object.js';
+import { OtpStringValueObject } from './OtpValueObject.js';
 
 export class OtpTransactionId extends OtpStringValueObject { public constructor(value: string) { super(value, 'Transaction ID'); } }
 export class OtpReceiptId extends OtpStringValueObject { public constructor(value: string) { super(value, 'Receipt ID'); } }

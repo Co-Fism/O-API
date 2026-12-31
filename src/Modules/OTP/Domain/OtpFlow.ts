@@ -2,8 +2,8 @@ import { invariant } from './Exceptions/otp-domain.error.js';
 import { OtpAggregateRoot } from './Entities/otp-entity.js';
 import { OtpFlowId } from './ValueObjects/otp-identifiers.js';
 import type { OtpEventMetadata } from './otp-domain.types.js';
-import { OtpPolicy } from './otp-policy.js';
-import { OtpTransaction } from './otp-transaction.js';
+import { OtpPolicy } from './OtpPolicy.js';
+import { OtpTransaction } from './OtpTransaction.js';
 
 export interface OtpFlowIdentity {
   readonly consumerId: string;

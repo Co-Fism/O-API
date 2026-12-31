@@ -1,4 +1,4 @@
-import { invariant } from '../Exceptions/otp-domain.error.js';
+import { invariant } from '../Exceptions/OtpDomainError.js';
 
 export interface OtpDomainEventInput<TPayload extends Readonly<Record<string, unknown>>> {
   readonly eventId: string;

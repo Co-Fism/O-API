@@ -1,4 +1,4 @@
-import { invariant } from './otp-domain.error.js';
+import { invariant } from './Exceptions/otp-domain.error.js';
 import { OtpAggregateRoot } from './Entities/otp-entity.js';
 import { OtpFlowId } from './ValueObjects/otp-identifiers.js';
 import type { OtpEventMetadata } from './otp-domain.types.js';

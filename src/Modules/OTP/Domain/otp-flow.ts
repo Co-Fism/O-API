@@ -64,6 +64,7 @@ export class OtpFlow extends OtpAggregateRoot<OtpFlowId> {
       invariant(now >= this.lastIssuedAtValue + policy.resendCooldownSeconds * 1000, 'RESEND_COOLDOWN', 'OTP resend cooldown has not elapsed.');
     }
 
+    this.assertCanRecordEvent(metadata, now);
     this.transactions.set(transaction.id, transaction);
     this.idempotencyIndex.set(transaction.idempotencyKey, transaction.id);
     this.lastIssuedAtValue = now;

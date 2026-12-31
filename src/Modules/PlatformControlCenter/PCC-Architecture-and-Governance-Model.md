@@ -44,7 +44,7 @@ PCCUsers owns policies and settings strictly within the capabilities and bounded
 - user account-control status and applicable lifecycle policy;
 - other configurable behavior that belongs to the User module.
 
-User remains the owner of identity, credentials, authentication, and profile data (including Full Name). PCCUsers consumes identity through stable contracts; it must not become the owner of identity/profile data or absorb Seller Application, Order, Payment, Product, or other commerce-domain policies merely because those domains refer to users.
+User remains the owner of identity/profile data (including Full Name), credentials/passwords, login orchestration and continuation, sessions and token lifecycle. Auth supplies OTP mechanics only; User decides the workflow and next lifecycle transition after OTP verification. PCCUsers consumes identity through stable contracts; it must not become the owner of identity/profile data or absorb Seller Application, Order, Payment, Product, or other commerce-domain policies merely because those domains refer to users.
 
 #### Auth, User and PCCUsers ownership
 

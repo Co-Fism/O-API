@@ -22,11 +22,11 @@ export class OtpTransaction extends OtpAggregateRoot<OtpTransactionId> {
   }
 
   public static issue(data: OtpIssueSnapshot): OtpTransaction {
-    invariant(Number.isFinite(data.createdAt) && data.createdAt >= 0
-      && Number.isFinite(data.expiresAt) && data.expiresAt > data.createdAt,
+    invariant(Number.isSafeInteger(data.createdAt) && data.createdAt >= 0
+      && Number.isSafeInteger(data.expiresAt) && data.expiresAt > data.createdAt,
     'INVALID_ARGUMENT', 'Transaction expiry must follow a valid creation time.');
     invariant(Number.isInteger(data.maxAttempts) && data.maxAttempts > 0, 'INVALID_ARGUMENT', 'Attempt limit must be positive.');
-    invariant(Number.isFinite(data.resendNotBefore) && data.resendNotBefore >= data.createdAt,
+    invariant(Number.isSafeInteger(data.resendNotBefore) && data.resendNotBefore >= data.createdAt,
       'INVALID_ARGUMENT', 'Transaction resend time is invalid.');
     invariant(data.channel === 'email' || data.channel === 'sms', 'INVALID_ARGUMENT', 'Transaction channel is invalid.');
     invariant(data.assurance === 'standard' || data.assurance === 'elevated' || data.assurance === 'high',
@@ -150,7 +150,7 @@ export class OtpTransaction extends OtpAggregateRoot<OtpTransactionId> {
   }
 
   private assertTime(now: number): void {
-    invariant(Number.isFinite(now) && now >= this.data.createdAt, 'INVALID_ARGUMENT', 'Current time is invalid.');
+    invariant(Number.isSafeInteger(now) && now >= this.data.createdAt, 'INVALID_ARGUMENT', 'Current time is invalid.');
     invariant(now >= this.lastTransitionAtValue, 'TIME_NOT_MONOTONIC', 'Time cannot move backwards.');
   }
 

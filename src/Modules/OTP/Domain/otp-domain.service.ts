@@ -1,4 +1,4 @@
-import { invariant } from './otp-domain.error.js';
+import { invariant } from './Exceptions/otp-domain.error.js';
 import { OtpPolicy } from './otp-policy.js';
 import { OtpTransaction } from './otp-transaction.js';
 import { OtpVerificationReceipt } from './otp-verification-receipt.js';

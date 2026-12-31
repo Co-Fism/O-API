@@ -46,6 +46,14 @@ PCCUsers owns policies and settings strictly within the capabilities and bounded
 
 User remains the owner of identity, credentials, authentication, and profile data (including Full Name). PCCUsers consumes identity through stable contracts; it must not become the owner of identity/profile data or absorb Seller Application, Order, Payment, Product, or other commerce-domain policies merely because those domains refer to users.
 
+#### Auth, User and PCCUsers ownership
+
+The User module owns identity/profile, credentials and passwords, login orchestration and continuation, privileged-login challenges, sessions, JWT issuance/revocation and User account lifecycle. Auth is a shared OTP capability only: it issues, delivers, verifies and consumes purpose-bound one-time codes. Auth does not create or look up Users, provision PCCUsers, decide login continuation, or own sessions/JWT. User invokes Auth through an OTP contract and decides the next User-owned transition after verification.
+
+PCCUsers owns User access governance, including account-control status, Role/Level, Permission/Scope, delegation and access-policy decisions. It does not own identity, credentials, OTP or login/session lifecycle. User may integrate with PCCUsers through narrow internal application contracts; this is not an external Gateway call. External consumers use the future User Gateway for both User operations and authorized PCCUsers operations. There is no separate PCCUsers Gateway.
+
+**Current-code qualification:** this is the approved target ownership, not a claim that the current code conforms. At the 2026-12-31 baseline, AuthService still accesses User and PCCUsers, provisions identities, issues JWTs and revokes sessions; User also implements separate purpose-specific OTP storage/verification. The current dependency and migration gaps are documented in [Auth, User and PCCUsers — Ownership and Transition Contract](./Users/PCCUsers/Docs/Auth-User-PCCUsers-Ownership-and-Transition.md).
+
 ### 3.2 PCCCommerce
 
 PCCCommerce is the organizational grouping for the commerce-domain PCCs and their documentation. It does **not** imply a shared runtime core, shared policy engine, shared database, or dependency between the contained PCCs.

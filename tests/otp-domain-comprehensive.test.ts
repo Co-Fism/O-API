@@ -269,6 +269,12 @@ test('flow admission checks consistent state while idempotency remains a reposit
   expectCode(() => service.assertFlowRegistration(instance, candidate, 31_000, policy({ enabled: false }), {
     activeTransactionCount: 0, lastIssuedAt: null,
   }), 'POLICY_DISABLED');
+  expectCode(() => service.assertFlowRegistration(instance, candidate, 31_000, policy({ maxAttempts: 4 }), {
+    activeTransactionCount: 0, lastIssuedAt: null,
+  }), 'POLICY_INVALID');
+  expectCode(() => service.assertFlowRegistration(instance, candidate, 31_000, policy({ maxTtlSeconds: 60 }), {
+    activeTransactionCount: 0, lastIssuedAt: null,
+  }), 'POLICY_INVALID');
   assert.doesNotThrow(() => service.assertFlowRegistration(instance, candidate, 31_000, policy(), {
     activeTransactionCount: 0, lastIssuedAt: 1_000,
   }));

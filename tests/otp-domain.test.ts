@@ -129,7 +129,8 @@ test('expiry is enforced at verification and consumption boundaries', () => {
   const expiredAtConsume = makeTransaction();
   expiredAtConsume.markDeliveryAccepted(2_000, eventMeta(2_000));
   expiredAtConsume.recordVerification({ now: 3_000, codeMatches: true }, eventMeta(3_000));
-  expectDomainError(() => expiredAtConsume.consume(issueSnapshot.expiresAt, eventMeta(issueSnapshot.expiresAt)), 'TRANSACTION_EXPIRED');
+  assert.equal(expiredAtConsume.consume(issueSnapshot.expiresAt, eventMeta(issueSnapshot.expiresAt)), false);
+  assert.equal(expiredAtConsume.status, 'EXPIRED');
 });
 
 test('cancellation is allowed only before verification', () => {

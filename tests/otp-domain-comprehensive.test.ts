@@ -274,6 +274,7 @@ test('receipt creation requires a verified transaction and exact immutable bindi
   const receiptData: OtpReceiptSnapshot = {
     receiptId: 'receipt-1', transactionId: 'tx-1', consumerId: 'auth',
     purpose: 'AUTH_LOGIN', flowId: 'flow-1', targetBinding: 'opaque-target-binding',
+    correlationId: 'corr-1',
     assurance: 'high', assertionKind: 'PRIVILEGED_LOGIN',
     issuedAt: 3_000, expiresAt: 93_000, policyVersion: 'policy-v1',
   };
@@ -292,6 +293,7 @@ test('receipt binding, expiry, revoke and one-time consume reject replay', () =>
   const data: OtpReceiptSnapshot = {
     receiptId: 'receipt-1', transactionId: 'tx-1', consumerId: 'auth',
     purpose: 'AUTH_LOGIN', flowId: 'flow-1', targetBinding: 'target-1',
+    correlationId: 'correlation-1',
     assurance: 'high', issuedAt: 1_000, expiresAt: 91_000, policyVersion: 'policy-v1',
   };
   const binding = { consumerId: 'auth', purpose: 'AUTH_LOGIN', flowId: 'flow-1', targetBinding: 'target-1' };

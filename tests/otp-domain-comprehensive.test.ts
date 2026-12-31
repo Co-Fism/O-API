@@ -286,7 +286,11 @@ test('receipt creation requires a verified transaction and exact immutable bindi
   assert.equal(receipt.uncommittedEvents[0]?.eventType, 'Otp.VerificationReceiptIssued');
   assert.equal(receipt.aggregateVersion, 1);
   expectCode(() => service.createReceipt(item, { ...receiptData, targetBinding: 'other' }, policy(), metadata(3_000)), 'BINDING_MISMATCH');
+  expectCode(() => service.createReceipt(item, { ...receiptData, correlationId: 'other-correlation' }, policy(), metadata(3_000)), 'BINDING_MISMATCH');
   expectCode(() => service.createReceipt(item, { ...receiptData, expiresAt: 200_000 }, policy(), metadata(3_000)), 'POLICY_INVALID');
+  expectCode(() => service.createReceipt(item, {
+    ...receiptData, issuedAt: issueInput.expiresAt, expiresAt: issueInput.expiresAt + 30_000,
+  }, policy(), metadata(issueInput.expiresAt)), 'TRANSACTION_EXPIRED');
 });
 
 test('receipt binding, expiry, revoke and one-time consume reject replay', () => {

@@ -63,7 +63,7 @@ export abstract class OtpAggregateRoot<TId extends OtpStringValueObject> extends
   /** Must be called only after state and shared event/audit append commit atomically. */
   public markCommitted(committedVersion: number): void {
     const expected = this.versionValue + this.pendingEvents.length;
-    invariant(Number.isInteger(committedVersion) && committedVersion === expected, 'CONCURRENCY_CONFLICT', 'Committed aggregate version mismatch.');
+    invariant(Number.isSafeInteger(committedVersion) && committedVersion === expected, 'CONCURRENCY_CONFLICT', 'Committed aggregate version mismatch.');
     this.pendingEvents.length = 0;
     this.pendingEventIds.clear();
     this.versionValue = committedVersion;

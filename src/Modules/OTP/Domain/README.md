@@ -1,90 +1,74 @@
 # OTP Domain
 
-**Status:** Pure domain foundation. No runtime adapter or external dependency.
+**Status:** Framework-independent domain foundation. Shared EventAudit integration lives outside this folder.
 
-## Dependency and folder rules
-
-This layer is framework-agnostic TypeScript. It imports no NestJS, database,
-Redis, Notification, Auth, User, PCCOTP, clock, random generator or crypto
-provider. Time, identifiers, policy snapshots and cryptographic match outcomes
-are explicit inputs. Infrastructure adapters are responsible for secure
-randomness, keyed digesting, constant-time comparison, persistence and atomicity.
+## Structure
 
 - `ValueObjects/`: immutable typed identifiers and value semantics.
-- `Entities/`: identity-bearing domain entity base.
-- `Events/`: immutable, versioned domain events.
-- `Repositories/`: persistence and event-stream ports only; no adapter code.
-- `Exceptions/`: stable domain error surface; infrastructure errors are
-  translated at the application boundary.
-- Existing aggregate and policy classes remain in the Domain root for
-  compatibility during this foundation step. They are not persistence models.
+- `Entities/otp-entity.ts`: entity identity and aggregate event buffer (kept together to avoid a redundant base file).
+- `Events/otp-domain-event.ts`: immutable OTP domain facts.
+- `Repositories/otp-aggregate-repository.ts`: persistence ports only.
+- `Exceptions/otp-domain.error.ts`: stable domain error codes.
+- Root files: policy, flow, transaction, receipt and domain orchestration.
 
-## Domain model
+The Domain imports no NestJS, MongoDB, Redis, Auth, User, Notification, clock,
+random generator or cryptographic provider. Event IDs, operation IDs, time and
+verification outcomes are supplied by trusted application ports.
 
-- `OtpPolicy`: immutable validated policy snapshot and authorization guard.
-- `OtpFlow`: aggregate root for consumer/purpose/flow/target; idempotency, resend
-  cooldown and active transaction limits.
-- `OtpTransaction`: aggregate root/entity for delivery and OTP lifecycle.
-- `OtpAggregateRoot`: buffers domain events until the repository confirms an atomic commit.
-- `OtpVerificationReceipt`: short-lived, one-time proof with strict bindings.
-- `OtpDomainService`: pure factory/orchestration rules joining policy,
-  transaction and receipt invariants.
-- `OtpDomainError`: stable domain failure codes without sensitive data.
+## Domain model and lifecycle
 
-## Transaction lifecycle
+- `OtpPolicy` validates immutable policy snapshots.
+- `OtpFlow` enforces consumer/purpose/flow/target binding, idempotency,
+  resend cooldown and concurrent transaction limits.
+- `OtpTransaction` owns delivery, verification, attempt, expiry, lock,
+  cancellation and consumption transitions.
+- `OtpVerificationReceipt` is a short-lived, one-time proof bound to consumer,
+  purpose, flow and target. It is not an authorization grant.
+- `OtpDomainService` enforces policy and receipt creation invariants.
 
 ```text
-PENDING_DELIVERY ──accepted──> ISSUED ──valid──> VERIFIED ──consume──> CONSUMED
-       │                         │                  │
-       └──failed──> DELIVERY_FAILED              └──expiry──> EXPIRED
-                                 ├──expiry──> EXPIRED
-                                 ├──attempt limit──> LOCKED
-                                 └──cancel──> CANCELLED
+PENDING_DELIVERY -> ISSUED -> VERIFIED -> CONSUMED
+       |              |          |
+       +-> DELIVERY_FAILED       +-> EXPIRED
+                      +-> LOCKED / CANCELLED / EXPIRED
 ```
 
-A failed code increments attempts. Reaching the policy limit locks the
-transaction. Delivery failure never becomes an issued/verified transaction.
-Expiry is evaluated against explicit time at every relevant transition.
+Every state-changing transaction/flow operation records an immutable domain
+event. Event IDs and operation IDs must be UUIDs supplied by the application;
+the domain does not generate identifiers or read the system clock. Event
+correlation is bound to the originating transaction. Raw OTP, code digest and
+raw destination are never included in event payloads.
 
-## Events, reversibility and persistence
+## Shared EventAudit integration
 
-Domain events are immutable and append-only. Each event carries a stable event
-ID, aggregate identity, schema version, sequence, occurrence time, correlation
-and optional causation metadata. A correction or reversal MUST be a new
-compensating event referencing `compensatesEventId`; historical events are
-never edited or deleted. Compensation is a business/domain decision and does
-not imply every event is automatically reversible.
+`Infrastructure/EventAudit/OtpEventAudit.adapter.ts` is the only bridge to the
+central `Shared/EventAudit` engine. It registers versioned OTP event schemas,
+maps domain facts to the canonical `DomainEventEnvelope`, and appends both
+Outbox and COMMITTED audit evidence through `TransactionalEventAuditAppender`
+using the caller's active Mongo transaction.
 
-Repository ports expose optimistic version/sequence checks. Implementations
-must atomically compare the expected version, persist aggregate state and append
-events; duplicate event IDs must be idempotent. A failed compare-and-set must
-surface a concurrency conflict at the application boundary and must not
-partially persist state or events. Snapshots are rebuildable projections, not
-the authoritative event history when event sourcing is enabled.
+The adapter does not publish to Redis. The existing shared dispatcher owns
+post-commit delivery, retry and recovery. A failed append must abort the same
+business transaction. The aggregate event buffer is cleared only after the
+transaction commits, via `markCommitted`.
 
-## Security boundary
+The OTP module composition root and Mongo repository are not yet implemented
+in this foundation branch, so the adapter is available and contract-tested but
+not yet wired into a running OTP module.
 
-- Raw OTP and raw destination values are not domain data.
-- The domain stores only opaque target bindings and code digests.
-- Code comparison is performed by a trusted cryptographic port; the domain
-  receives only its boolean outcome.
-- The domain does not mint JWTs or consumer login challenges.
-- A receipt binds consumer, purpose, flow and target, and carries assurance
-  metadata. It is not an authorization grant by itself.
-- Receipt consumption is one-time; replay and binding mismatch are rejected.
-- Policy decisions are supplied as immutable snapshots; unavailable/unknown
-  policy must be rejected by the application boundary (fail closed).
+## Persistence and concurrency
 
-## Important concurrency requirement
+Repository implementations must atomically compare expected aggregate version,
+persist the state snapshot and append all pending events in one transaction.
+They must reject stale writes and duplicate event IDs idempotently. Flow
+cooldown and concurrency limits, attempt counts and one-time receipt consumption
+must be enforced with cross-process atomicity; in-memory aggregate checks alone
+do not provide that guarantee.
 
-Flow aggregates enforce configured limits within one loaded aggregate.
-Persistence adapters must use atomic compare-and-set or transactions so
-simultaneous processes cannot exceed active transaction, resend or attempt
-limits, and cannot consume a receipt twice. The domain does not claim
-cross-process atomicity.
+## Failure and privacy boundaries
 
-## Deliberately deferred
-
-No persistence, hashing, cryptography, code generation, delivery, scheduling,
-consumer authentication, transport, logging or framework composition exists
-in this domain layer.
+Infrastructure failures are translated at the application boundary. Unknown
+policy, unavailable persistence, failed delivery, expired proof, binding
+mismatch, replay and concurrency conflicts fail closed. Event payloads contain
+only bounded operational metadata; no raw OTP, target, phone, email or code
+digest is emitted.

@@ -8,14 +8,14 @@
 
 Establish the implementation boundary and safety constraints for the first PCCUsers standard (NPCC), then harden the existing Domain foundation before adding application workflows or persistence adapters.
 
-NPCC is the baseline capability profile of PCCUsers. It is not a separate authorization system and must not create a parallel source of truth beside User/Auth.
+NPCC is the baseline capability profile of PCCUsers. It is not a separate authorization system and must not create a parallel source of truth beside User.
 
 ## 2. Confirmed ownership boundaries
 
 - **User** owns identity/profile, credentials/passwords, login orchestration and continuation, sessions and token lifecycle. **Auth** owns OTP mechanics only (request/issue, delivery, verification and consumption); User decides the lifecycle transition after OTP verification.
 - **PCCUsers** owns User account-control status, Role/Level definitions and assignments, Permission/Scope grants, delegated authority, access-change requests and User access-policy evaluation.
 - **PCC Installation** owns the active N/B/E standard and capability profile. Tier is installation-level state, never user-level state.
-- **Seller** owns seller application, eligibility, approval and seller lifecycle. PCCUsers governs the access profile after the Seller workflow changes the user's business role.
+- **SellerApplication** owns seller application, eligibility, approval and application lifecycle; User/PCCUsers govern any resulting User access change through the future User Gateway. PCCUsers governs the access profile after the Seller workflow changes the user's business role.
 - **Tag** owns Tag definitions, lifecycle and assignment. PCCUsers may consume trusted Tag-derived attributes through an integration contract; it must not own Tag entities or persistence.
 - Domain modules own execution and enforcement of their business operations. PCCUsers evaluates authorization; it does not replace domain business rules.
 
@@ -29,7 +29,7 @@ NPCC must include:
 - Authority ceilings and protection against self-escalation.
 - Default-deny authorization with explicit-deny precedence.
 - Audit-ready domain events and optimistic concurrency contracts.
-- Application-level integration with User/Auth while preserving legacy compatibility until a verified cutover.
+- Application-level integration with User and Auth through narrow contracts while preserving legacy compatibility until a verified cutover. Auth supplies OTP mechanics; User owns identity and lifecycle orchestration.
 
 NPCC must not enable custom Role/Level creation, advanced policy authoring, advanced delegation, or enterprise approval workflows. Security invariants apply equally to every tier.
 
@@ -92,7 +92,7 @@ The current implementation is a foundation only. It is not a production authoriz
 
 - [x] Branch and baseline commit verified.
 - [x] Existing PCCUsers structure and current implementation boundary inspected.
-- [x] User/Auth and legacy authorization consumers identified as a migration dependency.
+- [x] User, Auth and legacy authorization consumers identified as migration dependencies.
 - [x] Ownership boundaries and NPCC exclusions documented.
 - [x] Domain hardening findings documented.
 - [ ] Full legacy consumer inventory completed before authorization cutover.

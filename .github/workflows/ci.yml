@@ -33,6 +33,7 @@ on:
       - feature/address-operational-hardening-v1
       - feature/address-phase8-backup-load-operations-v1
       - feature/shared-traffic-control-central-v1
+      - feature/central-otp-engine-foundation
       - SuperFauther/UPCC-System
   pull_request:
     branches:
@@ -157,6 +158,10 @@ jobs:
       - name: Build project
         timeout-minutes: 8
         run: pnpm run build
+
+      - name: Test OTP Engine domain, comprehensive invariants and architecture boundaries
+        timeout-minutes: 3
+        run: pnpm run test:otp-domain
 
       - name: Test centralized Shared Traffic Control policies and Redis admission
         timeout-minutes: 2

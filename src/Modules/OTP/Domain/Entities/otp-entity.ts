@@ -24,7 +24,7 @@ export abstract class OtpAggregateRoot<TId extends OtpStringValueObject> extends
     invariant(uuid.test(metadata.eventId) && uuid.test(metadata.operationId), 'INVALID_ARGUMENT', 'Event and operation IDs must be UUIDs.');
     invariant(metadata.occurredAt === occurredAt && Number.isFinite(occurredAt), 'INVALID_ARGUMENT', 'Event occurrence time must match the domain transition time.');
     invariant(metadata.correlationId.trim().length > 0, 'INVALID_ARGUMENT', 'Event correlation ID is required.');
-    this.assertCanRecordEvent(metadata, occurredAt);
+    invariant(!this.pendingEventIds.has(metadata.eventId), 'EVENT_ID_CONFLICT', 'Event ID is already pending.');
   }
 
   protected recordEvent(
@@ -33,7 +33,7 @@ export abstract class OtpAggregateRoot<TId extends OtpStringValueObject> extends
     metadata: OtpEventMetadata,
     payload: Readonly<Record<string, unknown>>,
   ): void {
-    invariant(!this.pendingEventIds.has(metadata.eventId), 'EVENT_ID_CONFLICT', 'Event ID is already pending.');
+    this.assertCanRecordEvent(metadata, occurredAt);
     const sequence = this.versionValue + this.pendingEvents.length + 1;
     const event = new OtpDomainEvent({
       eventId: metadata.eventId,

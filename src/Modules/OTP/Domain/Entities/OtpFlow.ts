@@ -75,8 +75,10 @@ export class OtpFlow extends OtpEntity<OtpFlowId> {
     invariant(state.activeTransactionCount < policy.maxConcurrentTransactionsPerFlow,
       'FLOW_CONCURRENCY_LIMIT', 'Maximum active OTP transactions for this flow reached.');
     if (state.lastIssuedAt !== null) {
-      invariant(Number.isFinite(state.lastIssuedAt) && state.lastIssuedAt >= this.flowIdentity.createdAt,
-        'INVALID_ARGUMENT', 'Flow last issue timestamp is invalid.');
+      invariant(Number.isFinite(state.lastIssuedAt)
+        && state.lastIssuedAt >= this.flowIdentity.createdAt
+        && state.lastIssuedAt <= now,
+      'INVALID_ARGUMENT', 'Flow last issue timestamp is invalid.');
       invariant(now >= state.lastIssuedAt + policy.resendCooldownSeconds * 1000,
         'RESEND_COOLDOWN', 'OTP resend cooldown has not elapsed.');
     }

@@ -3,6 +3,12 @@ import { OtpAggregateRoot } from './OtpEntity.js';
 import { OtpTransactionId } from '../ValueObjects/OtpIdentifiers.js';
 import type { OtpEventMetadata, OtpIssueSnapshot, OtpTransactionStatus, OtpVerificationInput } from '../OtpDomainTypes.js';
 
+function normalizeRequired(value: string, label: string): string {
+  const normalized = value.trim();
+  invariant(normalized.length > 0 && normalized.length <= 512, 'INVALID_ARGUMENT', `${label} is invalid.`);
+  return normalized;
+}
+
 export class OtpTransaction extends OtpAggregateRoot<OtpTransactionId> {
   private statusValue: OtpTransactionStatus = 'PENDING_DELIVERY';
   private attemptsValue = 0;
@@ -16,15 +22,35 @@ export class OtpTransaction extends OtpAggregateRoot<OtpTransactionId> {
   }
 
   public static issue(data: OtpIssueSnapshot): OtpTransaction {
-    invariant(data.transactionId.trim().length > 0 && data.consumerId.trim().length > 0 &&
-      data.purpose.trim().length > 0 && data.targetBinding.trim().length > 0 &&
-      data.flowId.trim().length > 0 && data.correlationId.trim().length > 0 &&
-      data.idempotencyKey.trim().length > 0 && data.codeDigest.trim().length > 0,
-    'INVALID_ARGUMENT', 'Required transaction identity and binding fields must be non-empty.');
-    invariant(Number.isFinite(data.createdAt) && Number.isFinite(data.expiresAt) && data.expiresAt > data.createdAt, 'INVALID_ARGUMENT', 'Transaction expiry must follow creation.');
+    invariant(Number.isFinite(data.createdAt) && data.createdAt >= 0
+      && Number.isFinite(data.expiresAt) && data.expiresAt > data.createdAt,
+    'INVALID_ARGUMENT', 'Transaction expiry must follow a valid creation time.');
     invariant(Number.isInteger(data.maxAttempts) && data.maxAttempts > 0, 'INVALID_ARGUMENT', 'Attempt limit must be positive.');
-    invariant(data.resendNotBefore >= data.createdAt && data.policyVersion.trim().length > 0, 'INVALID_ARGUMENT', 'Transaction policy metadata is invalid.');
-    return new OtpTransaction(Object.freeze({ ...data }));
+    invariant(Number.isFinite(data.resendNotBefore) && data.resendNotBefore >= data.createdAt,
+      'INVALID_ARGUMENT', 'Transaction resend time is invalid.');
+    invariant(data.channel === 'email' || data.channel === 'sms', 'INVALID_ARGUMENT', 'Transaction channel is invalid.');
+    invariant(data.assurance === 'standard' || data.assurance === 'elevated' || data.assurance === 'high',
+      'INVALID_ARGUMENT', 'Transaction assurance is invalid.');
+
+    const normalized: OtpIssueSnapshot = Object.freeze({
+      transactionId: normalizeRequired(data.transactionId, 'Transaction ID'),
+      consumerId: normalizeRequired(data.consumerId, 'Consumer ID'),
+      purpose: normalizeRequired(data.purpose, 'Purpose'),
+      channel: data.channel,
+      targetBinding: normalizeRequired(data.targetBinding, 'Target binding'),
+      flowId: normalizeRequired(data.flowId, 'Flow ID'),
+      correlationId: normalizeRequired(data.correlationId, 'Correlation ID'),
+      idempotencyKey: normalizeRequired(data.idempotencyKey, 'Idempotency key'),
+      codeDigest: normalizeRequired(data.codeDigest, 'Code digest'),
+      createdAt: data.createdAt,
+      expiresAt: data.expiresAt,
+      maxAttempts: data.maxAttempts,
+      resendNotBefore: data.resendNotBefore,
+      assurance: data.assurance,
+      ...(data.assertionKind === undefined ? {} : { assertionKind: normalizeRequired(data.assertionKind, 'Assertion kind') }),
+      policyVersion: normalizeRequired(data.policyVersion, 'Policy version'),
+    });
+    return new OtpTransaction(normalized);
   }
 
   public markDeliveryAccepted(now: number, metadata: OtpEventMetadata): void {
@@ -52,6 +78,7 @@ export class OtpTransaction extends OtpAggregateRoot<OtpTransactionId> {
 
   public recordVerification(input: OtpVerificationInput, metadata: OtpEventMetadata): boolean {
     invariant(this.statusValue === 'ISSUED', 'TRANSACTION_NOT_VERIFIABLE', 'Transaction is not in an issued state.');
+    invariant(typeof input.codeMatches === 'boolean', 'INVALID_ARGUMENT', 'Verification comparison result is invalid.');
     this.assertTime(input.now);
     if (input.now >= this.data.expiresAt) { this.expire(input.now, metadata); return false; }
     if (!input.codeMatches) {

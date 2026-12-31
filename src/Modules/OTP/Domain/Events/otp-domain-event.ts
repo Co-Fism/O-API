@@ -11,6 +11,7 @@ export interface OtpDomainEventInput<TPayload extends Readonly<Record<string, un
   readonly occurredAt: number;
   readonly correlationId: string;
   readonly causationId?: string;
+  readonly compensatesEventId?: string;
   readonly payload: TPayload;
 }
 
@@ -26,6 +27,7 @@ export class OtpDomainEvent<TPayload extends Readonly<Record<string, unknown>> =
   public readonly occurredAt: number;
   public readonly correlationId: string;
   public readonly causationId?: string;
+  public readonly compensatesEventId?: string;
   public readonly payload: TPayload;
 
   public constructor(input: OtpDomainEventInput<TPayload>) {
@@ -45,6 +47,10 @@ export class OtpDomainEvent<TPayload extends Readonly<Record<string, unknown>> =
     this.occurredAt = input.occurredAt;
     this.correlationId = input.correlationId;
     if (input.causationId !== undefined) this.causationId = input.causationId;
+    if (input.compensatesEventId !== undefined) {
+      invariant(input.compensatesEventId.trim().length > 0, 'INVALID_ARGUMENT', 'Compensated event ID is invalid.');
+      this.compensatesEventId = input.compensatesEventId;
+    }
     this.payload = Object.freeze({ ...input.payload }) as TPayload;
     Object.freeze(this);
   }

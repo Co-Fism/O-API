@@ -16,7 +16,7 @@ class TestAggregate extends OtpAggregateRoot<OtpConsumerId> {
 const metadata: OtpEventMetadata = {
   eventId: '00000000-0000-4000-8000-000000000001',
   operationId: '00000000-0000-4000-8000-000000000002',
-  correlationId: 'correlation-1',
+  correlationId: 'corr-central-1',
   occurredAt: 100,
 };
 

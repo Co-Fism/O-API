@@ -29,6 +29,7 @@ const otpEventPayloadSchema = z.object({
   status: z.string().trim().min(1).max(40),
   attempts: z.number().int().nonnegative(),
   policyVersion: z.string().trim().min(1).max(128),
+  compensatesEventId: z.string().uuid().optional(),
 }).strict();
 
 /** Registers OTP event versions with the existing shared event schema registry. */
@@ -61,7 +62,10 @@ export class OtpEventAuditAdapter {
       if (!(OTP_EVENT_NAMES as readonly string[]).includes(eventName)) {
         throw new TypeError('OTP_DOMAIN_EVENT_NOT_REGISTERED');
       }
-      const payload = otpEventPayloadSchema.parse(event.payload) as Record<string, JsonValue>;
+      const payload = otpEventPayloadSchema.parse({
+        ...event.payload,
+        ...(event.compensatesEventId === undefined ? {} : { compensatesEventId: event.compensatesEventId }),
+      }) as Record<string, JsonValue>;
       const occurredAt = new Date(event.occurredAt);
       const envelope = createDomainEventEnvelope({
         module: 'OTP',
@@ -70,7 +74,7 @@ export class OtpEventAuditAdapter {
         eventId: event.eventId,
         operationId: event.operationId,
         correlationId: event.correlationId,
-        ...(event.causationId === undefined ? {} : { causationId: event.causationId }),
+        ...((event.causationId ?? event.compensatesEventId) === undefined ? {} : { causationId: event.causationId ?? event.compensatesEventId }),
         occurredAt,
         payload,
       });

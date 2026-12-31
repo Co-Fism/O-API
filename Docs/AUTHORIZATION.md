@@ -23,7 +23,7 @@ The current authentication/security flows recognize the following protected role
 | SUPPORT | Support account; password required for login |
 | DEVELOPER | Developer-level protected account; password required for login |
 
-Role names and operation-specific permissions are enforced by the relevant guards and services. A role label alone must not be treated as permission to access every resource.
+Role/Level definitions and assignments are governed by PCCUsers; User may retain legacy Role/Level fields only as compatibility projections during migration. Operation-specific Permission/Scope decisions must be enforced by the applicable PCCUsers contracts and owning domain boundary. A role label alone must not be treated as permission to access every resource.
 
 ## Authentication vs Authorization
 

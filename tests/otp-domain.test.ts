@@ -162,7 +162,7 @@ test('receipt can only be created from a verified matching transaction', () => {
     expiresAt: 93_000,
     policyVersion: 'policy-v1',
   };
-  expectDomainError(() => service.createReceipt(transaction, receipt, policy), 'TRANSACTION_NOT_CONSUMABLE');
+  expectDomainError(() => service.createReceipt(transaction, receipt, policy, eventMeta(3_000)), 'TRANSACTION_NOT_CONSUMABLE');
   transaction.markDeliveryAccepted(2_000, eventMeta(2_000));
   transaction.recordVerification({ now: 3_000, codeMatches: true }, eventMeta(3_000));
   const created = service.createReceipt(transaction, receipt, policy, eventMeta(3_000));
@@ -188,7 +188,7 @@ test('receipt consumption is one-time and replay is rejected', () => {
     receiptId: 'receipt-1', transactionId: 'tx-1', consumerId: 'auth',
     purpose: 'AUTH_LOGIN', flowId: 'flow-1', targetBinding: 'target-1',
     assurance: 'high', issuedAt: 1_000, expiresAt: 91_000, policyVersion: 'policy-v1',
-  });
+  }, eventMeta(1_000));
   const binding = { consumerId: 'auth', purpose: 'AUTH_LOGIN', flowId: 'flow-1', targetBinding: 'target-1' };
   receipt.consume(binding, 2_000, eventMeta(2_000));
   assert.equal(receipt.status, 'CONSUMED');
@@ -200,7 +200,7 @@ test('expired and revoked receipts cannot be consumed', () => {
     receiptId: 'receipt-expired', transactionId: 'tx-1', consumerId: 'auth',
     purpose: 'AUTH_LOGIN', flowId: 'flow-1', targetBinding: 'target-1',
     assurance: 'high', issuedAt: 1_000, expiresAt: 2_000, policyVersion: 'policy-v1',
-  });
+  }, eventMeta(1_000));
   const binding = { consumerId: 'auth', purpose: 'AUTH_LOGIN', flowId: 'flow-1', targetBinding: 'target-1' };
   expectDomainError(() => expired.assertBinding(binding, 2_000), 'RECEIPT_EXPIRED');
   assert.equal(expired.status, 'ACTIVE');
@@ -211,7 +211,7 @@ test('expired and revoked receipts cannot be consumed', () => {
     receiptId: 'receipt-revoked', transactionId: 'tx-2', consumerId: 'auth',
     purpose: 'AUTH_LOGIN', flowId: 'flow-1', targetBinding: 'target-1',
     assurance: 'high', issuedAt: 1_000, expiresAt: 9_000, policyVersion: 'policy-v1',
-  });
+  }, eventMeta(1_000));
   revoked.revoke(1_500, eventMeta(1_500));
   expectDomainError(() => revoked.assertBinding(binding, 2_000), 'RECEIPT_REVOKED');
 });

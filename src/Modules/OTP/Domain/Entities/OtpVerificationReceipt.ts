@@ -1,7 +1,7 @@
-import { invariant } from './Exceptions/OtpDomainError.js';
-import { OtpEntity } from './Entities/OtpEntity.js';
-import { OtpReceiptId } from './ValueObjects/OtpIdentifiers.js';
-import type { OtpReceiptSnapshot, OtpReceiptStatus } from './OtpDomainTypes.js';
+import { invariant } from '../Exceptions/OtpDomainError.js';
+import { OtpEntity } from './OtpEntity.js';
+import { OtpReceiptId } from '../ValueObjects/OtpIdentifiers.js';
+import type { OtpReceiptSnapshot, OtpReceiptStatus } from '../OtpDomainTypes.js';
 
 /** One-time proof that a specific consumer/purpose/flow target was verified. */
 export class OtpVerificationReceipt extends OtpEntity<OtpReceiptId> {
@@ -33,13 +33,21 @@ export class OtpVerificationReceipt extends OtpEntity<OtpReceiptId> {
   }, now: number): void {
     invariant(Number.isFinite(now) && now >= this.data.issuedAt, 'INVALID_ARGUMENT', 'Receipt validation time is invalid.');
     invariant(now >= this.lastObservedAtValue, 'TIME_NOT_MONOTONIC', 'Receipt time cannot move backwards.');
-    this.lastObservedAtValue = now;
     invariant(this.statusValue === 'ACTIVE', this.statusValue === 'CONSUMED' ? 'RECEIPT_ALREADY_CONSUMED' : this.statusValue === 'REVOKED' ? 'RECEIPT_REVOKED' : 'RECEIPT_EXPIRED', 'Receipt is not active.');
     if (now >= this.data.expiresAt) {
+      this.lastObservedAtValue = now;
       this.statusValue = 'EXPIRED';
       invariant(false, 'RECEIPT_EXPIRED', 'Receipt has expired.');
     }
-    invariant(this.data.consumerId === expected.consumerId && this.data.purpose === expected.purpose && this.data.flowId === expected.flowId && this.data.targetBinding === expected.targetBinding, 'BINDING_MISMATCH', 'Receipt binding does not match the requested context.');
+    invariant(
+      this.data.consumerId === expected.consumerId
+        && this.data.purpose === expected.purpose
+        && this.data.flowId === expected.flowId
+        && this.data.targetBinding === expected.targetBinding,
+      'BINDING_MISMATCH',
+      'Receipt binding does not match the requested context.',
+    );
+    this.lastObservedAtValue = now;
   }
 
   public consume(expected: {

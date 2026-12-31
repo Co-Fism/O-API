@@ -1,8 +1,8 @@
-import { invariant } from './Exceptions/OtpDomainError.js';
-import { OtpPolicy } from './OtpPolicy.js';
-import { OtpTransaction } from './OtpTransaction.js';
-import { OtpVerificationReceipt } from './OtpVerificationReceipt.js';
-import type { OtpIssueSnapshot, OtpReceiptSnapshot } from './OtpDomainTypes.js';
+import { invariant } from '../Exceptions/OtpDomainError.js';
+import { OtpPolicy } from '../Policies/OtpPolicy.js';
+import { OtpTransaction } from '../Entities/OtpTransaction.js';
+import { OtpVerificationReceipt } from '../Entities/OtpVerificationReceipt.js';
+import type { OtpIssueSnapshot, OtpReceiptSnapshot } from '../OtpDomainTypes.js';
 
 /** Pure domain factory/orchestrator; no clock, randomness, crypto or storage. */
 export class OtpDomainService {

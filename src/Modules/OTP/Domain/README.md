@@ -4,12 +4,14 @@
 
 ## Structure
 
+- `Entities/`: OTP flow, transaction, verification receipt and shared entity/aggregate base.
+- `Policies/OtpPolicy.ts`: immutable policy snapshot and issuance guard.
+- `Services/OtpDomainService.ts`: domain-level transaction and receipt creation invariants.
 - `ValueObjects/`: immutable typed identifiers and value semantics.
-- `Entities/OtpEntity.ts`: entity identity and aggregate event buffer (kept together to avoid a redundant base file).
 - `Events/OtpDomainEvent.ts`: immutable OTP domain facts.
 - `Repositories/OtpAggregateRepository.ts`: aggregate-state persistence port only; event persistence belongs to Shared/EventAudit.
 - `Exceptions/OtpDomainError.ts`: stable domain error codes.
-- Root files: policy, flow, transaction, receipt and domain orchestration.
+- `OtpDomainTypes.ts`: domain snapshots, metadata and discriminated domain types.
 
 The Domain imports no NestJS, MongoDB, Redis, Auth, User, Notification, clock,
 random generator or cryptographic provider. Event IDs, operation IDs, time and
@@ -19,7 +21,7 @@ verification outcomes are supplied by trusted application ports.
 
 - `OtpPolicy` validates immutable policy snapshots.
 - `OtpFlow` enforces consumer/purpose/flow/target binding, idempotency,
-  resend cooldown and concurrent transaction limits.
+  resend cooldown and active transaction limits.
 - `OtpTransaction` owns delivery, verification, attempt, expiry, lock,
   cancellation and consumption transitions.
 - `OtpVerificationReceipt` is a short-lived, one-time proof bound to consumer,

@@ -1,7 +1,7 @@
-import { invariant } from './Exceptions/OtpDomainError.js';
-import { OtpAggregateRoot } from './Entities/OtpEntity.js';
-import { OtpTransactionId } from './ValueObjects/OtpIdentifiers.js';
-import type { OtpEventMetadata, OtpIssueSnapshot, OtpTransactionStatus, OtpVerificationInput } from './OtpDomainTypes.js';
+import { invariant } from '../Exceptions/OtpDomainError.js';
+import { OtpAggregateRoot } from './OtpEntity.js';
+import { OtpTransactionId } from '../ValueObjects/OtpIdentifiers.js';
+import type { OtpEventMetadata, OtpIssueSnapshot, OtpTransactionStatus, OtpVerificationInput } from '../OtpDomainTypes.js';
 
 export class OtpTransaction extends OtpAggregateRoot<OtpTransactionId> {
   private statusValue: OtpTransactionStatus = 'PENDING_DELIVERY';

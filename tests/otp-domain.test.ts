@@ -274,3 +274,33 @@ test('flow rejects idempotency-key reuse and cross-flow transaction binding', ()
     flowId: 'another-flow',
   }), 1_000, policy, eventMeta(1_000)), 'BINDING_MISMATCH');
 });
+
+
+test('failed receipt binding checks do not mutate receipt observation state', () => {
+  const receipt = OtpVerificationReceipt.issue({
+    receiptId: 'receipt-binding-no-mutation',
+    transactionId: 'tx-1',
+    consumerId: 'auth',
+    purpose: 'AUTH_LOGIN',
+    flowId: 'flow-1',
+    targetBinding: 'target-1',
+    assurance: 'high',
+    issuedAt: 1_000,
+    expiresAt: 91_000,
+    policyVersion: 'policy-v1',
+  });
+
+  expectDomainError(() => receipt.assertBinding({
+    consumerId: 'user',
+    purpose: 'AUTH_LOGIN',
+    flowId: 'flow-1',
+    targetBinding: 'target-1',
+  }, 2_000), 'BINDING_MISMATCH');
+
+  assert.doesNotThrow(() => receipt.assertBinding({
+    consumerId: 'auth',
+    purpose: 'AUTH_LOGIN',
+    flowId: 'flow-1',
+    targetBinding: 'target-1',
+  }, 1_500));
+});

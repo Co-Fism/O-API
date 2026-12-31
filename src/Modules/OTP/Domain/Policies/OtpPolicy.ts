@@ -1,5 +1,5 @@
-import { invariant } from './Exceptions/OtpDomainError.js';
-import type { OtpPolicySnapshot } from './OtpDomainTypes.js';
+import { invariant } from '../Exceptions/OtpDomainError.js';
+import type { OtpPolicySnapshot } from '../OtpDomainTypes.js';
 
 /** Immutable, validated policy snapshot and authorization guard. */
 export class OtpPolicy {

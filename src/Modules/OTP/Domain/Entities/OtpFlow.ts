@@ -1,8 +1,8 @@
-import { invariant } from './Exceptions/OtpDomainError.js';
-import { OtpAggregateRoot } from './Entities/OtpEntity.js';
-import { OtpFlowId } from './ValueObjects/OtpIdentifiers.js';
-import type { OtpEventMetadata } from './OtpDomainTypes.js';
-import { OtpPolicy } from './OtpPolicy.js';
+import { invariant } from '../Exceptions/OtpDomainError.js';
+import { OtpAggregateRoot } from './OtpEntity.js';
+import { OtpFlowId } from '../ValueObjects/OtpIdentifiers.js';
+import type { OtpEventMetadata } from '../OtpDomainTypes.js';
+import { OtpPolicy } from '../Policies/OtpPolicy.js';
 import { OtpTransaction } from './OtpTransaction.js';
 
 export interface OtpFlowIdentity {

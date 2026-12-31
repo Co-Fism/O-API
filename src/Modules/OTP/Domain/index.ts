@@ -1,11 +1,11 @@
 export { OtpDomainError, invariant } from './Exceptions/OtpDomainError.js';
 export type { OtpDomainErrorCode } from './Exceptions/OtpDomainError.js';
-export { OtpPolicy } from './OtpPolicy.js';
-export { OtpTransaction } from './OtpTransaction.js';
-export { OtpFlow } from './OtpFlow.js';
+export { OtpPolicy } from './Policies/OtpPolicy.js';
+export { OtpTransaction } from './Entities/OtpTransaction.js';
+export { OtpFlow } from './Entities/OtpFlow.js';
 export type { OtpFlowIdentity } from './OtpFlow.js';
-export { OtpVerificationReceipt } from './OtpVerificationReceipt.js';
-export { OtpDomainService } from './OtpDomainService.js';
+export { OtpVerificationReceipt } from './Entities/OtpVerificationReceipt.js';
+export { OtpDomainService } from './Services/OtpDomainService.js';
 export { OtpStringValueObject } from './ValueObjects/OtpValueObject.js';
 export {
   OtpTransactionId, OtpReceiptId, OtpConsumerId, OtpPurpose, OtpFlowId,

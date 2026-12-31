@@ -39,7 +39,7 @@ export class OtpTransaction extends OtpAggregateRoot<OtpTransactionId> {
       channel: data.channel,
       targetBinding: normalizeRequired(data.targetBinding, 'Target binding'),
       flowId: normalizeRequired(data.flowId, 'Flow ID', 128),
-      correlationId: normalizeRequired(data.correlationId, 'Correlation ID'),
+      correlationId: normalizeRequired(data.correlationId, 'Correlation ID', 128),
       idempotencyKey: normalizeRequired(data.idempotencyKey, 'Idempotency key'),
       codeDigest: normalizeRequired(data.codeDigest, 'Code digest'),
       createdAt: data.createdAt,

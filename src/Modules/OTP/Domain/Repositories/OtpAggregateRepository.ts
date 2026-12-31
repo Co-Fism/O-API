@@ -43,7 +43,8 @@ export interface OtpIdempotentAggregate<TState> {
  * and must never return an existing aggregate as a successful replay.
  * Flow admission (active-count and cooldown) must also be reserved atomically
  * with creation; the supplied limits are not permission to rely on a stale
- * process-local snapshot. Mongo implementations should use transactional
+ * process-local snapshot. Idempotency lookup must precede admission checks so
+ * a valid retry is not rejected by current capacity/cooldown limits. Mongo implementations should use transactional
  * conditional updates/unique indexes rather than read-then-write checks.
  */
 export interface OtpTransactionRepository<TState, TTransaction = unknown>

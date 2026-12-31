@@ -253,8 +253,8 @@ test('flow enforces idempotency, resend cooldown and active transaction limits',
     expiresAt: 150_999,
     resendNotBefore: 60_999,
   });
-  expectDomainError(() => flow.register(second, 60_999, policy, eventMeta(60_999)), 'RESEND_COOLDOWN');
-  assert.equal(flow.register(second, 61_000, policy, eventMeta(61_000)), second);
+  expectDomainError(() => flow.register(second, 30_999, policy, eventMeta(30_999)), 'RESEND_COOLDOWN');
+  assert.equal(flow.register(second, 31_000, policy, eventMeta(31_000)), second);
   assert.equal(flow.activeTransactionCount, 1);
 });
 

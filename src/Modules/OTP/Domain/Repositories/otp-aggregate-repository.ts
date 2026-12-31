@@ -1,5 +1,3 @@
-import type { OtpDomainEvent } from '../Events/otp-domain-event.js';
-
 export interface OtpAggregateSnapshot<TState> {
   readonly aggregateId: string;
   readonly version: number;
@@ -7,23 +5,17 @@ export interface OtpAggregateSnapshot<TState> {
 }
 
 /**
- * Persistence port. Implementations must atomically compare expectedVersion,
- * persist the new snapshot and append its events in one transaction/CAS.
+ * Aggregate state persistence only. Domain events are appended by the shared
+ * EventAudit adapter in the same application-owned transaction, not by a
+ * parallel OTP event store.
  */
-export interface OtpAggregateRepository<TState> {
-  load(aggregateId: string): Promise<OtpAggregateSnapshot<TState> | null>;
+export interface OtpAggregateRepository<TState, TTransaction = unknown> {
+  load(aggregateId: string, transaction?: TTransaction): Promise<OtpAggregateSnapshot<TState> | null>;
   save(input: {
     readonly aggregateId: string;
     readonly expectedVersion: number;
     readonly nextVersion: number;
     readonly state: TState;
-    readonly events: readonly OtpDomainEvent[];
+    readonly transaction: TTransaction;
   }): Promise<void>;
-}
-
-/** Append-only event stream port; duplicate event IDs must be idempotent. */
-export interface OtpEventStore {
-  append(aggregateId: string, expectedSequence: number, events: readonly OtpDomainEvent[]): Promise<number>;
-  read(aggregateId: string, afterSequence?: number, limit?: number): Promise<readonly OtpDomainEvent[]>;
-  findByEventId(eventId: string): Promise<OtpDomainEvent | null>;
 }

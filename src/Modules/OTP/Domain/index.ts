@@ -3,7 +3,7 @@ export type { OtpDomainErrorCode } from './Exceptions/OtpDomainError.js';
 export { OtpPolicy } from './Policies/OtpPolicy.js';
 export { OtpTransaction } from './Entities/OtpTransaction.js';
 export { OtpFlow } from './Entities/OtpFlow.js';
-export type { OtpFlowIdentity } from './OtpFlow.js';
+export type { OtpFlowIdentity } from './Entities/OtpFlow.js';
 export { OtpVerificationReceipt } from './Entities/OtpVerificationReceipt.js';
 export { OtpDomainService } from './Services/OtpDomainService.js';
 export { OtpStringValueObject } from './ValueObjects/OtpValueObject.js';

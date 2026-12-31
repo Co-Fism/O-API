@@ -16,7 +16,7 @@ export { OtpEntity } from './Entities/otp-entity.js';
 export { OtpAggregateRoot } from './Entities/otp-entity.js';
 export { OtpDomainEvent } from './Events/otp-domain-event.js';
 export type { OtpDomainEventInput } from './Events/otp-domain-event.js';
-export type { OtpAggregateRepository, OtpAggregateSnapshot, OtpEventStore } from './Repositories/otp-aggregate-repository.js';
+export type { OtpAggregateRepository, OtpAggregateSnapshot } from './Repositories/otp-aggregate-repository.js';
 export type {
   OtpAssurance, OtpChannel, OtpEventMetadata, OtpIssueSnapshot, OtpPolicySnapshot,
   OtpReceiptSnapshot, OtpReceiptStatus, OtpTransactionStatus, OtpVerificationInput,

@@ -186,7 +186,7 @@ test('successful verification and consumption are separate one-way transitions',
   assert.equal(item.recordVerification({ now: 3_000, codeMatches: true }, metadata(3_000)), true);
   assert.equal(item.status, 'VERIFIED');
   assert.equal(item.verifiedAt, 3_000);
-  item.consume(4_000, metadata(4_000));
+  assert.equal(item.consume(4_000, metadata(4_000)), true);
   assert.equal(item.status, 'CONSUMED');
   assert.equal(item.consumedAt, 4_000);
   expectCode(() => item.consume(5_000, metadata(5_000)), 'TRANSACTION_NOT_CONSUMABLE');
@@ -194,8 +194,9 @@ test('successful verification and consumption are separate one-way transitions',
 
 test('expiry is enforced at delivery, verification and consumption boundaries', () => {
   const atDelivery = transaction();
-  expectCode(() => atDelivery.markDeliveryAccepted(issueInput.expiresAt, metadata(issueInput.expiresAt)), 'TRANSACTION_EXPIRED');
+  assert.equal(atDelivery.markDeliveryAccepted(issueInput.expiresAt, metadata(issueInput.expiresAt)), false);
   assert.equal(atDelivery.status, 'EXPIRED');
+  assert.equal(atDelivery.uncommittedEvents[0]?.eventType, 'Otp.TransactionExpired');
 
   const atVerify = transaction();
   atVerify.markDeliveryAccepted(2_000, metadata(2_000));
@@ -205,8 +206,9 @@ test('expiry is enforced at delivery, verification and consumption boundaries', 
   const atConsume = transaction();
   atConsume.markDeliveryAccepted(2_000, metadata(2_000));
   atConsume.recordVerification({ now: 3_000, codeMatches: true }, metadata(3_000));
-  expectCode(() => atConsume.consume(issueInput.expiresAt, metadata(issueInput.expiresAt)), 'TRANSACTION_EXPIRED');
+  assert.equal(atConsume.consume(issueInput.expiresAt, metadata(issueInput.expiresAt)), false);
   assert.equal(atConsume.status, 'EXPIRED');
+  assert.equal(atConsume.uncommittedEvents.at(-1)?.eventType, 'Otp.TransactionExpired');
 });
 
 test('transaction rejects time reversal and correlation mismatch without invalid transition', () => {

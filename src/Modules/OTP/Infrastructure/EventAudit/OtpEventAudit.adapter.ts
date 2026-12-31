@@ -5,6 +5,7 @@ import { createDomainEventEnvelope } from '../../../../Shared/EventAudit/Contrac
 import type { EventRetentionPolicy } from '../../../../Shared/EventAudit/Contracts/EventRetentionPolicy.js';
 import { DomainEventSchemaRegistry } from '../../../../Shared/EventAudit/Registry/DomainEventSchemaRegistry.js';
 import { TransactionalEventAuditAppender } from '../../../../Shared/EventAudit/Operations/TransactionalEventAuditAppender.js';
+import type { JsonValue } from '../../../../Shared/EventAudit/Contracts/JsonValue.js';
 import type { OtpDomainEvent } from '../../Domain/Events/otp-domain-event.js';
 
 const OTP_EVENT_NAMES = [
@@ -60,7 +61,7 @@ export class OtpEventAuditAdapter {
       if (!(OTP_EVENT_NAMES as readonly string[]).includes(eventName)) {
         throw new TypeError('OTP_DOMAIN_EVENT_NOT_REGISTERED');
       }
-      const payload = otpEventPayloadSchema.parse(event.payload);
+      const payload = otpEventPayloadSchema.parse(event.payload) as Record<string, JsonValue>;
       const occurredAt = new Date(event.occurredAt);
       const envelope = createDomainEventEnvelope({
         module: 'OTP',

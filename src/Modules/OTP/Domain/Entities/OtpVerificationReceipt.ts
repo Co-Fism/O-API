@@ -102,7 +102,7 @@ export class OtpVerificationReceipt extends OtpAggregateRoot<OtpReceiptId> {
   }
 
   private assertTime(now: number): void {
-    invariant(Number.isFinite(now) && now >= this.data.issuedAt, 'INVALID_ARGUMENT', 'Receipt transition time is invalid.');
+    invariant(Number.isSafeInteger(now) && now >= this.data.issuedAt, 'INVALID_ARGUMENT', 'Receipt transition time is invalid.');
     invariant(now >= this.lastTransitionAtValue, 'TIME_NOT_MONOTONIC', 'Receipt time cannot move backwards.');
   }
 

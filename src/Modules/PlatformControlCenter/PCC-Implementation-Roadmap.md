@@ -14,13 +14,14 @@ Use these documents together:
 - [PCC standard overview](./PCC.md) — standard and N/B/E levels.
 - [PCC capability catalogue](./PCC-Roadmap.md) — intended capability families; not the implementation sequence.
 - [PCCUsers](./Users/PCCUsers/README.md) — User-specific PCC boundary and current partial implementation.
+- [Auth, User and PCCUsers ownership contract](./Users/PCCUsers/Docs/Auth-User-PCCUsers-Ownership-and-Transition.md) — approved target ownership, current code divergence and migration sequence.
 - [Traffic Control integration boundary](./TrafficControl/README.md) — future PCC adapter boundary.
 
 The four O-API pillars remain equally foundational: security, configurability/customization, AI, and modularity. AI is optional to core execution. PCC policy ownership must remain with the relevant bounded domain. Central PCC governs module lifecycle and relationships; it does not absorb specialized policy ownership.
 
-## 2. Current repository reality (2026-12-23)
+## 2. Current repository reality (2026-12-31)
 
-The following is the current planning baseline for the `SuperFauther/UPCC-System` development branch. It must be refreshed against the repository before each implementation stage.
+The following baseline was refreshed against `SuperFauther/UPCC-System` at merge commit `9b11df10f98f95024ef12eb3fc04868d8c287305`. Phase 4 is merged and both Full CI and PCCUsers Domain CI passed on that merge commit. This does not imply whole-PCCUsers or production acceptance; refresh this inventory before each implementation stage.
 
 | Area | Evidence in the current tree | Correct status |
 |---|---|---|
@@ -29,7 +30,7 @@ The following is the current planning baseline for the `SuperFauther/UPCC-System
 | Central PCC | Architecture and governance documentation exists. | **Architecture/design only.** Do not describe it as an implemented control plane. |
 | PCC-GMCPDE | Architecture and ownership are documented. | **Architecture/design only.** O-GMCPDE and its dedicated PCC are not accepted as implemented capabilities. |
 | PCCCommerce | Organizational grouping and ownership boundaries are documented. | **Not an implemented shared PCC engine or complete PCC family.** Each future commerce PCC must be separately owned and implemented. |
-| User module | User/Auth and Seller-related code and integration slices exist. | **Not yet at platform-stability/acceptance level.** PCCUsers depends on stable User identity, authentication, lifecycle and public integration contracts. |
+| User and Auth modules | User/Auth code and integration slices exist; current Auth service still performs User lookup/creation, PCCUsers provisioning, JWT issuance and logout/session revocation, while User also owns password login and contains separate purpose-specific OTP logic. | **Transitional and not architecture-conformant.** Auth must become OTP-only; User must own identity, credentials, login continuation, sessions and tokens. User Gateway is not yet implemented/accepted. |
 | Shared EventAudit | Code exists under `src/Shared/EventAudit`. | Shared infrastructure exists; its maturity and operational acceptance must be assessed separately. It is not a PCC and does not itself provide policy governance. |
 | Shared Traffic Control | Code exists under `src/Shared/TrafficControl`; a separate PCC integration README exists. | Shared traffic-protection infrastructure exists; the PCC policy-management adapter and governed management routes are not implemented as a complete PCC. |
 | Shared Monitoring | Code exists under `src/Shared/Monitoring`. | Shared observability/monitoring infrastructure exists; it is not Central PCC or a monitoring PCC. Its completeness and operational guarantees require separate review. |
@@ -63,11 +64,13 @@ No other specialized PCC should be reported as implemented merely because its na
 
 Work:
 - Reconcile PCC overview, architecture, level documents, capability catalogue, PCCUsers documentation and module-specific PCC boundaries.
+- Reconcile Auth/User/PCCUsers ownership against the explicit [ownership and transition contract](./Users/PCCUsers/Docs/Auth-User-PCCUsers-Ownership-and-Transition.md).
 - Record which PCCs have code, which have documentation only, and which have no dedicated boundary yet.
 - Separate Designed, Code-present, Tested, Integrated, Operationally accepted and Production accepted.
 - Inventory current User, Shared infrastructure and commerce module maturity without assuming folder presence means completeness.
 - Record the current main/feature-branch documentation divergence; do not silently merge or cherry-pick unrelated history.
 - Confirm module ownership, public contracts, dependency types and Gateway responsibilities.
+- Record current-versus-target Auth/User/PCCUsers behavior without describing the target as implemented.
 
 Exit gate:
 - No contradictory PCC ownership or implementation-status claims remain in the authoritative documents.

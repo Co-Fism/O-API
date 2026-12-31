@@ -1,0 +1,48 @@
+import { invariant } from './otp-domain.error.js';
+import { OtpPolicy } from './otp-policy.js';
+import { OtpTransaction } from './otp-transaction.js';
+import { OtpVerificationReceipt } from './otp-verification-receipt.js';
+import type { OtpIssueSnapshot, OtpReceiptSnapshot } from './otp-domain.types.js';
+
+/**
+ * Pure domain factory/orchestrator. IDs, time, digests and policy snapshots
+ * are supplied by callers; no clock, randomness, crypto, storage or network.
+ */
+export class OtpDomainService {
+  public createTransaction(
+    policy: OtpPolicy,
+    input: OtpIssueSnapshot,
+  ): OtpTransaction {
+    policy.assertCanIssue({
+      consumerId: input.consumerId,
+      purpose: input.purpose,
+      channel: input.channel,
+      assurance: input.assurance,
+      ...(input.assertionKind === undefined ? {} : { assertionKind: input.assertionKind }),
+    });
+    const ttlSeconds = (input.expiresAt - input.createdAt) / 1000;
+    invariant(ttlSeconds >= policy.minTtlSeconds && ttlSeconds <= policy.maxTtlSeconds, 'POLICY_INVALID', 'Requested TTL is outside policy bounds.');
+    invariant(input.maxAttempts === policy.maxAttempts, 'POLICY_INVALID', 'Attempt limit must match the effective policy.');
+    invariant(input.resendNotBefore >= input.createdAt + policy.resendCooldownSeconds * 1000, 'POLICY_INVALID', 'Resend cooldown is shorter than policy.');
+    invariant(input.policyVersion === policy.version, 'POLICY_INVALID', 'Transaction policy version does not match the evaluated policy.');
+    return OtpTransaction.issue(input);
+  }
+
+  public createReceipt(
+    transaction: OtpTransaction,
+    receipt: OtpReceiptSnapshot,
+    policy: OtpPolicy,
+  ): OtpVerificationReceipt {
+    invariant(transaction.status === 'VERIFIED', 'TRANSACTION_NOT_CONSUMABLE', 'Receipt requires a verified transaction.');
+    invariant(receipt.transactionId === transaction.id, 'BINDING_MISMATCH', 'Receipt transaction binding mismatch.');
+    invariant(receipt.consumerId === transaction.consumerId, 'BINDING_MISMATCH', 'Receipt consumer binding mismatch.');
+    invariant(receipt.purpose === transaction.purpose, 'BINDING_MISMATCH', 'Receipt purpose binding mismatch.');
+    invariant(receipt.flowId === transaction.flowId, 'BINDING_MISMATCH', 'Receipt flow binding mismatch.');
+    invariant(receipt.targetBinding === transaction.targetBinding, 'BINDING_MISMATCH', 'Receipt target binding mismatch.');
+    invariant(receipt.assurance === transaction.assurance, 'BINDING_MISMATCH', 'Receipt assurance mismatch.');
+    invariant(receipt.issuedAt >= (transaction.verifiedAt ?? Number.POSITIVE_INFINITY), 'INVALID_ARGUMENT', 'Receipt cannot predate verification.');
+    invariant(receipt.expiresAt <= receipt.issuedAt + policy.receiptTtlSeconds * 1000, 'POLICY_INVALID', 'Receipt lifetime exceeds policy.');
+    invariant(receipt.policyVersion === policy.version, 'POLICY_INVALID', 'Receipt policy version mismatch.');
+    return OtpVerificationReceipt.issue(receipt);
+  }
+}

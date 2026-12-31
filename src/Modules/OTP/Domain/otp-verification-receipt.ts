@@ -1,12 +1,15 @@
 import { invariant } from './otp-domain.error.js';
+import { OtpEntity } from './Entities/otp-entity.js';
+import { OtpReceiptId } from './ValueObjects/otp-identifiers.js';
 import type { OtpReceiptSnapshot, OtpReceiptStatus } from './otp-domain.types.js';
 
 /** One-time proof that a specific consumer/purpose/flow target was verified. */
-export class OtpVerificationReceipt {
+export class OtpVerificationReceipt extends OtpEntity<OtpReceiptId> {
   private statusValue: OtpReceiptStatus = 'ACTIVE';
   private lastObservedAtValue: number;
 
   private constructor(private readonly data: OtpReceiptSnapshot) {
+    super(new OtpReceiptId(data.receiptId));
     this.lastObservedAtValue = data.issuedAt;
   }
 

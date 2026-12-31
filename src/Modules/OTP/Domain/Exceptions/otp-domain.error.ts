@@ -24,7 +24,11 @@ export type OtpDomainErrorCode =
   | 'IDEMPOTENCY_CONFLICT'
   | 'FLOW_CONCURRENCY_LIMIT'
   | 'RESEND_COOLDOWN'
-  | 'TIME_NOT_MONOTONIC';
+  | 'TIME_NOT_MONOTONIC'
+  | 'CONCURRENCY_CONFLICT'
+  | 'EVENT_SEQUENCE_CONFLICT'
+  | 'EVENT_ID_CONFLICT'
+  | 'AGGREGATE_VERSION_INVALID';
 
 export class OtpDomainError extends Error {
   public readonly code: OtpDomainErrorCode;

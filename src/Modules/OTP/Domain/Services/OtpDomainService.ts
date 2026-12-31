@@ -42,6 +42,13 @@ export class OtpDomainService {
     metadata: OtpEventMetadata,
   ): OtpVerificationReceipt {
     invariant(transaction.status === 'VERIFIED', 'TRANSACTION_NOT_CONSUMABLE', 'Receipt requires a verified transaction.');
+    policy.assertCanIssue({
+      consumerId: transaction.consumerId,
+      purpose: transaction.purpose,
+      channel: transaction.channel,
+      assurance: transaction.assurance,
+      ...(transaction.assertionKind === undefined ? {} : { assertionKind: transaction.assertionKind }),
+    });
     invariant(receipt.transactionId === transaction.id, 'BINDING_MISMATCH', 'Receipt transaction binding mismatch.');
     invariant(receipt.consumerId === transaction.consumerId, 'BINDING_MISMATCH', 'Receipt consumer binding mismatch.');
     invariant(receipt.purpose === transaction.purpose, 'BINDING_MISMATCH', 'Receipt purpose binding mismatch.');

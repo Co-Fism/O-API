@@ -96,6 +96,8 @@ NPCC provides the essential control surface. The following capabilities form its
 
 ### 2.7 Session and baseline security
 
+Session policies are defined by the applicable PCC level, but User owns session creation, validation, expiry execution, JWT issuance and revocation. PCC policy does not create a parallel session store or token lifecycle.
+
 - **Session expiry and forced logout**
   <small>Apply baseline session lifecycle controls and revoke sessions when authorized.</small>
 - **Failed-login protection**

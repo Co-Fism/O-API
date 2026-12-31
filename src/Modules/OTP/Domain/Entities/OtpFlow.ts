@@ -69,6 +69,13 @@ export class OtpFlow extends OtpEntity<OtpFlowId> {
     invariant(Number.isFinite(now) && now >= this.flowIdentity.createdAt && now >= transaction.createdAt,
       'INVALID_ARGUMENT', 'Flow registration time is invalid.');
     invariant(transaction.policyVersion === policy.version, 'POLICY_INVALID', 'Transaction policy version mismatch.');
+    policy.assertCanIssue({
+      consumerId: transaction.consumerId,
+      purpose: transaction.purpose,
+      channel: transaction.channel,
+      assurance: transaction.assurance,
+      ...(transaction.assertionKind === undefined ? {} : { assertionKind: transaction.assertionKind }),
+    });
     invariant(transaction.status === 'PENDING_DELIVERY', 'TRANSACTION_NOT_ISSUABLE', 'Only a new pending transaction can be registered.');
     invariant(Number.isInteger(state.activeTransactionCount) && state.activeTransactionCount >= 0,
       'INVALID_ARGUMENT', 'Flow active transaction count is invalid.');

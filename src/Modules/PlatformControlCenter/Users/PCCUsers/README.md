@@ -59,7 +59,7 @@ N/B/E belongs to the PCC installation profile, not to PCCUsers and not to a user
 
 ### Implemented and accepted — Phase 4
 
-Phase 4.1–4.4 implementation is complete and CI-accepted on code SHA `5322f18167944f29fab1ad1db0d4e2483561a017`. The acceptance includes the NPCC Role/Level catalog and assignment lifecycle, strict authority hierarchy, atomic scoped Permission Grants, capability-to-Permission mapping, independent Scope Management Authority, canonical NPCC Permission catalog seeding, Mongo persistence/index checks and fail-closed regression coverage. Full CI passed all 52 job steps; PCC Users Domain CI passed 207/207 tests with 0 failed and 0 skipped.
+Phase 4.1–4.4 implementation was validated before merge on PR head `b5e23f04e49ae9c7cfa67c3f428466b678f21fa3`, including 207/207 PCCUsers domain tests (0 failed, 0 skipped) and successful Full CI. The changes were merged as `9b11df10f98f95024ef12eb3fc04868d8c287305`; Full CI and PCC Users Domain CI were then rerun successfully on that actual merge commit (runs [51640226420](https://github.com/Co-Fism/O-API/actions/runs/51640226420) and [51640226417](https://github.com/Co-Fism/O-API/actions/runs/51640226417)). The accepted scope includes the NPCC Role/Level catalog and assignment lifecycle, strict authority hierarchy, atomic scoped Permission Grants, capability-to-Permission mapping, independent Scope Management Authority, canonical NPCC Permission catalog seeding, Mongo persistence/index checks and fail-closed regression coverage.
 
 This is a phase-specific implementation/CI acceptance, not proof that the entire PCCUsers product is complete, stable, Gateway-integrated or production-ready. The User module is itself not yet accepted as a stable provider.
 

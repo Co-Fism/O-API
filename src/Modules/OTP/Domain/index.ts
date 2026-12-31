@@ -13,6 +13,7 @@ export {
   OtpPolicyVersion,
 } from './ValueObjects/otp-identifiers.js';
 export { OtpEntity } from './Entities/otp-entity.js';
+export { OtpAggregateRoot } from './Entities/otp-aggregate-root.js';
 export { OtpDomainEvent } from './Events/otp-domain-event.js';
 export type { OtpDomainEventInput } from './Events/otp-domain-event.js';
 export type { OtpAggregateRepository, OtpAggregateSnapshot, OtpEventStore } from './Repositories/otp-aggregate-repository.js';

@@ -232,7 +232,7 @@ test('flow enforces idempotency, resend cooldown and active transaction limits',
   });
   const first = makeTransaction();
   assert.equal(flow.register(first, 1_000, policy, eventMeta(1_000)), first);
-  assert.equal(flow.register(first, 1_000, policy), first);
+  assert.equal(flow.register(first, 1_000, policy, eventMeta(1_000)), first);
   assert.equal(flow.activeTransactionCount, 1);
 
   expectDomainError(() => flow.register(makeTransaction({
@@ -244,7 +244,7 @@ test('flow enforces idempotency, resend cooldown and active transaction limits',
   }), 31_000, policy, eventMeta(31_000)), 'FLOW_CONCURRENCY_LIMIT');
 
   first.markDeliveryAccepted(1_000, eventMeta(1_000));
-  assert.equal(flow.register(first, 1_000, policy), first, 'idempotent retry must recover the original issued transaction');
+  assert.equal(flow.register(first, 1_000, policy, eventMeta(1_000)), first, 'idempotent retry must recover the original issued transaction');
   first.cancel(30_999, eventMeta(30_999));
   const second = makeTransaction({
     transactionId: 'otp-transaction-2',
@@ -272,5 +272,5 @@ test('flow rejects idempotency-key reuse and cross-flow transaction binding', ()
     transactionId: 'other-flow-transaction',
     idempotencyKey: 'other-key',
     flowId: 'another-flow',
-  }), 1_000, policy), 'BINDING_MISMATCH');
+  }), 1_000, policy, eventMeta(1_000)), 'BINDING_MISMATCH');
 });

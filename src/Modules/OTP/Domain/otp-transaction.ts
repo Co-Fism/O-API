@@ -1,10 +1,10 @@
 import { invariant } from './otp-domain.error.js';
-import { OtpEntity } from './Entities/otp-entity.js';
+import { OtpAggregateRoot } from './Entities/otp-aggregate-root.js';
 import { OtpTransactionId } from './ValueObjects/otp-identifiers.js';
 import type { OtpIssueSnapshot, OtpTransactionStatus, OtpVerificationInput } from './otp-domain.types.js';
 
 /** Entity for one OTP issuance lifecycle. All time is explicit. */
-export class OtpTransaction extends OtpEntity<OtpTransactionId> {
+export class OtpTransaction extends OtpAggregateRoot<OtpTransactionId> {
   private statusValue: OtpTransactionStatus = 'PENDING_DELIVERY';
   private attemptsValue = 0;
   private verifiedAtValue: number | null = null;

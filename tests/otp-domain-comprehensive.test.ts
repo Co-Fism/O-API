@@ -97,6 +97,8 @@ test('policy normalizes immutable catalog snapshots and rejects malformed catalo
   expectCode(() => policy({ allowedConsumers: [] }), 'POLICY_INVALID');
   expectCode(() => policy({ allowedConsumers: ['auth', ' auth '] }), 'POLICY_INVALID');
   expectCode(() => policy({ allowedPurposes: ['   '] }), 'POLICY_INVALID');
+  expectCode(() => policy({ allowedAssertionKinds: ['ROOT', ' ROOT '] }), 'POLICY_INVALID');
+  assert.doesNotThrow(() => policy({ allowedAssertionKinds: [] }));
   expectCode(() => policy({ minTtlSeconds: 601 }), 'POLICY_INVALID');
   expectCode(() => policy({ maxAttempts: 0 }), 'POLICY_INVALID');
   expectCode(() => policy({ maxConcurrentTransactionsPerFlow: -1 }), 'POLICY_INVALID');

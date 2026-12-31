@@ -239,6 +239,7 @@ test('flow enforces idempotency, resend cooldown and active transaction limits',
   }), 31_000, policy), 'FLOW_CONCURRENCY_LIMIT');
 
   first.markDeliveryAccepted(1_000);
+  assert.equal(flow.register(first, 1_000, policy), first, 'idempotent retry must recover the original issued transaction');
   first.cancel(31_000);
   const second = makeTransaction({
     transactionId: 'otp-transaction-2',

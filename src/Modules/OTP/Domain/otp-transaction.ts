@@ -1,16 +1,12 @@
 import { invariant } from './otp-domain.error.js';
 import type { OtpIssueSnapshot, OtpTransactionStatus, OtpVerificationInput } from './otp-domain.types.js';
 
-/**
- * Aggregate root for one OTP issuance lifecycle.
- * All transitions are deterministic and require explicit time/verification input.
- */
+/** Aggregate root for one OTP issuance lifecycle. All time is explicit. */
 export class OtpTransaction {
   private statusValue: OtpTransactionStatus = 'PENDING_DELIVERY';
   private attemptsValue = 0;
   private verifiedAtValue: number | null = null;
   private consumedAtValue: number | null = null;
-  private terminalAtValue: number | null = null;
   private lastTransitionAtValue: number;
 
   private constructor(private readonly data: OtpIssueSnapshot) {
@@ -37,7 +33,10 @@ export class OtpTransaction {
   public markDeliveryAccepted(now: number): void {
     invariant(this.statusValue === 'PENDING_DELIVERY', 'TRANSACTION_NOT_ISSUABLE', 'Transaction is not awaiting delivery.');
     this.assertTime(now);
-    invariant(now < this.data.expiresAt, 'TRANSACTION_EXPIRED', 'Transaction expired before delivery acceptance.');
+    if (now >= this.data.expiresAt) {
+      this.expire(now);
+      invariant(false, 'TRANSACTION_EXPIRED', 'Transaction expired before delivery acceptance.');
+    }
     this.statusValue = 'ISSUED';
     this.lastTransitionAtValue = now;
   }
@@ -45,8 +44,11 @@ export class OtpTransaction {
   public markDeliveryFailed(now: number): void {
     invariant(this.statusValue === 'PENDING_DELIVERY', 'TRANSACTION_NOT_ISSUABLE', 'Transaction is not awaiting delivery.');
     this.assertTime(now);
+    if (now >= this.data.expiresAt) {
+      this.expire(now);
+      return;
+    }
     this.statusValue = 'DELIVERY_FAILED';
-    this.terminalAtValue = now;
     this.lastTransitionAtValue = now;
   }
 
@@ -54,17 +56,12 @@ export class OtpTransaction {
     invariant(this.statusValue === 'ISSUED', 'TRANSACTION_NOT_VERIFIABLE', 'Transaction is not in an issued state.');
     this.assertTime(input.now);
     if (input.now >= this.data.expiresAt) {
-      this.statusValue = 'EXPIRED';
-      this.terminalAtValue = input.now;
-      this.lastTransitionAtValue = input.now;
+      this.expire(input.now);
       return false;
     }
     if (!input.codeMatches) {
       this.attemptsValue += 1;
-      if (this.attemptsValue >= this.data.maxAttempts) {
-        this.statusValue = 'LOCKED';
-        this.terminalAtValue = input.now;
-      }
+      if (this.attemptsValue >= this.data.maxAttempts) this.statusValue = 'LOCKED';
       this.lastTransitionAtValue = input.now;
       return false;
     }
@@ -77,18 +74,23 @@ export class OtpTransaction {
   public consume(now: number): void {
     invariant(this.statusValue === 'VERIFIED', 'TRANSACTION_NOT_CONSUMABLE', 'Only a verified transaction can be consumed.');
     this.assertTime(now);
-    invariant(now < this.data.expiresAt, 'TRANSACTION_EXPIRED', 'Transaction expired before consumption.');
+    if (now >= this.data.expiresAt) {
+      this.expire(now);
+      invariant(false, 'TRANSACTION_EXPIRED', 'Transaction expired before consumption.');
+    }
     this.statusValue = 'CONSUMED';
     this.consumedAtValue = now;
-    this.terminalAtValue = now;
     this.lastTransitionAtValue = now;
   }
 
   public cancel(now: number): void {
     invariant(this.statusValue === 'PENDING_DELIVERY' || this.statusValue === 'ISSUED', 'TRANSACTION_NOT_CANCELLABLE', 'Transaction cannot be cancelled in its current state.');
     this.assertTime(now);
+    if (now >= this.data.expiresAt) {
+      this.expire(now);
+      return;
+    }
     this.statusValue = 'CANCELLED';
-    this.terminalAtValue = now;
     this.lastTransitionAtValue = now;
   }
 
@@ -96,7 +98,6 @@ export class OtpTransaction {
     this.assertTime(now);
     if ((this.statusValue === 'PENDING_DELIVERY' || this.statusValue === 'ISSUED' || this.statusValue === 'VERIFIED') && now >= this.data.expiresAt) {
       this.statusValue = 'EXPIRED';
-      this.terminalAtValue = now;
       this.lastTransitionAtValue = now;
       return true;
     }
@@ -117,6 +118,7 @@ export class OtpTransaction {
   public get correlationId(): string { return this.data.correlationId; }
   public get idempotencyKey(): string { return this.data.idempotencyKey; }
   public get codeDigest(): string { return this.data.codeDigest; }
+  public get createdAt(): number { return this.data.createdAt; }
   public get expiresAt(): number { return this.data.expiresAt; }
   public get maxAttempts(): number { return this.data.maxAttempts; }
   public get resendNotBefore(): number { return this.data.resendNotBefore; }

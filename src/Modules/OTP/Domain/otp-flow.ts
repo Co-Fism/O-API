@@ -13,11 +13,9 @@ export interface OtpFlowIdentity {
 const ACTIVE_STATUSES = new Set(['PENDING_DELIVERY', 'ISSUED', 'VERIFIED']);
 
 /**
- * Aggregate for one consumer-owned OTP flow. Enforces flow binding,
- * idempotency-key uniqueness, resend cooldown and active transaction limits.
- *
- * Durable adapters must persist this aggregate with atomic compare-and-set
- * semantics; this in-memory model alone cannot serialize concurrent processes.
+ * Aggregate for one consumer-owned OTP flow. Enforces binding, idempotency,
+ * resend cooldown and active transaction limits. Durable adapters must commit
+ * updates atomically across processes.
  */
 export class OtpFlow {
   private readonly transactions = new Map<string, OtpTransaction>();
@@ -37,6 +35,7 @@ export class OtpFlow {
 
   public register(transaction: OtpTransaction, now: number, policy: OtpPolicy): OtpTransaction {
     invariant(Number.isFinite(now) && now >= this.identity.createdAt, 'INVALID_ARGUMENT', 'Flow operation time is invalid.');
+    invariant(transaction.createdAt <= now, 'INVALID_ARGUMENT', 'Transaction cannot be registered before its creation.');
     invariant(transaction.consumerId === this.identity.consumerId
       && transaction.purpose === this.identity.purpose
       && transaction.flowId === this.identity.flowId
@@ -50,6 +49,9 @@ export class OtpFlow {
       invariant(existing.id === transaction.id, 'IDEMPOTENCY_CONFLICT', 'Idempotency key was reused for a different transaction.');
       return existing;
     }
+
+    invariant(transaction.policyVersion === policy.version, 'POLICY_INVALID', 'Transaction policy version mismatch.');
+    invariant(transaction.status === 'PENDING_DELIVERY', 'TRANSACTION_NOT_ISSUABLE', 'Only a new pending transaction can be registered.');
 
     const activeCount = [...this.transactions.values()].filter(item => ACTIVE_STATUSES.has(item.status)).length;
     invariant(activeCount < policy.maxConcurrentTransactionsPerFlow, 'FLOW_CONCURRENCY_LIMIT', 'Maximum active OTP transactions for this flow reached.');

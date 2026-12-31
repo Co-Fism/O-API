@@ -12,7 +12,7 @@ export abstract class OtpAggregateRoot<TId extends OtpStringValueObject> extends
   private readonly pendingEvents: OtpDomainEvent[] = [];
 
   protected recordDomainEvent(event: OtpDomainEvent): void {
-    invariant(event.aggregateId === this.id.toString(), 'BINDING_MISMATCH', 'Event belongs to another aggregate.');
+    invariant(event.aggregateId === this.identity.toString(), 'BINDING_MISMATCH', 'Event belongs to another aggregate.');
     invariant(event.sequence === this.versionValue + this.pendingEvents.length + 1, 'EVENT_SEQUENCE_CONFLICT', 'Event sequence is not contiguous.');
     this.pendingEvents.push(event);
   }

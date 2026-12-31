@@ -23,8 +23,10 @@ export abstract class OtpAggregateRoot<TId extends OtpStringValueObject> extends
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
     invariant(uuid.test(metadata.eventId) && uuid.test(metadata.operationId), 'INVALID_ARGUMENT', 'Event and operation IDs must be UUIDs.');
     invariant(metadata.occurredAt === occurredAt && Number.isFinite(occurredAt), 'INVALID_ARGUMENT', 'Event occurrence time must match the domain transition time.');
-    invariant(metadata.correlationId.trim().length > 0, 'INVALID_ARGUMENT', 'Event correlation ID is required.');
-    if (metadata.causationId !== undefined) invariant(metadata.causationId.trim().length > 0, 'INVALID_ARGUMENT', 'Event causation ID is invalid.');
+    invariant(metadata.correlationId.trim().length > 0 && metadata.correlationId.length <= 128, 'INVALID_ARGUMENT', 'Event correlation ID is invalid.');
+    if (metadata.causationId !== undefined) {
+      invariant(metadata.causationId.trim().length > 0 && metadata.causationId.length <= 128, 'INVALID_ARGUMENT', 'Event causation ID is invalid.');
+    }
     if (metadata.compensatesEventId !== undefined) invariant(uuid.test(metadata.compensatesEventId), 'INVALID_ARGUMENT', 'Compensated event ID must be a UUID.');
     invariant(!this.pendingEventIds.has(metadata.eventId), 'EVENT_ID_CONFLICT', 'Event ID is already pending.');
   }

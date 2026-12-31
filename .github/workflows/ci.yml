@@ -44,6 +44,7 @@ on:
       - Module/AdvancedUserModule
       - Module/EnterpriseProductSystem
       - feature/shared-event-audit-infrastructure
+      - feature/central-otp-engine-foundation
       - feature/address-policy-driven-country-rules
       - feature/address-user-identity-hardening
       - feature/address-legacy-migration-inventory

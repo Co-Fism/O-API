@@ -153,6 +153,7 @@ test('transaction validates identity, timestamps and immutable input snapshot', 
   expectCode(() => transaction({ expiresAt: issueInput.createdAt }), 'INVALID_ARGUMENT');
   expectCode(() => transaction({ maxAttempts: 0 }), 'INVALID_ARGUMENT');
   expectCode(() => transaction({ resendNotBefore: 999 }), 'INVALID_ARGUMENT');
+  expectCode(() => transaction({ createdAt: 1_000.5 }), 'INVALID_ARGUMENT');
 
   const source = { ...issueInput };
   const issued = OtpTransaction.issue(source);
@@ -244,6 +245,10 @@ test('flow is immutable identity and verifies ownership without owning transacti
   assert.equal(instance instanceof OtpAggregateRoot, false);
   assert.equal(transaction() instanceof OtpAggregateRoot, true);
   assert.equal('register' in instance, false);
+  expectCode(() => OtpFlow.create({
+    consumerId: 'auth', purpose: 'AUTH_LOGIN', flowId: 'flow-2',
+    targetBinding: 'target-2', createdAt: 1_000.5,
+  }), 'INVALID_ARGUMENT');
   expectCode(() => instance.assertOwns(transaction({ flowId: 'different-flow' })), 'BINDING_MISMATCH');
   expectCode(() => instance.assertOwns(transaction({ targetBinding: 'other-target' })), 'BINDING_MISMATCH');
 });

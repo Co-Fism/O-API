@@ -1,4 +1,4 @@
-import { invariant } from './otp-domain.error.js';
+import { invariant } from './Exceptions/otp-domain.error.js';
 import { OtpEntity } from './Entities/otp-entity.js';
 import { OtpReceiptId } from './ValueObjects/otp-identifiers.js';
 import type { OtpReceiptSnapshot, OtpReceiptStatus } from './otp-domain.types.js';

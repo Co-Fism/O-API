@@ -20,8 +20,8 @@ export class OtpVerificationReceipt extends OtpAggregateRoot<OtpReceiptId> {
   }
 
   public static issue(data: OtpReceiptSnapshot, metadata: OtpEventMetadata): OtpVerificationReceipt {
-    invariant(Number.isFinite(data.issuedAt) && data.issuedAt >= 0
-      && Number.isFinite(data.expiresAt) && data.expiresAt > data.issuedAt,
+    invariant(Number.isSafeInteger(data.issuedAt) && data.issuedAt >= 0
+      && Number.isSafeInteger(data.expiresAt) && data.expiresAt > data.issuedAt,
     'INVALID_ARGUMENT', 'Receipt expiry must follow a valid issue time.');
     invariant(data.assurance === 'standard' || data.assurance === 'elevated' || data.assurance === 'high',
       'INVALID_ARGUMENT', 'Receipt assurance is invalid.');
@@ -54,7 +54,7 @@ export class OtpVerificationReceipt extends OtpAggregateRoot<OtpReceiptId> {
     flowId: string;
     targetBinding: string;
   }, now: number): void {
-    invariant(Number.isFinite(now) && now >= this.data.issuedAt, 'INVALID_ARGUMENT', 'Receipt validation time is invalid.');
+    invariant(Number.isSafeInteger(now) && now >= this.data.issuedAt, 'INVALID_ARGUMENT', 'Receipt validation time is invalid.');
     invariant(now >= this.lastTransitionAtValue, 'TIME_NOT_MONOTONIC', 'Receipt time cannot move backwards.');
     invariant(this.statusValue === 'ACTIVE', this.statusValue === 'CONSUMED' ? 'RECEIPT_ALREADY_CONSUMED' : this.statusValue === 'REVOKED' ? 'RECEIPT_REVOKED' : 'RECEIPT_EXPIRED', 'Receipt is not active.');
     invariant(now < this.data.expiresAt, 'RECEIPT_EXPIRED', 'Receipt has expired.');

@@ -1,7 +1,7 @@
-import { invariant } from './Exceptions/otp-domain.error.js';
-import { OtpEntity } from './Entities/otp-entity.js';
-import { OtpReceiptId } from './ValueObjects/otp-identifiers.js';
-import type { OtpReceiptSnapshot, OtpReceiptStatus } from './otp-domain.types.js';
+import { invariant } from './Exceptions/OtpDomainError.js';
+import { OtpEntity } from './Entities/OtpEntity.js';
+import { OtpReceiptId } from './ValueObjects/OtpIdentifiers.js';
+import type { OtpReceiptSnapshot, OtpReceiptStatus } from './OtpDomainTypes.js';
 
 /** One-time proof that a specific consumer/purpose/flow target was verified. */
 export class OtpVerificationReceipt extends OtpEntity<OtpReceiptId> {

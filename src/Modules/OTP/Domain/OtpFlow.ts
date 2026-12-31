@@ -1,7 +1,7 @@
-import { invariant } from './Exceptions/otp-domain.error.js';
-import { OtpAggregateRoot } from './Entities/otp-entity.js';
-import { OtpFlowId } from './ValueObjects/otp-identifiers.js';
-import type { OtpEventMetadata } from './otp-domain.types.js';
+import { invariant } from './Exceptions/OtpDomainError.js';
+import { OtpAggregateRoot } from './Entities/OtpEntity.js';
+import { OtpFlowId } from './ValueObjects/OtpIdentifiers.js';
+import type { OtpEventMetadata } from './OtpDomainTypes.js';
 import { OtpPolicy } from './OtpPolicy.js';
 import { OtpTransaction } from './OtpTransaction.js';
 

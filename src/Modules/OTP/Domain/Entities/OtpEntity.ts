@@ -1,7 +1,7 @@
 import { invariant } from '../Exceptions/OtpDomainError.js';
 import { OtpDomainEvent } from '../Events/OtpDomainEvent.js';
-import type { OtpEventMetadata } from '../otp-domain.types.js';
-import { OtpStringValueObject } from '../ValueObjects/otp-value-object.js';
+import type { OtpEventMetadata } from '../OtpDomainTypes.js';
+import { OtpStringValueObject } from '../ValueObjects/OtpValueObject.js';
 
 export abstract class OtpEntity<TId extends OtpStringValueObject> {
   protected constructor(public readonly identity: TId) {

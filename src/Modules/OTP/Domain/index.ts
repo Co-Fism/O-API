@@ -1,4 +1,4 @@
-export { OtpDomainError, invariant } from './otp-domain.error.js';
+export { OtpDomainError, invariant } from './Exceptions/otp-domain.error.js';
 export type { OtpDomainErrorCode } from './otp-domain.error.js';
 export { OtpPolicy } from './otp-policy.js';
 export { OtpTransaction } from './otp-transaction.js';

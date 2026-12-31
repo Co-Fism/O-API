@@ -1,6 +1,7 @@
 import { invariant } from './otp-domain.error.js';
 import { OtpAggregateRoot } from './Entities/otp-aggregate-root.js';
 import { OtpFlowId } from './ValueObjects/otp-identifiers.js';
+import type { OtpEventMetadata } from './otp-domain.types.js';
 import { OtpPolicy } from './otp-policy.js';
 import { OtpTransaction } from './otp-transaction.js';
 
@@ -37,7 +38,7 @@ export class OtpFlow extends OtpAggregateRoot<OtpFlowId> {
     return new OtpFlow(Object.freeze({ ...identity }));
   }
 
-  public register(transaction: OtpTransaction, now: number, policy: OtpPolicy): OtpTransaction {
+  public register(transaction: OtpTransaction, now: number, policy: OtpPolicy, metadata: OtpEventMetadata): OtpTransaction {
     invariant(Number.isFinite(now) && now >= this.identity.createdAt, 'INVALID_ARGUMENT', 'Flow operation time is invalid.');
     invariant(transaction.createdAt >= this.identity.createdAt && transaction.createdAt <= now, 'INVALID_ARGUMENT', 'Transaction creation must fall within this flow lifetime.');
     invariant(transaction.consumerId === this.identity.consumerId
@@ -66,6 +67,15 @@ export class OtpFlow extends OtpAggregateRoot<OtpFlowId> {
     this.transactions.set(transaction.id, transaction);
     this.idempotencyIndex.set(transaction.idempotencyKey, transaction.id);
     this.lastIssuedAtValue = now;
+    this.recordEvent('Otp.FlowTransactionRegistered', now, metadata, {
+      transactionId: transaction.id,
+      consumerId: transaction.consumerId,
+      purpose: transaction.purpose,
+      flowId: transaction.flowId,
+      status: transaction.status,
+      policyVersion: transaction.policyVersion,
+      attempts: transaction.attempts,
+    });
     return transaction;
   }
 

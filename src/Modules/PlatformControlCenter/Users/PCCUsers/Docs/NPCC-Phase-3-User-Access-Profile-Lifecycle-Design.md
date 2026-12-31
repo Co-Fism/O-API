@@ -6,7 +6,7 @@
 
 ## 1. Non-negotiable ownership boundary
 
-- **User/Auth remains the source of truth for identity and authentication:** user identity, credentials, contact verification, password, authentication factors, sessions, and token issuance/revocation.
+- **User remains the source of truth for identity and its authentication lifecycle:** identity/profile, credentials/passwords, login orchestration and continuation, sessions, and token issuance/revocation. **Auth owns OTP mechanics only**; User owns the workflow and decides the next transition after OTP verification.
 - **PCCUsers is the sole source of truth for account-control status:** whether the identity may access protected platform capabilities, and under what account-control restrictions.
 - The relationship is the immutable User ID. Do not copy identity/contact/credential data into PCCUsers.
 - Legacy User fields such as `User.status` remain compatibility data during migration only. They must not become a second independently mutable authority after cutover.
@@ -21,7 +21,7 @@ The current branch already contains:
 - Account-control statuses: `ACTIVE`, `LOCKED`, `SUSPENDED`, `RESTRICTED`, `DISABLED`, `DELETION_PENDING`, `DELETED`.
 - A transition matrix in the aggregate. `DELETED` is terminal; restoration is not permitted from it.
 - Existing User module still owns a separate legacy `UserStatus` enum (`ACTIVE`, `BLOCKED`, `DELETED`, `INACTIVE`, `SUSPENDED`, `PENDING`) and currently exposes legacy status endpoints that mutate that field and revoke Redis sessions.
-- New profile creation requires an explicit `AccountControlStatus`; there is no implicit `ACTIVE` default. User/Auth must supply a reviewed lifecycle mapping.
+- New profile creation requires an explicit `AccountControlStatus`; there is no implicit `ACTIVE` default. User must supply a reviewed lifecycle mapping.
 
 These are not equivalent status models. Never cast one enum to the other or assume same-name values have identical semantics.
 
@@ -42,7 +42,7 @@ Status is not a Role, Level, Permission, or authentication state. `ACTIVE` does 
 ## 4. Provisioning and legacy reconciliation
 
 ### New users
-1. User/Auth creates the identity and completes the existing registration/verification workflow.
+1. User creates the identity and orchestrates the registration workflow; Auth supplies OTP mechanics and verification results where required.
 2. PCCUsers provisions exactly one profile using the stable User ID and an explicit initial control status.
 3. Initial status must be derived by a reviewed policy from the actual User lifecycle state; it must never default every new identity to ACTIVE.
 4. If identity creation and profile provisioning cannot be committed atomically, use a durable provisioning state/outbox and idempotent retry/reconciliation. Do not leave an identity silently ungoverned.

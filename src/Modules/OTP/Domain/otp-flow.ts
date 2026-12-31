@@ -1,4 +1,6 @@
 import { invariant } from './otp-domain.error.js';
+import { OtpAggregateRoot } from './Entities/otp-aggregate-root.js';
+import { OtpFlowId } from './ValueObjects/otp-identifiers.js';
 import { OtpPolicy } from './otp-policy.js';
 import { OtpTransaction } from './otp-transaction.js';
 
@@ -17,12 +19,14 @@ const ACTIVE_STATUSES = new Set(['PENDING_DELIVERY', 'ISSUED', 'VERIFIED']);
  * resend cooldown and active transaction limits. Durable adapters must commit
  * updates atomically across processes.
  */
-export class OtpFlow {
+export class OtpFlow extends OtpAggregateRoot<OtpFlowId> {
   private readonly transactions = new Map<string, OtpTransaction>();
   private readonly idempotencyIndex = new Map<string, string>();
   private lastIssuedAtValue: number | null = null;
 
-  private constructor(private readonly identity: OtpFlowIdentity) {}
+  private constructor(private readonly identity: OtpFlowIdentity) {
+    super(new OtpFlowId(identity.flowId));
+  }
 
   public static create(identity: OtpFlowIdentity): OtpFlow {
     invariant(identity.consumerId.trim().length > 0, 'INVALID_ARGUMENT', 'Flow consumer is required.');

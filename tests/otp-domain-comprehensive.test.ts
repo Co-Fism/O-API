@@ -254,7 +254,7 @@ test('receipt creation requires a verified transaction and exact immutable bindi
     assurance: 'high', assertionKind: 'PRIVILEGED_LOGIN',
     issuedAt: 3_000, expiresAt: 93_000, policyVersion: 'policy-v1',
   };
-  expectCode(() => service.createReceipt(item, receiptData, policy()), 'TRANSACTION_NOT_CONSUMABLE');
+  expectCode(() => service.createReceipt(item, receiptData, policy(), metadata(3_000)), 'TRANSACTION_NOT_CONSUMABLE');
   item.markDeliveryAccepted(2_000, metadata(2_000));
   item.recordVerification({ now: 3_000, codeMatches: true }, metadata(3_000));
   const receipt = service.createReceipt(item, receiptData, policy(), metadata(3_000));

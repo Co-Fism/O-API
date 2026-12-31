@@ -1,11 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { OtpAggregateRoot, OtpConsumerId, OtpDomainEvent, OtpDomainError, OtpFlowId } from '../src/Modules/OTP/Domain/index.js';
+import { OtpAggregateRoot, OtpConsumerId, OtpDomainError, OtpFlowId } from '../src/Modules/OTP/Domain/index.js';
+import type { OtpEventMetadata } from '../src/Modules/OTP/Domain/index.js';
 
 class TestAggregate extends OtpAggregateRoot<OtpConsumerId> {
   public constructor() { super(new OtpConsumerId('aggregate-1')); }
-  public record(event: OtpDomainEvent): void { this.recordDomainEvent(event); }
+  public record(metadata: OtpEventMetadata): void {
+    this.recordEvent('Otp.TestRecorded', metadata.occurredAt, metadata, { status: 'RECORDED' });
+  }
 }
+
+const metadata: OtpEventMetadata = {
+  eventId: '00000000-0000-4000-8000-000000000001',
+  operationId: '00000000-0000-4000-8000-000000000002',
+  correlationId: 'correlation-1',
+  occurredAt: 100,
+};
 
 test('typed value objects normalize and compare by type and value', () => {
   const left = new OtpConsumerId(' auth ');
@@ -17,39 +27,16 @@ test('typed value objects normalize and compare by type and value', () => {
   assert.throws(() => new OtpConsumerId('  '), OtpDomainError);
 });
 
-test('domain events are immutable and preserve compensation links', () => {
-  const original = new OtpDomainEvent({
-    eventId: 'event-1', aggregateId: 'aggregate-1', aggregateType: 'TestAggregate',
-    eventType: 'OtpIssued', schemaVersion: 1, sequence: 1, occurredAt: 100,
-    correlationId: 'corr-1', payload: { status: 'ISSUED' },
-  });
-  const compensation = new OtpDomainEvent({
-    eventId: 'event-2', aggregateId: 'aggregate-1', aggregateType: 'TestAggregate',
-    eventType: 'OtpIssuanceCompensated', schemaVersion: 1, sequence: 2, occurredAt: 200,
-    correlationId: 'corr-1', causationId: 'event-1', compensatesEventId: original.eventId,
-    payload: { reasonCode: 'ADMINISTRATIVE_REVOCATION' },
-  });
-  assert.equal(compensation.compensatesEventId, original.eventId);
-  assert.equal(compensation.sequence, 2);
-  assert.equal(Object.isFrozen(original), true);
-  assert.equal(Object.isFrozen(original.payload), true);
-  assert.throws(() => new OtpDomainEvent({
-    eventId: 'event-3', aggregateId: 'aggregate-1', aggregateType: 'TestAggregate',
-    eventType: 'Invalid', schemaVersion: 1, sequence: 0, occurredAt: 300,
-    correlationId: 'corr-1', payload: {},
-  }), OtpDomainError);
-});
-
-test('aggregate event buffer retains events until atomic commit acknowledgement', () => {
+test('aggregate event buffer is immutable, ordered and retained until commit', () => {
   const aggregate = new TestAggregate();
-  const event = new OtpDomainEvent({
-    eventId: 'event-1', aggregateId: 'aggregate-1', aggregateType: 'TestAggregate',
-    eventType: 'OtpIssued', schemaVersion: 1, sequence: 1, occurredAt: 100,
-    correlationId: 'corr-1', payload: { status: 'ISSUED' },
-  });
-  aggregate.record(event);
-  assert.equal(aggregate.uncommittedEvents.length, 1);
-  assert.throws(() => aggregate.record(event), OtpDomainError);
+  aggregate.record(metadata);
+  const [event] = aggregate.uncommittedEvents;
+  assert.ok(event);
+  assert.equal(event.eventType, 'Otp.TestRecorded');
+  assert.equal(event.sequence, 1);
+  assert.equal(Object.isFrozen(event), true);
+  assert.equal(Object.isFrozen(event.payload), true);
+  assert.throws(() => aggregate.record(metadata), OtpDomainError);
   assert.throws(() => aggregate.markCommitted(0), OtpDomainError);
   assert.equal(aggregate.uncommittedEvents.length, 1);
   aggregate.markCommitted(1);

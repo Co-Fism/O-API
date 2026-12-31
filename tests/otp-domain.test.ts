@@ -165,7 +165,7 @@ test('receipt can only be created from a verified matching transaction', () => {
   expectDomainError(() => service.createReceipt(transaction, receipt, policy), 'TRANSACTION_NOT_CONSUMABLE');
   transaction.markDeliveryAccepted(2_000, eventMeta(2_000));
   transaction.recordVerification({ now: 3_000, codeMatches: true }, eventMeta(3_000));
-  const created = service.createReceipt(transaction, receipt, policy);
+  const created = service.createReceipt(transaction, receipt, policy, eventMeta(3_000));
   assert.equal(created.status, 'ACTIVE');
 });
 
@@ -174,7 +174,7 @@ test('receipt enforces consumer, purpose, flow and target binding', () => {
     receiptId: 'receipt-1', transactionId: 'tx-1', consumerId: 'auth',
     purpose: 'AUTH_LOGIN', flowId: 'flow-1', targetBinding: 'target-1',
     assurance: 'high', issuedAt: 1_000, expiresAt: 91_000, policyVersion: 'policy-v1',
-  });
+  }, eventMeta(1_000));
   expectDomainError(() => receipt.assertBinding({
     consumerId: 'user', purpose: 'AUTH_LOGIN', flowId: 'flow-1', targetBinding: 'target-1',
   }, 2_000), 'BINDING_MISMATCH');
@@ -190,9 +190,9 @@ test('receipt consumption is one-time and replay is rejected', () => {
     assurance: 'high', issuedAt: 1_000, expiresAt: 91_000, policyVersion: 'policy-v1',
   });
   const binding = { consumerId: 'auth', purpose: 'AUTH_LOGIN', flowId: 'flow-1', targetBinding: 'target-1' };
-  receipt.consume(binding, 2_000);
+  receipt.consume(binding, 2_000, eventMeta(2_000));
   assert.equal(receipt.status, 'CONSUMED');
-  expectDomainError(() => receipt.consume(binding, 3_000), 'RECEIPT_ALREADY_CONSUMED');
+  expectDomainError(() => receipt.consume(binding, 3_000, eventMeta(3_000)), 'RECEIPT_ALREADY_CONSUMED');
 });
 
 test('expired and revoked receipts cannot be consumed', () => {
@@ -203,6 +203,8 @@ test('expired and revoked receipts cannot be consumed', () => {
   });
   const binding = { consumerId: 'auth', purpose: 'AUTH_LOGIN', flowId: 'flow-1', targetBinding: 'target-1' };
   expectDomainError(() => expired.assertBinding(binding, 2_000), 'RECEIPT_EXPIRED');
+  assert.equal(expired.status, 'ACTIVE');
+  assert.equal(expired.expire(2_000, eventMeta(2_000)), true);
   assert.equal(expired.status, 'EXPIRED');
 
   const revoked = OtpVerificationReceipt.issue({
@@ -210,7 +212,7 @@ test('expired and revoked receipts cannot be consumed', () => {
     purpose: 'AUTH_LOGIN', flowId: 'flow-1', targetBinding: 'target-1',
     assurance: 'high', issuedAt: 1_000, expiresAt: 9_000, policyVersion: 'policy-v1',
   });
-  revoked.revoke(1_500);
+  revoked.revoke(1_500, eventMeta(1_500));
   expectDomainError(() => revoked.assertBinding(binding, 2_000), 'RECEIPT_REVOKED');
 });
 
@@ -224,55 +226,32 @@ test('domain snapshots and policy inputs do not expose mutable policy arrays', (
 });
 
 
-test('flow enforces idempotency, resend cooldown and active transaction limits', () => {
+test('flow identity validates transaction ownership and flow admission from a consistent snapshot', () => {
   const policy = makePolicy();
   const flow = OtpFlow.create({
     consumerId: 'auth', purpose: 'AUTH_LOGIN', flowId: 'login-flow-1',
     targetBinding: 'target-hmac-v1', createdAt: 1_000,
   });
+  const service = new OtpDomainService();
   const first = makeTransaction();
-  assert.equal(flow.register(first, 1_000, policy, eventMeta(1_000)), first);
-  assert.equal(flow.register(first, 1_000, policy, eventMeta(1_000)), first);
-  assert.equal(flow.activeTransactionCount, 1);
-
-  expectDomainError(() => flow.register(makeTransaction({
-    transactionId: 'otp-transaction-2',
-    idempotencyKey: 'issue-key-2',
-    createdAt: 2_000,
-    expiresAt: 122_000,
-    resendNotBefore: 32_000,
-  }), 31_000, policy, eventMeta(31_000)), 'FLOW_CONCURRENCY_LIMIT');
-
-  first.markDeliveryAccepted(1_000, eventMeta(1_000));
-  assert.equal(flow.register(first, 1_000, policy, eventMeta(1_000)), first, 'idempotent retry must recover the original issued transaction');
-  first.cancel(30_999, eventMeta(30_999));
-  const second = makeTransaction({
-    transactionId: 'otp-transaction-2',
-    idempotencyKey: 'issue-key-2',
-    createdAt: 30_999,
-    expiresAt: 150_999,
-    resendNotBefore: 60_999,
-  });
-  expectDomainError(() => flow.register(second, 30_999, policy, eventMeta(30_999)), 'RESEND_COOLDOWN');
-  assert.equal(flow.register(second, 31_000, policy, eventMeta(31_000)), second);
-  assert.equal(flow.activeTransactionCount, 1);
-});
-
-test('flow rejects idempotency-key reuse and cross-flow transaction binding', () => {
-  const policy = makePolicy();
-  const flow = OtpFlow.create({
-    consumerId: 'auth', purpose: 'AUTH_LOGIN', flowId: 'login-flow-1',
-    targetBinding: 'target-hmac-v1', createdAt: 1_000,
-  });
-  flow.register(makeTransaction(), 1_000, policy, eventMeta(1_000));
-  expectDomainError(() => flow.register(makeTransaction({
-    transactionId: 'different-transaction',
-  }), 1_000, policy, eventMeta(1_000)), 'IDEMPOTENCY_CONFLICT');
-  expectDomainError(() => flow.register(makeTransaction({
+  assert.doesNotThrow(() => service.assertFlowRegistration(flow, first, 1_000, policy, {
+    activeTransactionCount: 0, lastIssuedAt: null,
+  }));
+  expectDomainError(() => service.assertFlowRegistration(flow, first, 1_000, policy, {
+    activeTransactionCount: 1, lastIssuedAt: null,
+  }), 'FLOW_CONCURRENCY_LIMIT');
+  expectDomainError(() => service.assertFlowRegistration(flow, first, 30_999, policy, {
+    activeTransactionCount: 0, lastIssuedAt: 1_000,
+  }), 'RESEND_COOLDOWN');
+  assert.doesNotThrow(() => service.assertFlowRegistration(flow, first, 31_000, policy, {
+    activeTransactionCount: 0, lastIssuedAt: 1_000,
+  }));
+  expectDomainError(() => flow.assertOwns(makeTransaction({
     transactionId: 'other-flow-transaction',
     idempotencyKey: 'other-key',
     flowId: 'another-flow',
-  }), 1_000, policy, eventMeta(1_000)), 'BINDING_MISMATCH');
+  })), 'BINDING_MISMATCH');
+  assert.equal('register' in flow, false);
 });
 
 

@@ -18,13 +18,13 @@ export class OtpPolicy {
     invariant(typeof snapshot.version === 'string', 'POLICY_INVALID', 'Policy version must be a string.');
     const version = snapshot.version.trim();
     invariant(version.length > 0 && version.length <= 128, 'POLICY_INVALID', 'Policy version is required.');
-    invariant(Number.isInteger(snapshot.maxTtlSeconds) && snapshot.maxTtlSeconds > 0, 'POLICY_INVALID', 'Maximum TTL must be a positive integer.');
-    invariant(Number.isInteger(snapshot.minTtlSeconds) && snapshot.minTtlSeconds > 0, 'POLICY_INVALID', 'Minimum TTL must be a positive integer.');
+    invariant(Number.isSafeInteger(snapshot.maxTtlSeconds) && snapshot.maxTtlSeconds > 0, 'POLICY_INVALID', 'Maximum TTL must be a positive integer.');
+    invariant(Number.isSafeInteger(snapshot.minTtlSeconds) && snapshot.minTtlSeconds > 0, 'POLICY_INVALID', 'Minimum TTL must be a positive integer.');
     invariant(snapshot.minTtlSeconds <= snapshot.maxTtlSeconds, 'POLICY_INVALID', 'Minimum TTL exceeds maximum TTL.');
-    invariant(Number.isInteger(snapshot.maxAttempts) && snapshot.maxAttempts > 0, 'POLICY_INVALID', 'Maximum attempts must be a positive integer.');
-    invariant(Number.isInteger(snapshot.resendCooldownSeconds) && snapshot.resendCooldownSeconds >= 0, 'POLICY_INVALID', 'Resend cooldown is invalid.');
-    invariant(Number.isInteger(snapshot.receiptTtlSeconds) && snapshot.receiptTtlSeconds > 0, 'POLICY_INVALID', 'Receipt TTL must be positive.');
-    invariant(Number.isInteger(snapshot.maxConcurrentTransactionsPerFlow) && snapshot.maxConcurrentTransactionsPerFlow > 0, 'POLICY_INVALID', 'Concurrency limit must be positive.');
+    invariant(Number.isSafeInteger(snapshot.maxAttempts) && snapshot.maxAttempts > 0, 'POLICY_INVALID', 'Maximum attempts must be a positive integer.');
+    invariant(Number.isSafeInteger(snapshot.resendCooldownSeconds) && snapshot.resendCooldownSeconds >= 0, 'POLICY_INVALID', 'Resend cooldown is invalid.');
+    invariant(Number.isSafeInteger(snapshot.receiptTtlSeconds) && snapshot.receiptTtlSeconds > 0, 'POLICY_INVALID', 'Receipt TTL must be positive.');
+    invariant(Number.isSafeInteger(snapshot.maxConcurrentTransactionsPerFlow) && snapshot.maxConcurrentTransactionsPerFlow > 0, 'POLICY_INVALID', 'Concurrency limit must be positive.');
     invariant(Array.isArray(snapshot.allowedChannels)
       && snapshot.allowedChannels.every(value => value === 'email' || value === 'sms'),
     'POLICY_INVALID', 'Allowed channel catalog contains an unsupported channel.');

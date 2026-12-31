@@ -26,6 +26,7 @@ export class OtpVerificationReceipt extends OtpAggregateRoot<OtpReceiptId> {
     invariant(data.assurance === 'standard' || data.assurance === 'elevated' || data.assurance === 'high',
       'INVALID_ARGUMENT', 'Receipt assurance is invalid.');
     invariant(metadata.occurredAt === data.issuedAt, 'INVALID_ARGUMENT', 'Receipt issue event time must match issue time.');
+    invariant(metadata.correlationId === data.correlationId.trim(), 'BINDING_MISMATCH', 'Receipt issue event correlation does not match its transaction.');
 
     const normalized: OtpReceiptSnapshot = Object.freeze({
       receiptId: normalizeRequired(data.receiptId, 'Receipt ID', 128),

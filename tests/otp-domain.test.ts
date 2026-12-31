@@ -267,7 +267,7 @@ test('failed receipt binding checks do not mutate receipt observation state', ()
     issuedAt: 1_000,
     expiresAt: 91_000,
     policyVersion: 'policy-v1',
-  });
+  }, eventMeta(1_000));
 
   expectDomainError(() => receipt.assertBinding({
     consumerId: 'user',

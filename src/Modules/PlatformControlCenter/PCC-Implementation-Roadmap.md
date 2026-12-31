@@ -102,12 +102,15 @@ Exit gate:
 
 ### Stage 2 — User module stabilization and User Gateway
 
-**Goal:** make User/Auth a dependable module and establish its mandatory external Gateway for both User capabilities and PCCUsers capabilities.
+**Goal:** stabilize the Auth OTP capability and User lifecycle ownership, then establish User's mandatory external Gateway for both User capabilities and authorized PCCUsers capabilities.
 
 Work:
-- Audit and stabilize identity, credentials, authentication, verification, session/token lifecycle and account lifecycle boundaries.
+- Refactor Auth to own OTP mechanics only (purpose-bound issue/delivery/verification/consumption); move User lookup/creation, login continuation, password and credential workflows, challenges, sessions and JWT/token lifecycle behind User-owned orchestration.
+- Replace User's duplicated purpose-specific OTP mechanics with the shared Auth OTP contract while keeping User as owner of password setup and contact-ownership workflows.
+- Remove Auth's direct User/PCCUsers lifecycle dependencies and remove PCCUsers from generic shared Auth infrastructure.
 - Identify all User write paths and lifecycle transitions, including registration, OTP, password flows, deletion/deactivation and Seller-related transitions.
 - Define stable User identity/profile and lifecycle contracts.
+- Formalize narrow internal User-to-Auth OTP and User-to-PCCUsers access-governance contracts; internal calls do not pass through User Gateway.
 - Design and implement User Gateway as the single external entry point for User domain operations and authorized PCCUsers operations. The Gateway is part of User; it is not a separate PCCUsers Gateway.
 - Keep User's internal PCCUsers integration on explicit internal contracts; do not loop internal calls through User Gateway.
 - Remove ambiguous ownership and competing sources of truth.
@@ -118,6 +121,25 @@ Exit gate:
 - User module contracts and lifecycle behavior are reviewed and accepted.
 - User Gateway is versioned, authenticated, bounded, tested and exposes only real User/PCCUsers capabilities.
 - Other modules can consume User-owned capabilities only through User Gateway; User identity/profile ownership remains inside User.
+
+### Stage 2B — PCCUser Gateway Management contract and governed User access transitions
+
+**Goal:** define the post-User-Gateway management contract for controlled Role/Level and access-governance transitions. This is a named future stage, not a separate Gateway and not a claim that the feature exists today.
+
+Work:
+- Define the versioned User Gateway operations for authorized consumers to request a User Role/Level transition or record eligibility for a later authorized transition.
+- Keep PCCUsers as the policy authority for Role/Level assignment, authority ceilings, Permission/Scope checks and the configurable promotion mode.
+- For Seller promotion, require both the configured administrative approval and explicit applicant consent; application approval alone must not mutate User access.
+- Define the configurable policy outcome: either an authorized automatic Role transition through User Gateway or a durable eligibility/ready-for-promotion record for a later authorized action.
+- Define evidence verification, caller capability, consent binding, idempotency, duplicate handling, pending/retry/recovery, audit and versioned result semantics.
+- Keep SellerApplication independent: its Gateway owns application workflow; it calls User Gateway only for authorized User access transitions. No direct User/PCCUsers service or repository bridge is allowed.
+
+Exit gate:
+- The User Gateway contract and PCCUsers policy mode are versioned and reviewed.
+- Administrative approval and explicit consent are independently verifiable.
+- Automatic transition and eligibility-only modes are deterministic, auditable and idempotent.
+- Failure and retry behavior cannot create an unauthorized or duplicate Role/Level transition.
+- No SellerApplication activation is enabled until its own Gateway and the User Gateway Management contract are accepted.
 
 ### Stage 3 — PCCUsers completion through User Gateway
 

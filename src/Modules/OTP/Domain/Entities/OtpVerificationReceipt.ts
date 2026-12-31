@@ -3,9 +3,9 @@ import { OtpAggregateRoot } from './OtpEntity.js';
 import { OtpReceiptId } from '../ValueObjects/OtpIdentifiers.js';
 import type { OtpEventMetadata, OtpReceiptSnapshot, OtpReceiptStatus } from '../OtpDomainTypes.js';
 
-function normalizeRequired(value: string, label: string): string {
+function normalizeRequired(value: string, label: string, maxLength = 256): string {
   const normalized = value.trim();
-  invariant(normalized.length > 0 && normalized.length <= 256, 'INVALID_ARGUMENT', `${label} is invalid.`);
+  invariant(normalized.length > 0 && normalized.length <= maxLength, 'INVALID_ARGUMENT', `${label} is invalid.`);
   return normalized;
 }
 
@@ -28,18 +28,18 @@ export class OtpVerificationReceipt extends OtpAggregateRoot<OtpReceiptId> {
     invariant(metadata.occurredAt === data.issuedAt, 'INVALID_ARGUMENT', 'Receipt issue event time must match issue time.');
 
     const normalized: OtpReceiptSnapshot = Object.freeze({
-      receiptId: normalizeRequired(data.receiptId, 'Receipt ID'),
-      transactionId: normalizeRequired(data.transactionId, 'Transaction ID'),
-      consumerId: normalizeRequired(data.consumerId, 'Consumer ID'),
-      purpose: normalizeRequired(data.purpose, 'Purpose'),
-      flowId: normalizeRequired(data.flowId, 'Flow ID'),
+      receiptId: normalizeRequired(data.receiptId, 'Receipt ID', 128),
+      transactionId: normalizeRequired(data.transactionId, 'Transaction ID', 128),
+      consumerId: normalizeRequired(data.consumerId, 'Consumer ID', 128),
+      purpose: normalizeRequired(data.purpose, 'Purpose', 128),
+      flowId: normalizeRequired(data.flowId, 'Flow ID', 128),
       targetBinding: normalizeRequired(data.targetBinding, 'Target binding'),
       correlationId: normalizeRequired(data.correlationId, 'Correlation ID'),
       assurance: data.assurance,
       ...(data.assertionKind === undefined ? {} : { assertionKind: normalizeRequired(data.assertionKind, 'Assertion kind') }),
       issuedAt: data.issuedAt,
       expiresAt: data.expiresAt,
-      policyVersion: normalizeRequired(data.policyVersion, 'Policy version'),
+      policyVersion: normalizeRequired(data.policyVersion, 'Policy version', 128),
     });
     const receipt = new OtpVerificationReceipt(normalized);
     receipt.assertCanRecordEvent(metadata, data.issuedAt);

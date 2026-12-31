@@ -15,6 +15,7 @@ export class OtpPolicy {
 
   public static create(snapshot: OtpPolicySnapshot): OtpPolicy {
     invariant(typeof snapshot.enabled === 'boolean', 'POLICY_INVALID', 'Policy enabled flag must be boolean.');
+    invariant(typeof snapshot.version === 'string', 'POLICY_INVALID', 'Policy version must be a string.');
     const version = snapshot.version.trim();
     invariant(version.length > 0 && version.length <= 256, 'POLICY_INVALID', 'Policy version is required.');
     invariant(Number.isInteger(snapshot.maxTtlSeconds) && snapshot.maxTtlSeconds > 0, 'POLICY_INVALID', 'Maximum TTL must be a positive integer.');
@@ -24,8 +25,12 @@ export class OtpPolicy {
     invariant(Number.isInteger(snapshot.resendCooldownSeconds) && snapshot.resendCooldownSeconds >= 0, 'POLICY_INVALID', 'Resend cooldown is invalid.');
     invariant(Number.isInteger(snapshot.receiptTtlSeconds) && snapshot.receiptTtlSeconds > 0, 'POLICY_INVALID', 'Receipt TTL must be positive.');
     invariant(Number.isInteger(snapshot.maxConcurrentTransactionsPerFlow) && snapshot.maxConcurrentTransactionsPerFlow > 0, 'POLICY_INVALID', 'Concurrency limit must be positive.');
-    invariant(snapshot.allowedChannels.every(value => value === 'email' || value === 'sms'), 'POLICY_INVALID', 'Allowed channel catalog contains an unsupported channel.');
-    invariant(snapshot.allowedAssurance.every(value => value === 'standard' || value === 'elevated' || value === 'high'), 'POLICY_INVALID', 'Allowed assurance catalog contains an unsupported level.');
+    invariant(Array.isArray(snapshot.allowedChannels)
+      && snapshot.allowedChannels.every(value => value === 'email' || value === 'sms'),
+    'POLICY_INVALID', 'Allowed channel catalog contains an unsupported channel.');
+    invariant(Array.isArray(snapshot.allowedAssurance)
+      && snapshot.allowedAssurance.every(value => value === 'standard' || value === 'elevated' || value === 'high'),
+    'POLICY_INVALID', 'Allowed assurance catalog contains an unsupported level.');
 
     return new OtpPolicy(Object.freeze({
       ...snapshot,

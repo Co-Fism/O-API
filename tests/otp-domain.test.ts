@@ -44,6 +44,11 @@ function makePolicy(overrides: Partial<OtpPolicySnapshot> = {}): OtpPolicy {
 function makeTransaction(overrides: Partial<OtpIssueSnapshot> = {}): OtpTransaction {
   return OtpTransaction.issue({ ...issueSnapshot, ...overrides });
 }
+let eventCounter = 0;
+function eventMeta(now: number) {
+  eventCounter += 1;
+  return { eventId: `00000000-0000-4000-8000-${String(eventCounter).padStart(12, '0')}`, operationId: '00000000-0000-4000-8000-999999999999', correlationId: 'correlation-1', occurredAt: now };
+}
 function expectDomainError(action: () => unknown, code: string): void {
   assert.throws(action, (error: unknown) => error instanceof OtpDomainError && error.code === code);
 }
@@ -79,65 +84,65 @@ test('domain factory enforces effective policy TTL, attempts, cooldown and versi
 
 test('delivery acceptance is required before verification', () => {
   const transaction = makeTransaction();
-  expectDomainError(() => transaction.recordVerification({ now: 2_000, codeMatches: true }), 'TRANSACTION_NOT_VERIFIABLE');
-  transaction.markDeliveryAccepted(2_000);
+  expectDomainError(() => transaction.recordVerification({ now: 2_000, codeMatches: true }, eventMeta(2_000)), 'TRANSACTION_NOT_VERIFIABLE');
+  transaction.markDeliveryAccepted(2_000, eventMeta(2_000));
   assert.equal(transaction.status, 'ISSUED');
 });
 
 test('delivery failure is terminal and never becomes a valid issued OTP', () => {
   const transaction = makeTransaction();
-  transaction.markDeliveryFailed(2_000);
+  transaction.markDeliveryFailed(2_000, eventMeta(2_000));
   assert.equal(transaction.status, 'DELIVERY_FAILED');
-  expectDomainError(() => transaction.recordVerification({ now: 2_001, codeMatches: true }), 'TRANSACTION_NOT_VERIFIABLE');
+  expectDomainError(() => transaction.recordVerification({ now: 2_001, codeMatches: true }, eventMeta(2_001)), 'TRANSACTION_NOT_VERIFIABLE');
 });
 
 test('invalid attempts increment and lock exactly at the configured limit', () => {
   const transaction = makeTransaction();
-  transaction.markDeliveryAccepted(2_000);
-  assert.equal(transaction.recordVerification({ now: 3_000, codeMatches: false }), false);
+  transaction.markDeliveryAccepted(2_000, eventMeta(2_000));
+  assert.equal(transaction.recordVerification({ now: 3_000, codeMatches: false }, eventMeta(3_000)), false);
   assert.equal(transaction.attempts, 1);
-  assert.equal(transaction.recordVerification({ now: 4_000, codeMatches: false }), false);
+  assert.equal(transaction.recordVerification({ now: 4_000, codeMatches: false }, eventMeta(4_000)), false);
   assert.equal(transaction.attempts, 2);
-  assert.equal(transaction.recordVerification({ now: 5_000, codeMatches: false }), false);
+  assert.equal(transaction.recordVerification({ now: 5_000, codeMatches: false }, eventMeta(5_000)), false);
   assert.equal(transaction.attempts, 3);
   assert.equal(transaction.status, 'LOCKED');
-  expectDomainError(() => transaction.recordVerification({ now: 6_000, codeMatches: true }), 'TRANSACTION_NOT_VERIFIABLE');
+  expectDomainError(() => transaction.recordVerification({ now: 6_000, codeMatches: true }, eventMeta(6_000)), 'TRANSACTION_NOT_VERIFIABLE');
 });
 
 test('successful verification is distinct from one-time consumption', () => {
   const transaction = makeTransaction();
-  transaction.markDeliveryAccepted(2_000);
-  assert.equal(transaction.recordVerification({ now: 3_000, codeMatches: true }), true);
+  transaction.markDeliveryAccepted(2_000, eventMeta(2_000));
+  assert.equal(transaction.recordVerification({ now: 3_000, codeMatches: true }, eventMeta(3_000)), true);
   assert.equal(transaction.status, 'VERIFIED');
-  transaction.consume(4_000);
+  transaction.consume(4_000, eventMeta(4_000));
   assert.equal(transaction.status, 'CONSUMED');
   assert.equal(transaction.consumedAt, 4_000);
-  expectDomainError(() => transaction.consume(5_000), 'TRANSACTION_NOT_CONSUMABLE');
+  expectDomainError(() => transaction.consume(5_000, eventMeta(5_000)), 'TRANSACTION_NOT_CONSUMABLE');
 });
 
 test('expiry is enforced at verification and consumption boundaries', () => {
   const expiredAtVerify = makeTransaction();
-  expiredAtVerify.markDeliveryAccepted(2_000);
+  expiredAtVerify.markDeliveryAccepted(2_000, eventMeta(2_000));
   assert.equal(expiredAtVerify.recordVerification({ now: issueSnapshot.expiresAt, codeMatches: true }), false);
   assert.equal(expiredAtVerify.status, 'EXPIRED');
 
   const expiredAtConsume = makeTransaction();
-  expiredAtConsume.markDeliveryAccepted(2_000);
-  expiredAtConsume.recordVerification({ now: 3_000, codeMatches: true });
+  expiredAtConsume.markDeliveryAccepted(2_000, eventMeta(2_000));
+  expiredAtConsume.recordVerification({ now: 3_000, codeMatches: true }, eventMeta(3_000));
   expectDomainError(() => expiredAtConsume.consume(issueSnapshot.expiresAt), 'TRANSACTION_EXPIRED');
 });
 
 test('cancellation is allowed only before verification', () => {
   const transaction = makeTransaction();
-  transaction.cancel(2_000);
+  transaction.cancel(2_000, eventMeta(2_000));
   assert.equal(transaction.status, 'CANCELLED');
-  expectDomainError(() => transaction.cancel(3_000), 'TRANSACTION_NOT_CANCELLABLE');
+  expectDomainError(() => transaction.cancel(3_000, eventMeta(3_000)), 'TRANSACTION_NOT_CANCELLABLE');
 });
 
 test('domain rejects time moving backwards across transitions', () => {
   const transaction = makeTransaction();
-  transaction.markDeliveryAccepted(5_000);
-  expectDomainError(() => transaction.recordVerification({ now: 4_999, codeMatches: true }), 'TIME_NOT_MONOTONIC');
+  transaction.markDeliveryAccepted(5_000, eventMeta(5_000));
+  expectDomainError(() => transaction.recordVerification({ now: 4_999, codeMatches: true }, eventMeta(4_999)), 'TIME_NOT_MONOTONIC');
 });
 
 test('receipt can only be created from a verified matching transaction', () => {
@@ -158,8 +163,8 @@ test('receipt can only be created from a verified matching transaction', () => {
     policyVersion: 'policy-v1',
   };
   expectDomainError(() => service.createReceipt(transaction, receipt, policy), 'TRANSACTION_NOT_CONSUMABLE');
-  transaction.markDeliveryAccepted(2_000);
-  transaction.recordVerification({ now: 3_000, codeMatches: true });
+  transaction.markDeliveryAccepted(2_000, eventMeta(2_000));
+  transaction.recordVerification({ now: 3_000, codeMatches: true }, eventMeta(3_000));
   const created = service.createReceipt(transaction, receipt, policy);
   assert.equal(created.status, 'ACTIVE');
 });
@@ -226,7 +231,7 @@ test('flow enforces idempotency, resend cooldown and active transaction limits',
     targetBinding: 'target-hmac-v1', createdAt: 1_000,
   });
   const first = makeTransaction();
-  assert.equal(flow.register(first, 1_000, policy), first);
+  assert.equal(flow.register(first, 1_000, policy, eventMeta(1_000)), first);
   assert.equal(flow.register(first, 1_000, policy), first);
   assert.equal(flow.activeTransactionCount, 1);
 
@@ -236,11 +241,11 @@ test('flow enforces idempotency, resend cooldown and active transaction limits',
     createdAt: 2_000,
     expiresAt: 122_000,
     resendNotBefore: 32_000,
-  }), 31_000, policy), 'FLOW_CONCURRENCY_LIMIT');
+  }), 31_000, policy, eventMeta(31_000)), 'FLOW_CONCURRENCY_LIMIT');
 
-  first.markDeliveryAccepted(1_000);
+  first.markDeliveryAccepted(1_000, eventMeta(1_000));
   assert.equal(flow.register(first, 1_000, policy), first, 'idempotent retry must recover the original issued transaction');
-  first.cancel(30_999);
+  first.cancel(30_999, eventMeta(30_999));
   const second = makeTransaction({
     transactionId: 'otp-transaction-2',
     idempotencyKey: 'issue-key-2',
@@ -248,8 +253,8 @@ test('flow enforces idempotency, resend cooldown and active transaction limits',
     expiresAt: 150_999,
     resendNotBefore: 60_999,
   });
-  expectDomainError(() => flow.register(second, 60_999, policy), 'RESEND_COOLDOWN');
-  assert.equal(flow.register(second, 61_000, policy), second);
+  expectDomainError(() => flow.register(second, 60_999, policy, eventMeta(60_999)), 'RESEND_COOLDOWN');
+  assert.equal(flow.register(second, 61_000, policy, eventMeta(61_000)), second);
   assert.equal(flow.activeTransactionCount, 1);
 });
 
@@ -259,10 +264,10 @@ test('flow rejects idempotency-key reuse and cross-flow transaction binding', ()
     consumerId: 'auth', purpose: 'AUTH_LOGIN', flowId: 'login-flow-1',
     targetBinding: 'target-hmac-v1', createdAt: 1_000,
   });
-  flow.register(makeTransaction(), 1_000, policy);
+  flow.register(makeTransaction(), 1_000, policy, eventMeta(1_000));
   expectDomainError(() => flow.register(makeTransaction({
     transactionId: 'different-transaction',
-  }), 1_000, policy), 'IDEMPOTENCY_CONFLICT');
+  }), 1_000, policy, eventMeta(1_000)), 'IDEMPOTENCY_CONFLICT');
   expectDomainError(() => flow.register(makeTransaction({
     transactionId: 'other-flow-transaction',
     idempotencyKey: 'other-key',

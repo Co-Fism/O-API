@@ -70,6 +70,7 @@ test('OTP domain events map to the central EventAudit envelope and transactional
     purpose: transaction.purpose,
     flowId: transaction.flowId,
     targetBinding: transaction.targetBinding,
+    correlationId: 'correlation-1',
     assurance: transaction.assurance,
     issuedAt: 2_000,
     expiresAt: 92_000,
